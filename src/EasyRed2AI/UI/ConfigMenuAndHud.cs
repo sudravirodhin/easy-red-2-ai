@@ -1721,6 +1721,14 @@ namespace EasyRed2HumanAI
             }
         }
 
+        private static bool IsSoldierInSameControlledVehicle(AiCore.SoldierFastHandles sh, bool isOnVehicle, IntPtr controlledVehPtr, float now)
+        {
+            if (controlledVehPtr == IntPtr.Zero || !isOnVehicle || sh == null)
+                return false;
+            AiCore.VehicleFastHandles svh = AiCore.GetCachedCurrentVehicleHandles(sh, now);
+            return svh != null && svh.Ptr == controlledVehPtr;
+        }
+
         public static void DrawInWorldSquadMemberNames()
         {
             int candCount = 0;
@@ -1777,96 +1785,127 @@ namespace EasyRed2HumanAI
                 Vehicle controlledVeh = lp.ControlledVehicle;
                 IntPtr controlledVehPtr = controlledVeh != null ? controlledVeh.Pointer : IntPtr.Zero;
                 Vector2 screenCenter = pc.screenCenter;
+                float screenW = Screen.width;
                 float screenH = Screen.height;
                 float maxHoverRadius = screenH * 0.40f;
 
-                // Single merged pass: identify the center-hovered unit that vanilla PlayerController.OnGUI renders
-                // AND collect visible AI squadmates so UINamePos/IsOccluded/WorldToScreenPoint each run once per unit.
+                // Pass 1: Screen only eligible local squadmates and frustum/distance-cull BEFORE Marker3DGUI.IsOccluded.
                 IntPtr vanillaHoveredPtr = IntPtr.Zero;
-                float bestVanillaAlpha = 0f;
+                float bestVanillaDist = maxHoverRadius;
                 int count = cursorSoldiers.Count;
 
-                for (int i = 0; i < count; i++)
+                for (int i = 0; i < count && candCount < _squadNameDrawScratch.Length; i++)
                 {
                     CursorSoldierData csd = cursorSoldiers[i];
                     if (csd == null) continue;
                     Soldier s = csd.soldier;
-                    if (s == null || !s.IsAlive || s.Pointer == playerPtr)
+                    if (s == null || !s.IsAlive || s.Pointer == playerPtr || s.IsPlayer())
+                        continue;
+
+                    bool sOnVehicle = s.IsOnVehicle();
+                    if (playerOnVehicle && sOnVehicle)
                         continue;
 
                     IntPtr sPtr = s.Pointer;
                     AiCore.SoldierFastHandles sh = AiCore.GetOrCreateSoldierHandles(s);
-                    bool sOnVehicle = s.IsOnVehicle();
-                    bool skipVanillaHover = false;
-                    if (controlledVehPtr != IntPtr.Zero && sOnVehicle)
-                    {
-                        AiCore.VehicleFastHandles svh = AiCore.GetCachedCurrentVehicleHandles(sh, now);
-                        if (svh != null && svh.Ptr == controlledVehPtr)
-                            skipVanillaHover = true;
-                    }
-
-                    bool isEligibleSquadMate = (!playerOnVehicle || !sOnVehicle) &&
-                                               !s.IsPlayer() &&
-                                               candCount < _squadNameDrawScratch.Length;
-                    if (isEligibleSquadMate)
-                    {
-                        Squad sq = sh != null ? AiCore.GetCachedSquad(sh, now) : s.joinedSquad;
-                        if (sq == null || sq.Pointer != playerSquadPtr)
-                            isEligibleSquadMate = false;
-                    }
-
-                    bool checkVanillaHover = !skipVanillaHover && maxHoverRadius > 1f;
-                    if (!checkVanillaHover && !isEligibleSquadMate)
+                    Squad sq = sh != null ? AiCore.GetCachedSquad(sh, now) : s.joinedSquad;
+                    if (sq == null || sq.Pointer != playerSquadPtr)
                         continue;
 
                     Vector3 uiPos = s.UINamePos();
+                    Vector3 sp = cam.WorldToScreenPoint(uiPos);
+                    if (sp.z <= 0.5f || sp.z > 65.0f)
+                        continue;
+                    if (sp.x < -160f || sp.x > screenW + 160f || sp.y < -60f || sp.y > screenH + 60f)
+                        continue;
+
+                    float distAlpha = Mathf.Clamp01((65.0f - sp.z) / 20.0f) * 0.88f;
+                    if (distAlpha <= 0.05f)
+                        continue;
+
                     if (Marker3DGUI.IsOccluded(s, 2, uiPos))
                         continue;
 
-                    Vector3 sp = cam.WorldToScreenPoint(uiPos);
-                    if (sp.z <= 0f)
+                    string dispName = sh != null ? sh.CachedFullName : null;
+                    if (string.IsNullOrEmpty(dispName))
+                    {
+                        dispName = s.name_surname;
+                        if (sh != null && !string.IsNullOrEmpty(dispName))
+                            sh.CachedFullName = dispName;
+                    }
+                    if (string.IsNullOrEmpty(dispName))
                         continue;
 
-                    if (checkVanillaHover)
+                    _squadNameDrawScratch[candCount++] = new SquadNameDrawCandidate
+                    {
+                        Ptr = sPtr,
+                        Ref = s,
+                        DisplayName = dispName,
+                        ScreenPos = sp,
+                        DistAlpha = distAlpha
+                    };
+
+                    if (maxHoverRadius > 1f && !IsSoldierInSameControlledVehicle(sh, sOnVehicle, controlledVehPtr, now))
                     {
                         float distToCursor = Vector2.Distance(new Vector2(sp.x, sp.y), screenCenter);
-                        float alpha = (1.0f - (distToCursor / maxHoverRadius)) * 3.0f;
-                        if (alpha > bestVanillaAlpha)
+                        if (distToCursor < bestVanillaDist)
                         {
-                            bestVanillaAlpha = alpha;
+                            bestVanillaDist = distToCursor;
                             vanillaHoveredPtr = sPtr;
                         }
-                    }
-
-                    if (isEligibleSquadMate && sp.z > 0.5f && sp.z <= 65.0f)
-                    {
-                        float distAlpha = Mathf.Clamp01((65.0f - sp.z) / 20.0f) * 0.88f;
-                        if (distAlpha <= 0.05f)
-                            continue;
-
-                        string dispName = sh != null ? sh.CachedFullName : null;
-                        if (string.IsNullOrEmpty(dispName))
-                        {
-                            dispName = s.name_surname;
-                            if (sh != null && !string.IsNullOrEmpty(dispName))
-                                sh.CachedFullName = dispName;
-                        }
-                        if (string.IsNullOrEmpty(dispName))
-                            continue;
-
-                        _squadNameDrawScratch[candCount++] = new SquadNameDrawCandidate
-                        {
-                            Ptr = sPtr,
-                            Ref = s,
-                            DisplayName = dispName,
-                            ScreenPos = sp,
-                            DistAlpha = distAlpha
-                        };
                     }
                 }
 
                 if (candCount == 0)
                     return;
+
+                // Pass 2: Only if one of our drawn squadmates sits inside vanilla's hover cone, check whether any
+                // non-candidate soldier is closer to screenCenter (frustum + distance culled BEFORE IsOccluded).
+                if (vanillaHoveredPtr != IntPtr.Zero && maxHoverRadius > 1f)
+                {
+                    for (int i = 0; i < count; i++)
+                    {
+                        CursorSoldierData csd = cursorSoldiers[i];
+                        if (csd == null) continue;
+                        Soldier s = csd.soldier;
+                        if (s == null || !s.IsAlive || s.Pointer == playerPtr)
+                            continue;
+
+                        IntPtr sPtr = s.Pointer;
+                        bool alreadyCandidate = false;
+                        for (int c = 0; c < candCount; c++)
+                        {
+                            if (_squadNameDrawScratch[c].Ptr == sPtr)
+                            {
+                                alreadyCandidate = true;
+                                break;
+                            }
+                        }
+                        if (alreadyCandidate)
+                            continue;
+
+                        if (controlledVehPtr != IntPtr.Zero && s.IsOnVehicle() &&
+                            IsSoldierInSameControlledVehicle(AiCore.GetOrCreateSoldierHandles(s), true, controlledVehPtr, now))
+                        {
+                            continue;
+                        }
+
+                        Vector3 uiPos = s.UINamePos();
+                        Vector3 sp = cam.WorldToScreenPoint(uiPos);
+                        if (sp.z <= 0f)
+                            continue;
+
+                        float distToCursor = Vector2.Distance(new Vector2(sp.x, sp.y), screenCenter);
+                        if (distToCursor >= bestVanillaDist)
+                            continue;
+
+                        if (Marker3DGUI.IsOccluded(s, 2, uiPos))
+                            continue;
+
+                        vanillaHoveredPtr = IntPtr.Zero;
+                        break;
+                    }
+                }
 
                 GUIStyle lblStyle = GUI.skin != null ? GUI.skin.label : null;
                 TextAnchor oldAlign = TextAnchor.UpperLeft;

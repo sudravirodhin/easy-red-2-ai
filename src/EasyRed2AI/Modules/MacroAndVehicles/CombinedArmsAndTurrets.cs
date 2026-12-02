@@ -969,50 +969,52 @@ namespace EasyRed2HumanAI
                 Spottable ufCand = vh.UnderFireAttacker;
                 bool ufIsAir = ufCand.IsAirVehicle();
                 bool ufIsVeh = !ufIsAir && ufCand.IsWheeledVehicleOrTank();
-                Vehicle ufVeh = ufIsVeh ? ufCand.TryCast<Vehicle>() : null;
                 if ((!ufIsAir || traits.IsAA) && (!ufIsVeh || canDamageLightVehicles))
                 {
                     Vector3 ufPos = ufCand.GetCenterOfUnit();
                     Vector3 toUf = ufPos - firePos;
                     float ufDist = toUf.magnitude;
                     float ufMaxDist = ufIsAir ? 900.0f : (ufIsVeh ? 600.0f : (isIndirectOrArty ? 650.0f : 360.0f));
-                    bool canDamageUfVeh = ufVeh == null || CanTurretEffectivelyDamageArmoredVehicle(turret, ufVeh, ufDist);
-                    if (canDamageUfVeh && ufDist >= 4.0f && ufDist <= ufMaxDist && turret.CanShootInDirection(toUf / ufDist, 1.0f))
+                    if (ufDist >= 4.0f && ufDist <= ufMaxDist && turret.CanShootInDirection(toUf / ufDist, 1.0f))
                     {
-                        bool ufSafe = true;
-                        if (checkFF && (isIndirectOrArty || (hasHe && caliber >= 50.0f)))
+                        Vehicle ufVeh = ufIsVeh ? ufCand.TryCast<Vehicle>() : null;
+                        if (ufVeh == null || CanTurretEffectivelyDamageArmoredVehicle(turret, ufVeh, ufDist))
                         {
-                            float safeR = isIndirectOrArty ? 30.0f : 20.0f;
-                            float playerSafeR = isIndirectOrArty ? 36.0f : 26.0f;
-                            if (AiCore.IsIndirectFireImpactDangerClose(myFaction, ufPos, gunnerPtr, safeR, playerSafeR))
-                                ufSafe = false;
-                        }
-
-                        if (ufSafe)
-                        {
-                            float ufAngleAdj = Corvostudio.Weapons.BulletInstance.CalculateTrajectory(ufDist, bulletSpeed, bulletGrav, out bool ufReach);
-                            if (ufReach)
+                            bool ufSafe = true;
+                            if (checkFF && (isIndirectOrArty || (hasHe && caliber >= 50.0f)))
                             {
-                                bool ufCanSee;
-                                VisionPatches.AllowCommanderIntercomFovBypass = true;
-                                try
-                                {
-                                    ufCanSee = turretAi.CanSee(ufCand);
-                                }
-                                finally
-                                {
-                                    VisionPatches.AllowCommanderIntercomFovBypass = false;
-                                }
+                                float safeR = isIndirectOrArty ? 30.0f : 20.0f;
+                                float playerSafeR = isIndirectOrArty ? 36.0f : 26.0f;
+                                if (AiCore.IsIndirectFireImpactDangerClose(myFaction, ufPos, gunnerPtr, safeR, playerSafeR))
+                                    ufSafe = false;
+                            }
 
-                                if (ufCanSee || CanTankShellIndoorTargetFacade(turret, veh, ufCand))
+                            if (ufSafe)
+                            {
+                                float ufAngleAdj = Corvostudio.Weapons.BulletInstance.CalculateTrajectory(ufDist, bulletSpeed, bulletGrav, out bool ufReach);
+                                if (ufReach)
                                 {
-                                    float ufScore = (vh.UnderFireIsHeavy ? 135.0f : 96.0f) + (ufIsVeh && hasHeavyGun ? 40.0f : 0f) - (ufDist * 0.08f);
-                                    if (ufScore > bestScore)
+                                    bool ufCanSee;
+                                    VisionPatches.AllowCommanderIntercomFovBypass = true;
+                                    try
                                     {
-                                        bestScore = ufScore;
-                                        bestCandidate = ufCand;
-                                        bestAngleAdj = ufAngleAdj;
-                                        activeUfCandPtr = ufCand.Pointer;
+                                        ufCanSee = turretAi.CanSee(ufCand);
+                                    }
+                                    finally
+                                    {
+                                        VisionPatches.AllowCommanderIntercomFovBypass = false;
+                                    }
+
+                                    if (ufCanSee || CanTankShellIndoorTargetFacade(turret, veh, ufCand))
+                                    {
+                                        float ufScore = (vh.UnderFireIsHeavy ? 135.0f : 96.0f) + (ufIsVeh && hasHeavyGun ? 40.0f : 0f) - (ufDist * 0.08f);
+                                        if (ufScore > bestScore)
+                                        {
+                                            bestScore = ufScore;
+                                            bestCandidate = ufCand;
+                                            bestAngleAdj = ufAngleAdj;
+                                            activeUfCandPtr = ufCand.Pointer;
+                                        }
                                     }
                                 }
                             }
@@ -1039,47 +1041,49 @@ namespace EasyRed2HumanAI
             {
                 Spottable cmdCand = vh.CommanderSpottedTarget;
                 bool cmdIsVeh = cmdCand.IsWheeledVehicleOrTank();
-                Vehicle cmdVeh = cmdIsVeh ? cmdCand.TryCast<Vehicle>() : null;
                 if (!cmdCand.IsAirVehicle() && (!cmdIsVeh || canDamageLightVehicles))
                 {
                     Vector3 cmdPos = cmdCand.GetCenterOfUnit();
                     Vector3 toCmd = cmdPos - firePos;
                     float cmdDist = toCmd.magnitude;
                     float cmdMaxDist = cmdIsVeh ? 550.0f : 320.0f;
-                    bool canDamageCmdVeh = cmdVeh == null || CanTurretEffectivelyDamageArmoredVehicle(turret, cmdVeh, cmdDist);
-                    if (canDamageCmdVeh && cmdDist >= 6.0f && cmdDist <= cmdMaxDist && turret.CanShootInDirection(toCmd / cmdDist, 1.0f))
+                    if (cmdDist >= 6.0f && cmdDist <= cmdMaxDist && turret.CanShootInDirection(toCmd / cmdDist, 1.0f))
                     {
-                        bool cmdSafe = true;
-                        if (checkFF && hasHe && caliber >= 50.0f &&
-                            AiCore.IsIndirectFireImpactDangerClose(myFaction, cmdPos, gunnerPtr, 20.0f, 26.0f))
+                        Vehicle cmdVeh = cmdIsVeh ? cmdCand.TryCast<Vehicle>() : null;
+                        if (cmdVeh == null || CanTurretEffectivelyDamageArmoredVehicle(turret, cmdVeh, cmdDist))
                         {
-                            cmdSafe = false;
-                        }
-
-                        if (cmdSafe)
-                        {
-                            float cmdAngleAdj = Corvostudio.Weapons.BulletInstance.CalculateTrajectory(cmdDist, bulletSpeed, bulletGrav, out bool cmdReach);
-                            if (cmdReach)
+                            bool cmdSafe = true;
+                            if (checkFF && hasHe && caliber >= 50.0f &&
+                                AiCore.IsIndirectFireImpactDangerClose(myFaction, cmdPos, gunnerPtr, 20.0f, 26.0f))
                             {
-                                bool cmdGunCanSee;
-                                VisionPatches.AllowCommanderIntercomFovBypass = true;
-                                try
-                                {
-                                    cmdGunCanSee = turretAi.CanSee(cmdCand);
-                                }
-                                finally
-                                {
-                                    VisionPatches.AllowCommanderIntercomFovBypass = false;
-                                }
+                                cmdSafe = false;
+                            }
 
-                                if (cmdGunCanSee || CanTankShellIndoorTargetFacade(turret, veh, cmdCand))
+                            if (cmdSafe)
+                            {
+                                float cmdAngleAdj = Corvostudio.Weapons.BulletInstance.CalculateTrajectory(cmdDist, bulletSpeed, bulletGrav, out bool cmdReach);
+                                if (cmdReach)
                                 {
-                                    float cmdScore = 95.0f + (cmdIsVeh && hasHeavyGun ? 40.0f : 0f) - (cmdDist * 0.10f);
-                                    if (cmdScore > bestScore)
+                                    bool cmdGunCanSee;
+                                    VisionPatches.AllowCommanderIntercomFovBypass = true;
+                                    try
                                     {
-                                        bestScore = cmdScore;
-                                        bestCandidate = cmdCand;
-                                        bestAngleAdj = cmdAngleAdj;
+                                        cmdGunCanSee = turretAi.CanSee(cmdCand);
+                                    }
+                                    finally
+                                    {
+                                        VisionPatches.AllowCommanderIntercomFovBypass = false;
+                                    }
+
+                                    if (cmdGunCanSee || CanTankShellIndoorTargetFacade(turret, veh, cmdCand))
+                                    {
+                                        float cmdScore = 95.0f + (cmdIsVeh && hasHeavyGun ? 40.0f : 0f) - (cmdDist * 0.10f);
+                                        if (cmdScore > bestScore)
+                                        {
+                                            bestScore = cmdScore;
+                                            bestCandidate = cmdCand;
+                                            bestAngleAdj = cmdAngleAdj;
+                                        }
                                     }
                                 }
                             }
@@ -1125,13 +1129,6 @@ namespace EasyRed2HumanAI
                     if (dist < (isIndirectOrArty ? 34.0f : 8.0f) || dist > maxDist)
                         continue;
 
-                    if (isVehCand)
-                    {
-                        Vehicle candVeh = cand.TryCast<Vehicle>();
-                        if (candVeh != null && !CanTurretEffectivelyDamageArmoredVehicle(turret, candVeh, dist))
-                            continue;
-                    }
-
                     Vector3 dirToCand = toCand / dist;
 
                     // Lone buttoned-up tank with no alive commander and no friendly infantry escort within 18.5m:
@@ -1143,6 +1140,16 @@ namespace EasyRed2HumanAI
                     if (candScore <= bestScore)
                         continue;
 
+                    if (!turret.CanShootInDirection(dirToCand, 1.0f))
+                        continue;
+
+                    if (isVehCand)
+                    {
+                        Vehicle candVeh = cand.TryCast<Vehicle>();
+                        if (candVeh != null && !CanTurretEffectivelyDamageArmoredVehicle(turret, candVeh, dist))
+                            continue;
+                    }
+
                     if (checkFF && (isIndirectOrArty || (hasHe && caliber >= 50.0f)))
                     {
                         float safeR = isIndirectOrArty ? 30.0f : 20.0f;
@@ -1150,9 +1157,6 @@ namespace EasyRed2HumanAI
                         if (AiCore.IsIndirectFireImpactDangerClose(myFaction, candPos, gunnerPtr, safeR, playerSafeR))
                             continue;
                     }
-
-                    if (!turret.CanShootInDirection(dirToCand, 1.0f))
-                        continue;
 
                     float angleAdj = Corvostudio.Weapons.BulletInstance.CalculateTrajectory(dist, bulletSpeed, bulletGrav, out bool canReach);
                     if (!canReach)

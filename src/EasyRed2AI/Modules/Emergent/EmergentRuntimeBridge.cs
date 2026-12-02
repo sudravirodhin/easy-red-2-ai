@@ -808,7 +808,19 @@ namespace EasyRed2HumanAI
 
             // Check lightweight world interactables from WorldSnapshots
             bool hasLiveGrenade = VeteranAndTacticsPatches.EmergentHasCloseLiveGrenade(myPos, fac);
-            bool exposedWall = !isOnBridge && VeteranAndTacticsPatches.EmergentIsExposedWall(soldier, sq, myPos, board.ThreatDirection);
+            Vector3 wallThreatDir = Vector3.zero;
+            Vector3 wallRearPoint = Vector3.zero;
+            bool exposedWall = !isOnBridge && VeteranAndTacticsPatches.EmergentIsExposedWall(
+                soldier,
+                h,
+                sq,
+                myPos,
+                fac,
+                hasVisible ? visTarget : null,
+                in board,
+                now,
+                out wallThreatDir,
+                out wallRearPoint);
 
             bool isMedic = AiCore.IsMedicSoldierOrPersonality(soldier, personality) && soldier.hasSyringe;
             bool hasInjuredAlly = false;
@@ -1349,7 +1361,7 @@ namespace EasyRed2HumanAI
             ExecuteEmergentFootAction(
                 ai, soldier, h, sq, ref board, sideIdx, in dec,
                 injuredTargetKey, injuredTargetPos, injuredTargetSoldier, dragTargetSoldier, isMedicCoverDrag, prisonerTarget,
-                suppression, dist, myPos, isOnBridge, acousticBusy, rawHarmNow, now);
+                suppression, dist, myPos, isOnBridge, acousticBusy, rawHarmNow, exposedWall, wallThreatDir, wallRearPoint, now);
             if (sq != null && sq.Pointer != IntPtr.Zero)
                 VeteranAndTacticsPatches._squadBlackboards[sq.Pointer] = board;
         }
@@ -1374,6 +1386,9 @@ namespace EasyRed2HumanAI
             bool isOnBridge,
             bool acousticBusy,
             float rawHarmNow,
+            bool exposedWall,
+            Vector3 wallThreatDir,
+            Vector3 wallRearPoint,
             float now)
         {
             var intents = GetIntents(sideIdx);
@@ -1412,7 +1427,7 @@ namespace EasyRed2HumanAI
                     break;
 
                 case EmergentEngine.EmergentActionId.RepositionWallSide:
-                    VeteranAndTacticsPatches.EmergentRunWallSide(ai, soldier, sq, h, ref board, ref plan, myPos, now);
+                    VeteranAndTacticsPatches.EmergentRunWallSide(ai, soldier, sq, h, ref board, ref plan, myPos, now, wallThreatDir, exposedWall, wallRearPoint);
                     break;
 
                 case EmergentEngine.EmergentActionId.PopSmoke:
@@ -2753,9 +2768,125 @@ namespace EasyRed2HumanAI
             return false;
         }
 
-        internal static bool EmergentIsExposedWall(Soldier s, Squad sq, Vector3 pos, Vector3 threatDir)
-            => VisionConfig.EnableSmartWallSideCover.Value &&
-               IsPositionOnExposedSideOfWall(pos, GetEffectiveThreatDirection(s, sq, pos, threatDir), s.transform.root, out _);
+        internal static bool EmergentIsExposedWall(
+            Soldier s,
+            AiCore.SoldierFastHandles h,
+            Squad sq,
+            Vector3 pos,
+            string faction,
+            Spottable visTarget,
+            in SquadBlackboard board,
+            float now,
+            out Vector3 resolvedThreatDir,
+            out Vector3 rearWallPoint)
+        {
+            resolvedThreatDir = Vector3.zero;
+            rearWallPoint = Vector3.zero;
+            if (!VisionConfig.EnableSmartWallSideCover.Value || s == null)
+                return false;
+
+            const float WallThreatMaxRange = 140.0f;
+            const float WallThreatMaxRangeSq = WallThreatMaxRange * WallThreatMaxRange;
+            const float WallSideCacheTtl = 0.75f;
+            const float WallSideCacheMoveDistSq = 0.6f * 0.6f;
+
+            static bool TryResolveFlatDir(Vector3 targetPos, Vector3 originPos, bool allowBeyondMaxRange, float maxRangeSq, out Vector3 dir)
+            {
+                Vector3 delta = targetPos - originPos;
+                delta.y = 0f;
+                float distSq = delta.sqrMagnitude;
+                if (distSq > 0.25f && (allowBeyondMaxRange || distSq <= maxRangeSq))
+                {
+                    dir = delta / Mathf.Sqrt(distSq);
+                    return true;
+                }
+                dir = Vector3.zero;
+                return false;
+            }
+
+            // 1. Direct personal target, fresh LastKnownTarget, or recent under-fire vector (within 140m when board is calm).
+            if (visTarget != null && AiCore.TryGetSpottableCenter(visTarget, out Vector3 ownTargetPos))
+                TryResolveFlatDir(ownTargetPos, pos, allowBeyondMaxRange: true, WallThreatMaxRangeSq, out resolvedThreatDir);
+
+            if (resolvedThreatDir.sqrMagnitude < 0.001f &&
+                h != null &&
+                h.Vision.LastKnownTarget.LastSeenTime > 0f &&
+                now >= h.Vision.LastKnownTarget.LastSeenTime &&
+                (now - h.Vision.LastKnownTarget.LastSeenTime) <= 5.0f)
+            {
+                TryResolveFlatDir(h.Vision.LastKnownTarget.LastSeenPos, pos, board.HasActiveThreat, WallThreatMaxRangeSq, out resolvedThreatDir);
+            }
+
+            if (resolvedThreatDir.sqrMagnitude < 0.001f &&
+                h != null &&
+                now < h.Vision.UnderFireUntil)
+            {
+                TryResolveFlatDir(h.Vision.UnderFireFromPos, pos, board.HasActiveThreat, WallThreatMaxRangeSq, out resolvedThreatDir);
+            }
+
+            // 2. Squad active threat vector, or close gunfire <= 140m; exit early with zero raycasts if calm.
+            if (resolvedThreatDir.sqrMagnitude < 0.001f && board.HasActiveThreat)
+            {
+                Vector3 toBoard = board.ThreatPosition - pos;
+                toBoard.y = 0f;
+                if (board.ThreatPosition.sqrMagnitude > 0.01f && toBoard.sqrMagnitude > 0.25f)
+                {
+                    resolvedThreatDir = toBoard.normalized;
+                }
+                else
+                {
+                    Vector3 bDir = board.ThreatDirection;
+                    bDir.y = 0f;
+                    if (bDir.sqrMagnitude > 0.001f)
+                        resolvedThreatDir = bDir.normalized;
+                }
+            }
+
+            if (resolvedThreatDir.sqrMagnitude < 0.001f)
+            {
+                if (string.IsNullOrEmpty(faction) && sq != null && sq.Leader != null)
+                    faction = AiCore.GetCachedFaction(sq.Leader);
+                if (VisionPatches.TryGetDominantEnemyGunfireDirection(
+                        pos, faction, WallThreatMaxRange, 3.8f, out Vector3 gunfireDir, out _, out _))
+                {
+                    gunfireDir.y = 0f;
+                    if (gunfireDir.sqrMagnitude > 0.001f)
+                        resolvedThreatDir = gunfireDir.normalized;
+                }
+            }
+
+            if (resolvedThreatDir.sqrMagnitude < 0.001f)
+                return false;
+
+            int octant = ComputeDirectionOctant(resolvedThreatDir);
+            if (h != null &&
+                h.Stance.LastWallSideCheckTime > 0f &&
+                now >= h.Stance.LastWallSideCheckTime &&
+                (now - h.Stance.LastWallSideCheckTime) < WallSideCacheTtl &&
+                h.Stance.LastWallSideCheckOctant == octant &&
+                (pos - h.Stance.LastWallSideCheckPos).sqrMagnitude <= WallSideCacheMoveDistSq)
+            {
+                rearWallPoint = h.Stance.LastWallSideExposed ? h.Stance.LastWallSideRearPoint : Vector3.zero;
+                return h.Stance.LastWallSideExposed;
+            }
+
+            Transform ignoreRoot = (h != null && h.RootTr != null)
+                ? h.RootTr
+                : (s.transform != null ? s.transform.root : null);
+            bool exposed = IsPositionOnExposedSideOfWall(pos, resolvedThreatDir, ignoreRoot, out RaycastHit rearHit);
+            rearWallPoint = exposed ? rearHit.point : Vector3.zero;
+
+            if (h != null)
+            {
+                h.Stance.LastWallSideCheckPos = pos;
+                h.Stance.LastWallSideCheckOctant = octant;
+                h.Stance.LastWallSideCheckTime = now;
+                h.Stance.LastWallSideExposed = exposed;
+                h.Stance.LastWallSideRearPoint = rearWallPoint;
+            }
+
+            return exposed;
+        }
 
         internal static bool EmergentHasNearbyResupplySource(
             SoldierAI ai,
@@ -3018,10 +3149,26 @@ namespace EasyRed2HumanAI
                 armorThreatClose,
                 supp, pos, now);
 
-        internal static void EmergentRunWallSide(SoldierAI ai, Soldier s, Squad sq, AiCore.SoldierFastHandles h, ref SquadBlackboard b, ref BotGoapPlan p, Vector3 pos, float now)
+        internal static void EmergentRunWallSide(
+            SoldierAI ai,
+            Soldier s,
+            Squad sq,
+            AiCore.SoldierFastHandles h,
+            ref SquadBlackboard b,
+            ref BotGoapPlan p,
+            Vector3 pos,
+            float now,
+            Vector3 precomputedThreatDir = default,
+            bool hasPrecomputedExposed = false,
+            Vector3 precomputedRearPoint = default)
         {
-            Vector3 wDir = GetEffectiveThreatDirection(s, sq, pos, b.ThreatDirection);
-            if (TryFindShelteredSideOfWall(pos, wDir, s.transform.root, out Vector3 shPos))
+            Vector3 wDir = precomputedThreatDir.sqrMagnitude > 0.001f
+                ? precomputedThreatDir
+                : GetEffectiveThreatDirection(s, sq, pos, b.ThreatDirection);
+            Transform ignoreRoot = (h != null && h.RootTr != null)
+                ? h.RootTr
+                : (s.transform != null ? s.transform.root : null);
+            if (TryFindShelteredSideOfWall(pos, wDir, ignoreRoot, out Vector3 shPos, hasPrecomputedExposed, precomputedRearPoint))
             {
                 AiCore.AssignBotCoverOrDestination(ai, s, new DestinationWithoutCover(shPos, SoldierPose.Crouch).Cast<AiDestination>());
                 p.LockUnitCoverChange = true;
@@ -3032,6 +3179,9 @@ namespace EasyRed2HumanAI
             {
                 TrySeekNearbyCover(ai, s);
             }
+
+            if (h != null)
+                h.Stance.LastWallSideCheckTime = 0f;
         }
 
         internal static void EmergentRunSmoke(SoldierAI ai, Soldier s, Squad sq, IntPtr ptr, AiCore.SoldierFastHandles h, ref SquadBlackboard b, ref BotGoapPlan p, float supp, float dist, Vector3 pos, float now)

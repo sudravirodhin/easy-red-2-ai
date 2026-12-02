@@ -1979,15 +1979,18 @@ namespace EasyRed2HumanAI
         private const byte VehicleCellModerateClutter = 2;
         private const byte VehicleCellTightObstructed = 3;
         private const int MaxVehicleRoadCells = 45000;
-        private const int MaxVehicleClearanceCacheEntries = 24000;
+        private const int MaxVehicleClearanceBankEntries = 12000;
+        private const long VehicleRoadCachePollIntervalMs = 2500L;
 
         private static IntPtr _cachedVehicleGridPtr;
         private static int _cachedVehicleStaticObstacleMask;
         private static readonly HashSet<long> _vehicleRoadCells = new HashSet<long>(2048);
-        private static readonly Dictionary<long, byte> _vehicleCellClearanceCache = new Dictionary<long, byte>(4096);
+        private static Dictionary<long, byte> _vehicleCellClearanceActive = new Dictionary<long, byte>(4096);
+        private static Dictionary<long, byte> _vehicleCellClearancePrevious = new Dictionary<long, byte>(4096);
         private static IntPtr _vehicleRoadCacheDbPtr;
         private static int _vehicleRoadCacheStreetCount = -1;
         private static float _vehicleRoadCacheNextSyncTime;
+        private static long _vehicleRoadCacheNextPollMs;
         private static int _vehicleRoadCacheSyncAttempts;
         private static readonly Dictionary<int, Vector4> _reusableRoadNodes = new Dictionary<int, Vector4>(512);
         private static readonly HashSet<string> _reusableRiverProfileIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -2041,7 +2044,8 @@ namespace EasyRed2HumanAI
 
         internal static void ClearVehiclePathingCaches(bool keepRoadMap = false)
         {
-            _vehicleCellClearanceCache.Clear();
+            _vehicleCellClearanceActive.Clear();
+            _vehicleCellClearancePrevious.Clear();
             if (!keepRoadMap)
             {
                 _vehicleRoadCells.Clear();
@@ -2049,6 +2053,7 @@ namespace EasyRed2HumanAI
                 _vehicleRoadCacheDbPtr = IntPtr.Zero;
                 _vehicleRoadCacheStreetCount = -1;
                 _vehicleRoadCacheNextSyncTime = 0f;
+                _vehicleRoadCacheNextPollMs = 0L;
                 _vehicleRoadCacheSyncAttempts = 0;
             }
         }
@@ -2102,6 +2107,14 @@ namespace EasyRed2HumanAI
 
         private static void EnsureVehicleRoadCellsBuilt()
         {
+            // Pure C# wall-clock gate before crossing IL2CPP on every A* open-node expansion.
+            long nowMs = Environment.TickCount64;
+            if ((_vehicleRoadCells.Count > 0 || _vehicleRoadCacheSyncAttempts >= 1) &&
+                nowMs < _vehicleRoadCacheNextPollMs)
+            {
+                return;
+            }
+
             MapPropManager.MapPropDatabase db = null;
             IntPtr dbPtr = IntPtr.Zero;
             try
@@ -2129,12 +2142,16 @@ namespace EasyRed2HumanAI
                 Time.time >= _vehicleRoadCacheNextSyncTime;
 
             if (!dbChanged && !streetChanged && !retryEmpty)
+            {
+                _vehicleRoadCacheNextPollMs = nowMs + VehicleRoadCachePollIntervalMs;
                 return;
+            }
 
             _vehicleRoadCells.Clear();
             _vehicleRoadCacheDbPtr = dbPtr;
             _vehicleRoadCacheStreetCount = streetCount;
             _vehicleRoadCacheNextSyncTime = Time.time + 5.0f;
+            _vehicleRoadCacheNextPollMs = nowMs + VehicleRoadCachePollIntervalMs;
             _vehicleRoadCacheSyncAttempts++;
 
             // Source 1: Corvostudio.Roads RoadNetwork (modern ER2 maps)
@@ -2349,18 +2366,33 @@ namespace EasyRed2HumanAI
             return hitInner ? VehicleCellTightObstructed : VehicleCellModerateClutter;
         }
 
+        private static void StoreVehicleCellClearance(long cellKey, byte cls)
+        {
+            if (_vehicleCellClearanceActive.Count >= MaxVehicleClearanceBankEntries)
+            {
+                var recycled = _vehicleCellClearancePrevious;
+                _vehicleCellClearancePrevious = _vehicleCellClearanceActive;
+                _vehicleCellClearanceActive = recycled;
+                _vehicleCellClearanceActive.Clear();
+            }
+            _vehicleCellClearanceActive[cellKey] = cls;
+        }
+
         private static byte GetOrClassifyVehicleCell(long cellKey, Vector3 worldPos, bool storeInCache = true)
         {
-            if (_vehicleCellClearanceCache.TryGetValue(cellKey, out byte cached))
+            if (_vehicleCellClearanceActive.TryGetValue(cellKey, out byte cached))
                 return cached;
+
+            if (_vehicleCellClearancePrevious.TryGetValue(cellKey, out cached))
+            {
+                if (storeInCache)
+                    StoreVehicleCellClearance(cellKey, cached);
+                return cached;
+            }
 
             byte cls = ProbeVehicleCellClearance(worldPos);
             if (storeInCache)
-            {
-                if (_vehicleCellClearanceCache.Count >= MaxVehicleClearanceCacheEntries)
-                    _vehicleCellClearanceCache.Clear();
-                _vehicleCellClearanceCache[cellKey] = cls;
-            }
+                StoreVehicleCellClearance(cellKey, cls);
             return cls;
         }
 
@@ -2489,7 +2521,7 @@ namespace EasyRed2HumanAI
                 }
 
                 // Prevent string-pulling from cutting across tight obstructed woods, fences, or rubble corners.
-                byte midClear = GetOrClassifyVehicleCell(keyMid, mid, storeInCache: false);
+                byte midClear = GetOrClassifyVehicleCell(keyMid, mid, storeInCache: true);
                 if (midClear == VehicleCellTightObstructed)
                 {
                     byte aClear = GetOrClassifyVehicleCell(keyA, a, storeInCache: true);
@@ -2520,7 +2552,7 @@ namespace EasyRed2HumanAI
         {
             static void Postfix(global::A.f __instance, Vector3 __0, float __1)
             {
-                if (!IsVehicleGrid(__instance) || _vehicleCellClearanceCache.Count == 0)
+                if (!IsVehicleGrid(__instance) || (_vehicleCellClearanceActive.Count == 0 && _vehicleCellClearancePrevious.Count == 0))
                     return;
 
                 int cellRadius = Mathf.Clamp(Mathf.CeilToInt((__1 + 5.0f) * 0.25f), 1, 16);
@@ -2529,7 +2561,11 @@ namespace EasyRed2HumanAI
                 for (int dx = -cellRadius; dx <= cellRadius; dx++)
                 {
                     for (int dz = -cellRadius; dz <= cellRadius; dz++)
-                        _vehicleCellClearanceCache.Remove(PackVehicleCell(centerCx + dx, centerCz + dz));
+                    {
+                        long key = PackVehicleCell(centerCx + dx, centerCz + dz);
+                        _vehicleCellClearanceActive.Remove(key);
+                        _vehicleCellClearancePrevious.Remove(key);
+                    }
                 }
             }
         }

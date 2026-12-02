@@ -1368,18 +1368,18 @@ namespace EasyRed2HumanAI
                             visionAngle = mountAngle;
                     }
 
-                    if (!traits.IsCommanderTurret &&
-                        isWheeledOrTank &&
-                        targetVehH != null &&
-                        targetVehH.Ref != null &&
-                        !VeteranAndTacticsPatches.CanTurretEffectivelyDamageArmoredVehicle(turret, targetVehH.Ref, dist))
+                    bool crewPersChecked = false;
+                    VeteranAndTacticsPatches.SoldierPersonality cachedCrewPers = VeteranAndTacticsPatches.SoldierPersonality.None;
+                    VeteranAndTacticsPatches.SoldierPersonality GetCrewPers()
                     {
-                        __result = false;
-                        return false;
+                        if (!crewPersChecked)
+                        {
+                            crewPersChecked = true;
+                            if (turretVeh != null)
+                                cachedCrewPers = VeteranAndTacticsPatches.GetVehicleCrewPersonality(turretVeh);
+                        }
+                        return cachedCrewPers;
                     }
-                    VeteranAndTacticsPatches.SoldierPersonality crewPers = turretVeh != null
-                        ? VeteranAndTacticsPatches.GetVehicleCrewPersonality(turretVeh)
-                        : VeteranAndTacticsPatches.SoldierPersonality.None;
 
                     IntPtr curTrackedPtr = AiCore.GetRawTurretVisibleTargetPtr(__instance);
                     bool isAlreadyTrackingThis = curTrackedPtr != IntPtr.Zero && curTrackedPtr == __0.Pointer;
@@ -1470,7 +1470,7 @@ namespace EasyRed2HumanAI
                                 if (dist <= 9.5f)
                                     allowedTurretHalfFov = 180.0f;
                                 else if (dist <= 125.0f)
-                                    allowedTurretHalfFov = 90.0f + (crewPers == VeteranAndTacticsPatches.SoldierPersonality.LightCrew_FlakWatch ? 12.0f : 0f);
+                                    allowedTurretHalfFov = 90.0f + (GetCrewPers() == VeteranAndTacticsPatches.SoldierPersonality.LightCrew_FlakWatch ? 12.0f : 0f);
                                 else
                                     allowedTurretHalfFov = Mathf.Lerp(88.0f, 58.0f, Mathf.Clamp01((dist - 125.0f) / 220.0f));
                             }
@@ -1525,30 +1525,37 @@ namespace EasyRed2HumanAI
                         }
                     }
 
+                    float pendingOpticMult = 1.0f;
+                    bool didScopeBoost = false;
                     if (VisionConfig.EnableScopeVisionScaling.Value)
                     {
                         if (traits.IsCommanderTurret && angle <= 26.0f)
                         {
-                            _currentObserverOpticMultiplier = Mathf.Min(1.45f, VisionConfig.MaxOpticZoomMultiplier.Value);
-                            BoostedByScope++;
+                            pendingOpticMult = Mathf.Min(1.45f, VisionConfig.MaxOpticZoomMultiplier.Value);
+                            didScopeBoost = true;
                         }
                         else if (turretAimFov > 1f && turretAimFov < 45f)
                         {
-                            float opticCone = VisionConfig.OpticLongRangeHalfFOV.Value;
-                            if (crewPers == VeteranAndTacticsPatches.SoldierPersonality.TankCrew_Sniper)
-                                opticCone += 5.0f;
-
-                            if (angle <= opticCone)
+                            float baseOpticCone = VisionConfig.OpticLongRangeHalfFOV.Value;
+                            if (angle <= baseOpticCone + 5.0f)
                             {
-                                _currentObserverOpticMultiplier = Mathf.Clamp(50f / turretAimFov, 1.0f, VisionConfig.MaxOpticZoomMultiplier.Value);
-                                BoostedByScope++;
+                                float opticCone = baseOpticCone;
+                                if (GetCrewPers() == VeteranAndTacticsPatches.SoldierPersonality.TankCrew_Sniper)
+                                    opticCone += 5.0f;
+
+                                if (angle <= opticCone)
+                                {
+                                    pendingOpticMult = Mathf.Clamp(50f / turretAimFov, 1.0f, VisionConfig.MaxOpticZoomMultiplier.Value);
+                                    didScopeBoost = true;
+                                }
                             }
                         }
                     }
 
                     if (isWheeledOrTank)
                     {
-                        float vehSightCap = VisionConfig.VehicleCamoDistance.Value * GetObserverOpticMultiplier();
+                        float effectiveMult = pendingOpticMult > 0.01f ? pendingOpticMult : 1.0f;
+                        float vehSightCap = VisionConfig.VehicleCamoDistance.Value * effectiveMult;
                         if (night01 > 0.05f)
                         {
                             vehSightCap = targetMuzzleFlare
@@ -1562,7 +1569,20 @@ namespace EasyRed2HumanAI
                             __result = false;
                             return false;
                         }
+
+                        if (!traits.IsCommanderTurret &&
+                            targetVehH != null &&
+                            targetVehH.Ref != null &&
+                            !VeteranAndTacticsPatches.CanTurretEffectivelyDamageArmoredVehicle(turret, targetVehH.Ref, dist, targetVehH))
+                        {
+                            __result = false;
+                            return false;
+                        }
                     }
+
+                    _currentObserverOpticMultiplier = pendingOpticMult;
+                    if (didScopeBoost)
+                        BoostedByScope++;
 
                     return true;
                 }

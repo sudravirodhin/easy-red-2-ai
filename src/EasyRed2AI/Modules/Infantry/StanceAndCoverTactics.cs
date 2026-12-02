@@ -2107,20 +2107,42 @@ namespace EasyRed2HumanAI
             return true;
         }
 
-        private static bool TryFindShelteredSideOfWall(Vector3 currentPos, Vector3 threatDir, Transform ignoreRoot, out Vector3 shelteredPos)
+        internal static int ComputeDirectionOctant(Vector3 flatDir)
+        {
+            float angleDeg = Mathf.Atan2(flatDir.x, flatDir.z) * Mathf.Rad2Deg;
+            if (angleDeg < 0f) angleDeg += 360f;
+            return Mathf.FloorToInt((angleDeg + 22.5f) / 45f) & 7;
+        }
+
+        private static bool TryFindShelteredSideOfWall(
+            Vector3 currentPos,
+            Vector3 threatDir,
+            Transform ignoreRoot,
+            out Vector3 shelteredPos,
+            bool skipExposedCheck = false,
+            Vector3 precomputedRearWallPoint = default)
         {
             shelteredPos = Vector3.zero;
-            if (!IsPositionOnExposedSideOfWall(currentPos, threatDir, ignoreRoot, out RaycastHit rearWallHit))
-                return false;
+            Vector3 rearWallPoint;
+            if (skipExposedCheck)
+            {
+                rearWallPoint = precomputedRearWallPoint;
+            }
+            else
+            {
+                if (!IsPositionOnExposedSideOfWall(currentPos, threatDir, ignoreRoot, out RaycastHit rearWallHit))
+                    return false;
+                rearWallPoint = rearWallHit.point;
+            }
 
             bool currentIsOutdoor = !AiCore.IsDirectionBlockedByEnvironment(currentPos + Vector3.up * 0.85f, Vector3.up, 6.0f, ignoreRoot);
             int obsMask = AiCore.GetMovementObstacleMask();
 
             // 1. Direct Leeward Step-Behind for walls, sandbag parapets, fences, and earthen berms up to 2.85m thick
-            Vector3 probeOrigin = rearWallHit.point - threatDir * 3.15f;
+            Vector3 probeOrigin = rearWallPoint - threatDir * 3.15f;
             if (Physics.Raycast(probeOrigin, threatDir, out RaycastHit backFaceHit, 3.10f, obsMask, QueryTriggerInteraction.Ignore))
             {
-                float wallThickness = Vector3.Distance(rearWallHit.point, backFaceHit.point);
+                float wallThickness = Vector3.Distance(rearWallPoint, backFaceHit.point);
                 if (wallThickness >= 0.03f && wallThickness <= 2.85f)
                 {
                     Vector3 candidateXZ = backFaceHit.point - threatDir * 0.85f;
@@ -4777,9 +4799,7 @@ namespace EasyRed2HumanAI
                         }
                     }
 
-                    float angleDeg = Mathf.Atan2(threatDir.x, threatDir.z) * Mathf.Rad2Deg;
-                    if (angleDeg < 0f) angleDeg += 360f;
-                    int octant = Mathf.FloorToInt((angleDeg + 22.5f) / 45f) & 7;
+                    int octant = ComputeDirectionOctant(threatDir);
                     long cacheKey = ((long)covPtr << 4) | (uint)octant;
                     float now = Time.time;
 

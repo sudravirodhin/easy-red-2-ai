@@ -281,6 +281,11 @@ namespace EasyRed2HumanAI
             public float ExposedAimUntil;
             public byte ZombieRecoveries;
             public float StealthCrouchUntil;
+            public Vector3 LastWallSideCheckPos;
+            public Vector3 LastWallSideRearPoint;
+            public int LastWallSideCheckOctant;
+            public float LastWallSideCheckTime;
+            public bool LastWallSideExposed;
         }
 
         internal struct SoldierCombatState
@@ -512,6 +517,7 @@ namespace EasyRed2HumanAI
             public Vector4 CachedExtents;
             public float CachedEngineMaxSoundDist;
             public bool EngineSoundDistChecked;
+            public float CachedMaxHullArmorMm = -1f;
             public float NextPedestrianScanTime;
             public float YieldUntilTime;
             public float ContinuousYieldStart;

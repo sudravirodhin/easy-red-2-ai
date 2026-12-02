@@ -1281,14 +1281,24 @@ namespace EasyRed2HumanAI
             return false;
         }
 
-        internal static float GetVehicleMaxHullArmorMm(Vehicle veh)
+        internal static float GetVehicleMaxHullArmorMm(Vehicle veh, AiCore.VehicleFastHandles vh = null)
         {
             if (veh == null || veh.Pointer == IntPtr.Zero)
                 return 0f;
-            if (veh.IsStatic() || veh.IsAirVehicle())
-                return 0f;
 
-            float maxArmor = veh.TryCast<VehicleTank>() != null ? 25f : 0f;
+            if (vh == null)
+                vh = AiCore.GetOrCreateVehicleHandles(veh);
+            if (vh != null && vh.CachedMaxHullArmorMm >= 0f)
+                return vh.CachedMaxHullArmorMm;
+
+            if (veh.IsStatic() || veh.IsAirVehicle())
+            {
+                if (vh != null)
+                    vh.CachedMaxHullArmorMm = 0f;
+                return 0f;
+            }
+
+            float maxArmor = (vh != null ? vh.IsTank : veh.TryCast<VehicleTank>() != null) ? 25f : 0f;
             var parts = veh.damageableParts;
             if (parts != null)
             {
@@ -1308,6 +1318,8 @@ namespace EasyRed2HumanAI
                         maxArmor = a;
                 }
             }
+            if (vh != null)
+                vh.CachedMaxHullArmorMm = maxArmor;
             return maxArmor;
         }
 
@@ -1317,12 +1329,12 @@ namespace EasyRed2HumanAI
         /// Commander cupolas (<c>TurretCommander</c>) always return true so commanders keep spotting armor,
         /// while bow/coax MGs or out-of-AP light guns return false so they stop fruitlessly plinking heavy tanks.
         /// </summary>
-        internal static bool CanTurretEffectivelyDamageArmoredVehicle(Turret turret, Vehicle targetVeh, float dist)
+        internal static bool CanTurretEffectivelyDamageArmoredVehicle(Turret turret, Vehicle targetVeh, float dist, AiCore.VehicleFastHandles targetVh = null)
         {
             if (targetVeh == null || targetVeh.Pointer == IntPtr.Zero || targetVeh.IsAirVehicle())
                 return true;
 
-            float armorMm = GetVehicleMaxHullArmorMm(targetVeh);
+            float armorMm = GetVehicleMaxHullArmorMm(targetVeh, targetVh);
             if (armorMm < 8.0f)
                 return true;
 

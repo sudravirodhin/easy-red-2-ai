@@ -892,7 +892,12 @@ namespace EasyRed2HumanAI
             }
         }
 
-        internal static void TryRecordRemoteVisualProjectileHitOnLocalPlayer(Corvostudio.Weapons.BulletInstance bullet, BulletData bulletData, RaycastHit hit)
+        internal static void TryRecordRemoteVisualProjectileHitOnLocalPlayer(
+            Corvostudio.Weapons.BulletInstance bullet,
+            BulletData bulletData,
+            RaycastHit hit,
+            Collider col,
+            in ColliderImpactEntry colMeta)
         {
             try
             {
@@ -909,7 +914,6 @@ namespace EasyRed2HumanAI
                 if (localPlayer == null || localPlayer.Pointer == IntPtr.Zero || localPlayer.IsDead)
                     return;
 
-                Collider col = hit.collider;
                 if (col == null || col.Pointer == IntPtr.Zero)
                     return;
 
@@ -917,14 +921,14 @@ namespace EasyRed2HumanAI
                 IntPtr myVehPtr = (myVeh != null && myVeh.Pointer != IntPtr.Zero) ? myVeh.Pointer : IntPtr.Zero;
                 string hitDetail = null;
 
-                BodyPart bp = col.GetComponent<BodyPart>();
+                BodyPart bp = colMeta.BodyPart;
                 if (bp != null && bp.Pointer != IntPtr.Zero && bp.unit != null && bp.unit.Pointer == localPlayer.Pointer)
                 {
                     hitDetail = FormatBodyPart(bp.bodyPart);
                 }
                 else if (myVehPtr != IntPtr.Zero)
                 {
-                    VehicleDamagablePart vdp = col.GetComponent<VehicleDamagablePart>();
+                    VehicleDamagablePart vdp = colMeta.VehiclePart;
                     if (vdp != null && vdp.Pointer != IntPtr.Zero && vdp.rootVeh != null && vdp.rootVeh.Pointer == myVehPtr)
                     {
                         hitDetail = (bulletData != null && bulletData.mmPenetration >= 12)

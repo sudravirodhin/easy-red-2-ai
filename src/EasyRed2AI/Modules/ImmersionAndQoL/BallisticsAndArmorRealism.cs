@@ -36,8 +36,23 @@ namespace EasyRed2HumanAI
             public float PhaseSeed;
         }
 
+        private const int ImpactUnknownOrBlocked = -1;
+        private const int ImpactHumanBodyPart = -2;
+        private const int ImpactHumanHelmet = -3;
+        private const int ImpactUnclassified = -4;
+
+        internal struct ColliderImpactEntry
+        {
+            public int ImpactCode;
+            public bool IsTrigger;
+            public bool IsTerrain;
+            public VehicleDamagablePart VehiclePart;
+            public BodyPart BodyPart;
+            public Creature VictimCreature;
+        }
+
         private static readonly Dictionary<IntPtr, PlaneAudioState> _planeAudioStates = new Dictionary<IntPtr, PlaneAudioState>(32);
-        private static readonly Dictionary<IntPtr, int> _colliderImpactCache = new Dictionary<IntPtr, int>(512);
+        private static readonly Dictionary<int, ColliderImpactEntry> _colliderImpactCache = new Dictionary<int, ColliderImpactEntry>(512);
         private static readonly Dictionary<IntPtr, ParachuteDriftState> _parachuteDriftStates = new Dictionary<IntPtr, ParachuteDriftState>(32);
         private static readonly Dictionary<IntPtr, float> _vehicleExplosionArmorCache = new Dictionary<IntPtr, float>(64);
         private static readonly Dictionary<IntPtr, TrailRenderer[]> _cachedTracerTrails = new Dictionary<IntPtr, TrailRenderer[]>(64);
@@ -438,13 +453,59 @@ namespace EasyRed2HumanAI
             return true;
         }
 
+        private static ColliderImpactEntry BuildColliderImpactBase(Collider col)
+        {
+            ColliderImpactEntry entry = new ColliderImpactEntry
+            {
+                ImpactCode = ImpactUnclassified,
+                IsTrigger = col.isTrigger,
+                IsTerrain = AiCore.IsTerrainCollider(col)
+            };
+
+            if (entry.IsTerrain)
+            {
+                entry.ImpactCode = ImpactUnknownOrBlocked;
+                return entry;
+            }
+
+            VehicleDamagablePart vPart = col.GetComponent<VehicleDamagablePart>();
+            if (vPart != null && vPart.Pointer != IntPtr.Zero)
+            {
+                entry.VehiclePart = vPart;
+                entry.ImpactCode = ImpactUnknownOrBlocked;
+                return entry;
+            }
+
+            BodyPart bp = col.GetComponent<BodyPart>();
+            if (bp != null && bp.Pointer != IntPtr.Zero)
+            {
+                entry.BodyPart = bp;
+                entry.VictimCreature = bp.unit;
+                entry.ImpactCode = ImpactHumanBodyPart;
+                return entry;
+            }
+
+            return entry;
+        }
+
+        private static ColliderImpactEntry GetOrBuildColliderImpactBase(Collider col, int colId)
+        {
+            if (colId != 0 && _colliderImpactCache.TryGetValue(colId, out ColliderImpactEntry cached))
+                return cached;
+
+            ColliderImpactEntry built = BuildColliderImpactBase(col);
+            if (colId != 0)
+            {
+                if (_colliderImpactCache.Count > 2048)
+                    _colliderImpactCache.Clear();
+                _colliderImpactCache[colId] = built;
+            }
+            return built;
+        }
+
         [HarmonyPatch(typeof(BulletInstance), nameof(BulletInstance.OnHit))]
         public static class BulletInstance_OnHit_Patch
         {
-            private const int ImpactUnknownOrBlocked = -1;
-            private const int ImpactHumanBodyPart = -2;
-            private const int ImpactHumanHelmet = -3;
-
             public static bool Prefix(
                 BulletInstance __instance,
                 Vector3 hitDirection,
@@ -478,15 +539,18 @@ namespace EasyRed2HumanAI
                     if (!VisionConfig.EnableMod.Value)
                         return true;
 
-                    VeteranAndTacticsPatches.NotifyProjectileImpactReaction(__instance, hitDirection, bulletData, hit);
-                    VeteranAndTacticsPatches.TryRecordRemoteVisualProjectileHitOnLocalPlayer(__instance, bulletData, hit);
+                    int colId = hit.colliderInstanceID;
+                    ColliderImpactEntry colMeta = GetOrBuildColliderImpactBase(hitCol, colId);
+
+                    VeteranAndTacticsPatches.NotifyProjectileImpactReaction(__instance, hitDirection, bulletData, hit, hitCol, in colMeta);
+                    VeteranAndTacticsPatches.TryRecordRemoteVisualProjectileHitOnLocalPlayer(__instance, bulletData, hit, hitCol, in colMeta);
 
                     // Prevent diving aircraft AP cannons/HMGs from falsely ricocheting off simplified
                     // tank hull/turret box colliders before VehicleDamagablePart.TryPenetrateArmor runs,
                     // and provide Host-authoritative AP roof-penetration assist for unmodded vanilla clients.
                     if (bulletData.mmPenetration >= 12 && (__instance.canRicochet || (!__instance.canDamage && AiCore.IsMasterClient())))
                     {
-                        Soldier shooter = __instance.shooter;
+                        Soldier shooter = rawShooter;
                         bool isAirOrTopAttack =
                             ((__instance.startPosition.y - hit.point.y) >= 20.0f && hitDirection.y <= -0.15f);
 
@@ -499,11 +563,7 @@ namespace EasyRed2HumanAI
 
                         if (isAirOrTopAttack)
                         {
-                            Collider col = hit.collider;
-                            VehicleDamagablePart vPart = (col != null && col.Pointer != IntPtr.Zero)
-                                ? col.GetComponent<VehicleDamagablePart>()
-                                : null;
-
+                            VehicleDamagablePart vPart = colMeta.VehiclePart;
                             if (vPart != null && vPart.Pointer != IntPtr.Zero)
                             {
                                 __instance.canRicochet = false;
@@ -597,47 +657,73 @@ namespace EasyRed2HumanAI
                     if (bulletData.IsHe() || bulletData.IsSmoke() || bulletData.IsFire() || bulletData.IsFlak() || bulletData.IsShotgun())
                         return;
 
-                    Collider col = hit.collider;
-                    if (col == null || col.Pointer == IntPtr.Zero || col.isTrigger)
-                        return;
-
-                    IntPtr colPtr = col.Pointer;
-                    if (!_colliderImpactCache.TryGetValue(colPtr, out int cachedImpact))
+                    int colId = hit.colliderInstanceID;
+                    Collider col = null;
+                    ColliderImpactEntry colMeta;
+                    if (colId != 0 && _colliderImpactCache.TryGetValue(colId, out colMeta))
                     {
-                        cachedImpact = ClassifyColliderImpactType(col);
-                        if (_colliderImpactCache.Count > 2048)
-                            _colliderImpactCache.Clear();
-                        _colliderImpactCache[colPtr] = cachedImpact;
+                        if (colMeta.IsTrigger)
+                            return;
+                    }
+                    else
+                    {
+                        col = hit.collider;
+                        if (col == null || col.Pointer == IntPtr.Zero || col.isTrigger)
+                            return;
+                        colMeta = BuildColliderImpactBase(col);
                     }
 
-                    if (cachedImpact == ImpactUnknownOrBlocked)
+                    if (colMeta.ImpactCode == ImpactUnclassified)
+                    {
+                        if (col == null)
+                        {
+                            col = hit.collider;
+                            if (col == null || col.Pointer == IntPtr.Zero || col.isTrigger)
+                                return;
+                        }
+                        colMeta.ImpactCode = ClassifyColliderImpactType(col, out Creature helmetVictim);
+                        if (helmetVictim != null && helmetVictim.Pointer != IntPtr.Zero)
+                            colMeta.VictimCreature = helmetVictim;
+                        if (colId != 0)
+                        {
+                            if (_colliderImpactCache.Count > 2048)
+                                _colliderImpactCache.Clear();
+                            _colliderImpactCache[colId] = colMeta;
+                        }
+                    }
+
+                    if (colMeta.ImpactCode == ImpactUnknownOrBlocked)
                         return;
 
-                    if (cachedImpact == ImpactHumanBodyPart || cachedImpact == ImpactHumanHelmet)
+                    if (colMeta.ImpactCode == ImpactHumanBodyPart || colMeta.ImpactCode == ImpactHumanHelmet)
                     {
                         if (allowHumanPen)
-                            TryHandleHumanOverPenetration(__instance, hitDirection, impactSpeed, bulletData, hit, col, cachedImpact);
+                            TryHandleHumanOverPenetration(__instance, hitDirection, impactSpeed, bulletData, hit, colId, col, in colMeta);
                         return;
                     }
 
                     if (!allowWoodPen || impactSpeed < 220f || bulletData.mmPenetration < 6)
                         return;
 
-                    ImpactType impactType = (ImpactType)cachedImpact;
+                    ImpactType impactType = (ImpactType)colMeta.ImpactCode;
                     bool isHighCal = bulletData.IsHighCaliber();
 
                     bool canPenetrateMaterial =
                         impactType == ImpactType.wood ||
                         (isHighCal && bulletData.mmPenetration >= 14 && (impactType == ImpactType.generic || impactType == ImpactType.metal));
 
-                    if (!canPenetrateMaterial)
+                    if (!canPenetrateMaterial || hitDirection.sqrMagnitude < 0.0001f)
                         return;
 
-                    float maxThickness = isHighCal ? 0.48f : 0.35f;
-                    if (hitDirection.sqrMagnitude < 0.0001f)
-                        return;
+                    if (col == null)
+                    {
+                        col = hit.collider;
+                        if (col == null || col.Pointer == IntPtr.Zero)
+                            return;
+                    }
 
                     Vector3 dir = hitDirection.normalized;
+                    float maxThickness = isHighCal ? 0.48f : 0.35f;
                     Vector3 probeOrigin = hit.point + dir * (maxThickness + 0.04f);
                     Ray backRay = new Ray(probeOrigin, -dir);
 
@@ -737,26 +823,27 @@ namespace EasyRed2HumanAI
                 float impactSpeed,
                 BulletData bulletData,
                 RaycastHit hit,
+                int colId,
                 Collider col,
-                int cachedImpact)
+                in ColliderImpactEntry colMeta)
             {
                 if (hitDirection.sqrMagnitude < 0.0001f)
                     return;
 
-                bool isHelmet = cachedImpact == ImpactHumanHelmet;
-                Creature victim = null;
+                bool isHelmet = colMeta.ImpactCode == ImpactHumanHelmet;
+                Creature victim = colMeta.VictimCreature;
                 BodyPartType partType = BodyPartType.chest;
                 if (!isHelmet)
                 {
-                    BodyPart bp = col.GetComponent<BodyPart>();
+                    BodyPart bp = colMeta.BodyPart;
                     if (bp == null || bp.Pointer == IntPtr.Zero)
                         return;
-                    victim = bp.unit;
+                    if (victim == null || victim.Pointer == IntPtr.Zero)
+                        victim = bp.unit;
                     partType = bp.bodyPart == BodyPartType.auto_detect ? bp.GetNearestBodyPart(hit.point) : bp.bodyPart;
                 }
                 else
                 {
-                    victim = col.GetComponentInParent<Creature>();
                     partType = BodyPartType.head;
                 }
 
@@ -783,6 +870,13 @@ namespace EasyRed2HumanAI
                         out _))
                 {
                     return;
+                }
+
+                if (col == null)
+                {
+                    col = hit.collider;
+                    if (col == null || col.Pointer == IntPtr.Zero)
+                        return;
                 }
 
                 Vector3 dir = hitDirection.normalized;
@@ -813,12 +907,18 @@ namespace EasyRed2HumanAI
 
                 for (int i = 0; i < hitCount; i++)
                 {
+                    if (colId != 0 && _overPenHits[i].colliderInstanceID == colId)
+                        continue;
+
                     Collider hCol = _overPenHits[i].collider;
-                    if (hCol == null || hCol.Pointer == IntPtr.Zero || hCol.isTrigger)
+                    if (hCol == null || hCol.Pointer == IntPtr.Zero || hCol.isTrigger || hCol.Pointer == col.Pointer)
                         continue;
 
                     Transform hTr = hCol.transform;
-                    if (IsTransformDescendantOf(hTr, victimTrPtr) || IsTransformDescendantOf(hTr, shooterRootPtr))
+                    if (IsTransformDescendantOf(hTr, shooterRootPtr))
+                        continue;
+
+                    if (IsTransformDescendantOf(hTr, victimTrPtr))
                         continue;
 
                     float d = Vector3.Dot(_overPenHits[i].point - hit.point, dir);
@@ -828,15 +928,18 @@ namespace EasyRed2HumanAI
 
                 for (int i = 0; i < hitCount; i++)
                 {
+                    if (colId != 0 && _overPenHits[i].colliderInstanceID == colId)
+                        continue;
+
+                    float forwardD = Vector3.Dot(_overPenHits[i].point - hit.point, dir);
+                    if (forwardD >= nearestOtherDist)
+                        continue;
+
                     Collider hCol = _overPenHits[i].collider;
                     if (hCol == null || hCol.Pointer == IntPtr.Zero || hCol.isTrigger || hCol.Pointer == col.Pointer)
                         continue;
 
                     if (!IsTransformDescendantOf(hCol.transform, victimTrPtr))
-                        continue;
-
-                    float forwardD = Vector3.Dot(_overPenHits[i].point - hit.point, dir);
-                    if (forwardD >= nearestOtherDist)
                         continue;
 
                     float subExit = forwardD + 0.14f;
@@ -901,17 +1004,17 @@ namespace EasyRed2HumanAI
                 VeteranAndTacticsPatches.EndProjectileImpactContext();
             }
 
-            private static int ClassifyColliderImpactType(Collider col)
+            private static int ClassifyColliderImpactType(Collider col, out Creature helmetVictim)
             {
+                helmetVictim = null;
                 try
                 {
-                    // Never treat terrain as thin static cover props; human BodyPart/ItemHelmet use dedicated over-pen path.
-                    if (AiCore.IsTerrainCollider(col))
-                        return ImpactUnknownOrBlocked;
-                    if (col.GetComponent<BodyPart>() != null)
-                        return ImpactHumanBodyPart;
+                    // Stage-1 base builder already handled TerrainCollider, VehicleDamagablePart, and BodyPart.
                     if (col.GetComponent<ItemHelmet>() != null)
+                    {
+                        helmetVictim = col.GetComponentInParent<Creature>();
                         return ImpactHumanHelmet;
+                    }
                     if (col.GetComponentInParent<Creature>() != null)
                         return ImpactUnknownOrBlocked;
                     if (col.GetComponentInParent<Vehicle>() != null)

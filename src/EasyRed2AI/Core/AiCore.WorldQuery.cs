@@ -2988,9 +2988,8 @@ namespace EasyRed2HumanAI
                         SoldierFastHandles refHandles = leaderAlive ? leaderHandles : null;
                         int unitStart = WorldSoldierCount;
                         int addedUnits = 0;
-                        bool isPlayerInSq = HasAnyHumanPlayerInSquad(sq);
-                        bool hasAliveRadiomanNear = false;
-                        float maxRadDistSq = isPlayerInSq ? (95f * 95f) : (60f * 60f);
+                        bool isPlayerInSq = sq.IsPlayerInSquad();
+                        float bestRadiomanDistSq = float.MaxValue;
                         Vector3 leaderPos = leaderAlive ? leaderHandles.Tr.position : Vector3.zero;
                         byte activeVehMarkerKind = VehicleMarkerKindNone;
 
@@ -3013,6 +3012,10 @@ namespace EasyRed2HumanAI
                                     if (WorldInjuredSoldierCount >= WorldInjuredSoldiers.Length)
                                         Array.Resize(ref WorldInjuredSoldiers, WorldInjuredSoldiers.Length * 2);
 
+                                    bool injIsHuman = IsAnyHumanPlayerSoldier(uHandles);
+                                    if (injIsHuman)
+                                        isPlayerInSq = true;
+
                                     WorldInjuredSoldiers[WorldInjuredSoldierCount++] = new SoldierSnapshot
                                     {
                                         Ptr = uHandles.Ptr,
@@ -3021,7 +3024,7 @@ namespace EasyRed2HumanAI
                                         SquadPtr = sq.Pointer,
                                         Pos = uHandles.Tr.position,
                                         Faction = GetCachedFaction(uHandles, now),
-                                        IsPlayer = IsAnyHumanPlayerSoldier(uHandles),
+                                        IsPlayer = injIsHuman,
                                         IsOnVehicle = u.IsOnVehicle(),
                                         IsSquadLeader = u.IsSquadLeader(),
                                         IsRadioman = u.IsRadioman(),
@@ -3039,6 +3042,8 @@ namespace EasyRed2HumanAI
 
                             Vector3 uPos = uHandles.Tr.position;
                             bool isHuman = IsAnyHumanPlayerSoldier(uHandles);
+                            if (isHuman)
+                                isPlayerInSq = true;
                             bool isOnVeh = u.IsOnVehicle();
                             Vehicle uVeh = isOnVeh ? u.GetCurrentVehicle() : null;
                             VehicleFastHandles uVh = uVeh != null ? GetOrCreateVehicleHandles(uVeh) : null;
@@ -3075,10 +3080,12 @@ namespace EasyRed2HumanAI
                                 }
                             }
                             bool uSurr = IsTrueSurrenderedPrisoner(u, uHandles);
-                            if (radioNetEnabled && !hasAliveRadiomanNear && u.IsRadioman() && !uSurr)
+                            bool uIsRadioman = u.IsRadioman();
+                            if (radioNetEnabled && uIsRadioman && !uSurr)
                             {
-                                if (!leaderAlive || (uPos - leaderPos).sqrMagnitude <= maxRadDistSq)
-                                    hasAliveRadiomanNear = true;
+                                float radDistSq = leaderAlive ? (uPos - leaderPos).sqrMagnitude : 0f;
+                                if (radDistSq < bestRadiomanDistSq)
+                                    bestRadiomanDistSq = radDistSq;
                             }
 
                             if (WorldSoldierCount >= WorldSoldiers.Length)
@@ -3096,7 +3103,7 @@ namespace EasyRed2HumanAI
                                 IsPlayer = isHuman,
                                 IsOnVehicle = isOnVeh,
                                 IsSquadLeader = leaderAlive && uHandles.Ptr == leaderHandles.Ptr,
-                                IsRadioman = u.IsRadioman(),
+                                IsRadioman = uIsRadioman,
                                 HasSurrendered = uSurr,
                                 IsSpotted = u.IsSpotted,
                                 IsInjured = u.IsInjured,
@@ -3110,6 +3117,9 @@ namespace EasyRed2HumanAI
 
                         if (refSoldier == null || refHandles == null)
                             continue;
+
+                        float maxRadDistSq = isPlayerInSq ? (95f * 95f) : (60f * 60f);
+                        bool hasAliveRadiomanNear = bestRadiomanDistSq <= maxRadDistSq;
 
                         Vector3 refPos = leaderAlive ? leaderPos : refHandles.Tr.position;
                         string faction = GetCachedFaction(refHandles, now);
@@ -3519,11 +3529,11 @@ namespace EasyRed2HumanAI
                                                !ws.IsSquadLeader &&
                                                IsLocallyOwnedBot(u) &&
                                                (u.Params == null || u.Params.canMove);
-                    if (eligibleZombieAudit)
+                    if (eligibleZombieAudit &&
+                        TryGetSquadSnapshot(ws.SquadPtr, out SquadSnapshot wdSqSnap) &&
+                        wdSqSnap.IsPlayerInSquad)
                     {
-                        Squad wdSq = GetCachedSquad(h, now);
-                        if (wdSq != null && HasAnyHumanPlayerInSquad(wdSq))
-                            eligibleZombieAudit = false;
+                        eligibleZombieAudit = false;
                     }
 
                     if (eligibleZombieAudit)

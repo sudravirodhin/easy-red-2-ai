@@ -231,12 +231,13 @@ namespace EasyRed2HumanAI
             Corvostudio.Weapons.BulletInstance bullet,
             Vector3 hitDirection,
             BulletData bulletData,
-            RaycastHit hit)
+            RaycastHit hit,
+            Collider hitCol,
+            in ColliderImpactEntry colMeta)
         {
             if (bullet == null || bulletData == null)
                 return;
 
-            Collider hitCol = hit.collider;
             if (hitCol == null || hitCol.Pointer == IntPtr.Zero)
                 return;
 
@@ -260,9 +261,9 @@ namespace EasyRed2HumanAI
 
             // Step A: Direct impact against a vehicle part or soldier body part (skip terrain colliders)
             IntPtr directHitFootPtr = IntPtr.Zero;
-            if (!AiCore.IsTerrainCollider(hitCol))
+            if (!colMeta.IsTerrain)
             {
-                VehicleDamagablePart vPart = hitCol.GetComponent<VehicleDamagablePart>();
+                VehicleDamagablePart vPart = colMeta.VehiclePart;
                 if (vPart != null && vPart.Pointer != IntPtr.Zero)
                 {
                     Vehicle hitVeh = vPart.rootVeh;
@@ -280,7 +281,7 @@ namespace EasyRed2HumanAI
                     return;
                 }
 
-                BodyPart bPart = hitCol.GetComponent<BodyPart>();
+                BodyPart bPart = colMeta.BodyPart;
                 if (bPart != null && bPart.Pointer != IntPtr.Zero && bPart.unit != null)
                 {
                     Soldier hitSol = bPart.unit.TryCast<Soldier>();
