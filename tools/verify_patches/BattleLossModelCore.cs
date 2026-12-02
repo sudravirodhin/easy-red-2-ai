@@ -1823,7 +1823,6 @@ namespace EasyRed2HumanAI
                         }
 
                         float rawHarm = Mathf.Clamp01(sol.Suppression / 55.0f);
-                        if (sol.IsBleeding) rawHarm = MathF.Max(rawHarm, 0.32f);
                         sol.Emergent.SmoothedHarmNow = EmergentEngine.SmoothHarmEnvelope(sol.Emergent.SmoothedHarmNow, rawHarm, dt);
                         float projHarm = rings[sol.Side].EvaluateSpotProjectedHarm(
                             sol.Pos, sol.Pos, sqId, sq.Board.IsConnectedToRadioNet,
@@ -1895,6 +1894,7 @@ namespace EasyRed2HumanAI
                             InCover = sol.InCover,
                             ExposedSideOfWall = sol.TowardExposedWall,
                             IsBleeding = sol.IsBleeding,
+                            BleedDurationSec = (sol.IsBleeding && sol.BleedingSince >= 0f) ? MathF.Max(0f, now - sol.BleedingSince) : 0f,
                             HasBandage = sol.HasBandage,
                             HasSmokeGrenade = sol.HasSmokeGrenade,
                             HasFragGrenade = sol.HasFragGrenade,
@@ -2109,7 +2109,12 @@ namespace EasyRed2HumanAI
                         var curStep0 = sol.Emergent.CurrentDecision.Step0;
                         bool holdFireStep = curStep0 == EmergentEngine.EmergentActionId.HoldAndFight ||
                                             curStep0 == EmergentEngine.EmergentActionId.SuppressPin;
+                        bool holdBandageCoverStep = sol.InCover &&
+                                                    sol.IsBleeding &&
+                                                    curStep0 == EmergentEngine.EmergentActionId.SeekCover &&
+                                                    sol.Emergent.CurrentDecision.Step1 == EmergentEngine.EmergentActionId.SelfBandage;
                         bool holdingFireCover = holdingDefendedCap ||
+                                                holdBandageCoverStep ||
                                                 (sol.InCover && (fightingInsideObjective ||
                                                  (sol.HasTarget && sol.TargetDist <= 55f && holdFireStep)));
                         sol.IsMoving = !holdingFireCover && d > 2.0f;

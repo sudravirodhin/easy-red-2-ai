@@ -1230,7 +1230,7 @@ namespace EasyRed2HumanAI
             return occFac != null && AiCore.AreEnemyFactions(occFac, faction);
         }
 
-        private static bool HasAnyEmplacementTurretAmmo(Vehicle veh, Turret mainTurret)
+        internal static bool HasAnyEmplacementTurretAmmo(Vehicle veh, Turret mainTurret)
         {
             if (mainTurret != null)
             {

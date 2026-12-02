@@ -716,6 +716,7 @@ namespace EasyRed2HumanAI
             public bool ExposedSideOfWall;
             public bool IsOnBridge;
             public bool IsBleeding;
+            public float BleedDurationSec;
             public bool HasBandage;
             public bool HasSmokeGrenade;
             public bool HasFragGrenade;
@@ -1114,7 +1115,8 @@ namespace EasyRed2HumanAI
                 return false;
 
             if (inp.PointBlankThreat && inp.CanHarmTarget > 0.10f &&
-                !(inp.CurrentStep0 == EmergentActionId.CloseBreach && inp.LastReflexTime > 0f && (now - inp.LastReflexTime) < 0.85f))
+                inp.CurrentStep0 != EmergentActionId.CloseBreach &&
+                (inp.LastReflexTime <= 0f || (now - inp.LastReflexTime) >= 0.85f))
             {
                 decision = MakeReflexDecision(EmergentActionId.CloseBreach, EmergentReflexKind.PointBlankAmbush, harmTotal, 0.85f, inp, now, 0.85f, "reflex_cqb_ambush");
                 return true;
@@ -1144,7 +1146,7 @@ namespace EasyRed2HumanAI
                 return true;
             }
 
-            if (inp.IsBleeding && inp.HasBandage && !inp.InCover && !cqbLoaded && inp.SmoothedHarmNow >= 0.45f &&
+            if (inp.IsBleeding && inp.HasBandage && !inp.InCover && inp.CoverAvailable && !cqbLoaded && inp.SmoothedHarmNow >= 0.45f &&
                 inp.CurrentStep0 != EmergentActionId.SeekCover &&
                 inp.CurrentStep0 != EmergentActionId.PopSmoke &&
                 inp.CurrentStep0 != EmergentActionId.SelfBandage &&
@@ -1337,6 +1339,20 @@ namespace EasyRed2HumanAI
                 bool prereqBandageBlocked = now < inp.PrereqBlockedUntil && inp.PrereqBlockedAction == (byte)EmergentActionId.SelfBandage;
                 bool prereqMedicBlocked = now < inp.PrereqBlockedUntil && inp.PrereqBlockedAction == (byte)EmergentActionId.MedicHeal;
 
+                // 0. CloseBreach (hold melee/point-blank commitment seamlessly after entry reflex)
+                if (inp.PointBlankThreat && inp.CanHarmTarget > 0.10f)
+                {
+                    ConsiderCandidate(
+                        EmergentActionId.CloseBreach,
+                        EmergentActionId.None,
+                        0f,
+                        (0.55f + inp.ObjectiveUrgency * 0.15f) * inp.CanHarmTarget * w.BiasBayonet,
+                        0f,
+                        0f,
+                        1.20f,
+                        "cqb_melee_breach");
+                }
+
                 // 1. SeekCover / RepositionWallSide
                 if (inp.ExposedSideOfWall && !inp.IsOnBridge && !cqbImmediate)
                 {
@@ -1369,51 +1385,81 @@ namespace EasyRed2HumanAI
                         "seek_cover");
                 }
 
-                // 2. SelfBandage (+ 2-3 ply SeekCover / Smoke prerequisite chain)
-                if (inp.IsBleeding && inp.HasBandage && (safeInCover || !prereqBandageBlocked))
+                // 2. SelfBandage (+ 2-3 ply SeekCover / Smoke prerequisite chain + open-field urgency)
+                if (inp.IsBleeding && inp.HasBandage && (safeInCover || inp.CoverAvailable || inp.BleedDurationSec >= 5.0f || !prereqBandageBlocked))
                 {
                     float bleedThreat = safeInCover ? curHarm * 0.25f : curHarm;
-                    bool canBandageNow = !inp.PointBlankThreat &&
-                                         (safeInCover ? !cqbImmediate : (!cqbImmediate && IsSafeForDuration(bleedThreat, 5.0f, w.RiskThreshold)));
+                    float bleedUrgency = Mathf.Clamp01(inp.BleedDurationSec / 8.0f);
+                    bool safeOpenForBandage = !safeInCover &&
+                                              !cqbImmediate &&
+                                              inp.RawHarmNow < 0.20f &&
+                                              inp.SmoothedHarmNow < 0.24f &&
+                                              IsSafeForDuration(bleedThreat, 5.0f, w.RiskThreshold);
+                    bool canBandageNow = !inp.PointBlankThreat && (safeInCover ? !cqbImmediate : safeOpenForBandage);
                     if (canBandageNow)
                     {
                         ConsiderCandidate(
                             EmergentActionId.SelfBandage,
                             EmergentActionId.None,
                             Mathf.Max(0f, bleedThreat - 0.12f),
-                            0.18f,
+                            0.22f + bleedUrgency * 0.10f,
                             0f,
                             bleedThreat,
-                            safeInCover ? 0.56f : 0.42f,
+                            (safeInCover ? 0.72f : 0.62f) + bleedUrgency * 0.36f,
                             "bandage_safe");
                     }
                     else if (!safeInCover && !cqbImmediate)
                     {
                         float afterCoverHarm = curHarm * (inp.CoverAvailable ? 0.22f : 0.42f);
-                        if (inp.CoverAvailable && IsSafeForDuration(afterCoverHarm, 5.0f, w.RiskThreshold))
+                        if (inp.CoverAvailable && IsSafeForDuration(afterCoverHarm, 5.0f, w.RiskThreshold + 0.14f))
                         {
                             ConsiderCandidate(
                                 EmergentActionId.SeekCover,
                                 EmergentActionId.SelfBandage,
                                 afterCoverHarm,
-                                0.14f,
+                                0.20f + bleedUrgency * 0.12f,
                                 0f,
                                 afterCoverHarm,
-                                0.30f,
+                                0.56f + bleedUrgency * 0.36f,
                                 "prereq_cover_bandage");
                         }
                         else if (inp.HasSmokeGrenade && !inp.SmokeActive &&
-                                 IsSafeForDuration(afterCoverHarm * 0.45f, 5.0f, w.RiskThreshold))
+                                 IsSafeForDuration(afterCoverHarm * 0.45f, 5.0f, w.RiskThreshold + 0.12f))
                         {
                             ConsiderCandidate(
                                 EmergentActionId.PopSmoke,
                                 EmergentActionId.SelfBandage,
                                 afterCoverHarm * 0.45f,
-                                0.10f,
+                                0.16f + bleedUrgency * 0.10f,
                                 0.05f,
                                 afterCoverHarm * 0.45f,
-                                0.18f,
+                                0.44f + bleedUrgency * 0.30f,
                                 "prereq_smoke_bandage");
+                        }
+                        else if (!inp.CoverAvailable && !inp.HasSmokeGrenade && !inp.PointBlankThreat &&
+                                 inp.BleedDurationSec >= 6.5f && inp.RawHarmNow < 0.45f && inp.SmoothedHarmNow < 0.45f)
+                        {
+                            ConsiderCandidate(
+                                EmergentActionId.SelfBandage,
+                                EmergentActionId.None,
+                                curHarm * 0.55f,
+                                0.22f + bleedUrgency * 0.10f,
+                                0f,
+                                curHarm * 0.75f,
+                                0.55f + bleedUrgency * 0.30f,
+                                "bandage_desperate_open");
+                        }
+                        else if (inp.CoverAvailable)
+                        {
+                            ConsiderCandidate(
+                                EmergentActionId.SeekCover,
+                                EmergentActionId.SelfBandage,
+                                afterCoverHarm,
+                                0.16f + bleedUrgency * 0.10f,
+                                0f,
+                                afterCoverHarm,
+                                0.48f + bleedUrgency * 0.25f,
+                                "prereq_cover_bandage");
                         }
                         else
                         {
@@ -1677,24 +1723,29 @@ namespace EasyRed2HumanAI
                         inp.ClusteredEnemiesAtThreat >= 2 ? "frag_cluster" : (inp.DoorwayFreshCasualtyAhead ? "frag_doorway_clear" : "frag_flush"));
                 }
 
-                // 8. FlankManeuver (Low Harm approach when enemy pinned/smoked or High Individualism)
+                // 8. FlankManeuver (Low Harm approach when enemy pinned/smoked, HammerFlank ordered, or High Individualism)
                 if (!cqbImmediate && !inp.IsLeader && !inp.IsRadioman && !inp.IsMachineGunnerOrBipod && !inp.IsOnBridge && !inp.InsideObjectiveZone && inp.FlankCoverAvailable &&
+                    (!inp.UncounterableArmorClose || inp.IsAtCapable) &&
                     !(safeInCover && inp.HasVisibleEnemy && inp.CanHarmTarget >= 0.70f) &&
                     (inp.AllyPinningThreat || inp.SmokeActive || inp.SquadDirective == Tier2SquadDirective.HammerFlank || w.Individualism >= 0.55f))
                 {
+                    bool hammerOrdered = inp.SquadDirective == Tier2SquadDirective.HammerFlank;
                     float flankHarm = safeInCover
-                        ? Mathf.Max(curHarm * 0.75f, 0.16f)
-                        : curHarm * (inp.AllyPinningThreat || inp.SmokeActive ? 0.48f : 0.68f);
+                        ? Mathf.Max(curHarm * 0.72f, 0.16f)
+                        : curHarm * ((inp.AllyPinningThreat || inp.SmokeActive) ? 0.46f : 0.66f);
                     if (flankHarm <= w.RiskThreshold + 0.12f)
                     {
+                        float flankWin = hammerOrdered
+                            ? (0.40f + inp.ObjectiveUrgency * 0.14f + inp.EnemyRelief * 0.20f) * w.BiasFlank
+                            : (0.34f + inp.EnemyRelief * 0.20f) * w.BiasFlank;
                         ConsiderCandidate(
                             EmergentActionId.FlankManeuver,
                             EmergentActionId.None,
                             flankHarm,
-                            (0.32f + inp.EnemyRelief * 0.20f) * w.BiasFlank,
+                            flankWin,
                             0.08f,
                             flankHarm,
-                            0.08f,
+                            hammerOrdered ? 0.20f : 0.08f,
                             "flank_maneuver");
                     }
                 }
@@ -1838,7 +1889,7 @@ namespace EasyRed2HumanAI
                             }
                         }
                     }
-                    else
+                    else if (!inp.UncounterableArmorClose || inp.IsAtCapable || inp.SectorDesperationBias >= 0.35f)
                     {
                         float visPen = cqbImmediate
                             ? 0.36f
@@ -1849,12 +1900,19 @@ namespace EasyRed2HumanAI
                             ? 0.10f
                             : 0f;
                         float advHarm = Mathf.Clamp01(curHarm * coverFactor + visPen + openAdvHarmPen - inp.EnemyRelief * 0.25f);
-                        bool underHeavyDirectFireExposed = !safeInCover && inp.SmoothedHarmNow >= 0.62f;
-                        if ((!underHeavyDirectFireExposed && (advHarm <= w.RiskThreshold + 0.14f || inp.SmokeActive || inp.AllyPinningThreat)) ||
-                            inp.SectorDesperationBias >= (underHeavyDirectFireExposed ? 0.30f : 0.20f))
+                        bool underHeavyDirectFire = inp.SmoothedHarmNow >= (safeInCover ? 0.68f : 0.62f);
+                        if ((!underHeavyDirectFire && (advHarm <= w.RiskThreshold + 0.14f || inp.SmokeActive || inp.AllyPinningThreat)) ||
+                            inp.SectorDesperationBias >= (underHeavyDirectFire ? 0.30f : 0.20f))
                         {
                             float timeFactor = 1.0f / (1.0f + inp.ObjectiveDist * 0.006f);
                             float winGain = (0.42f + effObjUrgency * 0.50f) * timeFactor + inp.EnemyRelief * 0.25f + (inp.ObjectiveTickingAgainstUs ? 0.14f : 0f);
+                            if (inp.SquadDirective == Tier2SquadDirective.HammerFlank &&
+                                inp.AllyPinningThreat &&
+                                inp.FlankCoverAvailable &&
+                                !inp.IsLeader && !inp.IsRadioman && !inp.IsMachineGunnerOrBipod && !inp.IsOnBridge)
+                            {
+                                winGain *= 0.90f;
+                            }
                             float advCohesion = inp.SquadCohesionBonus > 0f ? 0.03f * inp.SquadCohesionBonus * (1.15f - w.Individualism) : 0f;
                             ConsiderCandidate(
                                 EmergentActionId.AdvanceObjective,
@@ -1870,7 +1928,8 @@ namespace EasyRed2HumanAI
                 }
 
                 // 13. FallbackRegroup (Impossible Harm / Uncounterable Armor)
-                if (inp.Overwhelmed || (inp.UncounterableArmorClose && !inp.IsAtCapable && curHarm >= 0.35f) ||
+                if (inp.Overwhelmed ||
+                    (inp.UncounterableArmorClose && !inp.IsAtCapable && (curHarm >= 0.15f || !safeInCover)) ||
                     (inp.SquadDirective == Tier2SquadDirective.LocalFallback && curHarm >= 0.35f))
                 {
                     ConsiderCandidate(
@@ -1880,7 +1939,7 @@ namespace EasyRed2HumanAI
                         0.0f,
                         0f,
                         curHarm * 0.22f,
-                        0.12f,
+                        (inp.UncounterableArmorClose && !inp.IsAtCapable) ? 0.30f : 0.12f,
                         inp.UncounterableArmorClose ? "evade_armor" : "tactical_fallback");
                 }
             }
@@ -1888,12 +1947,28 @@ namespace EasyRed2HumanAI
             if (bestStep0 == EmergentActionId.None)
             {
                 bool unsafeToMove = curHarm >= w.RiskThreshold * 0.65f || inp.InCover || inp.SquadDirective == Tier2SquadDirective.BalkNeedSupport;
-                if (inp.HasObjectiveTask && !inp.InsideObjectiveZone && !unsafeToMove)
+                bool hasEngageableVis = inp.HasVisibleEnemy && inp.CanHarmTarget > 0.05f;
+                if ((hasCommit || hasSoftTail) && prevStep0 == EmergentActionId.SeekCover && !inp.InCover && inp.CoverAvailable && !hasEngageableVis)
+                {
+                    bestStep0 = EmergentActionId.SeekCover;
+                    bestReason = "default_take_cover";
+                }
+                else if ((hasCommit || hasSoftTail) && prevStep0 == EmergentActionId.HoldAndFight && (inp.InCover || hasEngageableVis || !inp.CoverAvailable))
+                {
+                    bestStep0 = EmergentActionId.HoldAndFight;
+                    bestReason = "default_hold_cover";
+                }
+                else if ((hasCommit || hasSoftTail) && prevStep0 == EmergentActionId.AdvanceObjective && inp.HasObjectiveTask && !inp.InsideObjectiveZone && !unsafeToMove)
                 {
                     bestStep0 = EmergentActionId.AdvanceObjective;
                     bestReason = "default_advance";
                 }
-                else if (!inp.InCover && inp.CoverAvailable && !inp.HasVisibleEnemy &&
+                else if (inp.HasObjectiveTask && !inp.InsideObjectiveZone && !unsafeToMove)
+                {
+                    bestStep0 = EmergentActionId.AdvanceObjective;
+                    bestReason = "default_advance";
+                }
+                else if (!inp.InCover && inp.CoverAvailable && !hasEngageableVis &&
                          (inp.InsideObjectiveZone || inp.IsHomeGroundDefender || !inp.HasObjectiveTask))
                 {
                     bestStep0 = EmergentActionId.SeekCover;

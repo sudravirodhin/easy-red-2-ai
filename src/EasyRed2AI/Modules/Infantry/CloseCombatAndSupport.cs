@@ -487,9 +487,9 @@ namespace EasyRed2HumanAI
                     float now = Time.time;
                     Soldier soldier = h.Ref;
 
-                    if (VisionConfig.EnableEmergentDecisionEngine.Value)
+                    if (VisionConfig.EnableEmergentDecisionEngine.Value && h.Emergent.HasDecision)
                     {
-                        if (!h.Emergent.HasDecision || h.Emergent.CurrentDecision.Step0 != EmergentEngine.EmergentActionId.SelfBandage)
+                        if (h.Emergent.CurrentDecision.Step0 != EmergentEngine.EmergentActionId.SelfBandage)
                             return false;
 
                         if (__instance.visibleTarget != null && __instance.distFromTarget <= 4.5f)

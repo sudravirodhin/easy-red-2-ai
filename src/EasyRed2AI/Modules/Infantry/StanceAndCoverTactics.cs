@@ -3518,7 +3518,7 @@ namespace EasyRed2HumanAI
 
                             bool inCoverOrWall = onActualCombatCover || isShelteredByWall;
                             bool wantSafetyProne = !hasMortar &&
-                                                   !soldier.isBleeding &&
+                                                   (!soldier.isBleeding || (!inCoverOrWall && suppression >= 24f)) &&
                                                    !soldier.IsTowardWall() &&
                                                    nowSeqPost >= h.Stance.NoProneUntil &&
                                                    ShouldBotChooseOrStayProneForSafety(
@@ -3555,7 +3555,7 @@ namespace EasyRed2HumanAI
                             {
                                 SetBotPose(__instance, soldier, SoldierPose.Idle);
                             }
-                            else if (suppression < 35f && !stealthCrouch && !hasMortar)
+                            else if (!stealthCrouch && !hasMortar)
                             {
                                 __instance.pose = SoldierPose.Crouch;
                                 if (__instance.actualPose != SoldierPose.Crouch || soldier.m_pose != SoldierPose.Crouch)

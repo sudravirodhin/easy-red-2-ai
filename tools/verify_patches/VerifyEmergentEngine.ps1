@@ -939,6 +939,132 @@ $partB
                     $"{decRiskyMedDrag.Step0} rej={decRiskyMedDrag.RejectedPrereqAction}");
             }
 
+            // 21. Deep-Dive Bot Realism & Stability Invariants
+            Console.WriteLine("[Group 21] Deep-Dive Bot Realism & Stability Invariants");
+            {
+                // 21a. Bleeding in cover overcomes HoldAndFight commitment swCost
+                var prevFight = new EmergentEngine.EmergentDecision
+                {
+                    Step0 = EmergentEngine.EmergentActionId.HoldAndFight,
+                    CommitUntil = 122f
+                };
+                var covBleedCommitInp = new EmergentEngine.EmergentInput
+                {
+                    Now = 120.5f, IsBleeding = true, HasBandage = true, InCover = true,
+                    HasVisibleEnemy = true, VisibleEnemyDist = 30f, CanHarmTarget = 0.85f,
+                    SmoothedHarmNow = 0.25f, ProjectedHarm = 0.05f
+                };
+                var decCovCommit = EmergentEngine.EvaluateDeliberative(in covBleedCommitInp, in wDefault, in prevFight, 120.5f);
+                Check("Bleeding in cover overcomes HoldAndFight commitment swCost to SelfBandage",
+                    decCovCommit.Step0 == EmergentEngine.EmergentActionId.SelfBandage,
+                    $"{decCovCommit.Step0} ({decCovCommit.Reason}) score={decCovCommit.Score:F2}");
+
+                // 21b. Bleeding exposed under fire with cover seeks cover to bandage even with objective task
+                var expBleedObjInp = new EmergentEngine.EmergentInput
+                {
+                    Now = 121f, IsBleeding = true, HasBandage = true, InCover = false, CoverAvailable = true,
+                    SmoothedHarmNow = 0.42f, ProjectedHarm = 0.15f,
+                    HasObjectiveTask = true, ObjectiveDist = 55f, ObjectiveUrgency = 0.85f
+                };
+                var decExpBleedObj = EmergentEngine.EvaluateDeliberative(in expBleedObjInp, in wDefault, default, 121f);
+                Check("Exposed bleeding bot with cover and objective chains SeekCover -> SelfBandage",
+                    decExpBleedObj.Step0 == EmergentEngine.EmergentActionId.SeekCover &&
+                    decExpBleedObj.Step1 == EmergentEngine.EmergentActionId.SelfBandage,
+                    $"{decExpBleedObj.Step0}->{decExpBleedObj.Step1} ({decExpBleedObj.Reason})");
+
+                // 21c. Prolonged open-field bleedout (>= 7s) without cover or smoke performs desperate open SelfBandage
+                var despBleedInp = new EmergentEngine.EmergentInput
+                {
+                    Now = 122f, IsBleeding = true, BleedDurationSec = 7.0f, HasBandage = true,
+                    InCover = false, CoverAvailable = false, HasSmokeGrenade = false,
+                    SmoothedHarmNow = 0.35f, ProjectedHarm = 0.05f
+                };
+                var decDespBleed = EmergentEngine.EvaluateDeliberative(in despBleedInp, in wDefault, default, 122f);
+                Check("Prolonged open-field bleed (>=7s, no cover/smoke) attempts bandage_desperate_open instead of starving",
+                    decDespBleed.Step0 == EmergentEngine.EmergentActionId.SelfBandage &&
+                    decDespBleed.Reason == "bandage_desperate_open" &&
+                    !decDespBleed.UnsafePrereqRejected,
+                    $"{decDespBleed.Step0} ({decDespBleed.Reason}) rej={decDespBleed.UnsafePrereqRejected}");
+
+                // 21d. Uncounterable close armor without AT picks FallbackRegroup (never Flank or Advance)
+                var armorCloseInp = new EmergentEngine.EmergentInput
+                {
+                    Now = 123f, UncounterableArmorClose = true, IsAtCapable = false,
+                    InCover = false, CoverAvailable = false,
+                    HasObjectiveTask = true, ObjectiveDist = 45f, ObjectiveUrgency = 0.70f,
+                    FlankCoverAvailable = true, AllyPinningThreat = true,
+                    SmoothedHarmNow = 0.25f, ProjectedHarm = 0.10f
+                };
+                var decArmorFallback = EmergentEngine.EvaluateDeliberative(in armorCloseInp, in wDefault, default, 123f);
+                Check("Non-AT infantry exposed to close heavy armor picks FallbackRegroup over Flank/Advance",
+                    decArmorFallback.Step0 == EmergentEngine.EmergentActionId.FallbackRegroup,
+                    $"{decArmorFallback.Step0} ({decArmorFallback.Reason})");
+
+                // 21e. HammerFlank directive with flank cover selects FlankManeuver over frontal AdvanceObjective
+                var hammerInp = new EmergentEngine.EmergentInput
+                {
+                    Now = 124f, InCover = false, CoverAvailable = true, FlankCoverAvailable = true,
+                    HasObjectiveTask = true, ObjectiveDist = 55f, ObjectiveUrgency = 0.65f,
+                    HasLastKnownThreat = true, LastKnownThreatDist = 45f,
+                    SquadDirective = EmergentEngine.Tier2SquadDirective.HammerFlank,
+                    SmoothedHarmNow = 0.20f, ProjectedHarm = 0.08f
+                };
+                var decHammer = EmergentEngine.EvaluateDeliberative(in hammerInp, in wDefault, default, 124f);
+                Check("HammerFlank directive with claimable flank cover selects FlankManeuver",
+                    decHammer.Step0 == EmergentEngine.EmergentActionId.FlankManeuver,
+                    $"{decHammer.Step0} ({decHammer.Reason}) runner={decHammer.RunnerUp}:{decHammer.RunnerUpScore:F2}");
+
+                // 21f. Default-fallback holds SeekCover when distant unengageable target flickers (CanHarmTarget=0)
+                var flicker0 = new EmergentEngine.EmergentInput
+                {
+                    Now = 125f, InCover = false, CoverAvailable = true, InsideObjectiveZone = true,
+                    HasVisibleEnemy = false, CanHarmTarget = 0f, SmoothedHarmNow = 0f, ProjectedHarm = 0f
+                };
+                var dFlick0 = EmergentEngine.EvaluateDeliberative(in flicker0, in wDefault, default, 125f);
+                var flicker1 = flicker0;
+                flicker1.Now = 125.4f;
+                flicker1.HasVisibleEnemy = true;
+                flicker1.VisibleEnemyDist = 350f;
+                flicker1.CanHarmTarget = 0f;
+                var dFlick1 = EmergentEngine.EvaluateDeliberative(in flicker1, in wDefault, in dFlick0, 125.4f);
+                Check("Default-fallback holds SeekCover cleanly when unengageable 350m target flickers",
+                    dFlick0.Step0 == EmergentEngine.EmergentActionId.SeekCover &&
+                    dFlick1.Step0 == EmergentEngine.EmergentActionId.SeekCover,
+                    $"t0={dFlick0.Step0}({dFlick0.Reason}) -> t1={dFlick1.Step0}({dFlick1.Reason})");
+
+                // 21g. PointBlankAmbush reflex fires once on entry and EvaluateDeliberative holds CloseBreach smoothly
+                var cqbRef0 = new EmergentEngine.EmergentInput
+                {
+                    Now = 130f, PointBlankThreat = true, CanHarmTarget = 0.85f,
+                    CurrentStep0 = EmergentEngine.EmergentActionId.AdvanceObjective
+                };
+                bool fired0 = EmergentEngine.EvaluateFastReflex(in cqbRef0, in wDefault, 130f, out var decRef0);
+                var cqbRef1 = cqbRef0;
+                cqbRef1.Now = 131.0f;
+                cqbRef1.CurrentStep0 = EmergentEngine.EmergentActionId.CloseBreach;
+                cqbRef1.LastReflexKind = decRef0.Reflex;
+                cqbRef1.LastReflexTime = 130f;
+                bool fired1 = EmergentEngine.EvaluateFastReflex(in cqbRef1, in wDefault, 131.0f, out _);
+                var decHoldCqb = EmergentEngine.EvaluateDeliberative(in cqbRef1, in wDefault, in decRef0, 131.0f);
+                Check("PointBlankAmbush reflex fires once on entry and deliberative holds CloseBreach without ping-pong",
+                    fired0 && decRef0.Step0 == EmergentEngine.EmergentActionId.CloseBreach &&
+                    !fired1 && decHoldCqb.Step0 == EmergentEngine.EmergentActionId.CloseBreach &&
+                    decHoldCqb.Reason == "cqb_melee_breach",
+                    $"entry={fired0}/{decRef0.Step0} repeat={fired1} delib={decHoldCqb.Step0}({decHoldCqb.Reason})");
+
+                // 21h. Covered soldier under heavy direct fire stays in cover instead of stepping out into AdvanceObjective
+                var covHeavyAdvInp = new EmergentEngine.EmergentInput
+                {
+                    Now = 132f, InCover = true, AllyPinningThreat = true,
+                    HasObjectiveTask = true, ObjectiveDist = 50f, ObjectiveUrgency = 0.65f,
+                    SmoothedHarmNow = 0.72f, ProjectedHarm = 0.05f
+                };
+                var decCovHeavyAdv = EmergentEngine.EvaluateDeliberative(in covHeavyAdvInp, in wDefault, default, 132f);
+                Check("Covered soldier under heavy direct fire (>=0.68) stays in cover instead of advancing",
+                    decCovHeavyAdv.Step0 != EmergentEngine.EmergentActionId.AdvanceObjective,
+                    $"{decCovHeavyAdv.Step0} ({decCovHeavyAdv.Reason})");
+            }
+
             Console.WriteLine("============================================================");
             Console.WriteLine($"VerifyEmergentEngine: {_passed} passed, {_failed} failed");
             return _failed == 0 ? 0 : 1;

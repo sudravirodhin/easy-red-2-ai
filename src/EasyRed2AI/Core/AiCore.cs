@@ -305,6 +305,7 @@ namespace EasyRed2HumanAI
             public float NextSurrenderCheckTime;
             public float NextBotDoorCheckTime;
             public float NextBandageBlockCountTime;
+            public float BleedingSince;
             public float NextMeleeSuppressCountTime;
             public float NextTankDisciplineCountTime;
             public float NextFriendlyStepAsideTime;
