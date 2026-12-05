@@ -5,6 +5,22 @@ For pre-compiled downloads, see **[GitHub Releases](https://github.com/sudraviro
 
 ---
 
+## `v0.10.12` — Co-op Remote Squadmate Parity, Human SL Order Authority, Bleed-Out Urgency, CQB/Armor Evasion & Crew Emergence
+* **Co-op Host Parity & Human Squad Leader Authority (`EmergentRuntimeBridge.cs`)**:
+  * Unlocked Emergent H.A.R.M. planning for Host-owned AI squadmates under remote Co-op human squad leaders instead of restricting full emergent execution solely to the local host player's squad.
+  * Wired human SL tactical commands (`Follow`, `Defend`, `Attack`, `Charge`, `HoldFire`) into Emergent runtime arbitration and prioritized human VIPs for medic and ammo resupply aid.
+* **Bleed-Out Urgency & Exposed Self-Aid Safety (`AiCore.cs`, `EmergentDecisionCore.cs`, `CloseCombatAndSupport.cs`, `StanceAndCoverTactics.cs`)**:
+  * Added per-soldier `BleedingSince` / `BleedDurationSec` tracking on `SoldierCombatState` with open-ground / desperate self-bandage escalation when cover cannot be reached safely in time, plus a `!HasDecision` close-combat bandage fallback.
+  * Fixed the stationary `suppression >= 35f` standing fallthrough and prevented unsafe standing transitions while bleeding in the open.
+* **CQB Stability, Flank Tuning & Objective Discipline (`EmergentDecisionCore.cs`)**:
+  * Stabilized `CloseBreach` deliberative holding with a `PointBlankAmbush` reflex guard to prevent CQB turn-aways and plan thrash, tuned `HammerFlank`, enforced covered heavy-fire `AdvanceObjective` gating, and added default-fallback hysteresis.
+* **Uncounterable Armor Evasion & Vehicle Crew Emergence (`EmergentDecisionCore.cs`, `EmergentRuntimeBridge.cs`, `EmplacementAndCrewBoarding.cs`)**:
+  * Added `isEvadingArmor` harm/damping and uncounterable armor evasion when infantry lack viable anti-armor options, wired `TryEvaluateEmergentVehicleCrew` with emplacement ammo checks (`HasAnyEmplacementTurretAmmo`), and removed phantom `sideArmorBlock` inflation from `TanksAvailable`.
+* **Expanded Regression & Simulator Coverage (`BattleLossModelCore.cs`, `VerifyEmergentEngine.ps1`)**:
+  * Wired `BleedDurationSec` into `BattleLossModelCore`, removed its artificial `0.32f` clamp, scoped cover hold strictly to `SeekCover -> SelfBandage`, and added `8` Group 21 tests (`21a–21h`, `68/68` passing).
+
+---
+
 ## `v0.10.11` — Vehicle A\* Fast-Gate & Rotational Cache, Wall-Side Octant Cache, Turret Armor Caching & Early-Cull Ballistics/UI Optimizations
 * **Vehicle `A*` Open-Node Fast Gate & Rotational Clearance Cache (`GroundVehicleTactics.cs`)**:
   * Added a pure C# `Environment.TickCount64` fast gate (`VehicleRoadCachePollIntervalMs = 2500ms`) at the top of `EnsureVehicleRoadCellsBuilt()` before touching IL2CPP `MapPropDatabase`/`StreetColliderManager`/`Time.time`, bumping `_vehicleRoadCacheNextPollMs` on no-change checks as well as rebuilds and resetting it inside `ClearVehiclePathingCaches()`.
