@@ -1,6 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using BepInEx.Unity.IL2CPP.Hook;
 using HarmonyLib;
+using Il2CppInterop.Runtime;
 using UnityEngine;
 
 namespace EasyRed2HumanAI
@@ -832,9 +837,160 @@ namespace EasyRed2HumanAI
         // =====================================================================
         // Vehicle & Aircraft Role Personalities & Combined Arms Support (TurretAI & AIPlane)
         // =====================================================================
+        private static void PopulateTurretRefreshState(TurretAI ai, ref TurretAI_RefreshTargets_Patch.TurretRefreshState state)
+        {
+            if (!VisionConfig.EnableMod.Value || !AiCore.IsUnityAlive(ai))
+                return;
+            Turret t = AiCore.GetCachedTurretForAi(ai);
+            state.Turret = t;
+            state.TurretPtr = AiCore.IsUnityAlive(t) ? t.Pointer : IntPtr.Zero;
+            IntPtr prevPtr = AiCore.GetRawTurretVisibleTargetPtr(ai);
+            if (prevPtr != IntPtr.Zero)
+            {
+                Spottable prev = AiCore.GetCachedSpottableByPtr(prevPtr);
+                if (!ReferenceEquals(prev, null))
+                {
+                    state.PrevTarget = prev;
+                    state.PrevTargetPtr = prevPtr;
+                }
+            }
+        }
+
+        private static void RunTurretRefreshTargetsPostfix(
+            TurretAI ai,
+            Soldier gunner,
+            bool result,
+            ref TurretAI_RefreshTargets_Patch.TurretRefreshState state)
+        {
+            try
+            {
+                Turret turretObj = AiCore.IsUnityAlive(state.Turret) ? state.Turret : (AiCore.IsUnityAlive(ai) ? AiCore.GetCachedTurretForAi(ai) : null);
+                IntPtr turretPtr = state.TurretPtr != IntPtr.Zero ? state.TurretPtr : (AiCore.IsUnityAlive(turretObj) ? turretObj.Pointer : IntPtr.Zero);
+                if (!result ||
+                    !VisionConfig.EnableMod.Value ||
+                    !AiCore.IsUnityAlive(ai) ||
+                    !AiCore.IsUnityAlive(turretObj) ||
+                    turretPtr == IntPtr.Zero)
+                {
+                    return;
+                }
+
+                _turretAiByTurretPtr[turretPtr] = ai;
+
+                AiCore.TurretFastTraits traits = AiCore.GetCachedTurretTraits(turretObj);
+                Vehicle veh = traits.VehHandles != null ? traits.VehHandles.Ref : AiCore.GetCachedTurretVehicle(turretObj);
+                bool ownedByGunner = AiCore.IsUnityAlive(gunner) && AiCore.IsLocallyOwnedBot(gunner);
+                if (!ownedByGunner && !AiCore.IsLocallyOwnedVehicle(veh))
+                    return;
+
+                // Tank Commander Cupola / Periscope: stamp fresh spotted target onto VehHandles for intra-crew intercom handoff!
+                IntPtr curVisPtr = AiCore.GetRawTurretVisibleTargetPtr(ai);
+                Spottable newTurretTarget = curVisPtr != IntPtr.Zero ? AiCore.GetCachedSpottableByPtr(curVisPtr) : null;
+                if (traits.IsCommanderTurret)
+                {
+                    if (traits.VehHandles != null && AiCore.IsValidAliveSpottable(newTurretTarget))
+                    {
+                        traits.VehHandles.CommanderSpottedTarget = newTurretTarget;
+                        traits.VehHandles.CommanderSpotTime = AiCore.FastTime;
+                    }
+                    return;
+                }
+
+                // Turret Infantry Target Commitment Hysteresis:
+                // Prevent vanilla TurretAI.FindBestTarget (0x180831A80) from oscillating between equally distant
+                // infantrymen in dense firefights (never blocks upgrading onto vehicles/aircraft or TryPrioritizeKnownTargetForTurret).
+                if (state.PrevTargetPtr != IntPtr.Zero &&
+                    curVisPtr != IntPtr.Zero &&
+                    !ReferenceEquals(newTurretTarget, null) &&
+                    curVisPtr != state.PrevTargetPtr &&
+                    AiCore.TryResolveSpottableByPtr(state.PrevTargetPtr, out AiCore.SoldierFastHandles prevSolH, out AiCore.VehicleFastHandles prevVehH, out bool prevNonUnit))
+                {
+                    Spottable prevT = state.PrevTarget;
+                    bool prevIsInfantry = prevSolH != null || (prevVehH == null && prevNonUnit && !prevT.IsWheeledVehicleOrTank() && !prevT.IsAirVehicle());
+                    bool newIsInfantry = AiCore.TryResolveSpottableByPtr(curVisPtr, out AiCore.SoldierFastHandles newSolH, out AiCore.VehicleFastHandles newVehH, out bool newNonUnit) &&
+                                         (newSolH != null || (newVehH == null && newNonUnit && !newTurretTarget.IsWheeledVehicleOrTank() && !newTurretTarget.IsAirVehicle()));
+                    if (prevIsInfantry && newIsInfantry)
+                    {
+                        float nowT = AiCore.FastTime;
+                        Vector3 tFirePos = turretObj.GetFirePos();
+                        Vector3 prevPos = prevT.GetCenterOfUnit();
+                        Vector3 toPrev = AiCore.VecSub(in prevPos, in tFirePos);
+                        float prevDist = AiCore.VecMag(in toPrev);
+                        Vector3 newPos = newTurretTarget.GetCenterOfUnit();
+                        float newDist = AiCore.VecDist(in tFirePos, in newPos);
+                        Vector3 fireDir = turretObj.GetFireDir();
+                        float prevOffBore = prevDist > 0.5f ? AiCore.VecAngle(in fireDir, in toPrev) : 0f;
+
+                        _turretSightReaction.TryGetValue(turretPtr, out TurretSightReactionState tReact);
+                        bool turretCommitted = nowT < tReact.LockedUntil || prevOffBore <= 15.0f;
+                        bool newIsCloseEmergency = newDist <= 22.0f && newDist < prevDist - 6.0f;
+                        float tMargin = turretCommitted ? AiCore.Max(18.0f, prevDist * 0.30f) : AiCore.Max(8.0f, prevDist * 0.15f);
+
+                        if (!newIsCloseEmergency &&
+                            prevDist >= 4.0f &&
+                            newDist >= prevDist - tMargin &&
+                            turretObj.CanShootInDirection(AiCore.VecScale(in toPrev, 1.0f / prevDist), 1.0f))
+                        {
+                            float prevAngleAdj = Corvostudio.Weapons.BulletInstance.CalculateTrajectory(
+                                prevDist, turretObj.GetBulletSpeed(), turretObj.GetBulletGravity(), out bool prevReach);
+                            if (prevReach && ai.CanSee(prevT))
+                            {
+                                ai.CurrentVisibleTarget = prevT;
+                                ai.targetAngleAdjust = prevAngleAdj;
+                                ai.targetInWeaponRange = true;
+                            }
+                        }
+                    }
+                }
+
+                // Always run danger-close indirect-fire target sanitization & combined-arms / intercom priority
+                if (VisionConfig.EnableCombinedArmsPrioritySupport.Value ||
+                    VisionConfig.EnableDynamicHumanReactionTime.Value ||
+                    VisionConfig.FriendlyFireConeDegrees.Value > 0.1f)
+                {
+                    TryPrioritizeKnownTargetForTurret(ai, veh);
+                }
+
+                if (!VisionConfig.EnableRolePersonalities.Value ||
+                    !VisionConfig.EnableVehicleAndPilotPersonalities.Value)
+                {
+                    return;
+                }
+
+                SoldierPersonality crewPers = GetVehicleCrewPersonality(veh);
+                if (crewPers == SoldierPersonality.TankCrew_Brawler || crewPers == SoldierPersonality.LightCrew_Outrider)
+                {
+                    float nowT = AiCore.FastTime;
+                    float remaining = ai.nextRefreshTime - nowT;
+                    if (remaining > 0.25f)
+                    {
+                        ai.nextRefreshTime = nowT + remaining * 0.80f;
+                    }
+                }
+                else if (crewPers == SoldierPersonality.TankCrew_Support && ai.HasRadioSupportRequest)
+                {
+                    float nowT = AiCore.FastTime;
+                    float remaining = ai.nextRefreshTime - nowT;
+                    if (remaining > 0.20f)
+                    {
+                        ai.nextRefreshTime = nowT + remaining * 0.75f;
+                    }
+                }
+            }
+            catch { }
+        }
+
         [HarmonyPatch(typeof(TurretAI), nameof(TurretAI.RefreshTargets))]
+        [NativeDetourTarget(typeof(TurretAI), nameof(TurretAI.RefreshTargets), typeof(Soldier))]
         public static class TurretAI_RefreshTargets_Patch
         {
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+            private delegate byte NativeRefreshTargetsDelegate(IntPtr selfPtr, IntPtr gunnerPtr, IntPtr methodInfo);
+
+            private static INativeDetour _nativeDetour;
+            private static NativeRefreshTargetsDelegate _nativeDetourDelegate;
+            private static NativeRefreshTargetsDelegate _origRefreshTargets;
+
             public struct TurretRefreshState
             {
                 public long ProfStart;
@@ -842,6 +998,79 @@ namespace EasyRed2HumanAI
                 public IntPtr TurretPtr;
                 public Spottable PrevTarget;
                 public IntPtr PrevTargetPtr;
+            }
+
+            internal static bool InstallNativeDetour()
+            {
+                if (_nativeDetour != null && _origRefreshTargets != null)
+                    return true;
+                try
+                {
+                    if (!OperatingSystem.IsWindows() || IntPtr.Size != 8)
+                        return false;
+
+                    RuntimeHelpers.RunClassConstructor(typeof(TurretAI).TypeHandle);
+                    FieldInfo fi = typeof(TurretAI).GetField(
+                        "NativeMethodInfoPtr_RefreshTargets_Public_Boolean_Soldier_0",
+                        BindingFlags.NonPublic | BindingFlags.Static);
+                    IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
+                    if (methodInfoPtr == IntPtr.Zero)
+                    {
+                        IntPtr cls = Il2CppClassPointerStore<TurretAI>.NativeClassPtr;
+                        if (cls != IntPtr.Zero)
+                            methodInfoPtr = IL2CPP.GetIl2CppMethod(cls, false, "RefreshTargets", "System.Boolean", "Soldier");
+                    }
+                    if (methodInfoPtr == IntPtr.Zero)
+                        return false;
+                    IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
+                    if (fnPtr == IntPtr.Zero)
+                        return false;
+
+                    _nativeDetourDelegate = NativeRefreshTargetsDetour;
+                    _nativeDetour = INativeDetour.CreateAndApply(fnPtr, _nativeDetourDelegate, out _origRefreshTargets);
+                    return _nativeDetour != null && _origRefreshTargets != null;
+                }
+                catch
+                {
+                    return false;
+                }
+            }
+
+            private static byte NativeRefreshTargetsDetour(IntPtr selfPtr, IntPtr gunnerPtr, IntPtr methodInfo)
+            {
+                long profStart = HitchProfiler.Begin();
+                byte res = 0;
+                try
+                {
+                    if (!VisionConfig.EnableMod.Value || selfPtr == IntPtr.Zero)
+                    {
+                        res = _origRefreshTargets != null ? _origRefreshTargets(selfPtr, gunnerPtr, methodInfo) : (byte)0;
+                        return res;
+                    }
+
+                    TurretAI ai = AiCore.GetCachedTurretAiByPtr(selfPtr);
+                    TurretRefreshState state = new TurretRefreshState { ProfStart = profStart };
+                    if (!ReferenceEquals(ai, null))
+                        PopulateTurretRefreshState(ai, ref state);
+
+                    res = _origRefreshTargets != null ? _origRefreshTargets(selfPtr, gunnerPtr, methodInfo) : (byte)0;
+                    if (res != 0 && !ReferenceEquals(ai, null))
+                    {
+                        Soldier gunner = gunnerPtr != IntPtr.Zero
+                            ? (AiCore.TryGetSoldierHandles(gunnerPtr, out AiCore.SoldierFastHandles gH)
+                                ? gH.Ref
+                                : Il2CppInterop.Runtime.Runtime.Il2CppObjectPool.Get<Soldier>(gunnerPtr))
+                            : null;
+                        RunTurretRefreshTargetsPostfix(ai, gunner, true, ref state);
+                    }
+                    return res;
+                }
+                catch { }
+                finally
+                {
+                    HitchProfiler.End(HitchBucket.TurretRefresh, profStart);
+                }
+                return res;
             }
 
             public static void Prefix(TurretAI __instance, out TurretRefreshState __state)
@@ -852,22 +1081,7 @@ namespace EasyRed2HumanAI
                 };
                 try
                 {
-                    if (__instance != null)
-                    {
-                        Turret t = AiCore.GetCachedTurretForAi(__instance);
-                        __state.Turret = t;
-                        __state.TurretPtr = (!ReferenceEquals(t, null) && t != null) ? t.Pointer : IntPtr.Zero;
-                        IntPtr prevPtr = AiCore.GetRawTurretVisibleTargetPtr(__instance);
-                        if (prevPtr != IntPtr.Zero)
-                        {
-                            Spottable prev = __instance.CurrentVisibleTarget;
-                            if (!ReferenceEquals(prev, null) && prev != null)
-                            {
-                                __state.PrevTarget = prev;
-                                __state.PrevTargetPtr = prev.Pointer;
-                            }
-                        }
-                    }
+                    PopulateTurretRefreshState(__instance, ref __state);
                 }
                 catch { }
             }
@@ -876,113 +1090,7 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
-                    Turret turretObj = __state.Turret ?? (__instance != null ? AiCore.GetCachedTurretForAi(__instance) : null);
-                    IntPtr turretPtr = __state.TurretPtr != IntPtr.Zero ? __state.TurretPtr : (!ReferenceEquals(turretObj, null) && turretObj != null ? turretObj.Pointer : IntPtr.Zero);
-                    if (!__result ||
-                        !VisionConfig.EnableMod.Value ||
-                        __instance == null ||
-                        turretObj == null ||
-                        turretPtr == IntPtr.Zero)
-                    {
-                        return;
-                    }
-
-                    _turretAiByTurretPtr[turretPtr] = __instance;
-
-                    AiCore.TurretFastTraits traits = AiCore.GetCachedTurretTraits(turretObj);
-                    Vehicle veh = traits.VehHandles != null ? traits.VehHandles.Ref : AiCore.GetCachedTurretVehicle(turretObj);
-                    bool ownedByGunner = __0 != null && AiCore.IsLocallyOwnedBot(__0);
-                    if (!ownedByGunner && !AiCore.IsLocallyOwnedVehicle(veh))
-                        return;
-
-                    // Tank Commander Cupola / Periscope: stamp fresh spotted target onto VehHandles for intra-crew intercom handoff!
-                    IntPtr curVisPtr = AiCore.GetRawTurretVisibleTargetPtr(__instance);
-                    Spottable newTurretTarget = curVisPtr != IntPtr.Zero ? __instance.CurrentVisibleTarget : null;
-                    if (traits.IsCommanderTurret)
-                    {
-                        if (traits.VehHandles != null && AiCore.IsValidAliveSpottable(newTurretTarget))
-                        {
-                            traits.VehHandles.CommanderSpottedTarget = newTurretTarget;
-                            traits.VehHandles.CommanderSpotTime = Time.time;
-                        }
-                        return;
-                    }
-
-                    // Turret Infantry Target Commitment Hysteresis:
-                    // Prevent vanilla TurretAI.FindBestTarget (0x180831A80) from oscillating between equally distant
-                    // infantrymen in dense firefights (never blocks upgrading onto vehicles/aircraft or TryPrioritizeKnownTargetForTurret).
-                    if (__state.PrevTargetPtr != IntPtr.Zero &&
-                        !ReferenceEquals(newTurretTarget, null) &&
-                        newTurretTarget != null &&
-                        newTurretTarget.Pointer != __state.PrevTargetPtr &&
-                        AiCore.IsValidAliveSpottable(__state.PrevTarget))
-                    {
-                        Spottable prevT = __state.PrevTarget;
-                        bool prevIsInfantry = !prevT.IsWheeledVehicleOrTank() && !prevT.IsAirVehicle();
-                        bool newIsInfantry = !newTurretTarget.IsWheeledVehicleOrTank() && !newTurretTarget.IsAirVehicle();
-                        if (prevIsInfantry && newIsInfantry)
-                        {
-                            float nowT = Time.time;
-                            Vector3 tFirePos = turretObj.GetFirePos();
-                            Vector3 prevPos = prevT.GetCenterOfUnit();
-                            Vector3 toPrev = prevPos - tFirePos;
-                            float prevDist = toPrev.magnitude;
-                            float newDist = Vector3.Distance(tFirePos, newTurretTarget.GetCenterOfUnit());
-                            float prevOffBore = prevDist > 0.5f ? Vector3.Angle(turretObj.GetFireDir(), toPrev) : 0f;
-
-                            _turretSightReaction.TryGetValue(turretPtr, out TurretSightReactionState tReact);
-                            bool turretCommitted = nowT < tReact.LockedUntil || prevOffBore <= 15.0f;
-                            bool newIsCloseEmergency = newDist <= 22.0f && newDist < prevDist - 6.0f;
-                            float tMargin = turretCommitted ? Mathf.Max(18.0f, prevDist * 0.30f) : Mathf.Max(8.0f, prevDist * 0.15f);
-
-                            if (!newIsCloseEmergency &&
-                                prevDist >= 4.0f &&
-                                newDist >= prevDist - tMargin &&
-                                turretObj.CanShootInDirection(toPrev / prevDist, 1.0f))
-                            {
-                                float prevAngleAdj = Corvostudio.Weapons.BulletInstance.CalculateTrajectory(
-                                    prevDist, turretObj.GetBulletSpeed(), turretObj.GetBulletGravity(), out bool prevReach);
-                                if (prevReach && __instance.CanSee(prevT))
-                                {
-                                    __instance.CurrentVisibleTarget = prevT;
-                                    __instance.targetAngleAdjust = prevAngleAdj;
-                                    __instance.targetInWeaponRange = true;
-                                }
-                            }
-                        }
-                    }
-
-                    // Always run danger-close indirect-fire target sanitization & combined-arms / intercom priority
-                    if (VisionConfig.EnableCombinedArmsPrioritySupport.Value ||
-                        VisionConfig.EnableDynamicHumanReactionTime.Value ||
-                        VisionConfig.FriendlyFireConeDegrees.Value > 0.1f)
-                    {
-                        TryPrioritizeKnownTargetForTurret(__instance, veh);
-                    }
-
-                    if (!VisionConfig.EnableRolePersonalities.Value ||
-                        !VisionConfig.EnableVehicleAndPilotPersonalities.Value)
-                    {
-                        return;
-                    }
-
-                    SoldierPersonality crewPers = GetVehicleCrewPersonality(veh);
-                    if (crewPers == SoldierPersonality.TankCrew_Brawler || crewPers == SoldierPersonality.LightCrew_Outrider)
-                    {
-                        float remaining = __instance.nextRefreshTime - Time.time;
-                        if (remaining > 0.25f)
-                        {
-                            __instance.nextRefreshTime = Time.time + remaining * 0.80f;
-                        }
-                    }
-                    else if (crewPers == SoldierPersonality.TankCrew_Support && __instance.HasRadioSupportRequest)
-                    {
-                        float remaining = __instance.nextRefreshTime - Time.time;
-                        if (remaining > 0.20f)
-                        {
-                            __instance.nextRefreshTime = Time.time + remaining * 0.75f;
-                        }
-                    }
+                    RunTurretRefreshTargetsPostfix(__instance, __0, __result, ref __state);
                 }
                 catch { }
                 finally
@@ -992,223 +1100,338 @@ namespace EasyRed2HumanAI
             }
         }
 
+        private static Turret RunTurretAutoPilotPrefix(TurretAI ai, Soldier gunner)
+        {
+            if (!VisionConfig.EnableMod.Value || !AiCore.IsUnityAlive(ai))
+                return null;
+
+            Turret turret = AiCore.GetCachedTurretForAi(ai);
+            if (!AiCore.IsUnityAlive(turret))
+                return null;
+
+            IntPtr turretPtr = turret.Pointer;
+            _turretAiByTurretPtr[turretPtr] = ai;
+
+            float now = AiCore.FastTime;
+            IntPtr curTargetPtr = AiCore.GetRawTurretVisibleTargetPtr(ai);
+            if (curTargetPtr != IntPtr.Zero &&
+                !AiCore.TryResolveSpottableByPtr(curTargetPtr, out _, out _, out _))
+            {
+                ai.CurrentVisibleTarget = null;
+                ai.targetInWeaponRange = false;
+                curTargetPtr = IntPtr.Zero;
+                turret.SetGunTriggerPressed(false, gunner);
+            }
+
+            AiCore.TurretFastTraits traits = AiCore.GetCachedTurretTraits(turret);
+            Vehicle veh = traits.VehHandles != null ? traits.VehHandles.Ref : AiCore.GetCachedTurretVehicle(turret);
+            bool owned = (AiCore.IsUnityAlive(gunner) && AiCore.IsLocallyOwnedBot(gunner)) || AiCore.IsLocallyOwnedVehicle(veh);
+
+            if (owned &&
+                !traits.IsCommanderTurret &&
+                traits.VehHandles != null &&
+                traits.VehHandles.IsStaticEmplacement &&
+                AiCore.IsUnityAlive(veh) &&
+                now >= traits.VehHandles.NextStaticSelfPreservationCheckTime)
+            {
+                traits.VehHandles.NextStaticSelfPreservationCheckTime = now + 0.45f;
+                AiCore.EnsureWorldSnapshot();
+                Vector3 vehPos = AiCore.IsUnityAlive(traits.VehHandles.Tr) ? AiCore.FastGetPosition(traits.VehHandles.Tr) : AiCore.FastGetPosition(veh.transform);
+                bool hasAmmo = HasAnyEmplacementTurretAmmo(veh, turret);
+                TryReleaseStaleStaticEmplacementCrew(veh, turret, vehPos, hasAmmo, now, AiCore.WorldSquads, AiCore.WorldSquadCount);
+                if (AiCore.IsUnityAlive(gunner) && !AiCore.IsOnVehicleFast(gunner))
+                    return turret;
+            }
+
+            // Active 360-Degree Tank Commander Periscope / Cupola Horizon Scan & Under-Fire Slewing:
+            // Native TurretAI.AutoPilot (0x180830802) returns immediately when CurrentVisibleTarget == null without
+            // ever calling TurretCommander.RotateToward or slewing main/coax/AA turrets toward incoming fire!
+            // Priority #0: slew toward active incoming attacker bearing when idle; otherwise commander scans gunfire / 360.
+            if (owned && traits.IsCommanderTurret && curTargetPtr == IntPtr.Zero)
+            {
+                string cmdFac = AiCore.IsUnityAlive(gunner) ? AiCore.GetCachedFaction(gunner) : null;
+                if (string.IsNullOrEmpty(cmdFac))
+                    cmdFac = GetVehicleCrewFaction(veh, turret);
+                Vector3 scanDir;
+                if (traits.VehHandles != null &&
+                    now < traits.VehHandles.UnderFireUntil)
+                {
+                    Vector3 ufTargetPos = AiCore.TryGetSpottableCenter(traits.VehHandles.UnderFireAttacker, out Vector3 liveUfPos)
+                        ? liveUfPos
+                        : traits.VehHandles.UnderFireFromPos;
+                    Vector3 firePos = turret.GetFirePos();
+                    Vector3 toUf = AiCore.VecSub(in ufTargetPos, in firePos);
+                    scanDir = AiCore.VecSqrMag(in toUf) > 0.25f ? AiCore.VecNorm(in toUf) : AiCore.VecForward;
+                }
+                else if (!string.IsNullOrEmpty(cmdFac) &&
+                         VisionPatches.TryGetDominantEnemyGunfireDirection(turret.GetFirePos(), cmdFac, 185f, 3.5f, out Vector3 gunDir, out _, out _))
+                {
+                    scanDir = gunDir;
+                }
+                else
+                {
+                    float phaseRad = (now * 55.0f + ((turretPtr.ToInt64() & 15L) * 24.0f)) * AiCore.Deg2Rad;
+                    scanDir = AiCore.Vec3(MathF.Sin(phaseRad), 0f, MathF.Cos(phaseRad));
+                }
+                turret.RotateToward(scanDir, 0f);
+            }
+            else if (owned &&
+                     !traits.IsCommanderTurret &&
+                     (!AiCore.IsUnityAlive(gunner) || !AiCore.IsAnyHumanPlayerSoldier(gunner)) &&
+                     curTargetPtr == IntPtr.Zero &&
+                     !ai.HasRadioSupportRequest &&
+                     traits.VehHandles != null &&
+                     now < traits.VehHandles.UnderFireUntil)
+            {
+                Vector3 firePos = turret.GetFirePos();
+                Vector3 threatPos = AiCore.TryGetSpottableCenter(traits.VehHandles.UnderFireAttacker, out Vector3 livePos)
+                    ? livePos
+                    : traits.VehHandles.UnderFireFromPos;
+                Vector3 toThreat = AiCore.VecSub(in threatPos, in firePos);
+                float d = AiCore.VecMag(in toThreat);
+                if (d >= 4.0f)
+                {
+                    Vector3 threatDir = AiCore.VecScale(in toThreat, 1.0f / d);
+                    if (turret.CanShootInDirection(threatDir, 1.0f))
+                    {
+                        turret.RotateToward(threatDir, 0f);
+                    }
+                }
+            }
+
+            // Dynamic Human Turret / Emplacement Sight-Lay & Trail-Shift Reaction Time:
+            // Native TurretAI.AutoPilot rotates toward CurrentVisibleTarget while holding trigger pull until
+            // Time.time > nextFireCheckTime (0x180830E26). Pre-sighted lanes react quickly (0.22s-0.38s),
+            // whereas flanked static AT/HMG emplacements and off-bore tank turrets require human sight-lay settle!
+            IntPtr prevReactionTargetPtr = IntPtr.Zero;
+            if (VisionConfig.EnableDynamicHumanReactionTime.Value)
+            {
+                if (owned && !traits.IsCommanderTurret && curTargetPtr != IntPtr.Zero)
+                {
+                    _turretSightReaction.TryGetValue(turretPtr, out TurretSightReactionState rState);
+                    prevReactionTargetPtr = rState.LastTargetPtr;
+                    if (curTargetPtr != rState.LastTargetPtr || (now - rState.LastSeenTime) > 2.4f)
+                    {
+                        Spottable curTarget = AiCore.GetCachedSpottableByPtr(curTargetPtr);
+                        if (!ReferenceEquals(curTarget, null) && curTarget != null)
+                        {
+                            Vector3 fDir = turret.GetFireDir();
+                            Vector3 tCenter = curTarget.GetCenterOfUnit();
+                            Vector3 fPos = turret.GetFirePos();
+                            Vector3 toT = AiCore.VecSub(in tCenter, in fPos);
+                            float offBoreDeg = AiCore.VecAngle(in fDir, in toT);
+                            float vet01 = AiCore.IsUnityAlive(gunner) ? GetVeterancy01(gunner) : 0f;
+                            float jitter = (AiCore.GetDeterministicHash(turretPtr, curTargetPtr.GetHashCode()) & 31) * 0.0055f;
+
+                            float delay;
+                            if (offBoreDeg <= 12.0f)
+                            {
+                                // Pre-sighted lane: sights already laid on approach sector
+                                delay = 0.22f + jitter;
+                            }
+                            else if (traits.VehHandles != null && traits.VehHandles.IsStaticEmplacement && !traits.IsAA && offBoreDeg > 28.0f)
+                            {
+                                // Flanked static AT gun / tripod HMG: heavy manual trail / traverse shift
+                                delay = AiCore.Lerp(0.78f, 1.25f, AiCore.Clamp01((offBoreDeg - 28.0f) / 90.0f)) + jitter;
+                            }
+                            else if (traits.IsAA || (traits.VehHandles != null && traits.VehHandles.IsPlane))
+                            {
+                                // AA mount or defensive air gunner tracking fast lead-ring target
+                                delay = 0.28f + AiCore.Clamp01(offBoreDeg / 160.0f) * 0.22f + jitter * 0.8f;
+                            }
+                            else
+                            {
+                                // Tank / armored turret traverse + optical reticle settle
+                                delay = 0.34f + AiCore.Clamp01(offBoreDeg / 120.0f) * 0.34f + jitter;
+                            }
+
+                            if (rState.LastSeenTime > 0f && (now - rState.LastSeenTime) <= 2.0f && offBoreDeg <= 16.0f)
+                            {
+                                delay = AiCore.Min(delay, 0.18f);
+                            }
+
+                            delay *= AiCore.Lerp(1.0f, 0.78f, vet01);
+                            ai.nextFireCheckTime = AiCore.Max(ai.nextFireCheckTime, now + delay);
+                            ai.nextFireStopTime = 0f;
+                            rState.LockedUntil = now + 3.2f;
+                        }
+                    }
+
+                    rState.LastTargetPtr = curTargetPtr;
+                    rState.LastSeenTime = now;
+                    _turretSightReaction[turretPtr] = rState;
+
+                    if (now < ai.nextFireCheckTime)
+                    {
+                        turret.SetGunTriggerPressed(false, gunner);
+                    }
+                }
+            }
+
+            // Pre-empt friendly-fire BEFORE AutoPilot calls SetGunTriggerPressed(true) (which otherwise queues
+            // TurretGun.FireOnReloadDone even if Postfix sets triggerPressed = false!).
+            if (VisionConfig.FriendlyFireConeDegrees.Value > 0.1f &&
+                ShouldBlockTurretFriendlyFire(ai, turret, gunner))
+            {
+                turret.SetGunTriggerPressed(false, gunner);
+                ai.nextFireCheckTime = now + 0.30f;
+            }
+
+            if (!VisionConfig.EnableSmartVehicleAmmoSelection.Value)
+                return turret;
+
+            if (curTargetPtr != IntPtr.Zero)
+            {
+                bool hasPrevAmmo = _lastTurretTargetWasVehicle.TryGetValue(turretPtr, out bool prevWasVeh);
+                if (curTargetPtr != prevReactionTargetPtr || !hasPrevAmmo)
+                {
+                    bool isVehOrAir;
+                    if (AiCore.TryGetVehicleHandles(curTargetPtr, out AiCore.VehicleFastHandles tgtVh))
+                    {
+                        isVehOrAir = tgtVh.IsWheeledOrTank || tgtVh.IsAir;
+                    }
+                    else if (AiCore.TryGetSoldierHandles(curTargetPtr, out _))
+                    {
+                        isVehOrAir = false;
+                    }
+                    else
+                    {
+                        Spottable curTarget = AiCore.GetCachedSpottableByPtr(curTargetPtr);
+                        isVehOrAir = curTarget != null && (curTarget.IsWheeledVehicleOrTank() || curTarget.IsAirVehicle());
+                    }
+                    if (!hasPrevAmmo || prevWasVeh != isVehOrAir)
+                    {
+                        Spottable curTarget = AiCore.GetCachedSpottableByPtr(curTargetPtr);
+                        if (curTarget != null)
+                        {
+                            _lastTurretTargetWasVehicle[turretPtr] = isVehOrAir;
+                            ai.nextSwitchAmmoCheck = 0f;
+                            turret.SelectBestAmmo(curTarget);
+                        }
+                    }
+                }
+            }
+
+            return turret;
+        }
+
+        private static void RunTurretAutoPilotPostfix(TurretAI ai, Soldier gunner, Turret resolvedTurret)
+        {
+            if (!VisionConfig.EnableMod.Value ||
+                VisionConfig.FriendlyFireConeDegrees.Value <= 0.1f ||
+                !AiCore.IsUnityAlive(ai))
+            {
+                return;
+            }
+
+            Turret turret = AiCore.IsUnityAlive(resolvedTurret) ? resolvedTurret : AiCore.GetCachedTurretForAi(ai);
+            if (!AiCore.IsUnityAlive(turret) || !turret.IsFiring())
+                return;
+
+            if (ShouldBlockTurretFriendlyFire(ai, turret, gunner))
+            {
+                turret.SetGunTriggerPressed(false, gunner);
+            }
+        }
+
         [HarmonyPatch(typeof(TurretAI), nameof(TurretAI.AutoPilot))]
+        [NativeDetourTarget(typeof(TurretAI), nameof(TurretAI.AutoPilot), typeof(Soldier))]
         public static class TurretAI_AutoPilot_Patch
         {
-            public static void Prefix(TurretAI __instance, Soldier __0)
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+            private delegate void NativeAutoPilotDelegate(IntPtr selfPtr, IntPtr gunnerPtr, IntPtr methodInfo);
+
+            private static INativeDetour _nativeDetour;
+            private static NativeAutoPilotDelegate _nativeDetourDelegate;
+            private static NativeAutoPilotDelegate _origAutoPilot;
+
+            internal static bool InstallNativeDetour()
             {
+                if (_nativeDetour != null && _origAutoPilot != null)
+                    return true;
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value || __instance == null)
-                        return;
+                    if (!OperatingSystem.IsWindows() || IntPtr.Size != 8)
+                        return false;
 
-                    Turret turret = AiCore.GetCachedTurretForAi(__instance);
-                    if (turret == null || turret.Pointer == IntPtr.Zero)
-                        return;
-
-                    IntPtr turretPtr = turret.Pointer;
-                    _turretAiByTurretPtr[turretPtr] = __instance;
-
-                    float now = Time.time;
-                    IntPtr curTargetPtr = AiCore.GetRawTurretVisibleTargetPtr(__instance);
-                    Spottable curTarget = curTargetPtr != IntPtr.Zero ? __instance.CurrentVisibleTarget : null;
-                    if (curTargetPtr != IntPtr.Zero && (ReferenceEquals(curTarget, null) || curTarget == null || !AiCore.IsValidAliveSpottable(curTarget)))
+                    RuntimeHelpers.RunClassConstructor(typeof(TurretAI).TypeHandle);
+                    FieldInfo fi = typeof(TurretAI).GetField(
+                        "NativeMethodInfoPtr_AutoPilot_Public_Void_Soldier_0",
+                        BindingFlags.NonPublic | BindingFlags.Static);
+                    IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
+                    if (methodInfoPtr == IntPtr.Zero)
                     {
-                        __instance.CurrentVisibleTarget = null;
-                        __instance.targetInWeaponRange = false;
-                        curTarget = null;
-                        curTargetPtr = IntPtr.Zero;
-                        turret.SetGunTriggerPressed(false, __0);
+                        IntPtr cls = Il2CppClassPointerStore<TurretAI>.NativeClassPtr;
+                        if (cls != IntPtr.Zero)
+                            methodInfoPtr = IL2CPP.GetIl2CppMethod(cls, false, "AutoPilot", "System.Void", "Soldier");
                     }
+                    if (methodInfoPtr == IntPtr.Zero)
+                        return false;
+                    IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
+                    if (fnPtr == IntPtr.Zero)
+                        return false;
 
-                    AiCore.TurretFastTraits traits = AiCore.GetCachedTurretTraits(turret);
-                    Vehicle veh = traits.VehHandles != null ? traits.VehHandles.Ref : AiCore.GetCachedTurretVehicle(turret);
-                    bool owned = (__0 != null && AiCore.IsLocallyOwnedBot(__0)) || AiCore.IsLocallyOwnedVehicle(veh);
+                    _nativeDetourDelegate = NativeAutoPilotDetour;
+                    _nativeDetour = INativeDetour.CreateAndApply(fnPtr, _nativeDetourDelegate, out _origAutoPilot);
+                    return _nativeDetour != null && _origAutoPilot != null;
+                }
+                catch
+                {
+                    return false;
+                }
+            }
 
-                    if (owned &&
-                        !traits.IsCommanderTurret &&
-                        traits.VehHandles != null &&
-                        traits.VehHandles.IsStaticEmplacement &&
-                        veh != null &&
-                        now >= traits.VehHandles.NextStaticSelfPreservationCheckTime)
+            private static void NativeAutoPilotDetour(IntPtr selfPtr, IntPtr gunnerPtr, IntPtr methodInfo)
+            {
+                if (!VisionConfig.EnableMod.Value || selfPtr == IntPtr.Zero)
+                {
+                    _origAutoPilot?.Invoke(selfPtr, gunnerPtr, methodInfo);
+                    return;
+                }
+
+                TurretAI ai = null;
+                Soldier gunner = null;
+                Turret resolvedTurret = null;
+                try
+                {
+                    ai = AiCore.GetCachedTurretAiByPtr(selfPtr);
+                    if (!ReferenceEquals(ai, null))
                     {
-                        traits.VehHandles.NextStaticSelfPreservationCheckTime = now + 0.45f;
-                        AiCore.EnsureWorldSnapshot();
-                        Vector3 vehPos = traits.VehHandles.Tr != null ? traits.VehHandles.Tr.position : veh.transform.position;
-                        bool hasAmmo = HasAnyEmplacementTurretAmmo(veh, turret);
-                        TryReleaseStaleStaticEmplacementCrew(veh, turret, vehPos, hasAmmo, now, AiCore.WorldSquads, AiCore.WorldSquadCount);
-                        if (__0 != null && !__0.IsOnVehicle())
-                            return;
+                        gunner = gunnerPtr != IntPtr.Zero
+                            ? (AiCore.TryGetSoldierHandles(gunnerPtr, out AiCore.SoldierFastHandles gH)
+                                ? gH.Ref
+                                : Il2CppInterop.Runtime.Runtime.Il2CppObjectPool.Get<Soldier>(gunnerPtr))
+                            : null;
+                        resolvedTurret = RunTurretAutoPilotPrefix(ai, gunner);
                     }
+                }
+                catch { }
 
-                    // Active 360-Degree Tank Commander Periscope / Cupola Horizon Scan & Under-Fire Slewing:
-                    // Native TurretAI.AutoPilot (0x180830802) returns immediately when CurrentVisibleTarget == null without
-                    // ever calling TurretCommander.RotateToward or slewing main/coax/AA turrets toward incoming fire!
-                    // Priority #0: slew toward active incoming attacker bearing when idle; otherwise commander scans gunfire / 360.
-                    if (owned && traits.IsCommanderTurret && curTargetPtr == IntPtr.Zero)
-                    {
-                        string cmdFac = __0 != null ? AiCore.GetCachedFaction(__0) : null;
-                        if (string.IsNullOrEmpty(cmdFac))
-                            cmdFac = GetVehicleCrewFaction(veh, turret);
-                        Vector3 scanDir;
-                        if (traits.VehHandles != null &&
-                            now < traits.VehHandles.UnderFireUntil)
-                        {
-                            Vector3 ufTargetPos = AiCore.TryGetSpottableCenter(traits.VehHandles.UnderFireAttacker, out Vector3 liveUfPos)
-                                ? liveUfPos
-                                : traits.VehHandles.UnderFireFromPos;
-                            Vector3 toUf = ufTargetPos - turret.GetFirePos();
-                            scanDir = toUf.sqrMagnitude > 0.25f ? toUf.normalized : Vector3.forward;
-                        }
-                        else if (!string.IsNullOrEmpty(cmdFac) &&
-                                 VisionPatches.TryGetDominantEnemyGunfireDirection(turret.GetFirePos(), cmdFac, 185f, 3.5f, out Vector3 gunDir, out _, out _))
-                        {
-                            scanDir = gunDir;
-                        }
-                        else
-                        {
-                            float phaseRad = (now * 55.0f + ((turretPtr.ToInt64() & 15L) * 24.0f)) * Mathf.Deg2Rad;
-                            scanDir = new Vector3(Mathf.Sin(phaseRad), 0f, Mathf.Cos(phaseRad));
-                        }
-                        turret.RotateToward(scanDir, 0f);
-                    }
-                    else if (owned &&
-                             !traits.IsCommanderTurret &&
-                             (__0 == null || !AiCore.IsAnyHumanPlayerSoldier(__0)) &&
-                             curTargetPtr == IntPtr.Zero &&
-                             !__instance.HasRadioSupportRequest &&
-                             traits.VehHandles != null &&
-                             now < traits.VehHandles.UnderFireUntil)
-                    {
-                        Vector3 firePos = turret.GetFirePos();
-                        Vector3 threatPos = AiCore.TryGetSpottableCenter(traits.VehHandles.UnderFireAttacker, out Vector3 livePos)
-                            ? livePos
-                            : traits.VehHandles.UnderFireFromPos;
-                        Vector3 toThreat = threatPos - firePos;
-                        float d = toThreat.magnitude;
-                        if (d >= 4.0f)
-                        {
-                            Vector3 threatDir = toThreat / d;
-                            if (turret.CanShootInDirection(threatDir, 1.0f))
-                            {
-                                turret.RotateToward(threatDir, 0f);
-                            }
-                        }
-                    }
+                _origAutoPilot?.Invoke(selfPtr, gunnerPtr, methodInfo);
 
-                    // Dynamic Human Turret / Emplacement Sight-Lay & Trail-Shift Reaction Time:
-                    // Native TurretAI.AutoPilot rotates toward CurrentVisibleTarget while holding trigger pull until
-                    // Time.time > nextFireCheckTime (0x180830E26). Pre-sighted lanes react quickly (0.22s-0.38s),
-                    // whereas flanked static AT/HMG emplacements and off-bore tank turrets require human sight-lay settle!
-                    IntPtr prevReactionTargetPtr = IntPtr.Zero;
-                    if (VisionConfig.EnableDynamicHumanReactionTime.Value)
-                    {
-                        if (owned && !traits.IsCommanderTurret && curTargetPtr != IntPtr.Zero && curTarget != null)
-                        {
-                            _turretSightReaction.TryGetValue(turretPtr, out TurretSightReactionState rState);
-                            prevReactionTargetPtr = rState.LastTargetPtr;
-                            if (curTargetPtr != rState.LastTargetPtr || (now - rState.LastSeenTime) > 2.4f)
-                            {
-                                float offBoreDeg = Vector3.Angle(turret.GetFireDir(), curTarget.GetCenterOfUnit() - turret.GetFirePos());
-                                float vet01 = __0 != null ? GetVeterancy01(__0) : 0f;
-                                float jitter = (AiCore.GetDeterministicHash(turretPtr, curTargetPtr.GetHashCode()) & 31) * 0.0055f;
-
-                                float delay;
-                                if (offBoreDeg <= 12.0f)
-                                {
-                                    // Pre-sighted lane: sights already laid on approach sector
-                                    delay = 0.22f + jitter;
-                                }
-                                else if (traits.VehHandles != null && traits.VehHandles.IsStaticEmplacement && !traits.IsAA && offBoreDeg > 28.0f)
-                                {
-                                    // Flanked static AT gun / tripod HMG: heavy manual trail / traverse shift
-                                    delay = Mathf.Lerp(0.78f, 1.25f, Mathf.Clamp01((offBoreDeg - 28.0f) / 90.0f)) + jitter;
-                                }
-                                else if (traits.IsAA || (traits.VehHandles != null && traits.VehHandles.IsPlane))
-                                {
-                                    // AA mount or defensive air gunner tracking fast lead-ring target
-                                    delay = 0.28f + Mathf.Clamp01(offBoreDeg / 160.0f) * 0.22f + jitter * 0.8f;
-                                }
-                                else
-                                {
-                                    // Tank / armored turret traverse + optical reticle settle
-                                    delay = 0.34f + Mathf.Clamp01(offBoreDeg / 120.0f) * 0.34f + jitter;
-                                }
-
-                                if (rState.LastSeenTime > 0f && (now - rState.LastSeenTime) <= 2.0f && offBoreDeg <= 16.0f)
-                                {
-                                    delay = Mathf.Min(delay, 0.18f);
-                                }
-
-                                delay *= Mathf.Lerp(1.0f, 0.78f, vet01);
-                                __instance.nextFireCheckTime = Mathf.Max(__instance.nextFireCheckTime, now + delay);
-                                __instance.nextFireStopTime = 0f;
-                                rState.LockedUntil = now + 3.2f;
-                            }
-
-                            rState.LastTargetPtr = curTargetPtr;
-                            rState.LastSeenTime = now;
-                            _turretSightReaction[turretPtr] = rState;
-
-                            if (now < __instance.nextFireCheckTime)
-                            {
-                                turret.SetGunTriggerPressed(false, __0);
-                            }
-                        }
-                    }
-
-                    // Pre-empt friendly-fire BEFORE AutoPilot calls SetGunTriggerPressed(true) (which otherwise queues
-                    // TurretGun.FireOnReloadDone even if Postfix sets triggerPressed = false!).
-                    if (VisionConfig.FriendlyFireConeDegrees.Value > 0.1f &&
-                        ShouldBlockTurretFriendlyFire(__instance, turret, __0))
-                    {
-                        turret.SetGunTriggerPressed(false, __0);
-                        __instance.nextFireCheckTime = now + 0.30f;
-                    }
-
-                    if (!VisionConfig.EnableSmartVehicleAmmoSelection.Value)
-                        return;
-
-                    if (curTargetPtr != IntPtr.Zero && curTarget != null)
-                    {
-                        bool hasPrevAmmo = _lastTurretTargetWasVehicle.TryGetValue(turretPtr, out bool prevWasVeh);
-                        if (curTargetPtr != prevReactionTargetPtr || !hasPrevAmmo)
-                        {
-                            bool isVehOrAir = AiCore.TryGetVehicleHandles(curTargetPtr, out AiCore.VehicleFastHandles tgtVh)
-                                ? (tgtVh.IsWheeledOrTank || tgtVh.IsAir)
-                                : (!AiCore.TryGetSoldierHandles(curTargetPtr, out _) &&
-                                   (curTarget.IsWheeledVehicleOrTank() || curTarget.IsAirVehicle()));
-                            if (!hasPrevAmmo || prevWasVeh != isVehOrAir)
-                            {
-                                _lastTurretTargetWasVehicle[turretPtr] = isVehOrAir;
-                                __instance.nextSwitchAmmoCheck = 0f;
-                                turret.SelectBestAmmo(curTarget);
-                            }
-                        }
-                    }
+                try
+                {
+                    if (!ReferenceEquals(ai, null))
+                        RunTurretAutoPilotPostfix(ai, gunner, resolvedTurret);
                 }
                 catch { }
             }
 
-            public static void Postfix(TurretAI __instance, Soldier __0)
+            public static void Prefix(TurretAI __instance, Soldier __0, out Turret __state)
+            {
+                __state = null;
+                try
+                {
+                    __state = RunTurretAutoPilotPrefix(__instance, __0);
+                }
+                catch { }
+            }
+
+            public static void Postfix(TurretAI __instance, Soldier __0, Turret __state)
             {
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value ||
-                        VisionConfig.FriendlyFireConeDegrees.Value <= 0.1f ||
-                        __instance == null)
-                    {
-                        return;
-                    }
-
-                    Turret turret = __instance.turret;
-                    if (turret == null || turret.Pointer == IntPtr.Zero || !turret.IsFiring())
-                        return;
-
-                    if (ShouldBlockTurretFriendlyFire(__instance, turret, __0))
-                    {
-                        turret.SetGunTriggerPressed(false, __0);
-                    }
+                    RunTurretAutoPilotPostfix(__instance, __0, __state);
                 }
                 catch { }
             }
@@ -1399,13 +1622,181 @@ namespace EasyRed2HumanAI
             }
         }
 
+        private static AiCore.VehicleFastHandles RunAiPlaneUpdatePrefix(AIPlane plane, AiCore.VehicleFastHandles vh)
+        {
+            if (!VisionConfig.EnableMod.Value || !AiCore.IsUnityAlive(plane))
+                return vh;
+
+            if (vh == null)
+                vh = AiCore.GetCachedVehicleHandlesForAiPlane(plane);
+            VehiclePlane vp = vh != null ? vh.Plane : null;
+            if (!AiCore.IsUnityAlive(vp) || !AiCore.IsLocallyOwnedVehicle(vp))
+                return vh;
+
+            // Easter Egg: Imperial Japanese Tokkōtai (Kamikaze) terminal dive when crippled
+            if (vh.IsActiveKamikaze || !vh.KamikazeFactionChecked || !vh.CannotBeKamikaze)
+            {
+                TryExecuteJapaneseKamikazeDive(plane, false, vh);
+                if (IsJapaneseKamikazeActive(plane, vh))
+                    return vh;
+            }
+
+            if (VisionConfig.EnableCombinedArmsPrioritySupport.Value)
+            {
+                TrySteerAircraftOrbitTowardKnownThreat(plane, vh);
+            }
+
+            UpdateAircraftDiveTerrainSafetyAndPersonality(plane, vh);
+            return vh;
+        }
+
+        private static void RunAiPlaneUpdatePostfix(AIPlane plane, AiCore.VehicleFastHandles vh)
+        {
+            if (vh == null && AiCore.IsUnityAlive(plane))
+                vh = AiCore.GetCachedVehicleHandlesForAiPlane(plane);
+
+            if (vh != null && (vh.IsActiveKamikaze || !vh.KamikazeFactionChecked || !vh.CannotBeKamikaze) &&
+                IsJapaneseKamikazeActive(plane, vh))
+            {
+                TryExecuteJapaneseKamikazeDive(plane, true, vh);
+                return;
+            }
+
+            // Pilot Attack-Run / Dogfight Sight Alignment Reaction:
+            // Prevent frame-zero laser bursts the instant targetToAttack switches; hold pilot gun trigger
+            // for 0.42s-0.78s while the pilot aligns the reflector gunsight onto the new target!
+            VehiclePlane vp = vh != null ? vh.Plane : null;
+            if (VisionConfig.EnableMod.Value &&
+                VisionConfig.EnableDynamicHumanReactionTime.Value &&
+                AiCore.IsUnityAlive(plane) &&
+                AiCore.IsUnityAlive(vp) &&
+                AiCore.IsLocallyOwnedVehicle(vp))
+            {
+                IntPtr planePtr = plane.Pointer;
+                IntPtr tgtPtr = AiCore.GetRawPlaneTargetToAttackPtr(plane);
+                _planeAttackReaction.TryGetValue(planePtr, out PlaneAttackReactionState pState);
+
+                if (tgtPtr != IntPtr.Zero)
+                {
+                    float now = AiCore.FastTime;
+                    if (tgtPtr != pState.LastTargetPtr)
+                    {
+                        SoldierPersonality pilotPers = GetVehicleCrewPersonality(vp);
+                        float jitter = (AiCore.GetDeterministicHash(planePtr, tgtPtr.GetHashCode()) & 31) * 0.009f;
+                        float delay = 0.48f + jitter;
+                        if (pilotPers == SoldierPersonality.Pilot_Ace)
+                            delay *= 0.74f;
+                        else if (pilotPers == SoldierPersonality.Pilot_Disciplined)
+                            delay *= 0.90f;
+
+                        pState.LastTargetPtr = tgtPtr;
+                        pState.HoldFireUntil = now + delay;
+                        _planeAttackReaction[planePtr] = pState;
+                    }
+
+                    if (now < pState.HoldFireUntil)
+                    {
+                        Turret pilotGun = plane.GetPilotGun();
+                        if (AiCore.IsUnityAlive(pilotGun))
+                            pilotGun.SetGunTriggerPressed(false, null);
+                    }
+                }
+                else if (pState.LastTargetPtr != IntPtr.Zero)
+                {
+                    pState.LastTargetPtr = IntPtr.Zero;
+                    pState.HoldFireUntil = 0f;
+                    _planeAttackReaction[planePtr] = pState;
+                }
+            }
+        }
+
         [HarmonyPatch(typeof(AIPlane), nameof(AIPlane.Update))]
+        [NativeDetourTarget(typeof(AIPlane), nameof(AIPlane.Update))]
         public static class AIPlane_Update_Patch
         {
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+            private delegate void NativePlaneUpdateDelegate(IntPtr selfPtr, IntPtr methodInfo);
+
+            private static INativeDetour _nativeDetour;
+            private static NativePlaneUpdateDelegate _nativeDetourDelegate;
+            private static NativePlaneUpdateDelegate _origPlaneUpdate;
+
             public struct PlaneUpdateState
             {
                 public long ProfStart;
                 public AiCore.VehicleFastHandles Vh;
+            }
+
+            internal static bool InstallNativeDetour()
+            {
+                if (_nativeDetour != null && _origPlaneUpdate != null)
+                    return true;
+                try
+                {
+                    if (!OperatingSystem.IsWindows() || IntPtr.Size != 8)
+                        return false;
+
+                    RuntimeHelpers.RunClassConstructor(typeof(AIPlane).TypeHandle);
+                    FieldInfo fi = typeof(AIPlane).GetField(
+                        "NativeMethodInfoPtr_Update_Private_Void_0",
+                        BindingFlags.NonPublic | BindingFlags.Static);
+                    IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
+                    if (methodInfoPtr == IntPtr.Zero)
+                    {
+                        IntPtr cls = Il2CppClassPointerStore<AIPlane>.NativeClassPtr;
+                        if (cls != IntPtr.Zero)
+                            methodInfoPtr = IL2CPP.GetIl2CppMethod(cls, false, "Update", "System.Void");
+                    }
+                    if (methodInfoPtr == IntPtr.Zero)
+                        return false;
+                    IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
+                    if (fnPtr == IntPtr.Zero)
+                        return false;
+
+                    _nativeDetourDelegate = NativePlaneUpdateDetour;
+                    _nativeDetour = INativeDetour.CreateAndApply(fnPtr, _nativeDetourDelegate, out _origPlaneUpdate);
+                    return _nativeDetour != null && _origPlaneUpdate != null;
+                }
+                catch
+                {
+                    return false;
+                }
+            }
+
+            private static void NativePlaneUpdateDetour(IntPtr selfPtr, IntPtr methodInfo)
+            {
+                long profStart = HitchProfiler.BeginTopLevel();
+                AiCore.VehicleFastHandles vh = null;
+                bool modOn = false;
+                try
+                {
+                    modOn = VisionConfig.EnableMod.Value && selfPtr != IntPtr.Zero && AiCore.IsUnityNativePtrAlive(selfPtr);
+                    if (modOn)
+                    {
+                        vh = AiCore.GetOrCreateVehicleHandlesByAiPlanePtr(selfPtr);
+                        if (vh != null && !ReferenceEquals(vh.AiPlane, null))
+                            vh = RunAiPlaneUpdatePrefix(vh.AiPlane, vh);
+                    }
+                }
+                catch { }
+
+                _origPlaneUpdate?.Invoke(selfPtr, methodInfo);
+
+                try
+                {
+                    if (modOn)
+                    {
+                        if (vh == null)
+                            vh = AiCore.GetOrCreateVehicleHandlesByAiPlanePtr(selfPtr);
+                        if (vh != null && !ReferenceEquals(vh.AiPlane, null))
+                            RunAiPlaneUpdatePostfix(vh.AiPlane, vh);
+                    }
+                }
+                catch { }
+                finally
+                {
+                    HitchProfiler.End(HitchBucket.Aircraft, profStart);
+                }
             }
 
             public static void Prefix(AIPlane __instance, out PlaneUpdateState __state)
@@ -1416,26 +1807,7 @@ namespace EasyRed2HumanAI
                 };
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value || __instance == null)
-                        return;
-
-                    AiCore.VehicleFastHandles vh = AiCore.GetCachedVehicleHandlesForAiPlane(__instance);
-                    __state.Vh = vh;
-                    VehiclePlane vp = vh != null ? vh.Plane : null;
-                    if (vp == null || !AiCore.IsLocallyOwnedVehicle(vp))
-                        return;
-
-                    // Easter Egg: Imperial Japanese Tokkōtai (Kamikaze) terminal dive when crippled
-                    TryExecuteJapaneseKamikazeDive(__instance, false, vh);
-                    if (IsJapaneseKamikazeActive(__instance, vh))
-                        return;
-
-                    if (VisionConfig.EnableCombinedArmsPrioritySupport.Value)
-                    {
-                        TrySteerAircraftOrbitTowardKnownThreat(__instance, vh);
-                    }
-
-                    UpdateAircraftDiveTerrainSafetyAndPersonality(__instance, vh);
+                    __state.Vh = RunAiPlaneUpdatePrefix(__instance, null);
                 }
                 catch { }
             }
@@ -1444,60 +1816,7 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
-                    AiCore.VehicleFastHandles vh = __state.Vh ?? (__instance != null ? AiCore.GetCachedVehicleHandlesForAiPlane(__instance) : null);
-                    if (IsJapaneseKamikazeActive(__instance, vh))
-                    {
-                        TryExecuteJapaneseKamikazeDive(__instance, true, vh);
-                    }
-                    else
-                    {
-                        // Pilot Attack-Run / Dogfight Sight Alignment Reaction:
-                        // Prevent frame-zero laser bursts the instant targetToAttack switches; hold pilot gun trigger
-                        // for 0.42s-0.78s while the pilot aligns the reflector gunsight onto the new target!
-                        VehiclePlane vp = vh != null ? vh.Plane : null;
-                        if (VisionConfig.EnableMod.Value &&
-                            VisionConfig.EnableDynamicHumanReactionTime.Value &&
-                            __instance != null &&
-                            vp != null &&
-                            AiCore.IsLocallyOwnedVehicle(vp))
-                        {
-                            IntPtr planePtr = __instance.Pointer;
-                            IntPtr tgtPtr = AiCore.GetRawPlaneTargetToAttackPtr(__instance);
-                            _planeAttackReaction.TryGetValue(planePtr, out PlaneAttackReactionState pState);
-
-                            if (tgtPtr != IntPtr.Zero)
-                            {
-                                float now = Time.time;
-                                if (tgtPtr != pState.LastTargetPtr)
-                                {
-                                    SoldierPersonality pilotPers = GetVehicleCrewPersonality(vp);
-                                    float jitter = (AiCore.GetDeterministicHash(planePtr, tgtPtr.GetHashCode()) & 31) * 0.009f;
-                                    float delay = 0.48f + jitter;
-                                    if (pilotPers == SoldierPersonality.Pilot_Ace)
-                                        delay *= 0.74f;
-                                    else if (pilotPers == SoldierPersonality.Pilot_Disciplined)
-                                        delay *= 0.90f;
-
-                                    pState.LastTargetPtr = tgtPtr;
-                                    pState.HoldFireUntil = now + delay;
-                                    _planeAttackReaction[planePtr] = pState;
-                                }
-
-                                if (now < pState.HoldFireUntil)
-                                {
-                                    Turret pilotGun = __instance.GetPilotGun();
-                                    if (pilotGun != null)
-                                        pilotGun.SetGunTriggerPressed(false, null);
-                                }
-                            }
-                            else if (pState.LastTargetPtr != IntPtr.Zero)
-                            {
-                                pState.LastTargetPtr = IntPtr.Zero;
-                                pState.HoldFireUntil = 0f;
-                                _planeAttackReaction[planePtr] = pState;
-                            }
-                        }
-                    }
+                    RunAiPlaneUpdatePostfix(__instance, __state.Vh);
                 }
                 catch { }
                 finally

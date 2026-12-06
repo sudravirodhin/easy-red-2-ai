@@ -1,6 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using BepInEx.Unity.IL2CPP.Hook;
 using HarmonyLib;
+using Il2CppInterop.Runtime;
 using UnityEngine;
 
 namespace EasyRed2HumanAI
@@ -10,6 +15,8 @@ namespace EasyRed2HumanAI
         // =====================================================================
         // Friendly Infantry Right-of-Way & Anti-Roadkill
         // =====================================================================
+        private static readonly HashSet<IntPtr> _nonSoldierTriggerColliders = new HashSet<IntPtr>(256);
+
         private static bool TryGetColliderLocalBox(Collider c, out Vector3 center, out Vector3 ext)
         {
             BoxCollider box = c.TryCast<BoxCollider>();
@@ -552,23 +559,23 @@ namespace EasyRed2HumanAI
             ref bool aiInBrakeCorridor)
         {
             AiCore.SoldierFastHandles sHandles = AiCore.GetOrCreateSoldierHandles(s);
-            if (sHandles == null || sHandles.Tr == null || !s.IsAlive || s.IsOnVehicle())
+            if (sHandles == null || !AiCore.IsUnityAlive(sHandles.Tr) || !AiCore.IsAliveFast(s) || AiCore.IsOnVehicleFast(s))
                 return;
 
             string sFac = AiCore.GetCachedFaction(sHandles, now);
             if (string.IsNullOrEmpty(sFac) || !AiCore.AreSameSideFactions(vehFaction, sFac))
                 return;
 
-            Vector3 sPos = sHandles.Tr.position;
-            Vector3 delta = sPos - vehPos;
-            if (Mathf.Abs(delta.y) > 3.2f)
+            Vector3 sPos = AiCore.GetCachedPosition(sHandles, AiCore.FastFrameCount);
+            Vector3 delta = AiCore.VecSub(sPos, vehPos);
+            if (AiCore.Abs(delta.y) > 3.2f)
                 return;
 
-            float fwdDist = Vector3.Dot(delta, travelDir);
+            float fwdDist = AiCore.VecDot(delta, travelDir);
             if (fwdDist < minStepAsideFwd || fwdDist > maxStepAsideFwd)
                 return;
 
-            float latAbs = Mathf.Abs(Vector3.Dot(delta, vehRight));
+            float latAbs = AiCore.Abs(AiCore.VecDot(delta, vehRight));
             if (latAbs > stepAsideHalfWidth)
                 return;
 
@@ -592,14 +599,18 @@ namespace EasyRed2HumanAI
 
         private static bool ShouldYieldToFriendlyInfantry(AIVehicle aiVeh, Vehicle veh, bool isReversing)
         {
-            if (veh == null || veh.Pointer == IntPtr.Zero || veh.transform == null)
+            if (!AiCore.IsUnityAlive(veh))
+                return false;
+
+            AiCore.VehicleFastHandles vehH = AiCore.GetOrCreateVehicleHandles(veh);
+            Transform tr = (vehH != null && AiCore.IsUnityAlive(vehH.Tr)) ? vehH.Tr : veh.transform;
+            if (!AiCore.IsUnityAlive(tr))
                 return false;
 
             if (!AiCore.IsLocallyOwnedVehicle(veh) || AiCore.IsAnyHumanPlayerDriving(veh))
                 return false;
 
-            AiCore.VehicleFastHandles vehH = AiCore.GetOrCreateVehicleHandles(veh);
-            float now = Time.time;
+            float now = AiCore.FastTime;
 
             // Fast cached path between 0.18s spatial checks
             if (vehH != null && now < vehH.NextPedestrianScanTime)
@@ -611,7 +622,7 @@ namespace EasyRed2HumanAI
                 vehH.NextPedestrianScanTime = now + 0.18f;
 
             // Always hold brake if a squadmate is actively repairing the vehicle
-            if (aiVeh != null && aiVeh.squadInside != null && aiVeh.squadInside.SomeoneIsRepairing())
+            if (AiCore.IsUnityAlive(aiVeh) && aiVeh.squadInside != null && aiVeh.squadInside.SomeoneIsRepairing())
             {
                 if (vehH != null)
                     vehH.YieldUntilTime = now + 0.25f;
@@ -622,40 +633,43 @@ namespace EasyRed2HumanAI
             if (string.IsNullOrEmpty(vehFaction))
                 return false;
 
-            Transform tr = veh.transform;
-            Vector3 vehPos = tr.position;
-            Vector3 travelDir = isReversing ? -tr.forward : tr.forward;
+            Vector3 vehPos = AiCore.FastGetPosition(tr);
+            Vector3 rawFwd = AiCore.FastGetForward(tr);
+            Vector3 travelDir = isReversing ? AiCore.VecScale(rawFwd, -1f) : rawFwd;
             travelDir.y = 0f;
-            if (travelDir.sqrMagnitude < 0.001f)
+            if (AiCore.VecSqrMag(travelDir) < 0.001f)
                 return false;
-            travelDir.Normalize();
+            travelDir = AiCore.VecNorm(travelDir);
 
-            Vector3 vehRight = tr.right;
-            vehRight.y = 0f;
-            vehRight = vehRight.sqrMagnitude > 0.001f ? vehRight.normalized : Vector3.right;
+            Vector3 rawRight = AiCore.FastGetRight(tr);
+            Vector3 vehRight = AiCore.Vec3(rawRight.x, 0f, rawRight.z);
+            vehRight = AiCore.VecSqrMag(vehRight) > 0.001f ? AiCore.VecNorm(vehRight) : AiCore.Vec3(1f, 0f, 0f);
 
             Vector4 obb = GetCachedVehicleLocalHullObb(veh);
             float halfWidth = obb.x;
             float halfLength = obb.y;
-            Vector3 hullCenter = vehPos + tr.right.normalized * obb.z + tr.forward.normalized * obb.w;
+            Vector3 hullRight = AiCore.VecNorm(rawRight);
+            Vector3 hullFwd = AiCore.VecNorm(rawFwd);
+            Vector3 hullCenter = AiCore.VecAddScaled(AiCore.VecAddScaled(vehPos, hullRight, obb.z), hullFwd, obb.w);
 
             float speedMs = 0f;
-            MovableVehicle mv = veh.TryCast<MovableVehicle>();
-            if (mv != null)
-                speedMs = Mathf.Abs(mv.GetCurrentSpeed());
+            MovableVehicle mv = (vehH != null && AiCore.IsUnityAlive(vehH.Movable)) ? vehH.Movable : veh.TryCast<MovableVehicle>();
+            if (AiCore.IsUnityAlive(mv))
+                speedMs = AiCore.Abs(mv.GetCurrentSpeed());
 
             float minStepAsideFwd = -halfLength * 0.35f;
-            float minBrakeFwd = Mathf.Max(0.25f, halfLength * 0.20f);
-            float maxStepAsideFwd = Mathf.Clamp(halfLength + 5.8f + speedMs * 0.85f, 6.0f, 17.5f);
-            float maxBrakeFwd = Mathf.Clamp(halfLength + 4.2f + speedMs * 0.75f, 4.8f, 14.0f);
+            float minBrakeFwd = AiCore.Max(0.25f, halfLength * 0.20f);
+            float maxStepAsideFwd = AiCore.Clamp(halfLength + 5.8f + speedMs * 0.85f, 6.0f, 17.5f);
+            float maxBrakeFwd = AiCore.Clamp(halfLength + 4.2f + speedMs * 0.75f, 4.8f, 14.0f);
             float stepAsideHalfWidth = halfWidth + 1.85f;
             float brakeHalfWidth = halfWidth + 0.85f;
 
             bool playerInBrakeCorridor = false;
             bool aiInBrakeCorridor = false;
 
-            Soldier player = Soldier.CurrentControlledSoldierOrNull();
-            if (player != null)
+            var lp = AiCore.GetCachedLocalPlayerHandles();
+            Soldier player = lp.HasPlayer ? lp.Soldier : null;
+            if (AiCore.IsUnityAlive(player))
             {
                 EvaluateFriendlySoldierInVehicleCorridor(
                     player, veh, vehFaction, hullCenter, travelDir, vehRight,
@@ -663,7 +677,7 @@ namespace EasyRed2HumanAI
                     now, ref playerInBrakeCorridor, ref aiInBrakeCorridor);
             }
 
-            Squad crewSquad = aiVeh != null ? aiVeh.squadInside : null;
+            Squad crewSquad = AiCore.IsUnityAlive(aiVeh) ? aiVeh.squadInside : null;
             if (crewSquad != null && crewSquad.units != null)
             {
                 var crewUnits = crewSquad.units;
@@ -694,14 +708,14 @@ namespace EasyRed2HumanAI
                     if (!AiCore.AreSameSideFactions(vehFaction, sqSnap.Faction))
                         continue;
 
-                    if ((sqSnap.RefPos - hullCenter).sqrMagnitude > 48f * 48f)
+                    if (AiCore.VecDistSq(sqSnap.RefPos, hullCenter) > 48f * 48f)
                         continue;
 
                     int uEnd = sqSnap.UnitStartIndex + sqSnap.UnitCount;
                     for (int i = sqSnap.UnitStartIndex; i < uEnd; i++)
                     {
                         Soldier f = soldiers[i].Ref;
-                        if (f != null)
+                        if (AiCore.IsUnityAlive(f))
                         {
                             EvaluateFriendlySoldierInVehicleCorridor(
                                 f, veh, vehFaction, hullCenter, travelDir, vehRight,
@@ -745,13 +759,209 @@ namespace EasyRed2HumanAI
             return false;
         }
 
+        private static AiCore.VehicleFastHandles ApplyMovableVehicleRoutinePrefix(AIVehicle aiVeh, AiCore.VehicleFastHandles bvh)
+        {
+            if (bvh == null)
+                bvh = AiCore.GetCachedVehicleHandlesForAiVehicle(aiVeh);
+            if (!VisionConfig.EnableFriendlyVehicleRightOfWay.Value || aiVeh.placingInUnstuck)
+                return bvh;
+
+            Vehicle veh = bvh != null ? bvh.Ref : null;
+            if (!AiCore.IsUnityAlive(veh) || bvh.Ptr == IntPtr.Zero)
+                return bvh;
+
+            float now = AiCore.FastTime;
+            if (!AiCore.IsAnyHumanPlayerInsideVehicle(veh) && AiCore.IsVehicleReservedByNearbyActiveHuman(veh, now))
+            {
+                float pauseUntil = now + 0.45f;
+                if (aiVeh.resumeDriveTime < pauseUntil)
+                    aiVeh.resumeDriveTime = pauseUntil;
+                return bvh;
+            }
+
+            RepairStation st = bvh.SeekingRepairStation;
+            if (AiCore.IsUnityAlive(st) && AiCore.IsUnityAlive(st.transform) && AiCore.IsUnityAlive(bvh.Tr))
+            {
+                float r = AiCore.Max(5.0f, st.radius) * 0.85f;
+                if (AiCore.VecDistSq(AiCore.FastGetPosition(bvh.Tr), AiCore.FastGetPosition(st.transform)) <= r * r)
+                {
+                    float pauseUntil = now + 0.35f;
+                    if (aiVeh.resumeDriveTime < pauseUntil)
+                        aiVeh.resumeDriveTime = pauseUntil;
+                    return bvh;
+                }
+            }
+            if (now < bvh.BoardingWaitUntil)
+            {
+                bool waitForBoarders = false;
+                if (!aiVeh.hasEnemy && veh.HasSpace())
+                {
+                    Squad sq = veh.GetSquadInside();
+                    if (sq != null && sq.units != null)
+                    {
+                        int uc = sq.units.Count;
+                        for (int ui = 0; ui < uc; ui++)
+                        {
+                            Soldier u = sq.units[ui];
+                            if (AiCore.IsUnityAlive(u) && AiCore.IsAliveFast(u) && !AiCore.IsOnVehicleFast(u) &&
+                                u.HasDestinationAssigned &&
+                                AiCore.GetRawTargetDestinationPtr(u) == bvh.Ptr)
+                            {
+                                waitForBoarders = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                if (waitForBoarders)
+                {
+                    float pauseUntil = now + 0.35f;
+                    if (aiVeh.resumeDriveTime < pauseUntil)
+                        aiVeh.resumeDriveTime = pauseUntil;
+                    return bvh;
+                }
+                bvh.BoardingWaitUntil = 0f;
+            }
+
+            bool isReversing = aiVeh.going_in_retro;
+            A.d vehPath = !isReversing ? AiCore.GetCachedAiVehiclePath(bvh, aiVeh) : null;
+            if (!isReversing && (vehPath == null || vehPath.NodesCount <= 0 || aiVeh.stopToShoot))
+                return bvh;
+
+            if (ShouldYieldToFriendlyInfantry(aiVeh, veh, isReversing))
+            {
+                // Setting resumeDriveTime uses AIVehicle.MovableVehicleRoutine's native pause branch:
+                // it calls veh.HoldBrake() + veh.Move(Vector2.zero) and bypasses VehicleStuckCheck()!
+                float pauseUntil = now + 0.24f;
+                if (aiVeh.resumeDriveTime < pauseUntil)
+                    aiVeh.resumeDriveTime = pauseUntil;
+            }
+            return bvh;
+        }
+
+        private static void ApplyMovableVehicleRoutinePostfix(AIVehicle aiVeh, AiCore.VehicleFastHandles vehH)
+        {
+            if (vehH == null)
+                vehH = AiCore.GetCachedVehicleHandlesForAiVehicle(aiVeh);
+            Vehicle veh = vehH != null ? vehH.Ref : null;
+            if (!AiCore.IsUnityAlive(veh) || vehH.Ptr == IntPtr.Zero)
+                return;
+
+            IntPtr vehPtr = vehH.Ptr;
+            float now = AiCore.FastTime;
+            _claimedVehicleDestinations[vehPtr] = aiVeh.setVehicleDestination;
+
+            vehH.AiVeh = aiVeh;
+            vehH.AiVehChecked = true;
+            TryEvaluateLoneDriverCombatOrBailout(aiVeh, veh, vehH, now);
+
+            if (VisionConfig.EnableSmartApcDismount.Value)
+            {
+                if (now >= vehH.NextApcCheckTime)
+                {
+                    vehH.NextApcCheckTime = now + 0.75f;
+                    TryDismountTransportUnderThreat(veh, aiVeh, false);
+                }
+            }
+
+            if (VisionConfig.EnableCombinedArmsPrioritySupport.Value)
+            {
+                if (now >= vehH.NextSupportSteerTime)
+                {
+                    vehH.NextSupportSteerTime = now + 2.5f;
+                    TrySteerVehicleTowardKnownThreat(aiVeh, veh, now);
+                }
+            }
+        }
+
         [HarmonyPatch(typeof(AIVehicle), nameof(AIVehicle.MovableVehicleRoutine))]
+        [NativeDetourTarget(typeof(AIVehicle), nameof(AIVehicle.MovableVehicleRoutine))]
         public static class AIVehicle_MovableVehicleRoutine_Patch
         {
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+            private delegate void NativeMovableRoutineDelegate(IntPtr selfPtr, IntPtr methodInfo);
+
+            private static INativeDetour _nativeDetour;
+            private static NativeMovableRoutineDelegate _nativeDetourDelegate;
+            private static NativeMovableRoutineDelegate _origMovableRoutine;
+
             public struct MovableRoutineState
             {
                 public long ProfStart;
                 public AiCore.VehicleFastHandles Vh;
+            }
+
+            internal static bool InstallNativeDetour()
+            {
+                if (_nativeDetour != null && _origMovableRoutine != null)
+                    return true;
+                try
+                {
+                    if (!OperatingSystem.IsWindows() || IntPtr.Size != 8)
+                        return false;
+
+                    RuntimeHelpers.RunClassConstructor(typeof(AIVehicle).TypeHandle);
+                    FieldInfo fi = typeof(AIVehicle).GetField(
+                        "NativeMethodInfoPtr_MovableVehicleRoutine_Private_Void_0",
+                        BindingFlags.NonPublic | BindingFlags.Static);
+                    IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
+                    if (methodInfoPtr == IntPtr.Zero)
+                    {
+                        IntPtr cls = Il2CppClassPointerStore<AIVehicle>.NativeClassPtr;
+                        if (cls != IntPtr.Zero)
+                            methodInfoPtr = IL2CPP.GetIl2CppMethod(cls, false, "MovableVehicleRoutine", "System.Void");
+                    }
+                    if (methodInfoPtr == IntPtr.Zero)
+                        return false;
+                    IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
+                    if (fnPtr == IntPtr.Zero)
+                        return false;
+
+                    _nativeDetourDelegate = NativeMovableRoutineDetour;
+                    _nativeDetour = INativeDetour.CreateAndApply(fnPtr, _nativeDetourDelegate, out _origMovableRoutine);
+                    return _nativeDetour != null && _origMovableRoutine != null;
+                }
+                catch
+                {
+                    return false;
+                }
+            }
+
+            private static void NativeMovableRoutineDetour(IntPtr selfPtr, IntPtr methodInfo)
+            {
+                long profStart = HitchProfiler.BeginTopLevel();
+                AiCore.VehicleFastHandles bvh = null;
+                bool modOn = false;
+                try
+                {
+                    modOn = VisionConfig.EnableMod.Value && selfPtr != IntPtr.Zero && AiCore.IsUnityNativePtrAlive(selfPtr);
+                    if (modOn)
+                    {
+                        bvh = AiCore.GetOrCreateVehicleHandlesByAiVehiclePtr(selfPtr);
+                        if (bvh != null && !ReferenceEquals(bvh.AiVeh, null))
+                            bvh = ApplyMovableVehicleRoutinePrefix(bvh.AiVeh, bvh);
+                    }
+                }
+                catch { }
+
+                _origMovableRoutine?.Invoke(selfPtr, methodInfo);
+
+                try
+                {
+                    if (modOn)
+                    {
+                        if (bvh == null)
+                            bvh = AiCore.GetOrCreateVehicleHandlesByAiVehiclePtr(selfPtr);
+                        if (bvh != null && !ReferenceEquals(bvh.AiVeh, null) && AiCore.IsUnityAlive(bvh.AiVeh))
+                            ApplyMovableVehicleRoutinePostfix(bvh.AiVeh, bvh);
+                    }
+                }
+                catch { }
+                finally
+                {
+                    HitchProfiler.End(HitchBucket.GroundVehicles, profStart);
+                }
             }
 
             public static void Prefix(AIVehicle __instance, out MovableRoutineState __state)
@@ -762,85 +972,10 @@ namespace EasyRed2HumanAI
                 };
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value || __instance == null)
+                    if (!VisionConfig.EnableMod.Value || !AiCore.IsUnityAlive(__instance))
                         return;
 
-                    AiCore.VehicleFastHandles bvh = AiCore.GetCachedVehicleHandlesForAiVehicle(__instance);
-                    __state.Vh = bvh;
-                    if (!VisionConfig.EnableFriendlyVehicleRightOfWay.Value || __instance.placingInUnstuck)
-                        return;
-
-                    Vehicle veh = bvh != null ? bvh.Ref : null;
-                    if (veh == null || bvh.Ptr == IntPtr.Zero)
-                        return;
-
-                    float now = Time.time;
-                    if (!AiCore.IsAnyHumanPlayerInsideVehicle(veh) && AiCore.IsVehicleReservedByNearbyActiveHuman(veh, now))
-                    {
-                        float pauseUntil = now + 0.45f;
-                        if (__instance.resumeDriveTime < pauseUntil)
-                            __instance.resumeDriveTime = pauseUntil;
-                        return;
-                    }
-
-                    RepairStation st = bvh.SeekingRepairStation;
-                    if (st != null && st.Pointer != IntPtr.Zero && st.transform != null && bvh.Tr != null)
-                    {
-                        float r = Mathf.Max(5.0f, st.radius) * 0.85f;
-                        if ((bvh.Tr.position - st.transform.position).sqrMagnitude <= r * r)
-                        {
-                            float pauseUntil = Time.time + 0.35f;
-                            if (__instance.resumeDriveTime < pauseUntil)
-                                __instance.resumeDriveTime = pauseUntil;
-                            return;
-                        }
-                    }
-                    if (Time.time < bvh.BoardingWaitUntil)
-                    {
-                        bool waitForBoarders = false;
-                        if (!__instance.hasEnemy && veh.HasSpace())
-                        {
-                            Squad sq = veh.GetSquadInside();
-                            if (sq != null && sq.units != null)
-                            {
-                                int uc = sq.units.Count;
-                                for (int ui = 0; ui < uc; ui++)
-                                {
-                                    Soldier u = sq.units[ui];
-                                    if (u != null && u.IsAlive && !u.IsOnVehicle() &&
-                                        u.HasDestinationAssigned &&
-                                        AiCore.GetRawTargetDestinationPtr(u) == bvh.Ptr)
-                                    {
-                                        waitForBoarders = true;
-                                        break;
-                                    }
-                                }
-                            }
-                        }
-
-                        if (waitForBoarders)
-                        {
-                            float pauseUntil = Time.time + 0.35f;
-                            if (__instance.resumeDriveTime < pauseUntil)
-                                __instance.resumeDriveTime = pauseUntil;
-                            return;
-                        }
-                        bvh.BoardingWaitUntil = 0f;
-                    }
-
-                    bool isReversing = __instance.going_in_retro;
-                    A.d vehPath = !isReversing ? AiCore.GetCachedAiVehiclePath(bvh, __instance) : null;
-                    if (!isReversing && (vehPath == null || vehPath.NodesCount <= 0 || __instance.stopToShoot))
-                        return;
-
-                    if (ShouldYieldToFriendlyInfantry(__instance, veh, isReversing))
-                    {
-                        // Setting resumeDriveTime uses AIVehicle.MovableVehicleRoutine's native pause branch:
-                        // it calls veh.HoldBrake() + veh.Move(Vector2.zero) and bypasses VehicleStuckCheck()!
-                        float pauseUntil = Time.time + 0.24f;
-                        if (__instance.resumeDriveTime < pauseUntil)
-                            __instance.resumeDriveTime = pauseUntil;
-                    }
+                    __state.Vh = ApplyMovableVehicleRoutinePrefix(__instance, null);
                 }
                 catch { }
             }
@@ -849,39 +984,10 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value || __instance == null)
+                    if (!VisionConfig.EnableMod.Value || !AiCore.IsUnityAlive(__instance))
                         return;
 
-                    AiCore.VehicleFastHandles vehH = __state.Vh ?? AiCore.GetCachedVehicleHandlesForAiVehicle(__instance);
-                    Vehicle veh = vehH != null ? vehH.Ref : null;
-                    if (veh == null || vehH.Ptr == IntPtr.Zero)
-                        return;
-
-                    IntPtr vehPtr = vehH.Ptr;
-                    float now = Time.time;
-                    _claimedVehicleDestinations[vehPtr] = __instance.setVehicleDestination;
-
-                    vehH.AiVeh = __instance;
-                    vehH.AiVehChecked = true;
-                    TryEvaluateLoneDriverCombatOrBailout(__instance, veh, vehH, now);
-
-                    if (VisionConfig.EnableSmartApcDismount.Value)
-                    {
-                        if (now >= vehH.NextApcCheckTime)
-                        {
-                            vehH.NextApcCheckTime = now + 0.75f;
-                            TryDismountTransportUnderThreat(veh, __instance, false);
-                        }
-                    }
-
-                    if (VisionConfig.EnableCombinedArmsPrioritySupport.Value)
-                    {
-                        if (now >= vehH.NextSupportSteerTime)
-                        {
-                            vehH.NextSupportSteerTime = now + 2.5f;
-                            TrySteerVehicleTowardKnownThreat(__instance, veh, now);
-                        }
-                    }
+                    ApplyMovableVehicleRoutinePostfix(__instance, __state.Vh);
                 }
                 catch { }
                 finally
@@ -891,65 +997,158 @@ namespace EasyRed2HumanAI
             }
         }
 
+        private static bool HandleVehicleTriggerEnterPrefix(VehicleWithWheels wheeled, Collider col, IntPtr colPtr)
+        {
+            if (_nonSoldierTriggerColliders.Contains(colPtr))
+                return true;
+
+            GameObject go = col.gameObject;
+            if (!AiCore.IsUnityAlive(go))
+                return true;
+
+            Soldier soldier = go.GetComponent<Soldier>() ?? go.GetComponentInParent<Soldier>();
+            if (!AiCore.IsUnityAlive(soldier))
+            {
+                if (_nonSoldierTriggerColliders.Count >= 2048)
+                    _nonSoldierTriggerColliders.Clear();
+                _nonSoldierTriggerColliders.Add(colPtr);
+                return true;
+            }
+
+            if (!AiCore.IsAliveFast(soldier))
+                return true;
+
+            string vehFaction = GetVehicleCrewFaction(wheeled);
+            string solFaction = AiCore.GetCachedFaction(soldier);
+            bool isSameFaction = !string.IsNullOrEmpty(vehFaction) &&
+                                 !string.IsNullOrEmpty(solFaction) &&
+                                 AiCore.AreSameSideFactions(vehFaction, solFaction);
+
+            if (isSameFaction)
+            {
+                // Friendly soldier: grant hit immunity and smoothly step AI bots clear of the hull/tracks!
+                soldier.DisableHitByVehicleFor(2.0f);
+
+                float now = AiCore.FastTime;
+                Transform vTr = wheeled.transform;
+                if (soldier.IsAI() && AiCore.IsUnityAlive(vTr))
+                {
+                    Vector4 obb = GetCachedVehicleLocalHullObb(wheeled);
+                    Vector3 rawFwd = AiCore.FastGetForward(vTr);
+                    Vector3 vehFwd = AiCore.Vec3(rawFwd.x, 0f, rawFwd.z);
+                    vehFwd = AiCore.VecSqrMag(vehFwd) > 0.001f ? AiCore.VecNorm(vehFwd) : AiCore.VecForward;
+                    Vector3 rawRight = AiCore.FastGetRight(vTr);
+                    Vector3 vehRight = AiCore.Vec3(rawRight.x, 0f, rawRight.z);
+                    vehRight = AiCore.VecSqrMag(vehRight) > 0.001f ? AiCore.VecNorm(vehRight) : AiCore.VecRight;
+                    Vector3 hullCenter = AiCore.VecAddScaled(AiCore.VecAddScaled(AiCore.FastGetPosition(vTr), vehRight, obb.z), vehFwd, obb.w);
+
+                    AiCore.SoldierFastHandles sHandles = AiCore.GetOrCreateSoldierHandles(soldier);
+                    TryEvadeFriendlyVehicleCorridor(soldier, sHandles != null ? sHandles.Ai : null, sHandles, wheeled, hullCenter, vehFwd, vehRight, obb.x, now, true);
+                }
+
+                if ((AiCore.IsAnyHumanPlayerSoldier(soldier) || AiCore.IsAnyHumanPlayerInsideVehicle(wheeled)) && TryRecordFriendlyYieldOrSave(AiCore.GetOrCreateVehicleHandles(wheeled), now))
+                {
+                    AiCore.LogDebug(
+                        "FriendlyRightOfWay",
+                        $"Prevented friendly {vehFaction} vehicle from roadkilling friendly {(AiCore.IsAnyHumanPlayerSoldier(soldier) ? "player" : "soldier")}.");
+                }
+
+                return false;
+            }
+
+            return true;
+        }
+
         [HarmonyPatch(typeof(VehicleWithWheels), nameof(VehicleWithWheels.OnTriggerEnter))]
+        [NativeDetourTarget(typeof(VehicleWithWheels), nameof(VehicleWithWheels.OnTriggerEnter), typeof(Collider))]
         public static class VehicleWithWheels_OnTriggerEnter_Patch
         {
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+            private delegate void NativeOnTriggerEnterDelegate(IntPtr selfPtr, IntPtr colPtr, IntPtr methodInfo);
+
+            private static INativeDetour _nativeDetour;
+            private static NativeOnTriggerEnterDelegate _nativeDetourDelegate;
+            private static NativeOnTriggerEnterDelegate _origOnTriggerEnter;
+
+            internal static bool InstallNativeDetour()
+            {
+                if (_nativeDetour != null && _origOnTriggerEnter != null)
+                    return true;
+                try
+                {
+                    if (!OperatingSystem.IsWindows() || IntPtr.Size != 8)
+                        return false;
+
+                    RuntimeHelpers.RunClassConstructor(typeof(VehicleWithWheels).TypeHandle);
+                    FieldInfo fi = typeof(VehicleWithWheels).GetField(
+                        "NativeMethodInfoPtr_OnTriggerEnter_Private_Void_Collider_0",
+                        BindingFlags.NonPublic | BindingFlags.Static);
+                    IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
+                    if (methodInfoPtr == IntPtr.Zero)
+                    {
+                        IntPtr cls = Il2CppClassPointerStore<VehicleWithWheels>.NativeClassPtr;
+                        if (cls != IntPtr.Zero)
+                            methodInfoPtr = IL2CPP.GetIl2CppMethod(cls, false, "OnTriggerEnter", "System.Void", "UnityEngine.Collider");
+                    }
+                    if (methodInfoPtr == IntPtr.Zero)
+                        return false;
+                    IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
+                    if (fnPtr == IntPtr.Zero)
+                        return false;
+
+                    _nativeDetourDelegate = NativeOnTriggerEnterDetour;
+                    _nativeDetour = INativeDetour.CreateAndApply(fnPtr, _nativeDetourDelegate, out _origOnTriggerEnter);
+                    return _nativeDetour != null && _origOnTriggerEnter != null;
+                }
+                catch
+                {
+                    return false;
+                }
+            }
+
+            private static void NativeOnTriggerEnterDetour(IntPtr selfPtr, IntPtr colPtr, IntPtr methodInfo)
+            {
+                try
+                {
+                    if (VisionConfig.EnableMod.Value &&
+                        VisionConfig.EnableFriendlyVehicleRightOfWay.Value &&
+                        selfPtr != IntPtr.Zero &&
+                        colPtr != IntPtr.Zero &&
+                        !_nonSoldierTriggerColliders.Contains(colPtr) &&
+                        AiCore.IsUnityNativePtrAlive(selfPtr) &&
+                        AiCore.IsUnityNativePtrAlive(colPtr))
+                    {
+                        if (!AiCore.TryGetVehicleHandles(selfPtr, out AiCore.VehicleFastHandles vh) || ReferenceEquals(vh.Wheeled, null))
+                        {
+                            VehicleWithWheels resolvedV = Il2CppInterop.Runtime.Runtime.Il2CppObjectPool.Get<VehicleWithWheels>(selfPtr);
+                            vh = AiCore.GetOrCreateVehicleHandles(resolvedV);
+                        }
+                        VehicleWithWheels wheeled = vh != null ? vh.Wheeled : null;
+                        Collider col = Il2CppInterop.Runtime.Runtime.Il2CppObjectPool.Get<Collider>(colPtr);
+                        if (!ReferenceEquals(wheeled, null) && !ReferenceEquals(col, null) &&
+                            !HandleVehicleTriggerEnterPrefix(wheeled, col, colPtr))
+                        {
+                            return;
+                        }
+                    }
+                }
+                catch { }
+                _origOnTriggerEnter?.Invoke(selfPtr, colPtr, methodInfo);
+            }
+
             public static bool Prefix(VehicleWithWheels __instance, Collider __0)
             {
                 try
                 {
                     if (!VisionConfig.EnableMod.Value ||
                         !VisionConfig.EnableFriendlyVehicleRightOfWay.Value ||
-                        __instance == null ||
-                        __0 == null)
+                        !AiCore.IsUnityAlive(__instance) ||
+                        !AiCore.IsUnityAlive(__0))
                     {
                         return true;
                     }
 
-                    GameObject go = __0.gameObject;
-                    if (go == null)
-                        return true;
-
-                    Soldier soldier = go.GetComponent<Soldier>() ?? go.GetComponentInParent<Soldier>();
-                    if (soldier == null || soldier.Pointer == IntPtr.Zero || !soldier.IsAlive)
-                        return true;
-
-                    string vehFaction = GetVehicleCrewFaction(__instance);
-                    string solFaction = AiCore.GetCachedFaction(soldier);
-                    bool isSameFaction = !string.IsNullOrEmpty(vehFaction) &&
-                                         !string.IsNullOrEmpty(solFaction) &&
-                                         AiCore.AreSameSideFactions(vehFaction, solFaction);
-
-                    if (isSameFaction)
-                    {
-                        // Friendly soldier: grant hit immunity and smoothly step AI bots clear of the hull/tracks!
-                        soldier.DisableHitByVehicleFor(2.0f);
-
-                        float now = Time.time;
-                        if (soldier.IsAI() && __instance.transform != null)
-                        {
-                            Vector4 obb = GetCachedVehicleLocalHullObb(__instance);
-                            Vector3 vehFwd = __instance.transform.forward;
-                            vehFwd.y = 0f;
-                            vehFwd = vehFwd.sqrMagnitude > 0.001f ? vehFwd.normalized : Vector3.forward;
-                            Vector3 vehRight = __instance.transform.right;
-                            vehRight.y = 0f;
-                            vehRight = vehRight.sqrMagnitude > 0.001f ? vehRight.normalized : Vector3.right;
-                            Vector3 hullCenter = __instance.transform.position + vehRight * obb.z + vehFwd * obb.w;
-
-                            AiCore.SoldierFastHandles sHandles = AiCore.GetOrCreateSoldierHandles(soldier);
-                            TryEvadeFriendlyVehicleCorridor(soldier, sHandles != null ? sHandles.Ai : null, sHandles, __instance, hullCenter, vehFwd, vehRight, obb.x, now, true);
-                        }
-
-                        if ((AiCore.IsAnyHumanPlayerSoldier(soldier) || AiCore.IsAnyHumanPlayerInsideVehicle(__instance)) && TryRecordFriendlyYieldOrSave(AiCore.GetOrCreateVehicleHandles(__instance), now))
-                        {
-                            AiCore.LogDebug(
-                                "FriendlyRightOfWay",
-                                $"Prevented friendly {vehFaction} vehicle from roadkilling friendly {(AiCore.IsAnyHumanPlayerSoldier(soldier) ? "player" : "soldier")}.");
-                        }
-
-                        return false;
-                    }
+                    return HandleVehicleTriggerEnterPrefix(__instance, __0, __0.Pointer);
                 }
                 catch { }
                 return true;

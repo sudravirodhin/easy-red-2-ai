@@ -15,7 +15,7 @@ namespace EasyRed2HumanAI
             if (!VisionConfig.EnableMod.Value)
                 return;
 
-            float now = Time.time;
+            float now = AiCore.FastTime;
             ProcessPendingStaggeredBailouts(now);
             DrainOnePendingMacroSquadOrderIfReady(now);
 
@@ -104,6 +104,16 @@ namespace EasyRed2HumanAI
         private static readonly List<KeyValuePair<string, Vector3>> _reusableAllEnemyLeaderPositions = new List<KeyValuePair<string, Vector3>>(48);
         private static readonly HashSet<IntPtr> _reusableAssignedGarrisonSquads = new HashSet<IntPtr>(16);
         private static BattleData _currentDirectorBattleData;
+        private static string _sortThreatFaction;
+        private static List<KeyValuePair<string, Vector3>> _sortThreatEnemyPositions;
+        private static readonly Comparison<MissionObjective> _heldObjectiveThreatComparison = CompareHeldObjectivesByThreat;
+
+        private static int CompareHeldObjectivesByThreat(MissionObjective a, MissionObjective b)
+        {
+            float dA = GetObjectiveThreatPriorityScore(a, _sortThreatFaction, _sortThreatEnemyPositions);
+            float dB = GetObjectiveThreatPriorityScore(b, _sortThreatFaction, _sortThreatEnemyPositions);
+            return dA.CompareTo(dB);
+        }
 
         private struct ObjectiveAttritionKey : IEquatable<ObjectiveAttritionKey>
         {
@@ -408,7 +418,7 @@ namespace EasyRed2HumanAI
             if (sqCount == 0)
                 return;
 
-            float now = Time.time;
+            float now = AiCore.FastTime;
             UpdateObjectiveAttritionTelemetry(activeObjectives, now);
 
             var squadsByFaction = _reusableSquadsByFaction;
@@ -539,12 +549,9 @@ namespace EasyRed2HumanAI
                 if (heldObjectives.Count > 0 && unheldObjectives.Count > 0 && eligibleSquads.Count >= 2)
                 {
                     // Sort held objectives so threatened or actively back-capped objectives get garrisoned first
-                    heldObjectives.Sort((a, b) =>
-                    {
-                        float dA = GetObjectiveThreatPriorityScore(a, faction, allEnemyLeaderPositions);
-                        float dB = GetObjectiveThreatPriorityScore(b, faction, allEnemyLeaderPositions);
-                        return dA.CompareTo(dB);
-                    });
+                    _sortThreatFaction = faction;
+                    _sortThreatEnemyPositions = allEnemyLeaderPositions;
+                    heldObjectives.Sort(_heldObjectiveThreatComparison);
 
                     int contestedHeldCount = 0;
                     for (int h = 0; h < heldObjectives.Count; h++)
@@ -554,8 +561,8 @@ namespace EasyRed2HumanAI
                     }
 
                     float garrisonRatio = GetFactionCommandProfile(faction).GarrisonSquadRatio;
-                    int desiredGarrisons = Mathf.Max(Mathf.RoundToInt(eligibleSquads.Count * garrisonRatio), contestedHeldCount);
-                    int targetGarrisonCount = Mathf.Clamp(
+                    int desiredGarrisons = AiCore.MaxInt(AiCore.RoundToInt(eligibleSquads.Count * garrisonRatio), contestedHeldCount);
+                    int targetGarrisonCount = AiCore.ClampInt(
                         desiredGarrisons,
                         1,
                         Mathf.Min(heldObjectives.Count, eligibleSquads.Count - 1));
@@ -715,12 +722,9 @@ namespace EasyRed2HumanAI
 
                     // Vanilla assigns defenders via GetRandomNonSecuredMissionObjective() once at spawn and never rebalances.
                     // Sort held objectives so the most threatened or actively back-capped objective is index 0.
-                    heldObjectives.Sort((a, b) =>
-                    {
-                        float dA = GetObjectiveThreatPriorityScore(a, faction, allEnemyLeaderPositions);
-                        float dB = GetObjectiveThreatPriorityScore(b, faction, allEnemyLeaderPositions);
-                        return dA.CompareTo(dB);
-                    });
+                    _sortThreatFaction = faction;
+                    _sortThreatEnemyPositions = allEnemyLeaderPositions;
+                    heldObjectives.Sort(_heldObjectiveThreatComparison);
 
                     // 1) Ensure any threatened or actively back-capped held objective (enemy within 165m or capture bar ticking) has at least 1 defending squad
                     for (int h = 0; h < heldObjectives.Count; h++)
@@ -1557,7 +1561,7 @@ namespace EasyRed2HumanAI
             if (!_pendingPlayerHqOrder.IsActive)
                 return false;
 
-            float now = Time.time;
+            float now = AiCore.FastTime;
             if (now >= _pendingPlayerHqOrder.ExpiresTime)
             {
                 _pendingPlayerHqOrder = default;
@@ -1649,7 +1653,7 @@ namespace EasyRed2HumanAI
                 return;
             }
 
-            float now = Time.time;
+            float now = AiCore.FastTime;
             IntPtr taskPtr = targetTask != null ? targetTask.Pointer : IntPtr.Zero;
 
             if (TryGetActivePendingPlayerHqOrder(out PlayerPendingHqOrderState existing) &&
@@ -1738,7 +1742,7 @@ namespace EasyRed2HumanAI
 
             try
             {
-                float now = Time.time;
+                float now = AiCore.FastTime;
                 if (state.Kind == PendingHqOrderKind.ObjectiveTask &&
                     state.TargetTask != null &&
                     state.TargetTask.Pointer != IntPtr.Zero)
@@ -1819,7 +1823,7 @@ namespace EasyRed2HumanAI
             if (!TryGetActivePendingPlayerHqOrder(out PlayerPendingHqOrderState state))
                 return;
 
-            float now = Time.time;
+            float now = AiCore.FastTime;
             if (state.Kind == PendingHqOrderKind.ObjectiveTask && state.TargetTaskPtr != IntPtr.Zero)
             {
                 _playerBalkedTaskUntil[state.TargetTaskPtr] = now + 75.0f;
@@ -1892,7 +1896,7 @@ namespace EasyRed2HumanAI
             if (isLocalSl)
                 TryGetActivePendingPlayerHqOrder(out _);
 
-            float now = Time.time;
+            float now = AiCore.FastTime;
             Vector3 leaderPos = playerSq.Leader.transform.position;
             IntPtr curTaskPtr = playerSq.currentTask != null ? playerSq.currentTask.Pointer : IntPtr.Zero;
 
@@ -2375,7 +2379,7 @@ namespace EasyRed2HumanAI
             int sqCount = AiCore.WorldSquadCount;
             var worldSquads = AiCore.WorldSquads;
             int unitCount = 0;
-            float now = Time.time;
+            float now = AiCore.FastTime;
 
             for (int i = 0; i < sqCount; i++)
             {

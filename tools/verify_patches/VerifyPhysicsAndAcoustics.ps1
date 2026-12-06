@@ -39,7 +39,7 @@ function Slice-LinesBetween {
 }
 
 $aiLines = Get-Content $aiCoreFile
-$aiFovPart = Slice-LinesBetween $aiLines '^\s*public static float EvaluateHumanSquintHalfFov\(' '^\s*return Mathf\.Lerp\(Mathf\.Min\(midHalfFov, 64\.0f\)' 1
+$aiFovPart = Slice-LinesBetween $aiLines '^\s*public static float EvaluateHumanSquintHalfFov\(' '^\s*return Lerp\(Min\(midHalfFov, 64\.0f\)' 1
 
 $visLines = Get-Content $visFile
 $visPartA = Slice-LinesBetween $visLines '^\s*private struct RecentGunfireEntry' '_explosionSeqCounter = 1;' 0
@@ -51,7 +51,7 @@ $visThinWallPart = Slice-LinesBetween $visLines '^\s*internal static bool IsObse
 $wqLines  = Get-Content $wqFile
 $wqEnvPart = Slice-LinesBetween $wqLines '^\s*public static bool RaycastEnvironment\(' '^\s*public static bool HasLowCeilingOverhead\(' -2
 $wqIgnoreColPart = Slice-LinesBetween $wqLines '^\s*private static ColliderEnvMeta GetColliderEnvMetaFromHit\(' '^\s*public static Il2CppSystem\.Collections\.Generic\.List' -4
-$wqSnapProbe  = Slice-LinesBetween $wqLines '^\s*public static bool TrySnapWalkableGroundProbe\(' 'snappedGroundPos = gHit\.point;\s*$' 2
+$wqSnapProbe  = Slice-LinesBetween $wqLines '^\s*public static bool TrySnapWalkableGroundProbe\(' 'snappedGroundPos = gPt;\s*$' 2
 $wqBarrelPart = Slice-LinesBetween $wqLines '^\s*public static float GetBarrelHeightForPose\(' '^\s*return 1\.24f;' 2
 $wqSmokeRiskPart = Slice-LinesBetween $wqLines '^\s*public static bool EvaluateBlindSmokeTraversalRisk\(' '^\s*public static bool IsBlindSmokePathHighRisk\(' -2
 
@@ -215,15 +215,21 @@ if ($wqRaw -match 'EnsureWorldSnapshot[\s\S]*?(?:IsPlayer\s*=\s*u\.IsPlayer\(\)|
     throw "Regression: AiCore.WorldQuery.cs EnsureWorldSnapshot must use IsAnyHumanPlayerSoldier(...) instead of raw u.IsPlayer()!"
 }
 if ($visRaw -notmatch 'ComputeGunfireRainMaskMultiplier\(' -or
+    $visRaw -notmatch 'ComputeAmbientAcousticDeafening01\(' -or
+    $visRaw -notmatch 'ComputeFootstepMaskMultiplier\(' -or
+    $visRaw -notmatch 'ComputeGunfireMaskMultiplier\(' -or
     $visRaw -notmatch 'ComputeVehicleEngineAudibleRadius\(' -or
+    $visRaw -notmatch 'TryGetNearestCloseAcousticThreat[\s\S]*?ComputeAmbientAcousticDeafening01\(' -or
+    $visRaw -notmatch 'Creature_CanSee_Patch[\s\S]*?ComputeAmbientAcousticDeafening01\(' -or
     $visRaw -notmatch 'RecordSoldierFired[\s\S]*?200\.0f' -or
     $visRaw -notmatch 'RecordTurretFired[\s\S]*?gun\.audioSource') {
-    throw "Regression: VisionRangeAndCamo.cs must define rain/engine acoustic helpers, 200m soldier gunfire cap, and TurretGun.audioSource lookup!"
+    throw "Regression: VisionRangeAndCamo.cs must define tiered acoustic deafening helpers, wire them into TryGetNearestCloseAcousticThreat and Creature_CanSee_Patch, keep 200m soldier gunfire cap, and keep TurretGun.audioSource lookup!"
 }
 if ($wqRaw -notmatch 'ActiveAudibleGroundVehicles' -or
     $wqRaw -notmatch 'ClearSpatialCaches[\s\S]*?ActiveAudibleGroundVehicles' -or
-    $wqRaw -notmatch 'TryGetNearestAudibleEnemyVehicle\(') {
-    throw "Regression: AiCore.WorldQuery.cs must track/reset ActiveAudibleGroundVehicles and expose TryGetNearestAudibleEnemyVehicle!"
+    $wqRaw -notmatch 'TryGetNearestAudibleEnemyVehicle\(' -or
+    $wqRaw -notmatch 'TryGetNearestAudibleEnemyVehicle[\s\S]*?ComputeAmbientAcousticDeafening01\(') {
+    throw "Regression: AiCore.WorldQuery.cs must track/reset ActiveAudibleGroundVehicles and wire ComputeAmbientAcousticDeafening01 into TryGetNearestAudibleEnemyVehicle!"
 }
 if ($thmRaw -notmatch 'TryGetNearestAudibleEnemyVehicle\(' -or
     $thmRaw -notmatch 'TryGetNearestEnemyGunfirePosition\(' -or
@@ -342,6 +348,10 @@ namespace UnityEngine
         {
             get { ColliderAccessCount++; return _collider; }
         }
+        public Vector3 m_Point => point;
+        public Vector3 m_Normal => normal;
+        public int m_Collider => colliderInstanceID;
+        public float m_Distance => 0f;
     }
 
     public static class Physics
@@ -726,8 +736,14 @@ namespace EasyRed2HumanAI
 
         public struct ScavengeStub { public bool IsAtWeaponPickup; public bool IsUrgentPrimaryPickup; }
         public struct GoapStub { public ScavengeStub Scavenge; }
+        public class VehicleFastHandles
+        {
+            public IntPtr Ptr;
+            public Vehicle Ref;
+        }
         public class SoldierFastHandles
         {
+            public IntPtr Ptr;
             public Soldier Ref;
             public Transform Tr;
             public Transform RootTr;
@@ -771,7 +787,28 @@ namespace EasyRed2HumanAI
         public static BattleTheaterSnapshot GetBattleTheaterSnapshot() => CurrentTheater;
 
         public static bool TryGetSoldierHandles(IntPtr ptr, out SoldierFastHandles h) => MockHandles.TryGetValue(ptr, out h);
-        public static SoldierFastHandles GetOrCreateSoldierHandles(Soldier s) => s != null && MockHandles.TryGetValue(s.Pointer, out SoldierFastHandles h) ? h : null;
+        public static SoldierFastHandles GetOrCreateSoldierHandles(Soldier s)
+        {
+            if (s == null)
+                return null;
+            if (MockHandles.TryGetValue(s.Pointer, out SoldierFastHandles h))
+            {
+                if (h.Ptr == IntPtr.Zero) h.Ptr = s.Pointer;
+                if (h.Ref == null) h.Ref = s;
+                if (h.Tr == null) h.Tr = s.transform;
+                if (h.RootTr == null && s.transform != null) h.RootTr = s.transform.root;
+                return h;
+            }
+            var created = new SoldierFastHandles
+            {
+                Ptr = s.Pointer,
+                Ref = s,
+                Tr = s.transform,
+                RootTr = s.transform != null ? s.transform.root : null
+            };
+            MockHandles[s.Pointer] = created;
+            return created;
+        }
 
         public static int GetDeterministicHash(IntPtr ptr, int salt)
         {
@@ -824,10 +861,70 @@ namespace EasyRed2HumanAI
             };
         public static bool IsVehicleCollider(Collider col) => GetColliderEnvMeta(col).IsVehicle;
         public static bool IsAnyHumanPlayerSoldier(Soldier s) => s != null && s.IsHumanPlayer;
+        public static bool IsAnyHumanPlayerSoldier(SoldierFastHandles h) => h != null && IsAnyHumanPlayerSoldier(h.Ref);
+        public static bool IsAliveFast(SoldierFastHandles h) => h != null && h.Ref != null && h.Ref.IsAlive;
+        public static bool IsOnVehicleFast(Soldier s) => s != null && s.OnVehicle;
+        public static VehicleFastHandles GetCachedCurrentVehicleHandles(SoldierFastHandles h, float now) =>
+            h != null && h.Ref != null && h.Ref.CurrentVeh != null
+                ? new VehicleFastHandles { Ptr = h.Ref.CurrentVeh.Pointer, Ref = h.Ref.CurrentVeh }
+                : null;
+        public static Vector3 GetCachedPosition(SoldierFastHandles h, int curFrame) =>
+            h != null && h.Tr != null ? h.Tr.position : Vector3.zero;
         public static bool IsSoldierInVehicleOrTransition(Soldier s) => false;
         public static bool MockHasWater;
         public static float MockWaterLevel;
         public static bool TryGetActiveWaterLevel(out float w) { w = MockWaterLevel; return MockHasWater; }
+
+        public const float Rad2Deg = 180f / MathF.PI;
+        public const float Deg2Rad = MathF.PI / 180f;
+        public static readonly Vector3 VecZero = new Vector3(0f, 0f, 0f);
+        public static readonly Vector3 VecUp = new Vector3(0f, 1f, 0f);
+        public static readonly Vector3 VecDown = new Vector3(0f, -1f, 0f);
+        public static readonly Vector3 VecForward = new Vector3(0f, 0f, 1f);
+        public static Vector3 Vec3(float x, float y, float z) => new Vector3(x, y, z);
+        public static Vector3 VecAdd(in Vector3 a, in Vector3 b) => new Vector3(a.x + b.x, a.y + b.y, a.z + b.z);
+        public static Vector3 VecSub(in Vector3 a, in Vector3 b) => new Vector3(a.x - b.x, a.y - b.y, a.z - b.z);
+        public static Vector3 VecScale(in Vector3 a, float s) => new Vector3(a.x * s, a.y * s, a.z * s);
+        public static Vector3 VecAddScaled(in Vector3 a, in Vector3 dir, float s) => new Vector3(a.x + dir.x * s, a.y + dir.y * s, a.z + dir.z * s);
+        public static float VecSqrMag(in Vector3 v) => v.x * v.x + v.y * v.y + v.z * v.z;
+        public static float VecMag(in Vector3 v) => MathF.Sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+        public static float VecDistSq(in Vector3 a, in Vector3 b)
+        {
+            float dx = a.x - b.x;
+            float dy = a.y - b.y;
+            float dz = a.z - b.z;
+            return dx * dx + dy * dy + dz * dz;
+        }
+        public static float VecDist(in Vector3 a, in Vector3 b) => MathF.Sqrt(VecDistSq(in a, in b));
+        public static float VecHorizDistSq(in Vector3 a, in Vector3 b)
+        {
+            float dx = a.x - b.x;
+            float dz = a.z - b.z;
+            return dx * dx + dz * dz;
+        }
+        public static float VecDot(in Vector3 a, in Vector3 b) => a.x * b.x + a.y * b.y + a.z * b.z;
+        public static Vector3 VecNorm(in Vector3 v)
+        {
+            float m = MathF.Sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+            return m > 1e-6f ? new Vector3(v.x / m, v.y / m, v.z / m) : VecZero;
+        }
+        public static float VecAngle(in Vector3 a, in Vector3 b) => Vector3.Angle(a, b);
+        public static float VecHorizAngle(in Vector3 a, in Vector3 b) => Vector3.Angle(new Vector3(a.x, 0f, a.z), new Vector3(b.x, 0f, b.z));
+        public static float Clamp(float v, float mn, float mx) => v < mn ? mn : (v > mx ? mx : v);
+        public static int ClampInt(int v, int mn, int mx) => v < mn ? mn : (v > mx ? mx : v);
+        public static float Clamp01(float v) => v < 0f ? 0f : (v > 1f ? 1f : v);
+        public static float Lerp(float a, float b, float t) => a + (b - a) * Clamp01(t);
+        public static float InverseLerp(float a, float b, float v) => MathF.Abs(b - a) < 1e-6f ? 0f : Clamp01((v - a) / (b - a));
+        public static int RoundToInt(float v) => (int)MathF.Round(v);
+        public static float Abs(float v) => v < 0f ? -v : v;
+        public static float Min(float a, float b) => a < b ? a : b;
+        public static int MinInt(int a, int b) => a < b ? a : b;
+        public static float Max(float a, float b) => a > b ? a : b;
+        public static int MaxInt(int a, int b) => a > b ? a : b;
+        public static float Sqrt(float v) => MathF.Sqrt(v);
+        public static bool IsUnityAlive(object o) => o != null;
+        public static bool IsUnityNativePtrAlive(IntPtr ptr) => ptr != IntPtr.Zero;
+        public static float FastTime => Time.time;
 
         public static float HorizontalAngleToDirection(Soldier s, Vector3 toDir)
         {
@@ -861,6 +958,7 @@ $visThinWallPart
         {
             Array.Clear(_gunfireRing, 0, _gunfireRing.Length);
             _gunfireRingHead = 0;
+            _lastExplosionRecordedTime = -999f;
         }
         public static void InjectGunfire(IntPtr ptr, Vector3 pos, string fac, float t, float rad) =>
             RecordAcousticEventInternal(ptr, pos, fac, t, rad, false);
@@ -906,7 +1004,7 @@ $locVaultArcPart
         public static bool TestIsTurretDirectFireBlockedByWall(Vector3 pivotPos, Vector3 firePos, Vector3 fireDir, bool isAirVehicle, bool isIndirect, bool isExplosive, bool hasTargetPos, float targetDist, Transform ignoreRoot) =>
             IsTurretDirectFireBlockedByWall(pivotPos, firePos, fireDir, isAirVehicle, isIndirect, isExplosive, hasTargetPos, targetDist, ignoreRoot);
         public static bool TestIsFriendlySoldierInTurretFireDanger(Soldier friend, IntPtr gunnerPtr, IntPtr rootVehPtr, Vector3 firePos, Vector3 fireDir, float maxCheckDist, float baseConeDeg, bool isIndirect, bool isExplosive, bool hasTargetPos, Vector3 targetPos, float dangerCloseBlastRadius) =>
-            IsFriendlySoldierInTurretFireDanger(friend, gunnerPtr, rootVehPtr, firePos, fireDir, maxCheckDist, baseConeDeg, isIndirect, isExplosive, hasTargetPos, targetPos, dangerCloseBlastRadius);
+            IsFriendlySoldierInTurretFireDanger(friend, null, gunnerPtr, rootVehPtr, 0, firePos, fireDir, maxCheckDist, baseConeDeg, isIndirect, isExplosive, hasTargetPos, targetPos, dangerCloseBlastRadius);
     }
     public static class Program
     {
@@ -2371,6 +2469,70 @@ $locVaultArcPart
                            !VisionPatches.TryGetAudibleBattleDirection(Vector3.zero, "Ussr_allies", 9f, 11f, out _, out _),
                         "11K Heavy rain (RainIntensity01=1.0) must mask 200m rifle report down to 156m so 185m shot is no longer localized!");
                     AiCore.RainIntensity01 = 0f;
+
+                    // 11L. Tiered artillery, grenade & explosion concussive deafening across footsteps, engines, and gunfire
+                    Assert(Mathf.Abs(VisionPatches.ComputeFootstepMaskMultiplier(0f, 0f) - 1.0f) < 1e-4f &&
+                           Mathf.Abs(VisionPatches.ComputeFootstepMaskMultiplier(0f, 0.35f) - 0.62f) < 1e-4f &&
+                           Mathf.Abs(VisionPatches.ComputeFootstepMaskMultiplier(0f, 1.0f) - 0.15f) < 1e-4f &&
+                           Mathf.Abs(VisionPatches.ComputeGunfireMaskMultiplier(0f, 0f) - 1.0f) < 1e-4f &&
+                           Mathf.Abs(VisionPatches.ComputeGunfireMaskMultiplier(0f, 0.35f) - 1.0f) < 1e-4f &&
+                           Mathf.Abs(VisionPatches.ComputeGunfireMaskMultiplier(0f, 1.0f) - 0.55f) < 1e-4f,
+                        "11L Mask curves must leave quiet ambient at 1.0x, rifle fire at 0.62x/1.0x, and max artillery deafening at 0.15x footsteps / 0.55x gunfire!");
+
+                    VisionPatches.ClearRing();
+                    Time.time = 300f;
+                    Assert(VisionPatches.ComputeAmbientAcousticDeafening01(Vector3.zero, 300f) == 0f,
+                        "11L Quiet ring must yield 0.0 ambient deafening!");
+
+                    // Regular rifle shot at 25m -> 0.35f
+                    VisionPatches.InjectGunfire(new IntPtr(9201), new Vector3(25f, 0f, 0f), "Germany_axis", 299.2f, 200.0f);
+                    float rifleDeaf = VisionPatches.ComputeAmbientAcousticDeafening01(Vector3.zero, 300f);
+                    Assert(Mathf.Abs(rifleDeaf - 0.35f) < 1e-4f,
+                        $"11L Nearby rifle shot at 25m must yield 0.35 deafening (got {rifleDeaf:F3})!");
+
+                    // Heavy artillery (rad=290m) at 20m, age=1.0s -> 1.0f deafening
+                    VisionPatches.ClearRing();
+                    VisionPatches.InjectExplosion(new IntPtr(-2001), new Vector3(0f, 0f, 20f), "Germany_axis", 299.0f, 290.0f);
+                    float closeArtyDeaf = VisionPatches.ComputeAmbientAcousticDeafening01(Vector3.zero, 300f, explosionsOnly: true);
+                    float artyTankR = VisionPatches.ComputeVehicleEngineAudibleRadius(150f, isTank: true, isMoving: true, rain01: 0f, deafening01: closeArtyDeaf);
+                    Assert(Mathf.Abs(closeArtyDeaf - 1.0f) < 1e-4f &&
+                           Mathf.Abs(artyTankR - mvTank * 0.28f) < 0.05f,
+                        $"11L Heavy artillery at 20m must yield 1.0 deafening and 0.28x tank engine hearing (deaf={closeArtyDeaf:F3}, r={artyTankR:F2})!");
+
+                    // Mid-range barrage (rad=290m at 55m, age=1.0s) -> > 0.65f
+                    VisionPatches.ClearRing();
+                    VisionPatches.InjectExplosion(new IntPtr(-2002), new Vector3(0f, 0f, 55f), "Germany_axis", 299.0f, 290.0f);
+                    float midArtyDeaf = VisionPatches.ComputeAmbientAcousticDeafening01(Vector3.zero, 300f, explosionsOnly: true);
+                    Assert(midArtyDeaf > 0.65f && midArtyDeaf < 0.75f,
+                        $"11L Heavy artillery at 55m must strongly outweigh small arms (got {midArtyDeaf:F3})!");
+
+                    // Ear-ringing decay curve on close heavy shell (20m)
+                    VisionPatches.ClearRing();
+                    VisionPatches.InjectExplosion(new IntPtr(-2003), new Vector3(0f, 0f, 20f), "Germany_axis", 295.0f, 290.0f);
+                    float decay5s = VisionPatches.ComputeAmbientAcousticDeafening01(Vector3.zero, 300.0f, explosionsOnly: true);
+                    float decay75s = VisionPatches.ComputeAmbientAcousticDeafening01(Vector3.zero, 302.5f, explosionsOnly: true);
+                    Assert(decay5s > 0.35f && decay5s < 0.55f && decay75s == 0f,
+                        $"11L Heavy blast at 20m must decay partially at 5.0s ({decay5s:F3}) and recover by 7.5s ({decay75s:F3})!");
+
+                    // Light/medium explosion / grenade / mortar (rad=235m at 12m, age=0.5s) -> 0.85f, recovers by 5.0s
+                    VisionPatches.ClearRing();
+                    VisionPatches.InjectExplosion(new IntPtr(-2004), new Vector3(12f, 0f, 0f), "Germany_axis", 299.5f, 235.0f);
+                    float grenadeDeaf = VisionPatches.ComputeAmbientAcousticDeafening01(Vector3.zero, 300.0f, explosionsOnly: true);
+                    float grenadeAfter5s = VisionPatches.ComputeAmbientAcousticDeafening01(Vector3.zero, 304.5f, explosionsOnly: true);
+                    Assert(Mathf.Abs(grenadeDeaf - 0.85f) < 1e-4f && grenadeAfter5s == 0f,
+                        $"11L Close grenade/mortar at 12m must yield 0.85 deafening ({grenadeDeaf:F3}) and expire by 5.0s ({grenadeAfter5s:F3})!");
+
+                    // End-to-end gunfire masking: close heavy shell at 15m masks 145m enemy rifle shot (cap -> 110m), while 95m shot remains audible
+                    VisionPatches.ClearRing();
+                    VisionPatches.InjectExplosion(new IntPtr(-2005), new Vector3(0f, 0f, -15f), "Germany_axis", 299.2f, 290.0f);
+                    VisionPatches.InjectGunfire(new IntPtr(9202), new Vector3(0f, 0f, 145f), "Germany_axis", 299.5f, 200.0f);
+                    Assert(!VisionPatches.TryGetNearestEnemyGunfirePosition(Vector3.zero, "UnitedStates_allies", 250f, 5f, out _) &&
+                           !VisionPatches.TryGetDominantEnemyGunfireDirection(Vector3.zero, "UnitedStates_allies", 250f, 5f, out _, out _),
+                        "11L Close heavy artillery at 15m must mask 145m rifle shot below 110m cap!");
+                    VisionPatches.InjectGunfire(new IntPtr(9203), new Vector3(95f, 0f, 0f), "Germany_axis", 299.6f, 200.0f);
+                    Assert(VisionPatches.TryGetNearestEnemyGunfirePosition(Vector3.zero, "UnitedStates_allies", 250f, 5f, out Vector3 closeGunPos) && closeGunPos.x > 90f &&
+                           VisionPatches.TryGetDominantEnemyGunfireDirection(Vector3.zero, "UnitedStates_allies", 250f, 5f, out Vector3 closeGunDir, out _) && closeGunDir.x > 0.9f,
+                        "11L Closer 95m rifle shot must still penetrate 110m masked gunfire threshold under artillery blast!");
                 }
                 finally
                 {

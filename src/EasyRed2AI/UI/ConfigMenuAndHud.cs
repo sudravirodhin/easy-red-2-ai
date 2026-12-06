@@ -19,6 +19,7 @@ namespace EasyRed2HumanAI
         private static int _lastModOverlayClosedFrame = -1;
         private static bool _revealMapPickerSpoilers;
         private static int _activeConfigTab;
+        private static Texture2D _cachedWhiteTex;
 
         public static bool IsAnyModOverlayOpen =>
             _showConfigMenu || _showMapPicker || _showDogTagArchive || Time.frameCount == _lastModOverlayClosedFrame;
@@ -85,8 +86,8 @@ namespace EasyRed2HumanAI
                     AiCore.RecordFrameTiming();
                     AiCore.UpdateNightVisionSnapshotIfDue();
                     AiCore.WarmWorldSnapshotIfDue();
-                    EmergentRuntimeBridge.TickPeriodicTelemetry(Time.time);
-                    if (Time.timeScale > 0.01f)
+                    EmergentRuntimeBridge.TickPeriodicTelemetry(AiCore.FastTime);
+                    if (AiCore.FastTimeScale > 0.01f)
                     {
                         AiCore.RefreshActiveLandMinesIfDue();
                         VeteranAndTacticsPatches.RefreshActiveLiveGrenadesIfDue();
@@ -216,7 +217,7 @@ namespace EasyRed2HumanAI
                     // string concatenations or int.ToString() allocations occur on the 99.9% of frames while on cooldown!
                     if (AiCore.CanEmitDebugLog("Heartbeat", 15.0f))
                     {
-                        float dtMs = Mathf.Max(Time.unscaledDeltaTime, 0.0001f) * 1000f;
+                        float dtMs = AiCore.Max(AiCore.FastUnscaledDeltaTime, 0.0001f) * 1000f;
                         float fps = 1000f / dtMs;
                         string mpSbHb = VeteranAndTacticsPatches.TryGetLiveScoreboardSnapshot(
                             out short sbScore, out short sbKills, out short sbDeaths, out bool ptfoOn)
@@ -283,8 +284,13 @@ namespace EasyRed2HumanAI
                 Matrix4x4 oldGuiMatrix = default;
                 try
                 {
-                    float uNow = Time.unscaledTime;
                     bool menuOpen = _showConfigMenu || _showDogTagArchive || _showMapPicker;
+                    Event curEv = Event.current;
+                    bool isRepaint = curEv != null && curEv.type == EventType.Repaint;
+                    if (!menuOpen && !isRepaint)
+                        return;
+
+                    float uNow = AiCore.FastUnscaledTime;
                     bool hasToast = uNow < _toastExpireTime && !string.IsNullOrEmpty(_toastMessage);
                     bool hasDeathBanner = VisionConfig.EnableMod.Value &&
                                           VisionConfig.EnableDeathScreenAttribution.Value &&
@@ -292,12 +298,10 @@ namespace EasyRed2HumanAI
                                           !string.IsNullOrEmpty(VeteranAndTacticsPatches.ActiveDeathAttributionText);
                     bool hasSpecHud = VeteranAndTacticsPatches.HasActiveSpectatorImGuiOverlay;
                     bool hasPerfOverlay = HitchProfiler.PerfOverlayActive;
-                    bool isRepaint = Event.current != null && Event.current.type == EventType.Repaint;
 
                     if (!menuOpen && !hasToast && !hasDeathBanner && !hasSpecHud && !hasPerfOverlay)
                     {
-                        if (isRepaint)
-                            VeteranAndTacticsPatches.DrawInWorldSquadMemberNames();
+                        VeteranAndTacticsPatches.DrawInWorldSquadMemberNames();
                         return;
                     }
 
@@ -313,9 +317,9 @@ namespace EasyRed2HumanAI
                     oldGuiMatrix = GUI.matrix;
                     matrixSaved = true;
                     float uiScale = GetEffectiveImGuiScale(out float virtualW, out float virtualH);
-                    if (Mathf.Abs(uiScale - 1.0f) > 0.001f)
+                    if (AiCore.Abs(uiScale - 1.0f) > 0.001f)
                     {
-                        GUI.matrix = Matrix4x4.TRS(Vector3.zero, Quaternion.identity, new Vector3(uiScale, uiScale, 1f));
+                        GUI.matrix = Matrix4x4.TRS(AiCore.VecZero, AiCore.QuatIdentity, AiCore.Vec3(uiScale, uiScale, 1f));
                     }
 
                     float toastBottomY = 0f;
@@ -328,8 +332,8 @@ namespace EasyRed2HumanAI
                                 lineCount++;
                         }
                         bool isMultiLine = lineCount > 1 || _toastMessage.Length > 120;
-                        float toastW = isMultiLine ? Mathf.Min(virtualW - 40f, 1240f) : Mathf.Min(virtualW - 40f, 980f);
-                        float toastH = isMultiLine ? Mathf.Max(42f, 16f + lineCount * 21f) : 38f;
+                        float toastW = isMultiLine ? AiCore.Min(virtualW - 40f, 1240f) : AiCore.Min(virtualW - 40f, 980f);
+                        float toastH = isMultiLine ? AiCore.Max(42f, 16f + lineCount * 21f) : 38f;
                         toastBottomY = 20f + toastH;
 
                         GUI.color = new Color(0.03f, 0.04f, 0.05f, 0.88f);
@@ -346,7 +350,7 @@ namespace EasyRed2HumanAI
                             lblStyle.fontSize = isMultiLine ? 13 : 14;
                         }
 
-                        GUI.color = Color.Lerp(Color.yellow, Color.white, 0.35f);
+                        GUI.color = new Color(1.0f, 0.949f, 0.360f, 1.0f);
                         GUI.Label(new Rect(30f, 26f, toastW - 20f, toastH - 10f), _toastMessage);
 
                         if (lblStyle != null)
@@ -498,7 +502,13 @@ namespace EasyRed2HumanAI
                     accentColor = new Color(0.98f, 0.36f, 0.36f, 0.95f);
 
                 GUI.color = accentColor;
-                GUI.DrawTexture(new Rect(pillX + 2f, pillY + 2f, 4f, pillH - 4f), Texture2D.whiteTexture);
+                Texture2D whiteTex = _cachedWhiteTex;
+                if (!AiCore.IsUnityAlive(whiteTex))
+                {
+                    whiteTex = Texture2D.whiteTexture;
+                    _cachedWhiteTex = whiteTex;
+                }
+                GUI.DrawTexture(new Rect(pillX + 2f, pillY + 2f, 4f, pillH - 4f), whiteTex);
 
                 GUIStyle lbl = GUI.skin != null ? GUI.skin.label : null;
                 int oldSize = 0;
@@ -807,6 +817,7 @@ namespace EasyRed2HumanAI
                             VisionConfig.EnablePerformanceOverlay,
                             VisionConfig.EnableHitchFlightRecorder,
                             VisionConfig.EnableBotActionTrace,
+                            VisionConfig.EnableEmergentDebugTelemetry,
                             VisionConfig.DebugLogging);
                         DrawToggleButton(colLeftX, ref yL, colW, rowH, "Live Performance & Mod CPU Overlay (F8 A/B)", VisionConfig.EnablePerformanceOverlay);
                         DrawToggleButton(colLeftX, ref yL, colW, rowH, "Hitch Flight Recorder (LogOutput + 15s Benchmarks)", VisionConfig.EnableHitchFlightRecorder);
@@ -1246,12 +1257,11 @@ namespace EasyRed2HumanAI
                 return;
             }
 
+            AiCore.GetCachedSystemUiSettings(out _, out bool disable3DMarkers);
             bool wantVetIcons = VisionConfig.EnableMod.Value &&
                                 VisionConfig.EnableVeteranSystem.Value &&
                                 VisionConfig.ShowVeteran3DIcons.Value &&
-                                (SavableData.Settings == null ||
-                                 SavableData.Settings.system == null ||
-                                 !SavableData.Settings.system.disable3DMarkers);
+                                !disable3DMarkers;
             bool wantInspector = VisionConfig.EnableSpectatorBotInspector.Value && isFreeCamera;
             if (!wantVetIcons && !wantInspector)
             {
@@ -1524,7 +1534,7 @@ namespace EasyRed2HumanAI
             }
 
             SoldierAI ai = h != null && h.Ai != null ? h.Ai : s.aiController;
-            float enemyDist = (ai != null && ai.visibleTarget != null) ? ai.distFromTarget : -1f;
+            float enemyDist = (ai != null && AiCore.GetRawVisibleTargetPtr(ai) != IntPtr.Zero) ? ai.distFromTarget : -1f;
             Vector3 myPos = (h != null && h.Tr != null) ? h.Tr.position : Vector3.zero;
             if (!VisionPatches.TryGetNearestEnemyGunfire(myPos, fac, 35.0f, 3.0f, out float gfDist))
                 gfDist = -1f;
@@ -1582,9 +1592,10 @@ namespace EasyRed2HumanAI
                 if (VisionConfig.EnableDeathScreenAttribution.Value)
                     MaintainInstantDeathPanel();
 
-                if ((Time.time > _nextStateCleanupTime || Time.time + 2.0f < _nextStateCleanupTime) && AiCore.TryClaimHeavyFrameWorkSlot())
+                float cleanupNow = AiCore.FastTime;
+                if ((cleanupNow > _nextStateCleanupTime || cleanupNow + 2.0f < _nextStateCleanupTime) && AiCore.TryClaimHeavyFrameWorkSlot())
                 {
-                    _nextStateCleanupTime = Time.time + 2.0f;
+                    _nextStateCleanupTime = cleanupNow + 2.0f;
                     CleanupDictionaries(false);
                 }
             }
@@ -1611,24 +1622,22 @@ namespace EasyRed2HumanAI
             }
 
             PlayerController pc = PlayerController.currentController;
-            if (pc == null)
+            if (!AiCore.IsUnityAlive(pc))
             {
                 _cachedVetHoverFriendly = null;
                 _cachedVetHoverAlpha = 0f;
                 return;
             }
             Soldier player = pc.ControlledCharacter;
-            if (player == null || !player.IsAlive)
+            if (!AiCore.IsUnityAlive(player) || !AiCore.IsAliveFast(player))
             {
                 _cachedVetHoverFriendly = null;
                 _cachedVetHoverAlpha = 0f;
                 return;
             }
 
-            if (SavableData.Settings == null ||
-                SavableData.Settings.system == null ||
-                !SavableData.Settings.system.enableGUI ||
-                SavableData.Settings.system.disable3DMarkers)
+            AiCore.GetCachedSystemUiSettings(out bool enableGui, out bool disable3DMarkers);
+            if (!enableGui || disable3DMarkers)
             {
                 return;
             }
@@ -1640,7 +1649,7 @@ namespace EasyRed2HumanAI
                 return;
             }
 
-            float unscaledNow = Time.unscaledTime;
+            float unscaledNow = AiCore.FastUnscaledTime;
             if (unscaledNow >= _nextVetHoverScanTime || unscaledNow < _nextVetHoverScanTime - 2.0f)
             {
                 _nextVetHoverScanTime = unscaledNow + 0.066f;
@@ -1651,14 +1660,14 @@ namespace EasyRed2HumanAI
                 if (cursorSoldiers != null && cursorSoldiers.Count > 0)
                 {
                     Camera cam = ResourcesManager.mainCamera;
-                    float maxHoverRadius = Screen.height * 0.20f;
-                    if (cam != null && maxHoverRadius > 1f)
+                    float maxHoverRadius = AiCore.FastScreenHeight * 0.20f;
+                    if (AiCore.IsUnityAlive(cam) && maxHoverRadius > 1f)
                     {
                         Vector2 screenCenter = pc.screenCenter;
                         Soldier bestHoveredFriendly = null;
                         float bestAlpha = 0f;
                         string playerFac = AiCore.GetCachedFaction(player);
-                        bool playerOnVeh = player.IsOnVehicle();
+                        bool playerOnVeh = AiCore.IsOnVehicleFast(player);
 
                         int count = cursorSoldiers.Count;
                         for (int i = 0; i < count; i++)
@@ -1666,12 +1675,12 @@ namespace EasyRed2HumanAI
                             CursorSoldierData csd = cursorSoldiers[i];
                             if (csd == null) continue;
                             Soldier s = csd.soldier;
-                            if (s == null || !s.IsAlive || s.Pointer == player.Pointer) continue;
+                            if (!AiCore.IsUnityAlive(s) || !AiCore.IsAliveFast(s) || s.Pointer == player.Pointer) continue;
 
                             if (!AiCore.AreSameSideFactions(playerFac, AiCore.GetCachedFaction(s)))
                                 continue;
 
-                            if (playerOnVeh && s.IsOnVehicle())
+                            if (playerOnVeh && AiCore.IsOnVehicleFast(s))
                                 continue;
 
                             Vector3 uiPos = s.UINamePos();
@@ -1682,8 +1691,9 @@ namespace EasyRed2HumanAI
                             if (screenPos3.z <= 0f)
                                 continue;
 
-                            Vector2 screenPos2 = new Vector2(screenPos3.x, screenPos3.y);
-                            float distToCursor = Vector2.Distance(screenPos2, screenCenter);
+                            float dx = screenPos3.x - screenCenter.x;
+                            float dy = screenPos3.y - screenCenter.y;
+                            float distToCursor = AiCore.Sqrt(dx * dx + dy * dy);
                             float alpha = (1.0f - (distToCursor / maxHoverRadius)) * 2.0f;
                             if (alpha > bestAlpha)
                             {
@@ -1700,9 +1710,8 @@ namespace EasyRed2HumanAI
 
             Soldier hoveredFriendly = _cachedVetHoverFriendly;
             if (!ReferenceEquals(hoveredFriendly, null) &&
-                hoveredFriendly != null &&
-                hoveredFriendly.Pointer != IntPtr.Zero &&
-                hoveredFriendly.IsAlive &&
+                AiCore.IsUnityAlive(hoveredFriendly) &&
+                AiCore.IsAliveFast(hoveredFriendly) &&
                 _cachedVetHoverAlpha > 0.05f)
             {
                 int tier = GetVeteranTier(hoveredFriendly);
@@ -1710,10 +1719,11 @@ namespace EasyRed2HumanAI
                 {
                     EnsureBadgeTextures();
                     Texture2D tex = tier == 1 ? _texVet1 : (tier == 2 ? _texVet2 : _texVet3);
-                    if (tex != null)
+                    if (AiCore.IsUnityAlive(tex))
                     {
-                        Vector3 badgeWorldPos = hoveredFriendly.UINamePos() + new Vector3(0f, 0.26f, 0f);
-                        float clampedAlpha = Mathf.Clamp01(_cachedVetHoverAlpha) * 0.92f;
+                        Vector3 uiNamePos = hoveredFriendly.UINamePos();
+                        Vector3 badgeWorldPos = AiCore.Vec3(uiNamePos.x, uiNamePos.y + 0.26f, uiNamePos.z);
+                        float clampedAlpha = AiCore.Clamp01(_cachedVetHoverAlpha) * 0.92f;
                         float iconSize = tier == 3 ? 18f : 15f;
                         Marker3DGUI.Draw(hoveredFriendly, 77, tex, badgeWorldPos, iconSize, clampedAlpha);
                     }
@@ -1741,18 +1751,15 @@ namespace EasyRed2HumanAI
                 if (ev == null || ev.type != EventType.Repaint)
                     return;
 
-                if (IsSpectatorCameraModeActive(out _, out _) ||
-                    SavableData.Settings == null ||
-                    SavableData.Settings.system == null ||
-                    !SavableData.Settings.system.enableGUI ||
-                    SavableData.Settings.system.disable3DMarkers)
+                AiCore.GetCachedSystemUiSettings(out bool enableGui, out bool disable3DMarkers);
+                if (IsSpectatorCameraModeActive(out _, out _) || !enableGui || disable3DMarkers)
                 {
                     return;
                 }
 
                 AiCore.LocalPlayerFastHandles lp = AiCore.GetCachedLocalPlayerHandles();
                 PlayerController pc = lp.Controller;
-                if (pc == null)
+                if (!AiCore.IsUnityAlive(pc))
                     return;
 
                 if (Pause.isPaused || InventoryPanel.isOpen || MiniMapGUI.MiniMapOpened || Corvostudio.GUI.RadioMenu.isOpened)
@@ -1762,10 +1769,10 @@ namespace EasyRed2HumanAI
                     return;
 
                 Soldier player = lp.HasPlayer ? lp.Soldier : null;
-                if (player == null)
+                if (!AiCore.IsUnityAlive(player))
                     return;
 
-                float now = Time.time;
+                float now = AiCore.FastTime;
                 AiCore.SoldierFastHandles playerH = lp.SoldierHandles;
                 Squad playerSquad = lp.Squad;
                 if (playerSquad == null || lp.SquadPtr == IntPtr.Zero)
@@ -1776,17 +1783,17 @@ namespace EasyRed2HumanAI
                     return;
 
                 Camera cam = ResourcesManager.mainCamera;
-                if (cam == null)
+                if (!AiCore.IsUnityAlive(cam))
                     return;
 
                 IntPtr playerPtr = player.Pointer;
                 IntPtr playerSquadPtr = lp.SquadPtr;
-                bool playerOnVehicle = player.IsOnVehicle();
+                bool playerOnVehicle = AiCore.IsOnVehicleFast(player);
                 Vehicle controlledVeh = lp.ControlledVehicle;
-                IntPtr controlledVehPtr = controlledVeh != null ? controlledVeh.Pointer : IntPtr.Zero;
+                IntPtr controlledVehPtr = AiCore.IsUnityAlive(controlledVeh) ? controlledVeh.Pointer : IntPtr.Zero;
                 Vector2 screenCenter = pc.screenCenter;
-                float screenW = Screen.width;
-                float screenH = Screen.height;
+                float screenW = AiCore.FastScreenWidth;
+                float screenH = AiCore.FastScreenHeight;
                 float maxHoverRadius = screenH * 0.40f;
 
                 // Pass 1: Screen only eligible local squadmates and frustum/distance-cull BEFORE Marker3DGUI.IsOccluded.
@@ -1799,15 +1806,15 @@ namespace EasyRed2HumanAI
                     CursorSoldierData csd = cursorSoldiers[i];
                     if (csd == null) continue;
                     Soldier s = csd.soldier;
-                    if (s == null || !s.IsAlive || s.Pointer == playerPtr || s.IsPlayer())
-                        continue;
-
-                    bool sOnVehicle = s.IsOnVehicle();
-                    if (playerOnVehicle && sOnVehicle)
+                    if (!AiCore.IsUnityAlive(s) || !AiCore.IsAliveFast(s) || s.Pointer == playerPtr || s.IsPlayer())
                         continue;
 
                     IntPtr sPtr = s.Pointer;
                     AiCore.SoldierFastHandles sh = AiCore.GetOrCreateSoldierHandles(s);
+                    bool sOnVehicle = AiCore.IsOnVehicleFast(s);
+                    if (playerOnVehicle && sOnVehicle)
+                        continue;
+
                     Squad sq = sh != null ? AiCore.GetCachedSquad(sh, now) : s.joinedSquad;
                     if (sq == null || sq.Pointer != playerSquadPtr)
                         continue;
@@ -1819,7 +1826,7 @@ namespace EasyRed2HumanAI
                     if (sp.x < -160f || sp.x > screenW + 160f || sp.y < -60f || sp.y > screenH + 60f)
                         continue;
 
-                    float distAlpha = Mathf.Clamp01((65.0f - sp.z) / 20.0f) * 0.88f;
+                    float distAlpha = AiCore.Clamp01((65.0f - sp.z) / 20.0f) * 0.88f;
                     if (distAlpha <= 0.05f)
                         continue;
 
@@ -1847,7 +1854,9 @@ namespace EasyRed2HumanAI
 
                     if (maxHoverRadius > 1f && !IsSoldierInSameControlledVehicle(sh, sOnVehicle, controlledVehPtr, now))
                     {
-                        float distToCursor = Vector2.Distance(new Vector2(sp.x, sp.y), screenCenter);
+                        float dx = sp.x - screenCenter.x;
+                        float dy = sp.y - screenCenter.y;
+                        float distToCursor = AiCore.Sqrt(dx * dx + dy * dy);
                         if (distToCursor < bestVanillaDist)
                         {
                             bestVanillaDist = distToCursor;
@@ -1868,7 +1877,7 @@ namespace EasyRed2HumanAI
                         CursorSoldierData csd = cursorSoldiers[i];
                         if (csd == null) continue;
                         Soldier s = csd.soldier;
-                        if (s == null || !s.IsAlive || s.Pointer == playerPtr)
+                        if (!AiCore.IsUnityAlive(s) || !AiCore.IsAliveFast(s) || s.Pointer == playerPtr)
                             continue;
 
                         IntPtr sPtr = s.Pointer;
@@ -1884,8 +1893,9 @@ namespace EasyRed2HumanAI
                         if (alreadyCandidate)
                             continue;
 
-                        if (controlledVehPtr != IntPtr.Zero && s.IsOnVehicle() &&
-                            IsSoldierInSameControlledVehicle(AiCore.GetOrCreateSoldierHandles(s), true, controlledVehPtr, now))
+                        AiCore.SoldierFastHandles sh = AiCore.GetOrCreateSoldierHandles(s);
+                        if (controlledVehPtr != IntPtr.Zero && AiCore.IsOnVehicleFast(s) &&
+                            IsSoldierInSameControlledVehicle(sh, true, controlledVehPtr, now))
                         {
                             continue;
                         }
@@ -1895,7 +1905,9 @@ namespace EasyRed2HumanAI
                         if (sp.z <= 0f)
                             continue;
 
-                        float distToCursor = Vector2.Distance(new Vector2(sp.x, sp.y), screenCenter);
+                        float dx = sp.x - screenCenter.x;
+                        float dy = sp.y - screenCenter.y;
+                        float distToCursor = AiCore.Sqrt(dx * dx + dy * dy);
                         if (distToCursor >= bestVanillaDist)
                             continue;
 
@@ -1927,7 +1939,7 @@ namespace EasyRed2HumanAI
                             restoredStyle = true;
                         }
 
-                        if (cand.Ref.IsInjured || cand.Ref.isBleeding)
+                        if (AiCore.IsInjuredFast(cand.Ref) || cand.Ref.isBleeding)
                             GUI.color = new Color(1.0f, 0.42f, 0.42f, cand.DistAlpha);
                         else
                             GUI.color = new Color(0.58f, 1.0f, 0.64f, cand.DistAlpha);

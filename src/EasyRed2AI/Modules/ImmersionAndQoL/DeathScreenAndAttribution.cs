@@ -1,6 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using BepInEx.Unity.IL2CPP.Hook;
 using HarmonyLib;
+using Il2CppInterop.Runtime;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -897,28 +902,37 @@ namespace EasyRed2HumanAI
             BulletData bulletData,
             RaycastHit hit,
             Collider col,
-            in ColliderImpactEntry colMeta)
+            in ColliderImpactEntry colMeta,
+            Soldier shooterOverride = null)
         {
             try
             {
                 if (!VisionConfig.EnableMod.Value ||
                     !VisionConfig.EnableDeathScreenAttribution.Value ||
-                    !Photon.Pun.PhotonNetwork.InRoom ||
+                    !AiCore.IsInMultiplayerRoom() ||
                     bullet == null ||
                     bullet.canDamage)
                 {
                     return;
                 }
 
-                Soldier localPlayer = Soldier.CurrentControlledSoldierOrNull();
-                if (localPlayer == null || localPlayer.Pointer == IntPtr.Zero || localPlayer.IsDead)
+                AiCore.LocalPlayerFastHandles lp = AiCore.GetCachedLocalPlayerHandles();
+                Soldier localPlayer = lp.Soldier;
+                if (!lp.HasPlayer || localPlayer == null || localPlayer.Pointer == IntPtr.Zero)
                     return;
 
                 if (col == null || col.Pointer == IntPtr.Zero)
                     return;
 
-                Vehicle myVeh = localPlayer.IsOnVehicle() ? localPlayer.GetCurrentVehicle() : null;
+                Vehicle myVeh = lp.ControlledVehicle;
                 IntPtr myVehPtr = (myVeh != null && myVeh.Pointer != IntPtr.Zero) ? myVeh.Pointer : IntPtr.Zero;
+                float earlyRangeSq = myVehPtr != IntPtr.Zero ? (45.0f * 45.0f) : (18.0f * 18.0f);
+                if (lp.SoldierHandles != null && lp.SoldierHandles.Tr != null &&
+                    (hit.point - lp.SoldierHandles.Tr.position).sqrMagnitude > earlyRangeSq)
+                {
+                    return;
+                }
+
                 string hitDetail = null;
 
                 BodyPart bp = colMeta.BodyPart;
@@ -945,7 +959,7 @@ namespace EasyRed2HumanAI
                 if (hitDetail == null)
                     return;
 
-                Soldier shooter = bullet.shooter;
+                Soldier shooter = !ReferenceEquals(shooterOverride, null) ? shooterOverride : bullet.shooter;
                 string weaponOrSource = GetShooterWeaponOrVehicleName(shooter, bulletData);
                 bool isFallback = false;
                 if (string.IsNullOrEmpty(weaponOrSource))
@@ -1125,9 +1139,11 @@ namespace EasyRed2HumanAI
                 try
                 {
                     Soldier s = __instance != null ? __instance.GetSoldier() : null;
-                    if (s != null && s.Pointer != IntPtr.Zero && IsPlayerCharacter(s))
+                    if (s != null && s.Pointer != IntPtr.Zero)
                     {
-                        TryStampRemoteRpcAttributionForLocalPlayer(s, isFatalRpc: true);
+                        AiCore.InvalidateSoldierOwnershipCache(s, markDead: true);
+                        if (IsPlayerCharacter(s))
+                            TryStampRemoteRpcAttributionForLocalPlayer(s, isFatalRpc: true);
                     }
                 }
                 catch { }
@@ -2052,226 +2068,351 @@ namespace EasyRed2HumanAI
             public bool PreBleeding;
         }
 
-        [HarmonyPatch(typeof(BodyPart), nameof(BodyPart.HitPart))]
-        public static class BodyPart_HitPart_Patch
+        private static bool IsDeathAttributionTargetPtr(IntPtr unitPtr)
         {
-            public static void Prefix(BodyPart __instance, float __0, float __1, Vector3 __2, string __3, HitType __4, out BodyPartHitPatchState __state)
+            if (unitPtr == IntPtr.Zero)
+                return false;
+
+            AiCore.LocalPlayerFastHandles lp = AiCore.GetCachedLocalPlayerHandles();
+            IntPtr localPtr = lp.SoldierHandles != null
+                ? lp.SoldierHandles.Ptr
+                : (!ReferenceEquals(lp.Soldier, null) ? lp.Soldier.Pointer : IntPtr.Zero);
+            if (localPtr == unitPtr)
+                return true;
+
+            if (AiCore.IsInMultiplayerRoom() &&
+                AiCore.TryGetSoldierHandles(unitPtr, out AiCore.SoldierFastHandles sh) &&
+                AiCore.IsAnyHumanPlayerSoldier(sh))
             {
-                __state = default;
-                long profStart = HitchProfiler.BeginModScope();
-                try
+                return true;
+            }
+
+            return false;
+        }
+
+        private static void RunHitPartPrefix(
+            BodyPart bodyPart,
+            float damage,
+            Vector3 hitPoint,
+            string fromFaction,
+            HitType hitType,
+            out BodyPartHitPatchState state)
+        {
+            state = default;
+            long profStart = HitchProfiler.BeginModScope();
+            try
+            {
+                if (!VisionConfig.EnableMod.Value ||
+                    !VisionConfig.EnableDeathScreenAttribution.Value ||
+                    !AiCore.IsUnityAlive(bodyPart) ||
+                    damage <= 0f)
                 {
-                    if (!VisionConfig.EnableMod.Value ||
-                        !VisionConfig.EnableDeathScreenAttribution.Value ||
-                        __instance == null ||
-                        __instance.unit == null ||
-                        __0 <= 0f)
+                    return;
+                }
+
+                Creature unit = bodyPart.unit;
+                if (!AiCore.IsUnityAlive(unit))
+                    return;
+
+                Soldier victim = unit.TryCast<Soldier>();
+                if (!AiCore.IsUnityAlive(victim) ||
+                    victim.IsDead ||
+                    (!victim.IsAlive && !victim.IsInjured) ||
+                    !IsDeathAttributionTarget(victim))
+                {
+                    return;
+                }
+
+                if (!bodyPart.CanBeDamaged() || !BodyPart.AllowDamage(fromFaction, victim.faction))
+                    return;
+
+                bool insideExplosion = !string.IsNullOrEmpty(_activeExplosionWeaponName) &&
+                                       (hitType == HitType.Explosion || hitType == HitType.Fire);
+
+                string weaponOrSource;
+                string hitDetail;
+                bool onlyIfNoRecentDetailed;
+                int distMeters;
+                bool isSelf;
+                bool isFF;
+                float now = AiCore.FastTime;
+
+                if (insideExplosion)
+                {
+                    for (int i = 0; i < _expPreStateTop; i++)
                     {
-                        return;
+                        if (_expPreStates[i].Ptr == victim.Pointer)
+                            _expPreStates[i].HitPartRecorded = true;
                     }
 
-                    Soldier victim = __instance.unit.TryCast<Soldier>();
-                    if (victim == null ||
-                        victim.Pointer == IntPtr.Zero ||
-                        victim.IsDead ||
-                        (!victim.IsAlive && !victim.IsInjured) ||
-                        !IsDeathAttributionTarget(victim))
+                    Soldier expAttacker = _activeExplosionAttacker;
+                    isSelf = expAttacker != null && expAttacker.Pointer == victim.Pointer;
+                    isFF = expAttacker != null
+                        ? (!isSelf &&
+                           !string.IsNullOrEmpty(expAttacker.faction) &&
+                           !string.IsNullOrEmpty(victim.faction) &&
+                           AiCore.AreSameSideFactions(expAttacker.faction, victim.faction))
+                        : (!string.IsNullOrEmpty(fromFaction) &&
+                           !string.IsNullOrEmpty(victim.faction) &&
+                           AiCore.AreSameSideFactions(fromFaction, victim.faction));
+
+                    Vector3 vPos = victim.GetCenterOfUnit();
+                    float blastDist = AiCore.VecDist(_activeExplosionPos, vPos);
+                    if (_activeExplosionIsArtillery || expAttacker == null || isSelf)
                     {
-                        return;
+                        distMeters = (int)MathF.Round(blastDist);
                     }
-
-                    if (!__instance.CanBeDamaged() || !BodyPart.AllowDamage(__3, victim.faction))
-                        return;
-
-                    bool insideExplosion = !string.IsNullOrEmpty(_activeExplosionWeaponName) &&
-                                           (__4 == HitType.Explosion || __4 == HitType.Fire);
-
-                    string weaponOrSource;
-                    string hitDetail;
-                    bool onlyIfNoRecentDetailed;
-                    int distMeters;
-                    bool isSelf;
-                    bool isFF;
-
-                    if (insideExplosion)
+                    else if (_activeImpactHasContext && AiCore.VecSqrMag(in _activeImpactStartPos) > 1f)
                     {
-                        for (int i = 0; i < _expPreStateTop; i++)
-                        {
-                            if (_expPreStates[i].Ptr == victim.Pointer)
-                                _expPreStates[i].HitPartRecorded = true;
-                        }
-
-                        Soldier expAttacker = _activeExplosionAttacker;
-                        isSelf = expAttacker != null && expAttacker.Pointer == victim.Pointer;
-                        isFF = expAttacker != null
-                            ? (!isSelf &&
-                               !string.IsNullOrEmpty(expAttacker.faction) &&
-                               !string.IsNullOrEmpty(victim.faction) &&
-                               AiCore.AreSameSideFactions(expAttacker.faction, victim.faction))
-                            : (!string.IsNullOrEmpty(__3) &&
-                               !string.IsNullOrEmpty(victim.faction) &&
-                               AiCore.AreSameSideFactions(__3, victim.faction));
-
-                        Vector3 vPos = victim.GetCenterOfUnit();
-                        float blastDist = Vector3.Distance(_activeExplosionPos, vPos);
-                        if (_activeExplosionIsArtillery || expAttacker == null || isSelf)
-                        {
-                            distMeters = Mathf.RoundToInt(blastDist);
-                        }
-                        else if (_activeImpactHasContext && _activeImpactStartPos.sqrMagnitude > 1f)
-                        {
-                            distMeters = Mathf.RoundToInt(Vector3.Distance(_activeImpactStartPos, vPos));
-                        }
-                        else
-                        {
-                            distMeters = Mathf.RoundToInt(Vector3.Distance(expAttacker.GetCenterOfUnit(), vPos));
-                        }
-
-                        weaponOrSource = _activeExplosionWeaponName;
-                        hitDetail = __4 == HitType.Fire
-                            ? "Burns"
-                            : (blastDist <= Mathf.Max(2.5f, _activeExplosionRadius * 0.45f)
-                                ? "Direct Blast"
-                                : $"Shrapnel ({FormatBodyPart(__instance.bodyPart)})");
-                        onlyIfNoRecentDetailed = false;
+                        distMeters = (int)MathF.Round(AiCore.VecDist(_activeImpactStartPos, vPos));
                     }
                     else
                     {
-                        switch (__4)
-                        {
-                            case HitType.Fire:
-                                weaponOrSource = !string.IsNullOrEmpty(_activeExplosionWeaponName) ? _activeExplosionWeaponName : "Fire / Incendiary";
-                                hitDetail = "Burns";
-                                onlyIfNoRecentDetailed = false;
-                                break;
-                            case HitType.Melee:
-                                weaponOrSource = "Melee / Bayonet";
-                                hitDetail = FormatBodyPart(__instance.bodyPart);
-                                onlyIfNoRecentDetailed = false;
-                                break;
-                            case HitType.VehicleCollision:
-                                weaponOrSource = "Vehicle";
-                                hitDetail = "Run Over / Crushed";
-                                onlyIfNoRecentDetailed = false;
-                                break;
-                            case HitType.Explosion:
-                                weaponOrSource = !string.IsNullOrEmpty(_activeExplosionWeaponName) ? _activeExplosionWeaponName : "Artillery / Explosion";
-                                hitDetail = $"Shrapnel ({FormatBodyPart(__instance.bodyPart)})";
-                                onlyIfNoRecentDetailed = true;
-                                break;
-                            default:
-                                weaponOrSource = !string.IsNullOrEmpty(__3) ? $"{__3} Fire" : "Enemy Fire";
-                                hitDetail = FormatBodyPart(__instance.bodyPart);
-                                onlyIfNoRecentDetailed = true;
-                                break;
-                        }
-
-                        Vector3 vPos = victim.GetCenterOfUnit();
-                        distMeters = (__4 == HitType.Melee || __4 == HitType.VehicleCollision)
-                            ? Mathf.RoundToInt(Vector3.Distance(__2, vPos))
-                            : 0;
-                        isSelf = false;
-                        isFF = !string.IsNullOrEmpty(__3) &&
-                               !string.IsNullOrEmpty(victim.faction) &&
-                               AiCore.AreSameSideFactions(__3, victim.faction);
+                        distMeters = (int)MathF.Round(AiCore.VecDist(expAttacker.GetCenterOfUnit(), vPos));
                     }
 
-                    if (onlyIfNoRecentDetailed &&
-                        _lastDamageByVictim.TryGetValue(victim.Pointer, out DamageAttribution recentPrev) &&
-                        (Time.time - recentPrev.Timestamp) <= 0.35f)
+                    weaponOrSource = _activeExplosionWeaponName;
+                    hitDetail = hitType == HitType.Fire
+                        ? "Burns"
+                        : (blastDist <= AiCore.Max(2.5f, _activeExplosionRadius * 0.45f)
+                            ? "Direct Blast"
+                            : $"Shrapnel ({FormatBodyPart(bodyPart.bodyPart)})");
+                    onlyIfNoRecentDetailed = false;
+                }
+                else
+                {
+                    switch (hitType)
                     {
-                        if (victim.isBleeding && !recentPrev.CausedBleeding)
-                        {
-                            recentPrev.CausedBleeding = true;
-                            _lastDamageByVictim[victim.Pointer] = recentPrev;
-                            if (Photon.Pun.PhotonNetwork.InRoom)
-                                TrySendRemotePlayerDeathAttribution(victim, in recentPrev);
-                        }
-                        return;
+                        case HitType.Fire:
+                            weaponOrSource = !string.IsNullOrEmpty(_activeExplosionWeaponName) ? _activeExplosionWeaponName : "Fire / Incendiary";
+                            hitDetail = "Burns";
+                            onlyIfNoRecentDetailed = false;
+                            break;
+                        case HitType.Melee:
+                            weaponOrSource = "Melee / Bayonet";
+                            hitDetail = FormatBodyPart(bodyPart.bodyPart);
+                            onlyIfNoRecentDetailed = false;
+                            break;
+                        case HitType.VehicleCollision:
+                            weaponOrSource = "Vehicle";
+                            hitDetail = "Run Over / Crushed";
+                            onlyIfNoRecentDetailed = false;
+                            break;
+                        case HitType.Explosion:
+                            weaponOrSource = !string.IsNullOrEmpty(_activeExplosionWeaponName) ? _activeExplosionWeaponName : "Artillery / Explosion";
+                            hitDetail = $"Shrapnel ({FormatBodyPart(bodyPart.bodyPart)})";
+                            onlyIfNoRecentDetailed = true;
+                            break;
+                        default:
+                            weaponOrSource = !string.IsNullOrEmpty(fromFaction) ? $"{fromFaction} Fire" : "Enemy Fire";
+                            hitDetail = FormatBodyPart(bodyPart.bodyPart);
+                            onlyIfNoRecentDetailed = true;
+                            break;
                     }
 
-                    DamageAttribution hitAttr = new DamageAttribution
+                    Vector3 vPos = victim.GetCenterOfUnit();
+                    distMeters = (hitType == HitType.Melee || hitType == HitType.VehicleCollision)
+                        ? (int)MathF.Round(AiCore.VecDist(hitPoint, vPos))
+                        : 0;
+                    isSelf = false;
+                    isFF = !string.IsNullOrEmpty(fromFaction) &&
+                           !string.IsNullOrEmpty(victim.faction) &&
+                           AiCore.AreSameSideFactions(fromFaction, victim.faction);
+                }
+
+                if (onlyIfNoRecentDetailed &&
+                    _lastDamageByVictim.TryGetValue(victim.Pointer, out DamageAttribution recentPrev) &&
+                    (now - recentPrev.Timestamp) <= 0.35f)
+                {
+                    if (victim.isBleeding && !recentPrev.CausedBleeding)
                     {
-                        IsFriendlyFire = isFF,
-                        IsSelfInflicted = isSelf,
-                        WeaponOrSource = weaponOrSource,
-                        HitDetail = hitDetail,
-                        DistanceMeters = Mathf.Max(0, distMeters),
-                        Timestamp = Time.time,
-                        CausedBleeding = victim.isBleeding
-                    };
+                        recentPrev.CausedBleeding = true;
+                        _lastDamageByVictim[victim.Pointer] = recentPrev;
+                        if (Photon.Pun.PhotonNetwork.InRoom)
+                            TrySendRemotePlayerDeathAttribution(victim, in recentPrev);
+                    }
+                    return;
+                }
 
-                    __state.Victim = victim;
-                    __state.VictimPtr = victim.Pointer;
-                    __state.PreLife = victim.life_total.Value;
-                    __state.PreAlive = victim.IsAlive;
-                    __state.PreInjured = victim.IsInjured;
-                    __state.PreDead = victim.IsDead;
-                    __state.PreBleeding = victim.isBleeding;
-                    __state.HadPrev = _lastDamageByVictim.TryGetValue(victim.Pointer, out __state.PrevAttr);
-                    __state.WrittenAttr = hitAttr;
-                    __state.DidWrite = true;
+                DamageAttribution hitAttr = new DamageAttribution
+                {
+                    IsFriendlyFire = isFF,
+                    IsSelfInflicted = isSelf,
+                    WeaponOrSource = weaponOrSource,
+                    HitDetail = hitDetail,
+                    DistanceMeters = AiCore.MaxInt(0, distMeters),
+                    Timestamp = now,
+                    CausedBleeding = victim.isBleeding
+                };
 
-                    RecordPlayerDamageAttribution(victim, hitAttr, onlyIfNoRecentDetailed: false, sendRemote: false);
-                }
-                catch (Exception ex)
+                state.Victim = victim;
+                state.VictimPtr = victim.Pointer;
+                state.PreLife = victim.life_total.Value;
+                state.PreAlive = victim.IsAlive;
+                state.PreInjured = victim.IsInjured;
+                state.PreDead = victim.IsDead;
+                state.PreBleeding = victim.isBleeding;
+                state.HadPrev = _lastDamageByVictim.TryGetValue(victim.Pointer, out state.PrevAttr);
+                state.WrittenAttr = hitAttr;
+                state.DidWrite = true;
+
+                RecordPlayerDamageAttribution(victim, hitAttr, onlyIfNoRecentDetailed: false, sendRemote: false);
+            }
+            catch (Exception ex)
+            {
+                AiCore.ReportPatchException("Death.HitPart", ex);
+            }
+            finally
+            {
+                HitchProfiler.EndModScope(HitchBucket.DeathHitAttr, profStart);
+            }
+        }
+
+        private static void RunHitPartPostfix(ref BodyPartHitPatchState state)
+        {
+            if (!state.DidWrite || state.VictimPtr == IntPtr.Zero)
+                return;
+
+            try
+            {
+                Soldier v = state.Victim;
+                bool validObj = AiCore.IsUnityAlive(v);
+                bool confirmed = validObj &&
+                                 ((state.PreAlive && !v.IsAlive) ||
+                                  (!state.PreInjured && v.IsInjured) ||
+                                  (!state.PreDead && v.IsDead) ||
+                                  (v.life_total.Value < state.PreLife) ||
+                                  (!state.PreBleeding && v.isBleeding));
+
+                if (!confirmed)
                 {
-                    AiCore.ReportPatchException("Death.HitPart", ex);
+                    if (state.HadPrev)
+                        _lastDamageByVictim[state.VictimPtr] = state.PrevAttr;
+                    else
+                        _lastDamageByVictim.Remove(state.VictimPtr);
+                    return;
                 }
-                finally
+
+                DamageAttribution finalAttr = state.WrittenAttr;
+                bool attrMutated = false;
+                if (v.isBleeding && !finalAttr.CausedBleeding)
                 {
-                    HitchProfiler.EndModScope(HitchBucket.DeathHitAttr, profStart);
+                    finalAttr.CausedBleeding = true;
+                    attrMutated = true;
                 }
+                if (v.IsInjured && !finalAttr.WasIncapacitated)
+                {
+                    finalAttr.WasIncapacitated = true;
+                    attrMutated = true;
+                }
+                if (attrMutated && (!v.IsDead || !IsPlayerCharacter(v)))
+                {
+                    _lastDamageByVictim[state.VictimPtr] = finalAttr;
+                }
+
+                if (Photon.Pun.PhotonNetwork.InRoom)
+                {
+                    TrySendRemotePlayerDeathAttribution(v, in finalAttr);
+                }
+            }
+            catch { }
+        }
+
+        [HarmonyPatch(typeof(BodyPart), nameof(BodyPart.HitPart))]
+        [NativeDetourTarget(typeof(BodyPart), nameof(BodyPart.HitPart), typeof(float), typeof(float), typeof(Vector3), typeof(string), typeof(HitType))]
+        public static class BodyPart_HitPart_Patch
+        {
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+            private delegate byte NativeHitPartDelegate(
+                IntPtr selfPtr, float damage, float penetration, IntPtr pointPtr, IntPtr fromFactionPtr, int hitType, IntPtr methodInfo);
+
+            private static INativeDetour _nativeDetour;
+            private static NativeHitPartDelegate _nativeDetourDelegate;
+            private static NativeHitPartDelegate _origHitPart;
+            private static int _bodyPartUnitOffset = -1;
+
+            internal static bool InstallNativeDetour()
+            {
+                if (_nativeDetour != null && _origHitPart != null)
+                    return true;
+                try
+                {
+                    if (!OperatingSystem.IsWindows() || IntPtr.Size != 8)
+                        return false;
+
+                    if (!AiCore.TryResolveFieldOffset(typeof(BodyPart), "NativeFieldInfoPtr_unit", out _bodyPartUnitOffset))
+                        return false;
+
+                    RuntimeHelpers.RunClassConstructor(typeof(BodyPart).TypeHandle);
+                    FieldInfo fi = typeof(BodyPart).GetField(
+                        "NativeMethodInfoPtr_HitPart_Public_Virtual_Final_New_Boolean_Single_Single_Vector3_String_HitType_0",
+                        BindingFlags.NonPublic | BindingFlags.Static);
+                    IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
+                    if (methodInfoPtr == IntPtr.Zero)
+                    {
+                        IntPtr cls = Il2CppClassPointerStore<BodyPart>.NativeClassPtr;
+                        if (cls != IntPtr.Zero)
+                        {
+                            methodInfoPtr = IL2CPP.GetIl2CppMethod(
+                                cls, false, "HitPart", "System.Boolean",
+                                "System.Single", "System.Single", "UnityEngine.Vector3", "System.String", "HitType");
+                        }
+                    }
+                    if (methodInfoPtr == IntPtr.Zero)
+                        return false;
+                    IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
+                    if (fnPtr == IntPtr.Zero)
+                        return false;
+
+                    _nativeDetourDelegate = NativeHitPartDetour;
+                    _nativeDetour = INativeDetour.CreateAndApply(fnPtr, _nativeDetourDelegate, out _origHitPart);
+                    return _nativeDetour != null && _origHitPart != null;
+                }
+                catch
+                {
+                    return false;
+                }
+            }
+
+            private static byte NativeHitPartDetour(
+                IntPtr selfPtr, float damage, float penetration, IntPtr pointPtr, IntPtr fromFactionPtr, int hitType, IntPtr methodInfo)
+            {
+                if (!VisionConfig.EnableMod.Value ||
+                    !VisionConfig.EnableDeathScreenAttribution.Value ||
+                    selfPtr == IntPtr.Zero ||
+                    damage <= 0f ||
+                    !AiCore.IsUnityNativePtrAlive(selfPtr))
+                {
+                    return _origHitPart != null ? _origHitPart(selfPtr, damage, penetration, pointPtr, fromFactionPtr, hitType, methodInfo) : (byte)0;
+                }
+
+                IntPtr unitPtr = Marshal.ReadIntPtr(selfPtr + _bodyPartUnitOffset);
+                if (!IsDeathAttributionTargetPtr(unitPtr))
+                    return _origHitPart != null ? _origHitPart(selfPtr, damage, penetration, pointPtr, fromFactionPtr, hitType, methodInfo) : (byte)0;
+
+                BodyPartHitPatchState state = default;
+                try
+                {
+                    BodyPart bp = Il2CppInterop.Runtime.Runtime.Il2CppObjectPool.Get<BodyPart>(selfPtr);
+                    Vector3 point = AiCore.ReadVector3Native(pointPtr, 0);
+                    string fromFaction = fromFactionPtr != IntPtr.Zero ? IL2CPP.Il2CppStringToManaged(fromFactionPtr) : null;
+                    RunHitPartPrefix(bp, damage, point, fromFaction, (HitType)hitType, out state);
+                }
+                catch { }
+
+                byte res = _origHitPart != null ? _origHitPart(selfPtr, damage, penetration, pointPtr, fromFactionPtr, hitType, methodInfo) : (byte)0;
+                RunHitPartPostfix(ref state);
+                return res;
+            }
+
+            public static void Prefix(BodyPart __instance, float __0, float __1, Vector3 __2, string __3, HitType __4, out BodyPartHitPatchState __state)
+            {
+                RunHitPartPrefix(__instance, __0, __2, __3, __4, out __state);
             }
 
             public static void Postfix(bool __result, BodyPartHitPatchState __state)
             {
-                if (!__state.DidWrite || __state.VictimPtr == IntPtr.Zero)
-                    return;
-
-                try
-                {
-                    Soldier v = __state.Victim;
-                    bool validObj = v != null && v.Pointer != IntPtr.Zero;
-                    bool confirmed = validObj &&
-                                     ((__state.PreAlive && !v.IsAlive) ||
-                                      (!__state.PreInjured && v.IsInjured) ||
-                                      (!__state.PreDead && v.IsDead) ||
-                                      (v.life_total.Value < __state.PreLife) ||
-                                      (!__state.PreBleeding && v.isBleeding));
-
-                    if (!confirmed)
-                    {
-                        if (__state.HadPrev)
-                            _lastDamageByVictim[__state.VictimPtr] = __state.PrevAttr;
-                        else
-                            _lastDamageByVictim.Remove(__state.VictimPtr);
-                        return;
-                    }
-
-                    DamageAttribution finalAttr = __state.WrittenAttr;
-                    bool attrMutated = false;
-                    if (v.isBleeding && !finalAttr.CausedBleeding)
-                    {
-                        finalAttr.CausedBleeding = true;
-                        attrMutated = true;
-                    }
-                    if (v.IsInjured && !finalAttr.WasIncapacitated)
-                    {
-                        finalAttr.WasIncapacitated = true;
-                        attrMutated = true;
-                    }
-                    if (attrMutated && (!v.IsDead || !IsPlayerCharacter(v)))
-                    {
-                        _lastDamageByVictim[__state.VictimPtr] = finalAttr;
-                    }
-
-                    if (Photon.Pun.PhotonNetwork.InRoom)
-                    {
-                        TrySendRemotePlayerDeathAttribution(v, in finalAttr);
-                    }
-                }
-                catch { }
+                RunHitPartPostfix(ref __state);
             }
         }
 

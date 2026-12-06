@@ -2201,9 +2201,12 @@ namespace EasyRed2HumanAI
                     if (!VisionConfig.EnableMod.Value || __instance == null || __instance.Pointer == IntPtr.Zero)
                         return;
 
+                    Soldier s = __instance.soldier;
+                    if (s != null && s.Pointer != IntPtr.Zero)
+                        AiCore.InvalidateSoldierOwnershipCache(s, markDead: false);
+
                     if (PlayerGUI.IsSelectingSquad() && PlayerGUI.instance != null && PlayerGUI.GUISquad != null)
                     {
-                        Soldier s = __instance.soldier;
                         if (s != null && s.joinedSquad != null && s.joinedSquad.Pointer == PlayerGUI.GUISquad.Pointer)
                         {
                             PlayerGUI.instance.respawnEntryNextRefresh = 0f;
@@ -2645,10 +2648,10 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
-                    // Orient freshly spawned on-foot player soldier BEFORE Soldier.OnSetPlayer -> RespawnCameraTransition
-                    // so the 1.3s respawn camera swoop lands cleanly facing the objective/frontline!
+                    AiCore.InvalidateLocalPlayerCache();
                     if (__0 != null && __0.Pointer != IntPtr.Zero)
                     {
+                        AiCore.InvalidateSoldierOwnershipCache(__0, markDead: false);
                         OrientNewlySpawnedSoldierTowardFrontline(__0, __0.joinedSquad, aiJitterDegrees: 0f, isPreSetPlayerHook: true);
                     }
 
@@ -2658,6 +2661,8 @@ namespace EasyRed2HumanAI
                     Soldier prev = __instance.ControlledCharacter;
                     if (prev == null || prev.Pointer == IntPtr.Zero)
                         return;
+
+                    AiCore.InvalidateSoldierOwnershipCache(prev, markDead: false);
 
                     if (__0 != null && __0.Pointer == prev.Pointer)
                         return;
@@ -2676,6 +2681,7 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
+                    AiCore.InvalidateLocalPlayerCache();
                     if (VisionConfig.EnableMod.Value)
                         RefreshBottomLeftSquadRosterVisuals();
                 }
@@ -2690,9 +2696,11 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
-                    if (__instance != null && __instance.Pointer != IntPtr.Zero && __instance.IsCarryingBody())
+                    if (__instance != null && __instance.Pointer != IntPtr.Zero)
                     {
-                        __instance.CarryBody(null);
+                        AiCore.InvalidateSoldierOwnershipCache(__instance, markDead: true);
+                        if (__instance.IsCarryingBody())
+                            __instance.CarryBody(null);
                     }
 
                     if (VisionConfig.EnableEmergentDecisionEngine != null && VisionConfig.EnableEmergentDecisionEngine.Value)

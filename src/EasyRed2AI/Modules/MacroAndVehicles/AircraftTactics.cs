@@ -1,6 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using BepInEx.Unity.IL2CPP.Hook;
 using HarmonyLib;
+using Il2CppInterop.Runtime;
 using UnityEngine;
 
 namespace EasyRed2HumanAI
@@ -72,20 +77,20 @@ namespace EasyRed2HumanAI
 
         public static void TrySteerAircraftOrbitTowardKnownThreat(AIPlane plane, AiCore.VehicleFastHandles vh = null)
         {
-            if (plane == null)
+            if (!AiCore.IsUnityAlive(plane))
                 return;
 
             AiCore.VehicleFastHandles planeVh = vh ?? AiCore.GetCachedVehicleHandlesForAiPlane(plane);
             VehiclePlane vp = planeVh != null ? planeVh.Plane : null;
-            Transform planeTr = (planeVh != null && !ReferenceEquals(planeVh.Tr, null) && planeVh.Tr != null) ? planeVh.Tr : plane.transform;
-            if (vp == null || planeVh.Ptr == IntPtr.Zero || planeTr == null)
+            Transform planeTr = (planeVh != null && AiCore.IsUnityAlive(planeVh.Tr)) ? planeVh.Tr : plane.transform;
+            if (!AiCore.IsUnityAlive(vp) || planeVh.Ptr == IntPtr.Zero || !AiCore.IsUnityAlive(planeTr))
                 return;
 
             if (!AiCore.IsLocallyOwnedVehicle(vp) || AiCore.IsAnyHumanPlayerInsideVehicle(vp))
                 return;
 
             IntPtr vehPtr = planeVh.Ptr;
-            float now = Time.time;
+            float now = AiCore.FastTime;
             AIPlane.PlaneAIState curPlaneState = plane.planeState;
 
             if (curPlaneState == AIPlane.PlaneAIState.goingTorefill ||
@@ -93,7 +98,7 @@ namespace EasyRed2HumanAI
             {
                 if (planeVh.RefillStateEnteredAt <= 0f)
                     planeVh.RefillStateEnteredAt = now;
-                else if (now - planeVh.RefillStateEnteredAt >= 38.0f || plane.nearestRepairStation == null)
+                else if (now - planeVh.RefillStateEnteredAt >= 38.0f || !AiCore.IsUnityAlive(plane.nearestRepairStation))
                 {
                     // Escape infinite repair-ring circling if the trigger was missed or unreachable
                     planeVh.RefillStateEnteredAt = 0f;
@@ -147,21 +152,21 @@ namespace EasyRed2HumanAI
                     if (ufAtk.IsAirVehicle())
                     {
                         VehiclePlane atkPlane = ufAtk.TryCast<VehiclePlane>();
-                        if (atkPlane != null &&
+                        if (AiCore.IsUnityAlive(atkPlane) &&
                             !atkPlane.isGrounded &&
                             atkPlane.CanFight() &&
                             plane.PilotGunHasAnyAmmo())
                         {
-                            Vector3 atkPos = atkPlane.transform != null ? atkPlane.transform.position : ufAtk.GetPosition();
-                            Vector3 planePos = planeTr.position;
+                            Vector3 atkPos = AiCore.IsUnityAlive(atkPlane.transform) ? AiCore.FastGetPosition(atkPlane.transform) : ufAtk.GetPosition();
+                            Vector3 planePos = AiCore.GetCachedVehiclePosition(planeVh, AiCore.FastFrameCount);
                             bool shouldEngageAirAttacker =
                                 curPlaneState == AIPlane.PlaneAIState.flyingAroundArea ||
                                 curPlaneState == AIPlane.PlaneAIState.preparingDive;
                             if (!shouldEngageAirAttacker && curPlaneState == AIPlane.PlaneAIState.doingDive)
                             {
                                 Spottable diveTgt = rawTargetPtr != IntPtr.Zero ? plane.targetToAttack : null;
-                                if ((diveTgt == null || !diveTgt.IsAirVehicle()) &&
-                                    planeTr.forward.y > -0.35f &&
+                                if ((ReferenceEquals(diveTgt, null) || !diveTgt.IsAirVehicle()) &&
+                                    AiCore.GetCachedVehicleForward(planeVh, AiCore.FastFrameCount).y > -0.35f &&
                                     (planePos.y - atkPos.y) > -600f)
                                 {
                                     shouldEngageAirAttacker = true;
@@ -170,14 +175,15 @@ namespace EasyRed2HumanAI
                             else if (!shouldEngageAirAttacker && curPlaneState == AIPlane.PlaneAIState.targetingPlane)
                             {
                                 Spottable curAirTgt = rawTargetPtr != IntPtr.Zero ? plane.targetToAttack : null;
-                                if (curAirTgt == null || curAirTgt.Pointer == IntPtr.Zero)
+                                if (ReferenceEquals(curAirTgt, null) || curAirTgt.Pointer == IntPtr.Zero)
                                 {
                                     shouldEngageAirAttacker = true;
                                 }
                                 else if (curAirTgt.Pointer != ufAtk.Pointer)
                                 {
-                                    float ufDist = Vector3.Distance(planePos, atkPos);
-                                    float curDist = Vector3.Distance(planePos, curAirTgt.GetPosition());
+                                    float ufDist = AiCore.VecDist(in planePos, in atkPos);
+                                    Vector3 curPos = curAirTgt.GetPosition();
+                                    float curDist = AiCore.VecDist(in planePos, in curPos);
                                     if (curDist > ufDist * 2.2f)
                                         shouldEngageAirAttacker = true;
                                 }
@@ -193,8 +199,8 @@ namespace EasyRed2HumanAI
                     }
                     else if (curPlaneState == AIPlane.PlaneAIState.flyingAroundArea)
                     {
-                        Vector3 planePos = planeTr.position;
-                        Transform planeRoot = (planeVh.RootTr != null) ? planeVh.RootTr : planeTr.root;
+                        Vector3 planePos = AiCore.GetCachedVehiclePosition(planeVh, AiCore.FastFrameCount);
+                        Transform planeRoot = AiCore.IsUnityAlive(planeVh.RootTr) ? planeVh.RootTr : planeTr.root;
                         Spottable airThreat = FindBestAirborneEnemyAircraft(plane, ufFac, planePos, out bool anyEnemyAir, out float nearestAirDist, out bool bestAirBomber);
                         bool hasBombs = plane.HasBombsToDeliver();
                         bool hasApCannons = HasAircraftAntiArmorCannons(plane, out float bestPenMm);
@@ -217,7 +223,7 @@ namespace EasyRed2HumanAI
                                     bestAirBomber,
                                     nearestAirDist,
                                     hasGroundTarget: true,
-                                    Mathf.Clamp01(0.75f - ufDist * 0.0005f),
+                                    AiCore.Clamp01(0.75f - ufDist * 0.0005f),
                                     groundIsArmorOrCluster: true,
                                     hasApCannons,
                                     out var airDec))
@@ -898,15 +904,18 @@ namespace EasyRed2HumanAI
         private static bool IsJapaneseKamikazeCandidate(AIPlane plane, out string myFaction, out AiCore.VehicleFastHandles resolvedVh, AiCore.VehicleFastHandles vh = null)
         {
             myFaction = null;
-            resolvedVh = vh ?? (plane != null ? AiCore.GetCachedVehicleHandlesForAiPlane(plane) : null);
+            resolvedVh = vh ?? (!ReferenceEquals(plane, null) ? AiCore.GetCachedVehicleHandlesForAiPlane(plane) : null);
+            if (resolvedVh != null && resolvedVh.KamikazeFactionChecked && resolvedVh.CannotBeKamikaze)
+                return false;
+
             VehiclePlane vp = resolvedVh != null ? resolvedVh.Plane : null;
-            Transform planeTr = (resolvedVh != null && !ReferenceEquals(resolvedVh.Tr, null) && resolvedVh.Tr != null) ? resolvedVh.Tr : (plane != null ? plane.transform : null);
+            Transform planeTr = (resolvedVh != null && AiCore.IsUnityAlive(resolvedVh.Tr)) ? resolvedVh.Tr : (AiCore.IsUnityAlive(plane) ? plane.transform : null);
             if (!VisionConfig.EnableMod.Value ||
                 !VisionConfig.EnableFactionNetDoctrines.Value ||
-                plane == null ||
-                vp == null ||
+                !AiCore.IsUnityAlive(plane) ||
+                !AiCore.IsUnityAlive(vp) ||
                 resolvedVh.Ptr == IntPtr.Zero ||
-                planeTr == null)
+                !AiCore.IsUnityAlive(planeTr))
             {
                 return false;
             }
@@ -930,11 +939,16 @@ namespace EasyRed2HumanAI
             }
 
             myFaction = GetVehicleCrewFaction(vp);
-            if (string.IsNullOrEmpty(myFaction) ||
-                !myFaction.StartsWith("Japan", StringComparison.OrdinalIgnoreCase))
+            if (string.IsNullOrEmpty(myFaction))
+                return false;
+
+            if (!myFaction.StartsWith("Japan", StringComparison.OrdinalIgnoreCase))
             {
+                resolvedVh.KamikazeFactionChecked = true;
+                resolvedVh.CannotBeKamikaze = true;
                 return false;
             }
+            resolvedVh.KamikazeFactionChecked = true;
 
             if (resolvedVh.IsActiveKamikaze)
                 return true;
@@ -1240,16 +1254,16 @@ namespace EasyRed2HumanAI
         /// </summary>
         public static void UpdateAircraftDiveTerrainSafetyAndPersonality(AIPlane plane, AiCore.VehicleFastHandles vh = null)
         {
-            if (plane == null || plane.Pointer == IntPtr.Zero)
+            if (!AiCore.IsUnityAlive(plane))
                 return;
 
             AiCore.VehicleFastHandles planeVh = vh ?? AiCore.GetCachedVehicleHandlesForAiPlane(plane);
             VehiclePlane vp = planeVh != null ? planeVh.Plane : null;
-            Transform planeTr = (planeVh != null && !ReferenceEquals(planeVh.Tr, null) && planeVh.Tr != null) ? planeVh.Tr : plane.transform;
-            Transform planeRoot = (planeVh != null && !ReferenceEquals(planeVh.RootTr, null) && planeVh.RootTr != null) ? planeVh.RootTr : (planeTr != null ? planeTr.root : null);
-            if (vp == null ||
+            Transform planeTr = (planeVh != null && AiCore.IsUnityAlive(planeVh.Tr)) ? planeVh.Tr : plane.transform;
+            Transform planeRoot = (planeVh != null && AiCore.IsUnityAlive(planeVh.RootTr)) ? planeVh.RootTr : (AiCore.IsUnityAlive(planeTr) ? planeTr.root : null);
+            if (!AiCore.IsUnityAlive(vp) ||
                 planeVh.Ptr == IntPtr.Zero ||
-                planeTr == null ||
+                !AiCore.IsUnityAlive(planeTr) ||
                 !AiCore.IsLocallyOwnedVehicle(vp) ||
                 AiCore.IsAnyHumanPlayerInsideVehicle(vp) ||
                 !plane.HasAIDriver ||
@@ -1263,12 +1277,17 @@ namespace EasyRed2HumanAI
             IntPtr planePtr = plane.Pointer;
             _planeAttackReaction.TryGetValue(planePtr, out PlaneAttackReactionState st);
 
-            float now = Time.time;
+            float now = AiCore.FastTime;
             AIPlane.PlaneAIState curState = plane.planeState;
-            Vector3 pos = planeTr.position;
-            Vector3 fwd = planeTr.forward;
-            Vector3 flatFwd = new Vector3(fwd.x, 0f, fwd.z);
-            flatFwd = flatFwd.sqrMagnitude > 0.001f ? flatFwd.normalized : Vector3.forward;
+            int frame = AiCore.FastFrameCount;
+            planeTr.GetPositionAndRotation(out Vector3 pos, out Quaternion rot);
+            Vector3 fwd = AiCore.QuaternionForward(in rot);
+            planeVh.CachedPos = pos;
+            planeVh.CachedFwd = fwd;
+            planeVh.LastTrFrame = frame;
+
+            Vector3 flatFwd = AiCore.Vec3(fwd.x, 0f, fwd.z);
+            flatFwd = AiCore.VecSqrMag(in flatFwd) > 0.001f ? AiCore.VecNorm(in flatFwd) : AiCore.VecForward;
 
             bool persEnabled = VisionConfig.EnableRolePersonalities.Value &&
                                VisionConfig.EnableVehicleAndPilotPersonalities.Value;
@@ -1297,7 +1316,7 @@ namespace EasyRed2HumanAI
                 if (persEnabled)
                 {
                     if (pilotPers == SoldierPersonality.Pilot_Daredevil)
-                        plane.exitDiveEndTime = Mathf.Max(now + 1.4f, plane.exitDiveEndTime - 0.45f);
+                        plane.exitDiveEndTime = AiCore.Max(now + 1.4f, plane.exitDiveEndTime - 0.45f);
                     else if (pilotPers == SoldierPersonality.Pilot_Disciplined)
                         plane.exitDiveEndTime += 0.65f;
                 }
@@ -1306,32 +1325,38 @@ namespace EasyRed2HumanAI
             // Flak / AA Self-Preservation Abort: if a non-Kamikaze, non-Daredevil aircraft takes heavy flak/AA damage
             // mid-dive (>= 12 damage spike or >= 50 total damage while taking hits), salvo-drop bombs if near target
             // (and not danger-close to a friendly squad) and immediately pull out of the dive via vanilla ExitDive!
-            string myFaction = GetVehicleCrewFaction(vp);
+            bool inDiveOrPrepare = curState == AIPlane.PlaneAIState.doingDive || curState == AIPlane.PlaneAIState.preparingDive;
+            string myFaction = (inDiveOrPrepare || curState == AIPlane.PlaneAIState.bomberApproaching) ? GetVehicleCrewFaction(vp) : null;
             IntPtr atkTgtPtr = AiCore.GetRawPlaneTargetToAttackPtr(plane);
-            short curPlaneDmg = vp.GetDamage();
-            if ((curState == AIPlane.PlaneAIState.doingDive || curState == AIPlane.PlaneAIState.preparingDive) &&
-                pilotPers != SoldierPersonality.Pilot_Daredevil &&
-                curPlaneDmg > planeVh.LastObservedDamage &&
-                (curPlaneDmg - planeVh.LastObservedDamage >= 12 || curPlaneDmg >= 50))
+            if (inDiveOrPrepare)
             {
-                Spottable atkTgt = atkTgtPtr != IntPtr.Zero ? plane.targetToAttack : null;
-                if (plane.HasBombsToDeliver() &&
-                    atkTgt != null &&
-                    atkTgt.Pointer != IntPtr.Zero)
+                short curPlaneDmg = vp.GetDamage();
+                bool enteredDiveThisTick = !st.HasObservedState ||
+                    (st.LastPlaneState != AIPlane.PlaneAIState.doingDive && st.LastPlaneState != AIPlane.PlaneAIState.preparingDive);
+                if (!enteredDiveThisTick &&
+                    pilotPers != SoldierPersonality.Pilot_Daredevil &&
+                    curPlaneDmg > planeVh.LastObservedDamage &&
+                    (curPlaneDmg - planeVh.LastObservedDamage >= 12 || curPlaneDmg >= 50))
                 {
-                    Vector3 tgtPos = atkTgt.GetPosition();
-                    Vector3 dTgt = tgtPos - pos;
-                    if (dTgt.x * dTgt.x + dTgt.z * dTgt.z <= 260.0f * 260.0f &&
-                        !IsAircraftTargetDangerCloseToFriendlySquad(myFaction, tgtPos, true))
+                    Spottable atkTgt = atkTgtPtr != IntPtr.Zero ? plane.targetToAttack : null;
+                    if (plane.HasBombsToDeliver() &&
+                        !ReferenceEquals(atkTgt, null) &&
+                        atkTgt.Pointer != IntPtr.Zero)
                     {
-                        vp.DropBombs();
+                        Vector3 tgtPos = atkTgt.GetPosition();
+                        Vector3 dTgt = AiCore.VecSub(in tgtPos, in pos);
+                        if (dTgt.x * dTgt.x + dTgt.z * dTgt.z <= 260.0f * 260.0f &&
+                            !IsAircraftTargetDangerCloseToFriendlySquad(myFaction, tgtPos, true))
+                        {
+                            vp.DropBombs();
+                        }
                     }
-                }
 
-                plane.ExitDive();
-                curState = plane.planeState;
+                    plane.ExitDive();
+                    curState = plane.planeState;
+                }
+                planeVh.LastObservedDamage = curPlaneDmg;
             }
-            planeVh.LastObservedDamage = curPlaneDmg;
 
             // Throttled (~8 Hz) danger-close wave-off & ground-proximity pull-up guard during dive/bombing runs
             if ((curState == AIPlane.PlaneAIState.doingDive ||
@@ -1344,7 +1369,7 @@ namespace EasyRed2HumanAI
                 if (curState == AIPlane.PlaneAIState.bomberApproaching)
                 {
                     Vector3 bDest = plane.flyTargetPosition;
-                    Vector3 dBomb = bDest - pos;
+                    Vector3 dBomb = AiCore.VecSub(in bDest, in pos);
                     if (dBomb.x * dBomb.x + dBomb.z * dBomb.z <= 165.0f * 165.0f &&
                         IsAircraftTargetDangerCloseToFriendlySquad(myFaction, bDest, true))
                     {
@@ -1356,7 +1381,7 @@ namespace EasyRed2HumanAI
                 else
                 {
                     Spottable atkTgt = atkTgtPtr != IntPtr.Zero ? plane.targetToAttack : null;
-                    if (atkTgt != null && atkTgt.Pointer != IntPtr.Zero && !atkTgt.IsAirVehicle())
+                    if (!ReferenceEquals(atkTgt, null) && atkTgt.Pointer != IntPtr.Zero && !atkTgt.IsAirVehicle())
                     {
                         Vector3 tgtPos = atkTgt.GetPosition();
                         if (IsAircraftTargetDangerCloseToFriendlySquad(myFaction, tgtPos, hasLiveBombs))
@@ -1373,20 +1398,21 @@ namespace EasyRed2HumanAI
                 if (curState == AIPlane.PlaneAIState.doingDive)
                 {
                     Rigidbody rb = AiCore.GetCachedVehicleRb(planeVh);
-                    Vector3 vel = rb != null ? rb.velocity : fwd * 75.0f;
-                    float speed = Mathf.Max(45.0f, vel.magnitude);
-                    float sinkRate = Mathf.Max(0f, -vel.y);
-                    Vector3 velDir = vel.sqrMagnitude > 1.0f ? vel / vel.magnitude : fwd;
+                    Vector3 vel = AiCore.IsUnityAlive(rb) ? rb.velocity : AiCore.VecScale(in fwd, 75.0f);
+                    float velMag = AiCore.VecMag(in vel);
+                    float speed = AiCore.Max(45.0f, velMag);
+                    float sinkRate = AiCore.Max(0f, -vel.y);
+                    Vector3 velDir = velMag > 1.0f ? AiCore.VecScale(in vel, 1.0f / velMag) : fwd;
 
                     float terrHere = ResourcesManager.GetTerrainAltitude(pos, 0f);
-                    float terrNear = ResourcesManager.GetTerrainAltitude(pos + flatFwd * (speed * 1.35f), 0f);
-                    float terrFar = ResourcesManager.GetTerrainAltitude(pos + flatFwd * (speed * 2.50f), 0f);
-                    float maxGroundY = Mathf.Max(terrHere, Mathf.Max(terrNear, terrFar));
+                    float terrNear = ResourcesManager.GetTerrainAltitude(AiCore.VecAddScaled(in pos, in flatFwd, speed * 1.35f), 0f);
+                    float terrFar = ResourcesManager.GetTerrainAltitude(AiCore.VecAddScaled(in pos, in flatFwd, speed * 2.50f), 0f);
+                    float maxGroundY = AiCore.Max(terrHere, AiCore.Max(terrNear, terrFar));
                     if (AiCore.TryGetActiveWaterLevel(out float waterY) && waterY > maxGroundY)
                         maxGroundY = waterY;
 
                     plane.GetDiveData(out _, out float nativeLimitHeight);
-                    float rayDist = Mathf.Clamp(speed * 1.35f, 65.0f, 135.0f);
+                    float rayDist = AiCore.Clamp(speed * 1.35f, 65.0f, 135.0f);
                     bool rayHitObstacle = AiCore.IsDirectionBlockedByEnvironment(
                         pos,
                         velDir,
@@ -1394,16 +1420,16 @@ namespace EasyRed2HumanAI
                         planeRoot,
                         ignoreVehicles: true);
 
-                    float minSafeAlt = maxGroundY + Mathf.Max(nativeLimitHeight, 52.0f + sinkRate * 1.15f);
+                    float minSafeAlt = maxGroundY + AiCore.Max(nativeLimitHeight, 52.0f + sinkRate * 1.15f);
                     if (pos.y <= minSafeAlt || rayHitObstacle)
                     {
                         Spottable atkTgt = atkTgtPtr != IntPtr.Zero ? plane.targetToAttack : null;
                         if (plane.HasBombsToDeliver() &&
-                            atkTgt != null &&
+                            !ReferenceEquals(atkTgt, null) &&
                             atkTgt.Pointer != IntPtr.Zero)
                         {
                             Vector3 tgtPos = atkTgt.GetPosition();
-                            Vector3 dTgt = tgtPos - pos;
+                            Vector3 dTgt = AiCore.VecSub(in tgtPos, in pos);
                             if (dTgt.x * dTgt.x + dTgt.z * dTgt.z <= 240.0f * 240.0f &&
                                 !IsAircraftTargetDangerCloseToFriendlySquad(myFaction, tgtPos, true))
                             {
@@ -1693,33 +1719,280 @@ namespace EasyRed2HumanAI
             return IsFiniteFloat(q.x) && IsFiniteFloat(q.y) && IsFiniteFloat(q.z) && IsFiniteFloat(q.w);
         }
 
+        private static void RunPlaneFixedUpdatePrefix(VehiclePlane vp, AiCore.VehicleFastHandles vh)
+        {
+            if (vh == null || !vh.AirborneSpawnHoldActive)
+                return;
+
+            if (!VisionConfig.EnableMod.Value ||
+                !VisionConfig.EnableCoopAirborneSpawnFix.Value ||
+                AiCore.FastTime >= vh.AirborneSpawnHoldUntil ||
+                vp.HasDriver() ||
+                AiCore.IsVehicleDisabledFast(vp) ||
+                !vp.HasNeverExploded())
+            {
+                ReleaseAirborneSpawnHold(vp, vh);
+            }
+            else
+            {
+                Rigidbody rb = AiCore.GetCachedVehicleRb(vh);
+                if (AiCore.IsUnityAlive(rb) && rb.useGravity)
+                    rb.useGravity = false;
+            }
+        }
+
+        private static void RunPlaneFixedUpdatePostfix(VehiclePlane vp, AiCore.VehicleFastHandles vh)
+        {
+            if (vh == null)
+                return;
+
+            if (!VisionConfig.EnableMod.Value || !VisionConfig.EnableCoopAirborneSpawnFix.Value)
+            {
+                if (vh.AirborneSpawnHoldActive)
+                    ReleaseAirborneSpawnHold(vp, vh);
+                RestoreRemotePlaneGravityIfNeeded(vp, vh);
+                return;
+            }
+
+            float now = AiCore.FastTime;
+            bool ownNow = AiCore.IsVehicleOwnedFast(vp);
+            bool hadObserved = vh.HasObservedOwnershipState;
+            bool prevOwn = vh.WasOwnDriverOrVehicle;
+            vh.WasOwnDriverOrVehicle = ownNow;
+            vh.HasObservedOwnershipState = true;
+            bool hasDriverAlive = AiCore.HasDriverAliveFast(vp);
+            bool isDisabled = AiCore.IsVehicleDisabledFast(vp);
+
+            if (vh.AirborneSpawnHoldActive)
+            {
+                if (!ownNow ||
+                    hasDriverAlive ||
+                    isDisabled ||
+                    !vp.HasNeverExploded() ||
+                    now >= vh.AirborneSpawnHoldUntil)
+                {
+                    ReleaseAirborneSpawnHold(vp, vh);
+                }
+                else
+                {
+                    Rigidbody holdRb = AiCore.GetCachedVehicleRb(vh);
+                    if (AiCore.IsUnityAlive(holdRb))
+                    {
+                        if (holdRb.useGravity)
+                            holdRb.useGravity = false;
+                        if (!holdRb.isKinematic)
+                        {
+                            holdRb.velocity = AiCore.VecZero;
+                            holdRb.angularVelocity = AiCore.VecZero;
+                        }
+                    }
+
+                    if (AiCore.IsUnityAlive(vh.Tr))
+                    {
+                        vh.Tr.SetPositionAndRotation(vh.AirborneSpawnHoldPos, vh.AirborneSpawnHoldRot);
+                    }
+
+                    vp.nextCollisionDamageTime = AiCore.Max(vp.nextCollisionDamageTime, now + 1.5f);
+                    return;
+                }
+            }
+
+            bool remotePiloted =
+                !ownNow &&
+                AiCore.IsInMultiplayerRoom() &&
+                hasDriverAlive &&
+                vp.IsPhysicsEnabled &&
+                !isDisabled &&
+                vp.HasNeverExploded();
+            if (remotePiloted)
+            {
+                Rigidbody remoteRb = AiCore.GetCachedVehicleRb(vh);
+                if (AiCore.IsUnityAlive(remoteRb))
+                {
+                    if (remoteRb.useGravity)
+                        remoteRb.useGravity = false;
+                    vh.RemotePlaneGravitySuppressed = true;
+                    if (!remoteRb.isKinematic)
+                    {
+                        Vector3 angVel = remoteRb.angularVelocity;
+                        if (AiCore.VecSqrMag(in angVel) > 0.0001f)
+                            remoteRb.angularVelocity = AiCore.VecZero;
+                        if (vh.HasRemotePlaneSync && (now - vh.RemotePlaneSyncReceivedAt) <= 1.0f)
+                            remoteRb.velocity = vh.RemotePlaneSyncVel;
+                    }
+                }
+                return;
+            }
+
+            RestoreRemotePlaneGravityIfNeeded(vp, vh);
+
+            if (!ownNow)
+                return;
+
+            if (hadObserved && !prevOwn &&
+                hasDriverAlive &&
+                !isDisabled &&
+                (!vp.engineStarted || vp.throttle < 50.0f))
+            {
+                BeginPlaneHotStartWindow(vp, allowAiPilot: true, forceRecheck: true);
+                return;
+            }
+
+            if (vh.PlaneHotStartPendingUntil > 0f)
+            {
+                if (now < vh.PlaneHotStartPendingUntil)
+                {
+                    bool allowAi = vh.PlaneHotStartAllowAi;
+                    vh.PlaneHotStartPendingUntil = 0f;
+                    BeginPlaneHotStartWindow(vp, allowAi, forceRecheck: true);
+                    return;
+                }
+                vh.PlaneHotStartPendingUntil = 0f;
+            }
+
+            if (vh.PlaneHotStartWindowUntil > 0f)
+            {
+                if (now >= vh.PlaneHotStartWindowUntil ||
+                    isDisabled ||
+                    !hasDriverAlive ||
+                    vh.PlaneGroundSpawnChecked)
+                {
+                    vh.PlaneHotStartWindowUntil = 0f;
+                    return;
+                }
+
+                float cruiseMs = GetPlaneCruiseVelocityMs(vp);
+                Rigidbody rb = AiCore.GetCachedVehicleRb(vh);
+                bool stalled = AiCore.IsUnityAlive(rb) &&
+                    !rb.isKinematic &&
+                    AiCore.VecSqrMag(rb.velocity) < (cruiseMs * 0.55f) * (cruiseMs * 0.55f);
+                bool deadStick =
+                    !vp.engineStarted ||
+                    vp.throttle < 10.0f ||
+                    vp.isBraking ||
+                    vp.isGrounded ||
+                    !vp.IsPhysicsEnabled;
+
+                if (!vh.PlaneHotStarted || deadStick || stalled)
+                {
+                    if (ApplyPlaneHotStartState(vp, vh, forceVelocity: stalled))
+                    {
+                        vh.PlaneHotStarted = true;
+                    }
+                }
+            }
+        }
+
         [HarmonyPatch(typeof(VehiclePlane), nameof(VehiclePlane.FixedUpdate))]
+        [NativeDetourTarget(typeof(VehiclePlane), nameof(VehiclePlane.FixedUpdate))]
         public static class VehiclePlane_FixedUpdate_Patch
         {
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+            private delegate void NativePlaneFixedUpdateDelegate(IntPtr selfPtr, IntPtr methodInfo);
+
+            private static INativeDetour _nativeDetour;
+            private static NativePlaneFixedUpdateDelegate _nativeDetourDelegate;
+            private static NativePlaneFixedUpdateDelegate _origPlaneFixedUpdate;
+
+            internal static bool InstallNativeDetour()
+            {
+                if (_nativeDetour != null && _origPlaneFixedUpdate != null)
+                    return true;
+                try
+                {
+                    if (!OperatingSystem.IsWindows() || IntPtr.Size != 8)
+                        return false;
+
+                    RuntimeHelpers.RunClassConstructor(typeof(VehiclePlane).TypeHandle);
+                    FieldInfo fi = typeof(VehiclePlane).GetField(
+                        "NativeMethodInfoPtr_FixedUpdate_Protected_Void_0",
+                        BindingFlags.NonPublic | BindingFlags.Static);
+                    IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
+                    if (methodInfoPtr == IntPtr.Zero)
+                    {
+                        IntPtr cls = Il2CppClassPointerStore<VehiclePlane>.NativeClassPtr;
+                        if (cls != IntPtr.Zero)
+                            methodInfoPtr = IL2CPP.GetIl2CppMethod(cls, false, "FixedUpdate", "System.Void");
+                    }
+                    if (methodInfoPtr == IntPtr.Zero)
+                        return false;
+                    IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
+                    if (fnPtr == IntPtr.Zero)
+                        return false;
+
+                    _nativeDetourDelegate = NativePlaneFixedUpdateDetour;
+                    _nativeDetour = INativeDetour.CreateAndApply(fnPtr, _nativeDetourDelegate, out _origPlaneFixedUpdate);
+                    return _nativeDetour != null && _origPlaneFixedUpdate != null;
+                }
+                catch
+                {
+                    return false;
+                }
+            }
+
+            private static void NativePlaneFixedUpdateDetour(IntPtr selfPtr, IntPtr methodInfo)
+            {
+                if (selfPtr == IntPtr.Zero)
+                {
+                    _origPlaneFixedUpdate?.Invoke(selfPtr, methodInfo);
+                    return;
+                }
+
+                if (!VisionConfig.EnableMod.Value || !VisionConfig.EnableCoopAirborneSpawnFix.Value)
+                {
+                    try
+                    {
+                        if (AiCore.TryGetVehicleHandles(selfPtr, out AiCore.VehicleFastHandles offVh) &&
+                            (offVh.AirborneSpawnHoldActive || offVh.RemotePlaneGravitySuppressed) &&
+                            !ReferenceEquals(offVh.Plane, null))
+                        {
+                            if (offVh.AirborneSpawnHoldActive)
+                                ReleaseAirborneSpawnHold(offVh.Plane, offVh);
+                            RestoreRemotePlaneGravityIfNeeded(offVh.Plane, offVh);
+                        }
+                    }
+                    catch { }
+                    _origPlaneFixedUpdate?.Invoke(selfPtr, methodInfo);
+                    return;
+                }
+
+                AiCore.VehicleFastHandles vh = null;
+                VehiclePlane vp = null;
+                try
+                {
+                    if (AiCore.IsUnityNativePtrAlive(selfPtr))
+                    {
+                        if (!AiCore.TryGetVehicleHandles(selfPtr, out vh) || ReferenceEquals(vh.Plane, null))
+                        {
+                            VehiclePlane resolvedP = Il2CppInterop.Runtime.Runtime.Il2CppObjectPool.Get<VehiclePlane>(selfPtr);
+                            vh = AiCore.GetOrCreateVehicleHandles(resolvedP);
+                        }
+                        vp = vh != null ? vh.Plane : null;
+                        if (!ReferenceEquals(vp, null))
+                            RunPlaneFixedUpdatePrefix(vp, vh);
+                    }
+                }
+                catch { }
+
+                _origPlaneFixedUpdate?.Invoke(selfPtr, methodInfo);
+
+                try
+                {
+                    if (!ReferenceEquals(vp, null))
+                        RunPlaneFixedUpdatePostfix(vp, vh);
+                }
+                catch { }
+            }
+
             public static void Prefix(VehiclePlane __instance)
             {
                 try
                 {
-                    if (__instance == null || __instance.Pointer == IntPtr.Zero)
+                    if (!AiCore.IsUnityAlive(__instance))
                         return;
 
                     AiCore.VehicleFastHandles vh = AiCore.GetOrCreateVehicleHandles(__instance);
-                    if (vh == null || !vh.AirborneSpawnHoldActive)
-                        return;
-
-                    if (!VisionConfig.EnableMod.Value ||
-                        !VisionConfig.EnableCoopAirborneSpawnFix.Value ||
-                        Time.time >= vh.AirborneSpawnHoldUntil ||
-                        __instance.HasDriver() ||
-                        __instance.IsDisabled() ||
-                        !__instance.HasNeverExploded())
-                    {
-                        ReleaseAirborneSpawnHold(__instance, vh);
-                    }
-                    else if (__instance.rb != null && __instance.rb.useGravity)
-                    {
-                        __instance.rb.useGravity = false;
-                    }
+                    RunPlaneFixedUpdatePrefix(__instance, vh);
                 }
                 catch { }
             }
@@ -1728,145 +2001,11 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
-                    if (__instance == null || __instance.Pointer == IntPtr.Zero)
+                    if (!AiCore.IsUnityAlive(__instance))
                         return;
 
                     AiCore.VehicleFastHandles vh = AiCore.GetOrCreateVehicleHandles(__instance);
-                    if (vh == null)
-                        return;
-
-                    if (!VisionConfig.EnableMod.Value || !VisionConfig.EnableCoopAirborneSpawnFix.Value)
-                    {
-                        if (vh.AirborneSpawnHoldActive)
-                            ReleaseAirborneSpawnHold(__instance, vh);
-                        RestoreRemotePlaneGravityIfNeeded(__instance, vh);
-                        return;
-                    }
-
-                    float now = Time.time;
-                    bool ownNow = __instance.OwnDriverOrVehicle();
-                    bool hadObserved = vh.HasObservedOwnershipState;
-                    bool prevOwn = vh.WasOwnDriverOrVehicle;
-                    vh.WasOwnDriverOrVehicle = ownNow;
-                    vh.HasObservedOwnershipState = true;
-
-                    if (vh.AirborneSpawnHoldActive)
-                    {
-                        if (!ownNow ||
-                            __instance.HasDriverAlive ||
-                            __instance.IsDisabled() ||
-                            !__instance.HasNeverExploded() ||
-                            now >= vh.AirborneSpawnHoldUntil)
-                        {
-                            ReleaseAirborneSpawnHold(__instance, vh);
-                        }
-                        else
-                        {
-                            Rigidbody holdRb = __instance.rb;
-                            if (holdRb != null)
-                            {
-                                if (holdRb.useGravity)
-                                    holdRb.useGravity = false;
-                                if (!holdRb.isKinematic)
-                                {
-                                    holdRb.velocity = Vector3.zero;
-                                    holdRb.angularVelocity = Vector3.zero;
-                                }
-                            }
-
-                            if (__instance.transform != null)
-                            {
-                                __instance.transform.SetPositionAndRotation(vh.AirborneSpawnHoldPos, vh.AirborneSpawnHoldRot);
-                            }
-
-                            __instance.nextCollisionDamageTime = Mathf.Max(__instance.nextCollisionDamageTime, now + 1.5f);
-                            return;
-                        }
-                    }
-
-                    bool remotePiloted =
-                        !ownNow &&
-                        Photon.Pun.PhotonNetwork.InRoom &&
-                        __instance.HasDriverAlive &&
-                        __instance.IsPhysicsEnabled &&
-                        !__instance.IsDisabled() &&
-                        __instance.HasNeverExploded();
-                    if (remotePiloted)
-                    {
-                        Rigidbody remoteRb = __instance.rb;
-                        if (remoteRb != null)
-                        {
-                            if (remoteRb.useGravity)
-                                remoteRb.useGravity = false;
-                            vh.RemotePlaneGravitySuppressed = true;
-                            if (!remoteRb.isKinematic)
-                            {
-                                if (remoteRb.angularVelocity.sqrMagnitude > 0.0001f)
-                                    remoteRb.angularVelocity = Vector3.zero;
-                                if (vh.HasRemotePlaneSync && (now - vh.RemotePlaneSyncReceivedAt) <= 1.0f)
-                                    remoteRb.velocity = vh.RemotePlaneSyncVel;
-                            }
-                        }
-                        return;
-                    }
-
-                    RestoreRemotePlaneGravityIfNeeded(__instance, vh);
-
-                    if (!ownNow)
-                        return;
-
-                    if (hadObserved && !prevOwn &&
-                        __instance.HasDriverAlive &&
-                        !__instance.IsDisabled() &&
-                        (!__instance.engineStarted || __instance.throttle < 50.0f))
-                    {
-                        BeginPlaneHotStartWindow(__instance, allowAiPilot: true, forceRecheck: true);
-                        return;
-                    }
-
-                    if (vh.PlaneHotStartPendingUntil > 0f)
-                    {
-                        if (now < vh.PlaneHotStartPendingUntil)
-                        {
-                            bool allowAi = vh.PlaneHotStartAllowAi;
-                            vh.PlaneHotStartPendingUntil = 0f;
-                            BeginPlaneHotStartWindow(__instance, allowAi, forceRecheck: true);
-                            return;
-                        }
-                        vh.PlaneHotStartPendingUntil = 0f;
-                    }
-
-                    if (vh.PlaneHotStartWindowUntil > 0f)
-                    {
-                        if (now >= vh.PlaneHotStartWindowUntil ||
-                            __instance.IsDisabled() ||
-                            !__instance.HasDriverAlive ||
-                            vh.PlaneGroundSpawnChecked)
-                        {
-                            vh.PlaneHotStartWindowUntil = 0f;
-                            return;
-                        }
-
-                        float cruiseMs = GetPlaneCruiseVelocityMs(__instance);
-                        Rigidbody rb = __instance.rb;
-                        bool stalled = rb != null &&
-                            !rb.isKinematic &&
-                            rb.velocity.sqrMagnitude < (cruiseMs * 0.55f) * (cruiseMs * 0.55f);
-                        bool deadStick =
-                            !__instance.engineStarted ||
-                            __instance.throttle < 10.0f ||
-                            __instance.isBraking ||
-                            __instance.isGrounded ||
-                            !__instance.IsPhysicsEnabled;
-
-                        if (!vh.PlaneHotStarted || deadStick || stalled)
-                        {
-                            if (ApplyPlaneHotStartState(__instance, vh, forceVelocity: stalled))
-                            {
-                                vh.PlaneHotStarted = true;
-                            }
-                        }
-                    }
+                    RunPlaneFixedUpdatePostfix(__instance, vh);
                 }
                 catch { }
             }

@@ -37,6 +37,8 @@ internal static class VerifyPatches
         var coroutineTargets = new SortedSet<string>(StringComparer.Ordinal);
         var verifiedPatches = new List<(string TargetType, string TargetMethod, string PatchClass, string Hooks)>();
 
+        string workspaceDir = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(modDll), ".."));
+
         HashSet<Type> registeredInLoad = new HashSet<Type>();
         Type pluginType = modAsm.GetType("EasyRed2HumanAI.Plugin");
         MethodInfo loadMethod = pluginType?.GetMethod("Load", BindingFlags.Public | BindingFlags.Instance);
@@ -46,7 +48,9 @@ internal static class VerifyPatches
             for (int i = 0; i <= loadIl.Length - 5; i++)
             {
                 // CIL opcode 0xD0 = ldtoken <int32 metadataToken> (TypeDef=0x02, TypeRef=0x01, TypeSpec=0x1B)
-                if (loadIl[i] == 0xD0)
+                // CIL opcode 0x28/0x6F = call/callvirt <int32 methodToken> (MethodDef=0x06, MemberRef=0x0A, MethodSpec=0x2B)
+                byte op = loadIl[i];
+                if (op == 0xD0)
                 {
                     int token = BitConverter.ToInt32(loadIl, i + 1);
                     int table = (token >> 24) & 0xFF;
@@ -57,6 +61,21 @@ internal static class VerifyPatches
                             Type resolved = modAsm.ManifestModule.ResolveType(token);
                             if (resolved != null)
                                 registeredInLoad.Add(resolved);
+                        }
+                        catch { }
+                    }
+                }
+                else if (op == 0x28 || op == 0x6F)
+                {
+                    int token = BitConverter.ToInt32(loadIl, i + 1);
+                    int table = (token >> 24) & 0xFF;
+                    if (table == 0x06 || table == 0x0A || table == 0x2B)
+                    {
+                        try
+                        {
+                            MethodBase resolvedM = modAsm.ManifestModule.ResolveMethod(token);
+                            if (resolvedM?.DeclaringType != null)
+                                registeredInLoad.Add(resolvedM.DeclaringType);
                         }
                         catch { }
                     }
@@ -138,12 +157,18 @@ internal static class VerifyPatches
 
             bool hasPrefix = false;
             bool hasPostfix = false;
+            bool hasFinalizer = false;
+            Type prefixStateType = null;
+            Type postfixStateType = null;
+            Type finalizerStateType = null;
             foreach (MethodInfo patchMethod in t.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static))
             {
                 if (patchMethod.Name == "Prefix")
                     hasPrefix = true;
                 else if (patchMethod.Name == "Postfix")
                     hasPostfix = true;
+                else if (patchMethod.Name == "Finalizer")
+                    hasFinalizer = true;
                 else
                     continue;
 
@@ -168,7 +193,21 @@ internal static class VerifyPatches
                     }
                     else if (pp.Name == "__state")
                     {
+                        if (patchMethod.Name == "Prefix")
+                            prefixStateType = pType;
+                        else if (patchMethod.Name == "Postfix")
+                            postfixStateType = pType;
+                        else if (patchMethod.Name == "Finalizer")
+                            finalizerStateType = pType;
                         continue;
+                    }
+                    else if (pp.Name == "__exception")
+                    {
+                        if (patchMethod.Name != "Finalizer" || !pType.IsAssignableFrom(typeof(Exception)))
+                        {
+                            Console.Error.WriteLine($"  [HARMONY ERROR] {t.Name}.{patchMethod.Name} __exception: invalid usage or type {pType.Name}");
+                            mismatchCount++;
+                        }
                     }
                     else if (pp.Name.StartsWith("__", StringComparison.Ordinal) && int.TryParse(pp.Name.Substring(2), out int idx))
                     {
@@ -197,18 +236,154 @@ internal static class VerifyPatches
                 }
             }
 
-            string hookKind = hasPrefix && hasPostfix ? "Prefix+Postfix" : hasPrefix ? "Prefix" : hasPostfix ? "Postfix" : "Other";
+            if ((postfixStateType != null || finalizerStateType != null) && prefixStateType == null)
+            {
+                string consumer = postfixStateType != null ? "Postfix" : "Finalizer";
+                Type cType = postfixStateType ?? finalizerStateType;
+                Console.Error.WriteLine($"  [HARMONY ERROR] {t.Name}.{consumer} declares __state ({cType.Name}) without Prefix __state.");
+                mismatchCount++;
+            }
+            else if (prefixStateType != null && postfixStateType != null && prefixStateType != postfixStateType)
+            {
+                Console.Error.WriteLine($"  [HARMONY ERROR] {t.Name} __state type mismatch: Prefix uses {prefixStateType.Name}, Postfix uses {postfixStateType.Name}.");
+                mismatchCount++;
+            }
+            if (prefixStateType != null && finalizerStateType != null && prefixStateType != finalizerStateType)
+            {
+                Console.Error.WriteLine($"  [HARMONY ERROR] {t.Name} __state type mismatch: Prefix uses {prefixStateType.Name}, Finalizer uses {finalizerStateType.Name}.");
+                mismatchCount++;
+            }
+            if (postfixStateType != null && finalizerStateType != null && postfixStateType != finalizerStateType)
+            {
+                Console.Error.WriteLine($"  [HARMONY ERROR] {t.Name} __state type mismatch: Postfix uses {postfixStateType.Name}, Finalizer uses {finalizerStateType.Name}.");
+                mismatchCount++;
+            }
+
+            var hookParts = new List<string>(3);
+            if (hasPrefix) hookParts.Add("Prefix");
+            if (hasPostfix) hookParts.Add("Postfix");
+            if (hasFinalizer) hookParts.Add("Finalizer");
+            string hookKind = hookParts.Count > 0 ? string.Join("+", hookParts) : "Other";
             verifiedPatches.Add((targetType.FullName ?? targetType.Name, lookupMethodName, t.Name, hookKind));
+        }
+
+        int detourCheckedCount = 0;
+        foreach (Type t in modAsm.GetTypes())
+        {
+            var dAttrs = t.GetCustomAttributesData().Where(a => a.AttributeType.Name == "NativeDetourTargetAttribute").ToList();
+            if (dAttrs.Count == 0)
+                continue;
+
+            if (registeredInLoad.Count > 0 && !registeredInLoad.Contains(t))
+            {
+                Console.Error.WriteLine($"  [DETOUR ERROR] Unregistered NativeDetourTarget class (missing in Plugin.Load): {t.FullName}");
+                mismatchCount++;
+            }
+
+            foreach (CustomAttributeData a in dAttrs)
+            {
+                Type targetType = null;
+                string methodName = null;
+                Type[] argTypes = null;
+                foreach (CustomAttributeTypedArgument arg in a.ConstructorArguments)
+                {
+                    if (arg.ArgumentType == typeof(Type))
+                        targetType = (Type)arg.Value;
+                    else if (arg.ArgumentType == typeof(string))
+                        methodName = (string)arg.Value;
+                    else if (arg.ArgumentType == typeof(Type[]))
+                        argTypes = ((IReadOnlyCollection<CustomAttributeTypedArgument>)arg.Value).Select(x => (Type)x.Value).ToArray();
+                }
+
+                if (targetType == null || methodName == null)
+                    continue;
+
+                var methods = targetType.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly)
+                    .Where(m => m.Name == methodName)
+                    .ToList();
+                if (argTypes != null)
+                    methods = methods.Where(m => m.GetParameters().Select(p => p.ParameterType).SequenceEqual(argTypes)).ToList();
+
+                if (methods.Count == 0)
+                {
+                    Console.Error.WriteLine($"  [DETOUR ERROR] Missing target: {t.FullName} -> {targetType.FullName}.{methodName}");
+                    mismatchCount++;
+                    continue;
+                }
+
+                detourCheckedCount++;
+                string fullDisasmBase = (targetType.FullName ?? targetType.Name).Replace('+', '.');
+                string disasmPath = Path.Combine(workspaceDir, "tools", "er2_cache", "disasm", fullDisasmBase + ".asm");
+                string hdrTypePrefix = fullDisasmBase;
+                if (!File.Exists(disasmPath))
+                {
+                    disasmPath = Path.Combine(workspaceDir, "tools", "er2_cache", "disasm", targetType.Name + ".asm");
+                    hdrTypePrefix = targetType.Name;
+                }
+                if (File.Exists(disasmPath))
+                {
+                    string hdrPrefix = $"=== {hdrTypePrefix}.{methodName} @ ";
+                    string altHdrPrefix = hdrTypePrefix != targetType.Name ? $"=== {targetType.Name}.{methodName} @ " : null;
+                    string pendingHeaderLine = null;
+                    bool matchedOverloadHeader = false;
+                    foreach (string dLine in File.ReadLines(disasmPath))
+                    {
+                        if (pendingHeaderLine != null)
+                        {
+                            string hdrToCheck = pendingHeaderLine;
+                            pendingHeaderLine = null;
+                            if (dLine.StartsWith("; Signature:", StringComparison.Ordinal))
+                            {
+                                if (argTypes != null && !DisasmSignatureMatchesArgTypes(dLine, argTypes))
+                                    continue;
+                                matchedOverloadHeader = true;
+                                CheckHeaderSharedCount(t, targetType, methodName, hdrToCheck, ref mismatchCount);
+                                continue;
+                            }
+                            else
+                            {
+                                matchedOverloadHeader = true;
+                                CheckHeaderSharedCount(t, targetType, methodName, hdrToCheck, ref mismatchCount);
+                            }
+                        }
+
+                        if (dLine.StartsWith(hdrPrefix, StringComparison.Ordinal) ||
+                            (altHdrPrefix != null && dLine.StartsWith(altHdrPrefix, StringComparison.Ordinal)))
+                        {
+                            if (argTypes != null)
+                            {
+                                pendingHeaderLine = dLine;
+                            }
+                            else
+                            {
+                                matchedOverloadHeader = true;
+                                CheckHeaderSharedCount(t, targetType, methodName, dLine, ref mismatchCount);
+                            }
+                        }
+                    }
+
+                    if (pendingHeaderLine != null)
+                    {
+                        matchedOverloadHeader = true;
+                        CheckHeaderSharedCount(t, targetType, methodName, pendingHeaderLine, ref mismatchCount);
+                    }
+                    if (!matchedOverloadHeader && argTypes != null)
+                    {
+                        // Fallback if no '; Signature:' matched formatted generic/byref names: still ensure method isn't missing check silently unless verified above
+                    }
+                }
+            }
         }
 
         if (mismatchCount > 0)
             return 1;
 
         Console.WriteLine($"  -> Verified {checkedCount} HarmonyPatch signatures against IL2CPP interop (0 mismatches)");
+        if (detourCheckedCount > 0)
+            Console.WriteLine($"  -> Verified {detourCheckedCount} NativeDetourTarget(s) against IL2CPP interop & disasm (0 mismatches)");
         if (coroutineTargets.Count > 0)
             Console.WriteLine($"  -> Coroutine patch watch-list ({coroutineTargets.Count}): {string.Join(", ", coroutineTargets)}");
 
-        string workspaceDir = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(modDll), ".."));
         if (VerifyAnimatorStrings(workspaceDir) > 0)
             return 1;
         if (VerifyStaticCodeSafety(workspaceDir) > 0)
@@ -225,6 +400,90 @@ internal static class VerifyPatches
         }
 
         return 0;
+    }
+
+    private static void CheckHeaderSharedCount(Type t, Type targetType, string methodName, string dLine, ref int mismatchCount)
+    {
+        int shIdx = dLine.IndexOf("(shared=", StringComparison.Ordinal);
+        if (shIdx < 0)
+            return;
+        int numStart = shIdx + "(shared=".Length;
+        int numEnd = dLine.IndexOf(')', numStart);
+        if (numEnd > numStart &&
+            int.TryParse(dLine.Substring(numStart, numEnd - numStart), out int sharedCount) &&
+            sharedCount > 1)
+        {
+            Console.Error.WriteLine($"  [DETOUR ERROR] {t.FullName}: native target {targetType.Name}.{methodName} has shared={sharedCount} (> 1; unsafe ICF fold!)");
+            mismatchCount++;
+        }
+    }
+
+    private static bool DisasmSignatureMatchesArgTypes(string sigLine, Type[] argTypes)
+    {
+        int open = sigLine.IndexOf('(');
+        int close = sigLine.LastIndexOf(')');
+        if (open < 0 || close < open)
+            return false;
+        string paramList = sigLine.Substring(open + 1, close - open - 1).Trim();
+        var rawParams = new List<string>();
+        if (!string.IsNullOrEmpty(paramList))
+        {
+            int depth = 0;
+            int start = 0;
+            for (int i = 0; i < paramList.Length; i++)
+            {
+                char c = paramList[i];
+                if (c == '<' || c == '[') depth++;
+                else if (c == '>' || c == ']') depth--;
+                else if (c == ',' && depth == 0)
+                {
+                    rawParams.Add(paramList.Substring(start, i - start).Trim());
+                    start = i + 1;
+                }
+            }
+            rawParams.Add(paramList.Substring(start).Trim());
+        }
+        if (rawParams.Count != argTypes.Length)
+            return false;
+
+        for (int i = 0; i < argTypes.Length; i++)
+        {
+            string disType = rawParams[i];
+            int eqIdx = disType.IndexOf(" = ", StringComparison.Ordinal);
+            if (eqIdx >= 0)
+                disType = disType.Substring(0, eqIdx).Trim();
+            int spIdx = disType.LastIndexOf(' ');
+            if (spIdx > 0)
+                disType = disType.Substring(0, spIdx).Trim();
+            if (disType.StartsWith("out ", StringComparison.Ordinal)) disType = disType.Substring(4).Trim();
+            else if (disType.StartsWith("ref ", StringComparison.Ordinal)) disType = disType.Substring(4).Trim();
+
+            string exp = FormatTypeForDisasmMatch(argTypes[i]);
+            if (!string.Equals(disType, exp, StringComparison.Ordinal))
+                return false;
+        }
+        return true;
+    }
+
+    private static string FormatTypeForDisasmMatch(Type t)
+    {
+        if (t == null)
+            return "";
+        if (t.IsByRef)
+            t = t.GetElementType();
+        if (t.IsGenericType)
+        {
+            Type def = t.GetGenericTypeDefinition();
+            string baseName = (def.FullName ?? def.Name).Replace('+', '.');
+            if (baseName.StartsWith("Il2CppSystem.", StringComparison.Ordinal))
+                baseName = "System." + baseName.Substring("Il2CppSystem.".Length);
+            Type[] ga = t.GetGenericArguments();
+            return $"{baseName}<{string.Join(", ", ga.Select(FormatTypeForDisasmMatch))}>";
+        }
+        string name = (t.FullName ?? t.Name).Replace('+', '.');
+        if (name.StartsWith("Il2CppSystem.", StringComparison.Ordinal))
+            name = "System." + name.Substring("Il2CppSystem.".Length);
+        return name;
     }
 
     private struct ModOutlineEntry
@@ -935,15 +1194,15 @@ internal static class VerifyPatches
         return false;
     }
 
-    private static bool ContainsPruneDictCall(string haystack, string dictName)
+    private static bool ContainsPruneCall(string haystack, string fnPrefix, string dictName)
     {
         int start = 0;
         while (start < haystack.Length)
         {
-            int idx = haystack.IndexOf("PruneDict(", start, StringComparison.Ordinal);
+            int idx = haystack.IndexOf(fnPrefix, start, StringComparison.Ordinal);
             if (idx < 0)
                 return false;
-            int p = idx + "PruneDict(".Length;
+            int p = idx + fnPrefix.Length;
             while (p < haystack.Length && char.IsWhiteSpace(haystack[p]))
                 p++;
             if (p + dictName.Length <= haystack.Length &&
@@ -951,6 +1210,33 @@ internal static class VerifyPatches
                 (p + dictName.Length >= haystack.Length || !IsIdentChar(haystack[p + dictName.Length])))
             {
                 return true;
+            }
+            start = idx + 1;
+        }
+        return false;
+    }
+
+    private static bool ContainsAliasClearCall(string haystack, string fieldName)
+    {
+        string needle = "= " + fieldName + ";";
+        int start = 0;
+        while (start < haystack.Length)
+        {
+            int idx = haystack.IndexOf(needle, start, StringComparison.Ordinal);
+            if (idx < 0)
+                return false;
+            int end = idx - 1;
+            while (end >= 0 && char.IsWhiteSpace(haystack[end]))
+                end--;
+            int idStart = end;
+            while (idStart >= 0 && IsIdentChar(haystack[idStart]))
+                idStart--;
+            idStart++;
+            if (end >= idStart)
+            {
+                string alias = haystack.Substring(idStart, end - idStart + 1);
+                if (ContainsIdentPrefix(haystack, alias + ".Clear(") || ContainsIdentPrefix(haystack, alias + ".Remove("))
+                    return true;
             }
             start = idx + 1;
         }
@@ -969,7 +1255,7 @@ internal static class VerifyPatches
 
         int errors = 0;
         int checkedBotRpcCalls = 0;
-        var intPtrDicts = new List<(string RelPath, int LineNo, string Name)>();
+        var intPtrDicts = new List<(string RelPath, int LineNo, string Name, bool IsSet)>();
         var strippedSources = new List<string>(files.Length);
 
         string[] forbiddenIl2CppMarkers =
@@ -1059,12 +1345,19 @@ internal static class VerifyPatches
                     }
                 }
 
+                if (code.Contains("il2cpp_string_intern(", StringComparison.Ordinal))
+                {
+                    Console.Error.WriteLine($"  [STATIC LINT ERROR] {relPath}:{li + 1} calls IL2CPP.il2cpp_string_intern(string), which marshals C# string as ANSI char* into Il2CppString*; use ManagedStringToIl2Cpp + il2cpp_gchandle_new instead.");
+                    errors++;
+                }
+
                 if (code.Contains("[DllImport(", StringComparison.Ordinal))
                     hasDllImport = true;
 
+                int eqIdx = code.IndexOf('=');
+                int openParenIdx = code.IndexOf('(');
                 int dictIdx = code.IndexOf("Dictionary<IntPtr,", StringComparison.Ordinal);
-                int eqIdx = dictIdx >= 0 ? code.IndexOf('=') : -1;
-                if (dictIdx >= 0 && (eqIdx < 0 || dictIdx < eqIdx) && ContainsWholeWordBefore(code, dictIdx, "static"))
+                if (dictIdx >= 0 && (openParenIdx < 0 || dictIdx < openParenIdx) && (eqIdx < 0 || dictIdx < eqIdx) && ContainsWholeWordBefore(code, dictIdx, "static"))
                 {
                     int depth = 1;
                     int pos = dictIdx + "Dictionary<".Length;
@@ -1080,12 +1373,101 @@ internal static class VerifyPatches
                     while (pos < code.Length && IsIdentChar(code[pos]))
                         pos++;
                     if (pos > idStart && !char.IsDigit(code[idStart]))
-                        intPtrDicts.Add((relPath, li + 1, code.Substring(idStart, pos - idStart)));
+                        intPtrDicts.Add((relPath, li + 1, code.Substring(idStart, pos - idStart), false));
+                }
+
+                int setIdx = code.IndexOf("HashSet<IntPtr>", StringComparison.Ordinal);
+                if (setIdx >= 0 && (openParenIdx < 0 || setIdx < openParenIdx) && (eqIdx < 0 || setIdx < eqIdx) && ContainsWholeWordBefore(code, setIdx, "static"))
+                {
+                    int pos = setIdx + "HashSet<IntPtr>".Length;
+                    while (pos < code.Length && char.IsWhiteSpace(code[pos]))
+                        pos++;
+                    int idStart = pos;
+                    while (pos < code.Length && IsIdentChar(code[pos]))
+                        pos++;
+                    if (pos > idStart && !char.IsDigit(code[idStart]))
+                        intPtrDicts.Add((relPath, li + 1, code.Substring(idStart, pos - idStart), true));
                 }
             }
 
             string noComments = fileStripped.ToString();
             strippedSources.Add(noComments);
+
+            if (relPath.Equals("src/EasyRed2AI/Modules/Vision/VisionRangeAndCamo.cs", StringComparison.OrdinalIgnoreCase))
+            {
+                int cStart = noComments.IndexOf("class Creature_CanSee_Patch", StringComparison.Ordinal);
+                int tStart = noComments.IndexOf("class TurretAI_CanSee_Patch", StringComparison.Ordinal);
+                int pStart = noComments.IndexOf("class AIPlane_GetBestAircraftVisibleEnemy_Patch", StringComparison.Ordinal);
+                if (cStart >= 0 && tStart > cStart)
+                {
+                    string cSpan = noComments.Substring(cStart, tStart - cStart);
+                    if (cSpan.Contains(".TryCast<", StringComparison.Ordinal))
+                    {
+                        Console.Error.WriteLine($"  [STATIC LINT ERROR] {relPath}: Creature_CanSee_Patch must not call .TryCast< (Spottable pool eviction risk).");
+                        errors++;
+                    }
+                }
+                if (tStart >= 0)
+                {
+                    int tEnd = pStart > tStart ? pStart : noComments.Length;
+                    string tSpan = noComments.Substring(tStart, tEnd - tStart);
+                    if (tSpan.Contains(".TryCast<", StringComparison.Ordinal))
+                    {
+                        Console.Error.WriteLine($"  [STATIC LINT ERROR] {relPath}: TurretAI_CanSee_Patch must not call .TryCast< (Spottable pool eviction risk).");
+                        errors++;
+                    }
+                }
+            }
+
+            if (relPath.Equals("src/EasyRed2AI/Plugin.cs", StringComparison.OrdinalIgnoreCase))
+            {
+                var safePatchTypes = new HashSet<string>(StringComparer.Ordinal);
+                const string safeMarker = "SafePatch(typeof(";
+                int spPos = 0;
+                while (spPos < noComments.Length)
+                {
+                    int idx = noComments.IndexOf(safeMarker, spPos, StringComparison.Ordinal);
+                    if (idx < 0)
+                        break;
+                    int tStart = idx + safeMarker.Length;
+                    int tEnd = noComments.IndexOf(')', tStart);
+                    if (tEnd > tStart)
+                    {
+                        string typeName = noComments.Substring(tStart, tEnd - tStart).Trim();
+                        if (!safePatchTypes.Add(typeName))
+                        {
+                            Console.Error.WriteLine($"  [STATIC LINT ERROR] {relPath}: duplicate SafePatch registration for '{typeName}'.");
+                            errors++;
+                        }
+                    }
+                    spPos = tStart;
+                }
+
+                var nativeDetourTypes = new HashSet<string>(StringComparer.Ordinal);
+                const string detourMarker = ".InstallNativeDetour()";
+                int dtPos = 0;
+                while (dtPos < noComments.Length)
+                {
+                    int idx = noComments.IndexOf(detourMarker, dtPos, StringComparison.Ordinal);
+                    if (idx < 0)
+                        break;
+                    int tEnd = idx;
+                    int tStart = tEnd - 1;
+                    while (tStart >= 0 && (IsIdentChar(noComments[tStart]) || noComments[tStart] == '.'))
+                        tStart--;
+                    tStart++;
+                    if (tEnd > tStart)
+                    {
+                        string typeName = noComments.Substring(tStart, tEnd - tStart).Trim('.');
+                        if (!string.IsNullOrEmpty(typeName) && !nativeDetourTypes.Add(typeName))
+                        {
+                            Console.Error.WriteLine($"  [STATIC LINT ERROR] {relPath}: duplicate InstallNativeDetour registration for '{typeName}'.");
+                            errors++;
+                        }
+                    }
+                    dtPos = idx + detourMarker.Length;
+                }
+            }
 
             if (checkBotRpc)
             {
@@ -1115,15 +1497,22 @@ internal static class VerifyPatches
         }
 
         string allCodeNoComments = string.Join("\n", strippedSources);
+        int dictCount = 0;
+        int setCount = 0;
         foreach (var d in intPtrDicts)
         {
+            if (d.IsSet) setCount++;
+            else dictCount++;
             bool hasClean =
                 ContainsIdentPrefix(allCodeNoComments, d.Name + ".Clear(") ||
                 ContainsIdentPrefix(allCodeNoComments, d.Name + ".Remove(") ||
-                ContainsPruneDictCall(allCodeNoComments, d.Name);
+                ContainsPruneCall(allCodeNoComments, "PruneDict(", d.Name) ||
+                ContainsPruneCall(allCodeNoComments, "PruneSet(", d.Name) ||
+                ContainsAliasClearCall(allCodeNoComments, d.Name);
             if (!hasClean)
             {
-                Console.Error.WriteLine($"  [STATIC LINT ERROR] {d.RelPath}:{d.LineNo} static Dictionary<IntPtr, ...> '{d.Name}' has no Clear/Remove/PruneDict eviction path.");
+                string kind = d.IsSet ? "HashSet<IntPtr>" : "Dictionary<IntPtr, ...>";
+                Console.Error.WriteLine($"  [STATIC LINT ERROR] {d.RelPath}:{d.LineNo} static {kind} '{d.Name}' has no Clear/Remove/PruneDict eviction path.");
                 errors++;
             }
         }
@@ -1131,7 +1520,7 @@ internal static class VerifyPatches
         if (errors > 0)
             return errors;
 
-        Console.WriteLine($"  -> Verified {intPtrDicts.Count} static IntPtr dictionaries (0 leaks), {checkedBotRpcCalls} Co-op bot-RPC call sites (0 unthrottled) & 0 IL2CPP footguns");
+        Console.WriteLine($"  -> Verified {dictCount} static IntPtr dictionaries & {setCount} sets (0 leaks), {checkedBotRpcCalls} Co-op bot-RPC call sites (0 unthrottled) & 0 IL2CPP footguns");
         return 0;
     }
 }

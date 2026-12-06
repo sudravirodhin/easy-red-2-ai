@@ -714,8 +714,8 @@ namespace EasyRed2HumanAI
             EnableEmergentDebugTelemetry = config.Bind(
                 "6. Tactical Self-Preservation & Muzzle Discipline",
                 "EnableEmergentDebugTelemetry",
-                true,
-                "Experimental Branch: emits 30s + match-end emergent signal telemetry summaries to BepInEx/LogOutput.log, utility scores into BotActionTrace.jsonl, and live signal readouts on the Spectator Bot Inspector.");
+                false,
+                "Diagnostics (Default OFF): emits 30s + match-end emergent signal telemetry summaries ([HARMTelemetry], [HARMMIA], [HARMT3]) to BepInEx/LogOutput.log (default false).");
 
             // 7. AI Role Personalities (3 Archetypes per Infantry & Vehicle Role)
             EnableRolePersonalities = config.Bind(

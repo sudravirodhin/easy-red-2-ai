@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Text;
 using HarmonyLib;
+using Il2CppInterop.Runtime;
 using UnityEngine;
 using UnityEngine.Profiling;
 
@@ -462,9 +463,9 @@ namespace EasyRed2HumanAI
             ts = EnsureFrameSlow(ts);
             _bmStartStamp = ts;
             _bmFixedTime = Time.fixedTime;
-            _bmScaledTime = Time.time;
-            _bmTimeSinceLevelLoad = Time.timeSinceLevelLoad;
-            _bmTimeScale = Time.timeScale;
+            _bmScaledTime = AiCore.FastTime;
+            _bmTimeSinceLevelLoad = AiCore.FastTimeSinceLevelLoad;
+            _bmTimeScale = AiCore.FastTimeScale;
             _bmBattleEnded = BattleManager.isBattleEnded;
             _bmModEnabled = VisionConfig.EnableMod != null && VisionConfig.EnableMod.Value;
             _bmWasFocused = AiCore.IsGameWindowFocused;
@@ -568,7 +569,7 @@ namespace EasyRed2HumanAI
         public static void NotifyModToggled()
         {
             float now = 0f;
-            try { now = Time.unscaledTime; } catch { }
+            try { now = AiCore.FastUnscaledTime; } catch { }
             _ignoreBenchUntilUnscaledTime = now + 1.0f;
             ResetSummaryWindowState(now + 16.0f);
             bool curOn = VisionConfig.EnableMod != null && VisionConfig.EnableMod.Value;
@@ -701,7 +702,7 @@ namespace EasyRed2HumanAI
             int curFrame;
             try
             {
-                curFrame = Time.frameCount;
+                curFrame = AiCore.FastFrameCount;
             }
             catch
             {
@@ -743,7 +744,9 @@ namespace EasyRed2HumanAI
                 try
                 {
                     il2cppGc0 = Il2CppSystem.GC.CollectionCount(0);
-                    il2cppUsed = Il2CppSystem.GC.GetTotalMemory(false);
+                    il2cppUsed = IL2CPP.il2cpp_gc_get_used_size();
+                    if (il2cppUsed <= 0)
+                        il2cppUsed = Il2CppSystem.GC.GetTotalMemory(false);
                 }
                 catch
                 {
@@ -755,7 +758,9 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
-                    monoHeap = Profiler.GetMonoHeapSizeLong();
+                    monoHeap = IL2CPP.il2cpp_gc_get_heap_size();
+                    if (monoHeap <= 0)
+                        monoHeap = Profiler.GetMonoHeapSizeLong();
                     if (il2cppUsed <= 0)
                         il2cppUsed = Profiler.GetMonoUsedSizeLong();
                     nativeAlloc = Profiler.GetTotalAllocatedMemoryLong();
@@ -785,7 +790,9 @@ namespace EasyRed2HumanAI
                 try
                 {
                     il2cppGc0 = Il2CppSystem.GC.CollectionCount(0);
-                    il2cppUsed = Il2CppSystem.GC.GetTotalMemory(false);
+                    il2cppUsed = IL2CPP.il2cpp_gc_get_used_size();
+                    if (il2cppUsed <= 0)
+                        il2cppUsed = Il2CppSystem.GC.GetTotalMemory(false);
                 }
                 catch
                 {
@@ -849,8 +856,8 @@ namespace EasyRed2HumanAI
         {
             float dtMs = _firstHookStamp > 0L && nextFrameFirstStamp > _firstHookStamp
                 ? (float)((nextFrameFirstStamp - _firstHookStamp) * _ticksToMs)
-                : (Time.unscaledDeltaTime * 1000f);
-            float unscaledNow = Time.unscaledTime;
+                : (AiCore.FastUnscaledDeltaTime * 1000f);
+            float unscaledNow = AiCore.FastUnscaledTime;
 
             int curIl2CppGc0 = 0;
             long curIl2CppUsed = 0;
@@ -978,21 +985,21 @@ namespace EasyRed2HumanAI
                         _winBucketTicks[i] += _ticks[i];
                     if (_winDtCount < _winDtSamples.Length)
                         _winDtSamples[_winDtCount++] = dtMs;
-                }
 
-                if (il2cppUsedDelta > 0)
-                {
-                    _winIl2CppPosAllocBytes += il2cppUsedDelta;
-                    if (il2cppUsedDelta > _winPeakIl2CppFrameAllocBytes)
-                        _winPeakIl2CppFrameAllocBytes = il2cppUsedDelta;
-                }
-                if (il2cppGcRan)
-                    _winIl2CppGcCount += Math.Max(1, il2cppGcDelta);
+                    if (il2cppUsedDelta > 0)
+                    {
+                        _winIl2CppPosAllocBytes += il2cppUsedDelta;
+                        if (il2cppUsedDelta > _winPeakIl2CppFrameAllocBytes)
+                            _winPeakIl2CppFrameAllocBytes = il2cppUsedDelta;
+                    }
+                    if (il2cppGcRan)
+                        _winIl2CppGcCount += Math.Max(1, il2cppGcDelta);
 
-                if (netMemDelta > 0)
-                    _winNetPosAllocBytes += netMemDelta;
-                if (netGcRan)
-                    _winNetGcCount += Math.Max(1, netG0Delta);
+                    if (netMemDelta > 0)
+                        _winNetPosAllocBytes += netMemDelta;
+                    if (netGcRan)
+                        _winNetGcCount += Math.Max(1, netG0Delta);
+                }
 
                 if (_bmWasFocused && _bmStartMemValid)
                 {
@@ -1107,8 +1114,8 @@ namespace EasyRed2HumanAI
                 int fixedSteps = -1;
                 if (_prevBmFixedTime >= 0f && _bmFixedTime >= _prevBmFixedTime)
                 {
-                    float fdt = Mathf.Max(0.001f, Time.fixedDeltaTime);
-                    fixedSteps = Mathf.RoundToInt((_bmFixedTime - _prevBmFixedTime) / fdt);
+                    float fdt = AiCore.Max(0.001f, Time.fixedDeltaTime);
+                    fixedSteps = AiCore.RoundToInt((_bmFixedTime - _prevBmFixedTime) / fdt);
                 }
 
                 double avgIl2CppKbPerFrame = _winFrames > 0 ? (_winIl2CppPosAllocBytes / 1024.0) / _winFrames : 0.0;

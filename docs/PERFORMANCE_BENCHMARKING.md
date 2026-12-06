@@ -14,7 +14,7 @@ Why **VSync OFF**? If your monitor caps at `60 FPS`, a 140-bot battle sitting at
    * **`Live Performance & Mod CPU Overlay (F8 A/B)`** (displays the compact top-right performance pill)
    * **`Hitch Flight Recorder (LogOutput + 15s Benchmarks)`** (writes `15s` `[HitchSummary 15s]` baselines and any `>28ms` `[HitchAutopsy]` breakdown to `BepInEx\LogOutput.log`)
 4. **Record `Battle Hardened (F8 ON)` (`60–90s`)**: Let 4–6 rolling `[HitchSummary 15s]` windows log while the battle rages. Take your screenshot (`PrintScreen` / Steam `F12`) while **`[BATTLE HARDENED]`** is green in the top-right pill.
-5. **Flip `F8` to `Pure Vanilla (F8 OFF)` (`60–90s`)**: Press **`F8`** without restarting or moving cameras. *Battle Hardened* automatically waits `1.0s` for config/toast settle and resets all rolling windows so no summary window ever straddles both modes. Wait `60–90s` (`4–6` windows) and capture your matching screenshot while **`[VANILLA AI — F8 OFF]`** is active (`Mod CPU: 0.00ms/f`).
+5. **Flip `F8` to `Pure Vanilla (F8 OFF)` (`60–90s`)**: Press **`F8`** without restarting or moving cameras. *Battle Hardened* automatically waits `1.0s` for config/toast settle and resets all rolling windows so no summary window ever straddles both modes. Wait `60–90s` (`4–6` windows) and capture your matching screenshot while **`[VANILLA AI — F8 OFF]`** is active (`Bypassed` in the top-right pill).
 6. **Generate the Markdown & BBCode Comparison Table (or Query Bot Traces)**:
    ```powershell
    dotnet tools/gen_interop/InspectInterop.dll --hitch-compare
@@ -33,7 +33,7 @@ Why **VSync OFF**? If your monitor caps at `60 FPS`, a 140-bot battle sitting at
 | **`Avg FPS` / `Avg Frame ms`** | Hardware `Stopwatch` ticks across full main-thread frames (`Time.unscaledDeltaTime`), focused gameplay only | Excludes loading screens, paused menus, and Alt-Tab background throttling (`45 FPS` Host idle cap). |
 | **`1% Low` / `P99`** | 99th-percentile single-frame duration across all focused gameplay frames in each `15s` window (`ms` and `FPS`) | Smoothness is defined by tail frames, not averages. Lower `P99 ms` means fewer micro-stutters. |
 | **`Max Frame` / `Hitches (>28ms)`** | Peak focused frame time + count of frames exceeding `28.0ms` | Flags any single-frame GC pause, pathfinding spike, or explosion burst. |
-| **`Mod CPU (ms/f)`** | Exact non-double-counted `Stopwatch` inclusive time (`BeginModScope` / `EndModScope`) across all pure-mod hooks | Separates *Battle Hardened* AI + UI CPU time from vanilla engine rendering, physics, and vanilla routines. Drops to `0.00 ms/f` on `F8 OFF`. |
+| **`Mod CPU (ms/f)`** | Exact non-double-counted `Stopwatch` inclusive time (`BeginModScope` / `EndModScope`) across all pure-mod hooks | Separates *Battle Hardened* AI + UI CPU time from vanilla engine rendering, physics, and vanilla routines (AI/tactics hooks bypass cleanly on `F8 OFF`, leaving only tiny HUD/focus polling when the overlay is open). |
 | **`Top:` Subsystems** | Leaf/subsystem buckets (`CanSeeMod`, `GoapSoldier`, `OnGUI`, `WorldSnapshot`, `CoverAvail`, etc.) sorted by `ms/frame` | Pinpoints the exact subsystem responsible for any CPU cost down to `0.01ms`. |
 | **`.NET 6` / `IL2CPP` Alloc (`KB/f`)** | Managed `.NET 6` & Boehm `IL2CPP` heap delta + GC collection counts | Kept tiny via pooled/reused buffers and primitive handle caches (`AiCore.SoldierFastHandles`) so GC pauses stay rare in 45-minute matches. |
 | **`PatchErrs`** | Count of exceptions caught cleanly by Harmony prefixes/postfixes (`AiCore.ReportPatchException`) | Always visible in `F10`, the Live Perf Pill, and `[HitchSummary 15s]`; guarantees `0` silent exception spam loops. |
@@ -42,13 +42,14 @@ Why **VSync OFF**? If your monitor caps at `60 FPS`, a 140-bot battle sitting at
 
 ## 3. Architectural Performance Guarantees
 
-* **Zero Allocation When Diagnostics Are `OFF`**: Every `HitchProfiler` timing call checks a static `bool Enabled` fast-path and returns immediately (`1` branch), while debug logs gate string interpolation behind `CanEmitDebugLog(...)`.
-* **Built-In Anti-Stutter Caps**:
+* **Zero Overhead When All 5 Diagnostics Are `OFF`**: `Live Performance & Mod CPU Overlay`, `Hitch Flight Recorder`, `Per-Bot Action Trace`, `Emergent Signal Debug Telemetry`, and `Diagnostic Debug Logs` all ship **`OFF` (`false`) by default** — `HitchProfiler` timing calls check a static `bool Enabled` fast-path and return immediately (`1` branch), while debug logs gate formatting behind `CanEmitDebugLog(...)`.
+* **Built-In Anti-Stutter & Win64 Native Detour Caps**:
+  * **`28` Win64 Native `INativeDetour` Hot-Path Hooks**: Replaces managed IL2CPP wrapper boxing across `Creature.CanSee`, `TurretAI.CanSee`, `SoldierAI.MovementRoutine`, `SoldierAI.RotateAndFireToward`, `CombatCover.IsCoverAvailable`, `VehicleTank.FixedUpdate`, and more (`0.41–0.56ms/f` Mod CPU and `0` `.NET 6` GCs during `F8 ON` in uncapped `1920x1080` `F8` benchmarks, with automatic Harmony fallbacks on non-Windows).
   * **H.A.R.M. 3-Tier Emergent Decision Core**: Zero-allocation bit-packed stimulus/world structs and fixed-size `DangerStamp` / acoustic ring buffers (`1` heap-free evaluation pass).
   * **Cover Exposure Cache**: Spatial cover wall-side probes are octant-cached by `IntPtr` + capped at `<= 40` uncached raycasts per frame.
   * **Progressive Vault Slope Backoff**: Steep `TerrainCollider` slopes back off exponentially (`0.85s -> 1.50s -> 2.35s`) so squads walking up hills never spam obstacle probes every tick.
   * **Co-op & Frame-Time Governors**: Automatic `< 40 FPS` (`> 25ms`) brain-tick backoff, Co-op Host Ping Governor (scales extra ticks down in `4+` player lobbies), `1`-per-frame RPC pacing, and `45 FPS` unfocused Host cap.
-* **Zero Long-Session Leak Audit (`VerifyPatches.cs`)**: Every build statically checks that `80/80` static `Dictionary<IntPtr, ...>` caches have explicit `Clear()` / `Remove()` / `PruneDict()` cleanup on scene change, plus `0` IL2CPP reflection/GC footguns.
+* **Zero Long-Session Leak Audit (`VerifyPatches.cs`)**: Every build statically checks that all **`67`** static `Dictionary<IntPtr, ...>` caches and **`25`** `HashSet<IntPtr>` sets have explicit `Clear()` / `Remove()` / `PruneDict()` cleanup on scene change, plus `0` IL2CPP reflection/GC footguns.
 
 ---
 

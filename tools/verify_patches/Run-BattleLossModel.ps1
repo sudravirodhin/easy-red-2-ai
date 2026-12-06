@@ -64,7 +64,7 @@ $partB = $partB -replace 'if \(AiCore\.BattleTheaterGeneration != _lastFactionPr
     'if (_factionProfileCache == null) _factionProfileCache = new Dictionary<string, FactionCommandProfile>(32); if (AiCore.BattleTheaterGeneration != _lastFactionProfileTheaterGen)'
 
 $wqLines = Get-Content $wqFile
-$wqSnapProbe = Slice-LinesBetween $wqLines '^\s*public static bool TrySnapWalkableGroundProbe\(' 'snappedGroundPos = gHit\.point;\s*$' 2
+$wqSnapProbe = Slice-LinesBetween $wqLines '^\s*public static bool TrySnapWalkableGroundProbe\(' 'snappedGroundPos = gPt;\s*$' 2
 
 $sliceCs = @"
 #pragma warning disable 0649, 0414

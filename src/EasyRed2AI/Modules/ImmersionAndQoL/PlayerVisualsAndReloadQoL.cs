@@ -1,9 +1,14 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using BepInEx.Unity.IL2CPP.Hook;
 using Corvostudio.CinematicCamera;
 using Corvostudio.CorvoDecals;
 using Corvostudio.Weapons;
 using HarmonyLib;
+using Il2CppInterop.Runtime;
 using Photon.Pun;
 using UnityEngine;
 using UnityEngine.UI;
@@ -109,9 +114,8 @@ namespace EasyRed2HumanAI
 
             try
             {
-                if (SavableData.Settings != null &&
-                    SavableData.Settings.system != null &&
-                    !SavableData.Settings.system.enableGUI)
+                AiCore.GetCachedSystemUiSettings(out bool enableGui, out _);
+                if (!enableGui)
                 {
                     return false;
                 }
@@ -233,6 +237,20 @@ namespace EasyRed2HumanAI
             }
         }
 
+        private static bool ShouldSkipMissionStatusFactionLabelUpdate(MissionStatusGUI gui, bool mirroredNow, float unscaledNow)
+        {
+            return _cachedMissionStatusGuiPtr == gui.Pointer &&
+                   _lastAppliedLabelsMirrored == mirroredNow &&
+                   AiCore.IsUnityAlive(_leftFactionText) &&
+                   AiCore.IsUnityAlive(_rightFactionText) &&
+                   AiCore.IsUnityAlive(_leftFactionTextGo) &&
+                   AiCore.IsUnityAlive(_rightFactionTextGo) &&
+                   !string.IsNullOrEmpty(_lastLeftFacStr) &&
+                   !string.IsNullOrEmpty(_lastRightFacStr) &&
+                   unscaledNow < _nextMissionStatusLabelCheckTime &&
+                   unscaledNow >= _nextMissionStatusLabelCheckTime - 2.0f;
+        }
+
         private static void UpdateMissionStatusFactionLabels(MissionStatusGUI gui)
         {
             if (gui == null || gui.Pointer == IntPtr.Zero || gui.mainRow == null)
@@ -256,18 +274,9 @@ namespace EasyRed2HumanAI
                 return;
             }
 
-            float unscaledNow = Time.unscaledTime;
+            float unscaledNow = AiCore.FastUnscaledTime;
             bool mirroredNow = _lastMissionStatusFlagsMirrored;
-            if (_cachedMissionStatusGuiPtr == gui.Pointer &&
-                _lastAppliedLabelsMirrored == mirroredNow &&
-                _leftFactionText != null &&
-                _rightFactionText != null &&
-                _leftFactionTextGo != null &&
-                _rightFactionTextGo != null &&
-                !string.IsNullOrEmpty(_lastLeftFacStr) &&
-                !string.IsNullOrEmpty(_lastRightFacStr) &&
-                unscaledNow < _nextMissionStatusLabelCheckTime &&
-                unscaledNow >= _nextMissionStatusLabelCheckTime - 2.0f)
+            if (ShouldSkipMissionStatusFactionLabelUpdate(gui, mirroredNow, unscaledNow))
             {
                 return;
             }
@@ -583,6 +592,7 @@ namespace EasyRed2HumanAI
 
         private static IntPtr _calmAutoCamDirectorPtr;
         private static bool _calmAutoCamApplied;
+        private static bool _calmAutoCamAppliedIsAir;
         private static float _calmAutoCamTooCloseHold;
         private static float _calmAutoCamNextCutAllowedT;
 
@@ -602,14 +612,29 @@ namespace EasyRed2HumanAI
             {
                 _calmAutoCamDirectorPtr = dir.Pointer;
                 _calmAutoCamApplied = false;
+                _calmAutoCamAppliedIsAir = false;
                 _calmAutoCamTooCloseHold = 0f;
                 _calmAutoCamNextCutAllowedT = 0f;
             }
 
             if (IsCalmAutoCameraEnabled())
             {
-                IShotTarget subj = dir._subject;
-                bool isAir = subj != null && subj.IsAirTarget();
+                IntPtr subjPtr = AiCore.GetRawCameraDirectorSubjectPtr(dir);
+                bool isAir = false;
+                if (subjPtr != IntPtr.Zero)
+                {
+                    AiCore.TryResolveSpottableByPtr(subjPtr, out AiCore.SoldierFastHandles subjSolH, out AiCore.VehicleFastHandles subjVehH, out bool subjNonUnit);
+                    if (subjVehH != null)
+                        isAir = subjVehH.IsAir;
+                    else if (subjSolH == null && subjNonUnit)
+                    {
+                        IShotTarget subj = dir._subject;
+                        isAir = subj != null && subj.IsAirTarget();
+                    }
+                }
+
+                if (_calmAutoCamApplied && _calmAutoCamAppliedIsAir == isAir)
+                    return;
 
                 dir.shotDurationRange = new Vector2(10.0f, 16.0f);
                 dir.deathHoldSeconds = 2.6f;
@@ -622,6 +647,7 @@ namespace EasyRed2HumanAI
                 dir.posSmooth = isAir ? 6.0f : 4.2f;
                 dir.rotSmooth = isAir ? 5.5f : 4.2f;
                 _calmAutoCamApplied = true;
+                _calmAutoCamAppliedIsAir = isAir;
             }
             else if (_calmAutoCamApplied)
             {
@@ -636,6 +662,7 @@ namespace EasyRed2HumanAI
                 dir.posSmooth = 8.0f;
                 dir.rotSmooth = 9.0f;
                 _calmAutoCamApplied = false;
+                _calmAutoCamAppliedIsAir = false;
                 _calmAutoCamTooCloseHold = 0f;
                 _calmAutoCamNextCutAllowedT = 0f;
             }
@@ -662,12 +689,25 @@ namespace EasyRed2HumanAI
                 try
                 {
                     SyncCalmAutoCameraSettings(__instance);
-                    if (!IsCalmAutoCameraEnabled() || __instance == null)
+                    if (!IsCalmAutoCameraEnabled() || !AiCore.IsUnityAlive(__instance))
                         return;
 
-                    float now = Time.time;
-                    IShotTarget subj = __instance._subject;
-                    if (subj != null && subj.IsValidSubject())
+                    float now = AiCore.FastTime;
+                    IntPtr subjPtr = AiCore.GetRawCameraDirectorSubjectPtr(__instance);
+                    bool validSubj = false;
+                    if (subjPtr != IntPtr.Zero)
+                    {
+                        if (AiCore.TryResolveSpottableByPtr(subjPtr, out AiCore.SoldierFastHandles subjSolH, out AiCore.VehicleFastHandles subjVehH, out bool subjNonUnit))
+                        {
+                            validSubj = subjSolH != null || subjVehH != null || (subjNonUnit && __instance._subject != null && __instance._subject.IsValidSubject());
+                        }
+                        else
+                        {
+                            IShotTarget subj = __instance._subject;
+                            validSubj = subj != null && subj.IsValidSubject();
+                        }
+                    }
+                    if (validSubj)
                     {
                         // Gate off 0-grace 0.8s lookahead cuts and 0-grace TwoShot enemy-drop aborts;
                         // live LOS occlusion still accumulates under blockedGraceSeconds (1.35s).
@@ -675,22 +715,25 @@ namespace EasyRed2HumanAI
                             __instance._nextRetryT = now + 0.25f;
 
                         if (__instance._collisionTooClose)
-                            _calmAutoCamTooCloseHold += Time.deltaTime;
+                            _calmAutoCamTooCloseHold += AiCore.FastDeltaTime;
                         else
                             _calmAutoCamTooCloseHold = 0f;
 
                         if (_calmAutoCamTooCloseHold < CalmAutoCamTooCloseGraceSeconds)
                             __instance._tooCloseT = 0f;
 
-                        if (__instance._shot.type == CameraDirector.ShotType.TwoShot &&
-                            !AiCore.IsValidAliveSpottable(__instance._twoShotEnemy))
+                        if (__instance._shot.type == CameraDirector.ShotType.TwoShot)
                         {
-                            CameraDirector.Shot s = __instance._shot;
-                            float targetEnd = Mathf.Max(s.startTime + CalmAutoCamMinHoldSeconds, now + 2.0f);
-                            if (s.endTime > targetEnd)
+                            IntPtr twoShotPtr = AiCore.GetRawCameraDirectorTwoShotEnemyPtr(__instance);
+                            if (twoShotPtr == IntPtr.Zero || !AiCore.TryResolveSpottableByPtr(twoShotPtr, out _, out _, out _))
                             {
-                                s.endTime = targetEnd;
-                                __instance._shot = s;
+                                CameraDirector.Shot s = __instance._shot;
+                                float targetEnd = AiCore.Max(s.startTime + CalmAutoCamMinHoldSeconds, now + 2.0f);
+                                if (s.endTime > targetEnd)
+                                {
+                                    s.endTime = targetEnd;
+                                    __instance._shot = s;
+                                }
                             }
                         }
                     }
@@ -712,10 +755,10 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
-                    if (!IsCalmAutoCameraEnabled() || __instance == null)
+                    if (!IsCalmAutoCameraEnabled() || !AiCore.IsUnityAlive(__instance))
                         return true;
 
-                    float now = Time.time;
+                    float now = AiCore.FastTime;
                     float elapsed = now - __instance._shot.startTime;
                     if (elapsed < CalmAutoCamMinHoldSeconds || now < _calmAutoCamNextCutAllowedT)
                         return false;
@@ -774,9 +817,9 @@ namespace EasyRed2HumanAI
                         return;
 
                     // Only extend when vanilla mutated _hoverSuppressedUntil on this frame (pointer over UI).
-                    if (Mathf.Abs(CameraDirector._hoverSuppressedUntil - __state) > 0.0001f)
+                    if (AiCore.Abs(CameraDirector._hoverSuppressedUntil - __state) > 0.0001f)
                     {
-                        float targetUntil = Time.time + CalmAutoCamHoverSuppressSeconds;
+                        float targetUntil = AiCore.FastTime + CalmAutoCamHoverSuppressSeconds;
                         if (CameraDirector._hoverSuppressedUntil < targetUntil)
                             CameraDirector._hoverSuppressedUntil = targetUntil;
                     }
@@ -804,7 +847,7 @@ namespace EasyRed2HumanAI
                         return;
                     }
 
-                    if (__instance == null || __instance.Pointer == IntPtr.Zero)
+                    if (!AiCore.IsUnityAlive(__instance))
                     {
                         return;
                     }
@@ -814,40 +857,18 @@ namespace EasyRed2HumanAI
 
                     if (!isSpectator)
                     {
-                        if (!VisionConfig.EnableObjectiveBarFactionNames.Value)
+                        if (AiCore.FastActiveSelf(__instance.panel))
                         {
-                            if ((_leftFactionTextGo == null || !_leftFactionTextGo.activeSelf) &&
-                                (_rightFactionTextGo == null || !_rightFactionTextGo.activeSelf))
-                            {
-                                return;
-                            }
-                        }
-                        else
-                        {
-                            float unscaledNow = Time.unscaledTime;
-                            if (_cachedMissionStatusGuiPtr == __instance.Pointer &&
-                                _lastAppliedLabelsMirrored == mirroredNow &&
-                                _leftFactionText != null &&
-                                _rightFactionText != null &&
-                                _leftFactionTextGo != null &&
-                                _rightFactionTextGo != null &&
-                                !string.IsNullOrEmpty(_lastLeftFacStr) &&
-                                !string.IsNullOrEmpty(_lastRightFacStr) &&
-                                unscaledNow < _nextMissionStatusLabelCheckTime &&
-                                unscaledNow >= _nextMissionStatusLabelCheckTime - 2.0f)
-                            {
-                                return;
-                            }
-                        }
-
-                        if (__instance.panel != null && __instance.panel.activeSelf)
-                        {
-                            UpdateMissionStatusFactionLabels(__instance);
+                            bool needLabels = VisionConfig.EnableObjectiveBarFactionNames.Value
+                                ? !ShouldSkipMissionStatusFactionLabelUpdate(__instance, mirroredNow, AiCore.FastUnscaledTime)
+                                : (AiCore.FastActiveSelf(_leftFactionTextGo) || AiCore.FastActiveSelf(_rightFactionTextGo));
+                            if (needLabels)
+                                UpdateMissionStatusFactionLabels(__instance);
                         }
                         return;
                     }
 
-                    if (__instance.panel == null)
+                    if (!AiCore.IsUnityAlive(__instance.panel))
                     {
                         return;
                     }
@@ -858,14 +879,14 @@ namespace EasyRed2HumanAI
                                            ActiveSpectatorHudMode != SpectatorTacticalHudMode.CleanCinema;
                         if (!showSpecBar)
                         {
-                            if (__instance.panel.activeSelf)
+                            if (AiCore.FastActiveSelf(__instance.panel))
                                 __instance.panel.SetActive(false);
                             return;
                         }
 
                         if (!__instance.guiEnabled || CinematicCameraGUI.cinematicCameraEnabled)
                         {
-                            float now = Time.unscaledTime;
+                            float now = AiCore.FastUnscaledTime;
                             if (now >= _nextSpectatorMissionRefreshTime || now + 5.0f < _nextSpectatorMissionRefreshTime)
                             {
                                 _nextSpectatorMissionRefreshTime = now + 0.25f;
@@ -874,13 +895,13 @@ namespace EasyRed2HumanAI
 
                             bool luaMaster = MissionStatusGUI.lua_masterEnabled;
                             bool showMainRow = !luaMaster || MissionStatusGUI.lua_vanillaBar;
-                            if (__instance.mainRow != null && __instance.mainRow.activeSelf != showMainRow)
+                            if (AiCore.IsUnityAlive(__instance.mainRow) && AiCore.FastActiveSelf(__instance.mainRow) != showMainRow)
                                 __instance.mainRow.SetActive(showMainRow);
 
                             bool hasLuaFields = luaMaster && MissionStatusGUI.lua_fields != null && MissionStatusGUI.lua_fields.Count > 0;
-                            if (__instance.fieldsRow != null && __instance.fieldsRow.activeSelf != hasLuaFields)
+                            if (AiCore.IsUnityAlive(__instance.fieldsRow) && AiCore.FastActiveSelf(__instance.fieldsRow) != hasLuaFields)
                                 __instance.fieldsRow.SetActive(hasLuaFields);
-                            if (__instance.fieldsRowRight != null && __instance.fieldsRowRight.activeSelf != hasLuaFields)
+                            if (AiCore.IsUnityAlive(__instance.fieldsRowRight) && AiCore.FastActiveSelf(__instance.fieldsRowRight) != hasLuaFields)
                                 __instance.fieldsRowRight.SetActive(hasLuaFields);
 
                             if (luaMaster && __instance.appliedLuaVersion != MissionStatusGUI.lua_version)
@@ -892,12 +913,12 @@ namespace EasyRed2HumanAI
                             var slots = __instance.objSlots;
                             if (slots != null)
                             {
-                                float step = Mathf.Max(0.005f, Time.unscaledDeltaTime * 2.5f);
+                                float step = AiCore.Max(0.005f, AiCore.FastUnscaledDeltaTime * 2.5f);
                                 int sLen = slots.Count;
                                 for (int i = 0; i < sLen; i++)
                                 {
                                     var slot = slots[i];
-                                    if (slot != null && slot.go != null && slot.go.activeSelf && slot.fill != null)
+                                    if (slot != null && AiCore.FastActiveSelf(slot.go) && AiCore.IsUnityAlive(slot.fill))
                                     {
                                         slot.fill.fillAmount = Mathf.MoveTowards(slot.fill.fillAmount, slot.targetFill, step);
                                     }
@@ -905,16 +926,20 @@ namespace EasyRed2HumanAI
                             }
                         }
 
-                        if (!__instance.panel.activeSelf)
+                        if (!AiCore.FastActiveSelf(__instance.panel))
                             __instance.panel.SetActive(true);
 
-                        if (__instance.panelGroup != null && __instance.panelGroup.alpha < 0.90f)
+                        if (AiCore.IsUnityAlive(__instance.panelGroup) && __instance.panelGroup.alpha < 0.90f)
                             __instance.panelGroup.alpha = 0.95f;
                     }
 
-                    if ((modEnabled || isSpectator) && __instance.panel.activeSelf)
+                    if ((modEnabled || isSpectator) && AiCore.FastActiveSelf(__instance.panel))
                     {
-                        UpdateMissionStatusFactionLabels(__instance);
+                        bool needSpecLabels = VisionConfig.EnableObjectiveBarFactionNames.Value
+                            ? !ShouldSkipMissionStatusFactionLabelUpdate(__instance, mirroredNow, AiCore.FastUnscaledTime)
+                            : (AiCore.FastActiveSelf(_leftFactionTextGo) || AiCore.FastActiveSelf(_rightFactionTextGo));
+                        if (needSpecLabels)
+                            UpdateMissionStatusFactionLabels(__instance);
                     }
                 }
                 catch { }
@@ -939,19 +964,19 @@ namespace EasyRed2HumanAI
                     if (!IsSpectatorCameraModeActive(out _, out bool canShowOverlays))
                         return;
 
-                    if (__instance == null || __instance.guiPanel == null)
+                    if (!AiCore.IsUnityAlive(__instance) || !AiCore.IsUnityAlive(__instance.guiPanel))
                     {
                         return;
                     }
 
-                    bool allow3DMarkers = SavableData.Settings == null ||
-                                          SavableData.Settings.system == null ||
-                                          !SavableData.Settings.system.disable3DMarkers;
-                    SquadTask task = __instance.currentTask;
-                    MissionTaskHighlightPosition highlightTask = task != null ? task.TryCast<MissionTaskHighlightPosition>() : null;
-                    bool isPublicObjective = task != null &&
-                                             (highlightTask == null || !highlightTask.removed) &&
-                                             task.TryCast<MissionTaskRetreat>() == null;
+                    AiCore.GetCachedSystemUiSettings(out _, out bool disable3DMarkers);
+                    bool allow3DMarkers = !disable3DMarkers;
+                    IntPtr taskPtr = AiCore.GetRawObjectiveGuiCurrentTaskPtr(__instance);
+                    bool isRetreatTask = AiCore.IsMissionTaskRetreatPtr(taskPtr);
+                    bool isHighlightTask = !isRetreatTask && AiCore.IsMissionTaskHighlightPositionPtr(taskPtr);
+                    bool isPublicObjective = taskPtr != IntPtr.Zero &&
+                                             !isRetreatTask &&
+                                             (!isHighlightTask || !AiCore.IsMissionTaskHighlightRemovedFast(taskPtr));
                     bool wantWorldMarker = canShowOverlays &&
                                            allow3DMarkers &&
                                            isPublicObjective &&
@@ -960,12 +985,12 @@ namespace EasyRed2HumanAI
 
                     if (!wantWorldMarker)
                     {
-                        if (__instance.guiPanel.activeSelf)
+                        if (AiCore.FastActiveSelf(__instance.guiPanel))
                             __instance.guiPanel.SetActive(false);
                         return;
                     }
 
-                    float now = Time.unscaledTime;
+                    float now = AiCore.FastUnscaledTime;
                     if (now >= __instance.nextUpdateTime || __instance.nextUpdateTime - now > 5.0f)
                     {
                         __instance.nextUpdateTime = now + 0.25f;
@@ -980,7 +1005,7 @@ namespace EasyRed2HumanAI
                             __instance.currentAlpha = 0.85f;
                     }
 
-                    if (!__instance.guiPanel.activeSelf)
+                    if (!AiCore.FastActiveSelf(__instance.guiPanel))
                         __instance.guiPanel.SetActive(true);
 
                     __instance.UpdateGUI();
@@ -1043,7 +1068,7 @@ namespace EasyRed2HumanAI
                 if (string.IsNullOrEmpty(ownerFaction))
                     return;
 
-                __result = ResourcesManager.IsEnemyFaction(refFaction, ownerFaction)
+                __result = AiCore.AreEnemyFactions(refFaction, ownerFaction)
                     ? MissionTask.RED_MISSION_TEXT
                     : MissionTask.BLUE_MISSION_TEXT;
             }
@@ -1071,7 +1096,7 @@ namespace EasyRed2HumanAI
                 if (string.IsNullOrEmpty(refFaction) || string.IsNullOrEmpty(invaders))
                     return;
 
-                __result = ResourcesManager.IsEnemyFaction(refFaction, invaders)
+                __result = AiCore.AreEnemyFactions(refFaction, invaders)
                     ? MissionTask.RED_MISSION_TEXT
                     : MissionTask.BLUE_MISSION_TEXT;
             }
@@ -1465,8 +1490,209 @@ namespace EasyRed2HumanAI
         }
 
         [HarmonyPatch(typeof(ResourcesManager), nameof(ResourcesManager.PlayImpactEffect))]
+        [NativeDetourTarget(
+            typeof(ResourcesManager),
+            nameof(ResourcesManager.PlayImpactEffect),
+            typeof(Vector3),
+            typeof(Quaternion),
+            typeof(string),
+            typeof(bool),
+            typeof(bool),
+            typeof(string),
+            typeof(int),
+            typeof(bool),
+            typeof(Il2CppSystem.Action<GameObject>))]
         public static class ResourcesManager_PlayImpactEffect_Patch
         {
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+            private delegate void NativePlayImpactEffectDelegate(
+                IntPtr posPtr,
+                IntPtr rotPtr,
+                IntPtr impactPrefabNamePtr,
+                byte onWater,
+                byte isExplosion,
+                IntPtr bundlePtr,
+                int maxSpawnDistance,
+                byte forceSpawnIfNotLooking,
+                IntPtr gameObjectFxPtr,
+                IntPtr methodInfo);
+
+            private static INativeDetour _nativeDetour;
+            private static NativePlayImpactEffectDelegate _nativeDetourDelegate;
+            private static NativePlayImpactEffectDelegate _origPlayImpactEffect;
+            private static IntPtr _noBloodPrefabIl2CppPtr;
+            private static IntPtr _noBloodPrefabGcHandle;
+            private static int _strLenOff = -1;
+            private static int _strFirstCharOff = -1;
+            private static bool _il2cppStrLayoutVerified;
+
+            internal static bool InstallNativeDetour()
+            {
+                if (_nativeDetour != null && _origPlayImpactEffect != null)
+                    return true;
+                try
+                {
+                    if (!OperatingSystem.IsWindows() || IntPtr.Size != 8)
+                        return false;
+
+                    AiCore.GetIl2CppStringLayoutOffsets(out int lenOff, out int charOff);
+                    IntPtr probe = IL2CPP.ManagedStringToIl2Cpp("ImpactFX_flesh");
+                    if (probe != IntPtr.Zero &&
+                        lenOff > 0 &&
+                        charOff > lenOff &&
+                        Marshal.ReadInt32(probe + lenOff) == 14 &&
+                        Marshal.ReadInt16(probe + charOff) == 'I')
+                    {
+                        _strLenOff = lenOff;
+                        _strFirstCharOff = charOff;
+                        _il2cppStrLayoutVerified = true;
+                    }
+
+                    if (_noBloodPrefabIl2CppPtr == IntPtr.Zero)
+                        _noBloodPrefabIl2CppPtr = IL2CPP.ManagedStringToIl2Cpp("ImpactFX_flesh_noBlood");
+                    if (_noBloodPrefabIl2CppPtr != IntPtr.Zero && _noBloodPrefabGcHandle == IntPtr.Zero)
+                        _noBloodPrefabGcHandle = IL2CPP.il2cpp_gchandle_new(_noBloodPrefabIl2CppPtr, true);
+
+                    RuntimeHelpers.RunClassConstructor(typeof(ResourcesManager).TypeHandle);
+                    FieldInfo fi = typeof(ResourcesManager).GetField(
+                        "NativeMethodInfoPtr_PlayImpactEffect_Public_Static_Void_Vector3_Quaternion_String_Boolean_Boolean_String_Int32_Boolean_Action_1_GameObject_0",
+                        BindingFlags.NonPublic | BindingFlags.Static);
+                    IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
+                    if (methodInfoPtr == IntPtr.Zero)
+                    {
+                        IntPtr cls = Il2CppClassPointerStore<ResourcesManager>.NativeClassPtr;
+                        if (cls != IntPtr.Zero)
+                        {
+                            methodInfoPtr = IL2CPP.GetIl2CppMethod(
+                                cls, false, "PlayImpactEffect", "System.Void",
+                                "UnityEngine.Vector3", "UnityEngine.Quaternion", "System.String",
+                                "System.Boolean", "System.Boolean", "System.String", "System.Int32", "System.Boolean",
+                                "System.Action`1<UnityEngine.GameObject>");
+                        }
+                    }
+                    if (methodInfoPtr == IntPtr.Zero || _noBloodPrefabIl2CppPtr == IntPtr.Zero || _noBloodPrefabGcHandle == IntPtr.Zero)
+                        return false;
+                    IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
+                    if (fnPtr == IntPtr.Zero)
+                        return false;
+
+                    _nativeDetourDelegate = NativePlayImpactEffectDetour;
+                    _nativeDetour = INativeDetour.CreateAndApply(fnPtr, _nativeDetourDelegate, out _origPlayImpactEffect);
+                    return _nativeDetour != null && _origPlayImpactEffect != null;
+                }
+                catch
+                {
+                    return false;
+                }
+            }
+
+            private static void NativePlayImpactEffectDetour(
+                IntPtr posPtr,
+                IntPtr rotPtr,
+                IntPtr impactPrefabNamePtr,
+                byte onWater,
+                byte isExplosion,
+                IntPtr bundlePtr,
+                int maxSpawnDistance,
+                byte forceSpawnIfNotLooking,
+                IntPtr gameObjectFxPtr,
+                IntPtr methodInfo)
+            {
+                if (!VisionConfig.EnableMod.Value || impactPrefabNamePtr == IntPtr.Zero)
+                {
+                    _origPlayImpactEffect?.Invoke(
+                        posPtr, rotPtr, impactPrefabNamePtr, onWater, isExplosion, bundlePtr,
+                        maxSpawnDistance, forceSpawnIfNotLooking, gameObjectFxPtr, methodInfo);
+                    return;
+                }
+
+                if (_il2cppStrLayoutVerified && isExplosion == 0)
+                {
+                    int len = Marshal.ReadInt32(impactPrefabNamePtr + _strLenOff);
+                    if ((len != 14 && len != 22) ||
+                        Marshal.ReadInt16(impactPrefabNamePtr + _strFirstCharOff) != 'I' ||
+                        (len == 14 && Marshal.ReadInt16(impactPrefabNamePtr + _strFirstCharOff + 26) != 'h') ||
+                        (len == 22 && Marshal.ReadInt16(impactPrefabNamePtr + _strFirstCharOff + 42) != 'd'))
+                    {
+                        _origPlayImpactEffect?.Invoke(
+                            posPtr, rotPtr, impactPrefabNamePtr, onWater, isExplosion, bundlePtr,
+                            maxSpawnDistance, forceSpawnIfNotLooking, gameObjectFxPtr, methodInfo);
+                        return;
+                    }
+                }
+
+                long profStart = HitchProfiler.Begin();
+                Il2CppSystem.Action<GameObject> keepAliveChained = null;
+                try
+                {
+                    try
+                    {
+                        string impactName = AiCore.TryGetIl2CppStringCached(impactPrefabNamePtr, out string cachedName)
+                            ? cachedName
+                            : IL2CPP.Il2CppStringToManaged(impactPrefabNamePtr);
+
+                        if (!string.IsNullOrEmpty(impactName))
+                        {
+                            Vector3 pos = AiCore.ReadVector3Native(posPtr, 0);
+                            if (isExplosion != 0 &&
+                                (IsIncendiaryString(impactName) ||
+                                 impactName.IndexOf("fire", StringComparison.OrdinalIgnoreCase) >= 0))
+                            {
+                                _lastFireExplosionFxFrame = AiCore.FastFrameCount;
+                                _lastFireExplosionFxPos = pos;
+                            }
+
+                            bool isFlesh = string.Equals(impactName, "ImpactFX_flesh", StringComparison.OrdinalIgnoreCase) ||
+                                           string.Equals(impactName, "ImpactFX_flesh_noBlood", StringComparison.OrdinalIgnoreCase);
+                            if (isFlesh)
+                            {
+                                if (!VisionConfig.EnableBloodSmokeWaterOcclusion.Value)
+                                {
+                                    if (_modifiedBloodRenderers.Count > 0 || _modifiedBloodMaterials.Count > 0)
+                                        RestoreBloodRendererDefaults();
+                                }
+                                else if (AiCore.TryGetActiveCameraPosition(out Vector3 camPos))
+                                {
+                                    bool withinDist = forceSpawnIfNotLooking != 0 || maxSpawnDistance <= 0 ||
+                                                      AiCore.VecDistSq(in pos, in camPos) <= (float)maxSpawnDistance * (float)maxSpawnDistance;
+                                    if (withinDist)
+                                    {
+                                        Il2CppSystem.Action<GameObject> existingFx = gameObjectFxPtr != IntPtr.Zero
+                                            ? new Il2CppSystem.Action<GameObject>(gameObjectFxPtr)
+                                            : null;
+                                        if (AiCore.IsPointOccludedByWaterOrSmoke(camPos, pos))
+                                        {
+                                            if (_noBloodPrefabIl2CppPtr != IntPtr.Zero)
+                                                impactPrefabNamePtr = _noBloodPrefabIl2CppPtr;
+                                            BloodSmokeWaterOccludedCount++;
+                                            keepAliveChained = ChainBloodFxCallback(existingFx, suppress: true);
+                                            if (keepAliveChained != null && keepAliveChained.Pointer != IntPtr.Zero)
+                                                gameObjectFxPtr = keepAliveChained.Pointer;
+                                        }
+                                        else
+                                        {
+                                            keepAliveChained = ChainBloodFxCallback(existingFx, suppress: false);
+                                            if (keepAliveChained != null && keepAliveChained.Pointer != IntPtr.Zero)
+                                                gameObjectFxPtr = keepAliveChained.Pointer;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    catch { }
+
+                    _origPlayImpactEffect?.Invoke(
+                        posPtr, rotPtr, impactPrefabNamePtr, onWater, isExplosion, bundlePtr,
+                        maxSpawnDistance, forceSpawnIfNotLooking, gameObjectFxPtr, methodInfo);
+                    GC.KeepAlive(keepAliveChained);
+                }
+                finally
+                {
+                    HitchProfiler.End(HitchBucket.BloodImpactFx, profStart);
+                }
+            }
+
             public static void Prefix(
                 Vector3 pos,
                 ref string impact_prefab_name,
@@ -1487,7 +1713,7 @@ namespace EasyRed2HumanAI
                         (IsIncendiaryString(impact_prefab_name) ||
                          impact_prefab_name.IndexOf("fire", StringComparison.OrdinalIgnoreCase) >= 0))
                     {
-                        _lastFireExplosionFxFrame = Time.frameCount;
+                        _lastFireExplosionFxFrame = AiCore.FastFrameCount;
                         _lastFireExplosionFxPos = pos;
                     }
 
@@ -1511,7 +1737,7 @@ namespace EasyRed2HumanAI
                     if (!forceSpawnIfNotLooking && maxSpawnDistance > 0)
                     {
                         float maxDistSq = (float)maxSpawnDistance * (float)maxSpawnDistance;
-                        if ((pos - camPos).sqrMagnitude > maxDistSq)
+                        if (AiCore.VecDistSq(in pos, in camPos) > maxDistSq)
                             return;
                     }
 

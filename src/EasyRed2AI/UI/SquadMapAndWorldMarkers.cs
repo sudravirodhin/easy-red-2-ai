@@ -1,6 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using BepInEx.Unity.IL2CPP.Hook;
 using HarmonyLib;
+using Il2CppInterop.Runtime;
 using UnityEngine;
 
 namespace EasyRed2HumanAI
@@ -537,15 +542,12 @@ namespace EasyRed2HumanAI
                 try
                 {
                     _lastPooledMarker3DEntry = __result;
-                    if (__result != null)
+                    if (!ReferenceEquals(__result, null))
                     {
                         IntPtr entryPtr = __result.Pointer;
                         if (_marker3DEntryTexts.TryGetValue(entryPtr, out MiniMapMarkerTextCache existing) &&
-                            !ReferenceEquals(existing.Txt, null) &&
-                            existing.Txt != null &&
-                            !ReferenceEquals(existing.Go, null) &&
-                            existing.Go != null &&
-                            existing.Go.activeSelf)
+                            AiCore.IsUnityAlive(existing.Txt) &&
+                            AiCore.FastActiveSelf(existing.Go))
                         {
                             existing.Go.SetActive(false);
                         }
@@ -566,9 +568,268 @@ namespace EasyRed2HumanAI
             }
         }
 
+        private static void ProcessDrawOccludedSlot0(IntPtr keyPtr, Il2CppSystem.Object keyObj)
+        {
+            try
+            {
+                if (keyPtr == IntPtr.Zero)
+                    return;
+
+                if (_lastPooledMarker3DEntry != null)
+                {
+                    if (_squad3DMarkerEntries.Count > 128)
+                    {
+                        _squad3DMarkerEntries.Clear();
+                        _marker3DEntryOwnerByEntryPtr.Clear();
+                    }
+                    IntPtr pooledPtr = _lastPooledMarker3DEntry.Pointer;
+                    if (_marker3DEntryOwnerByEntryPtr.TryGetValue(pooledPtr, out IntPtr oldOwner) &&
+                        oldOwner != keyPtr &&
+                        _squad3DMarkerEntries.TryGetValue(oldOwner, out Marker3DGUI.Entry oldEntry) &&
+                        oldEntry != null &&
+                        oldEntry.Pointer == pooledPtr)
+                    {
+                        _squad3DMarkerEntries.Remove(oldOwner);
+                    }
+                    _squad3DMarkerEntries[keyPtr] = _lastPooledMarker3DEntry;
+                    _marker3DEntryOwnerByEntryPtr[pooledPtr] = keyPtr;
+                    _lastPooledMarker3DEntry = null;
+                }
+
+                if (!_squad3DMarkerEntries.TryGetValue(keyPtr, out Marker3DGUI.Entry entry) ||
+                    entry == null ||
+                    entry.lastFrame != AiCore.FastFrameCount)
+                {
+                    return;
+                }
+
+                IntPtr entryPtr = entry.Pointer;
+                if (!_marker3DEntryOwnerByEntryPtr.TryGetValue(entryPtr, out IntPtr ownerPtr) ||
+                    ownerPtr != keyPtr)
+                {
+                    return;
+                }
+
+                bool labelsEnabled = VisionConfig.EnableMod.Value && VisionConfig.EnableMapSquadLabels.Value;
+                float uNow = AiCore.FastUnscaledTime;
+                if (_activeSquad3DLabels.TryGetValue(entryPtr, out ActiveSquad3DLabel cachedLbl) &&
+                    cachedLbl != null &&
+                    cachedLbl.OwnerKeyPtr == keyPtr)
+                {
+                    if (cachedLbl.IsNonSquadKey)
+                        return;
+
+                    if (!labelsEnabled)
+                    {
+                        if (cachedLbl.LastActive)
+                        {
+                            cachedLbl.LastActive = false;
+                            if (AiCore.FastActiveSelf(cachedLbl.TxtGo))
+                                cachedLbl.TxtGo.SetActive(false);
+                        }
+                        return;
+                    }
+
+                    if (uNow < cachedLbl.NextRefreshTime && uNow >= cachedLbl.NextRefreshTime - 2.0f)
+                    {
+                        if (cachedLbl.IsSuppressedSquad)
+                            return;
+
+                        if (AiCore.IsUnityAlive(cachedLbl.ImgGo) && cachedLbl.ImgGo.activeInHierarchy &&
+                            AiCore.IsUnityAlive(cachedLbl.Txt) &&
+                            AiCore.IsUnityAlive(cachedLbl.TxtGo))
+                        {
+                            if (!cachedLbl.LastActive)
+                            {
+                                cachedLbl.LastActive = true;
+                                if (!AiCore.FastActiveSelf(cachedLbl.TxtGo))
+                                    cachedLbl.TxtGo.SetActive(true);
+                            }
+
+                            float fastAlpha = AiCore.Clamp01(entry.alpha * 1.15f);
+                            if (AiCore.Abs(cachedLbl.LastAlpha - fastAlpha) > 0.01f)
+                            {
+                                cachedLbl.LastAlpha = fastAlpha;
+                                Color fc = cachedLbl.BaseColor;
+                                fc.a = fastAlpha;
+                                cachedLbl.Txt.color = fc;
+                            }
+                            return;
+                        }
+                    }
+                }
+
+                Squad sq = null;
+                if (AiCore.IsSquadPtr(keyPtr))
+                {
+                    sq = AiCore.TryGetSquadSnapshot(keyPtr, out AiCore.SquadSnapshot sqSnap) && !ReferenceEquals(sqSnap.Ref, null)
+                        ? sqSnap.Ref
+                        : (!ReferenceEquals(keyObj, null) ? keyObj.TryCast<Squad>() : Il2CppInterop.Runtime.Runtime.Il2CppObjectPool.Get<Squad>(keyPtr));
+                }
+                if (sq == null)
+                {
+                    if (_marker3DEntryTexts.TryGetValue(entryPtr, out MiniMapMarkerTextCache nonSqTxt) &&
+                        AiCore.IsUnityAlive(nonSqTxt.Txt) &&
+                        AiCore.FastActiveSelf(nonSqTxt.Go))
+                    {
+                        nonSqTxt.Go.SetActive(false);
+                    }
+                    if (cachedLbl == null)
+                    {
+                        cachedLbl = new ActiveSquad3DLabel();
+                        _activeSquad3DLabels[entryPtr] = cachedLbl;
+                    }
+                    cachedLbl.OwnerKeyPtr = keyPtr;
+                    cachedLbl.IsNonSquadKey = true;
+                    cachedLbl.IsSuppressedSquad = false;
+                    cachedLbl.LastActive = false;
+                    return;
+                }
+
+                if (!labelsEnabled || !IsFriendlySquadToLocalPlayer(sq))
+                {
+                    if (_marker3DEntryTexts.TryGetValue(entryPtr, out MiniMapMarkerTextCache existing) &&
+                        AiCore.IsUnityAlive(existing.Txt) &&
+                        AiCore.FastActiveSelf(existing.Go))
+                    {
+                        existing.Go.SetActive(false);
+                    }
+                    if (!labelsEnabled)
+                    {
+                        _activeSquad3DLabels.Remove(entryPtr);
+                    }
+                    else
+                    {
+                        if (cachedLbl == null)
+                        {
+                            cachedLbl = new ActiveSquad3DLabel();
+                            _activeSquad3DLabels[entryPtr] = cachedLbl;
+                        }
+                        cachedLbl.OwnerKeyPtr = keyPtr;
+                        cachedLbl.IsNonSquadKey = false;
+                        cachedLbl.IsSuppressedSquad = true;
+                        cachedLbl.NextRefreshTime = uNow + 0.50f;
+                        cachedLbl.LastActive = false;
+                    }
+                    return;
+                }
+
+                UnityEngine.UI.RawImage entryImg = entry.img;
+                GameObject entryImgGo = AiCore.IsUnityAlive(entryImg) ? entryImg.gameObject : null;
+                if (!AiCore.IsUnityAlive(entryImgGo) || !entryImgGo.activeInHierarchy)
+                    return;
+
+                string sqName = sq.squadName;
+                if (string.IsNullOrEmpty(sqName))
+                {
+                    _activeSquad3DLabels.Remove(entryPtr);
+                    return;
+                }
+
+                UnityEngine.UI.Text txt = GetOrCreateMarker3DSquadText(entry, entryImg, out GameObject txtGo);
+                if (txt == null || ReferenceEquals(txtGo, null) || txtGo == null)
+                    return;
+
+                if (cachedLbl == null)
+                {
+                    cachedLbl = new ActiveSquad3DLabel();
+                    _activeSquad3DLabels[entryPtr] = cachedLbl;
+                }
+
+                string letter = sqName.Length == 1 ? sqName : sqName.Substring(0, 1);
+                if (cachedLbl.CachedLetter != letter)
+                {
+                    cachedLbl.CachedLetter = letter;
+                    if (txt.text != letter)
+                        txt.text = letter;
+                }
+
+                float alpha = AiCore.Clamp01(entry.alpha * 1.15f);
+                Color baseColor = GetSquadLetterColor(sq, 1.0f);
+                Color finalColor = baseColor;
+                finalColor.a = alpha;
+                txt.color = finalColor;
+                if (!AiCore.FastActiveSelf(txtGo))
+                    txtGo.SetActive(true);
+
+                cachedLbl.OwnerKeyPtr = keyPtr;
+                cachedLbl.Entry = entry;
+                cachedLbl.Img = entryImg;
+                cachedLbl.ImgGo = entryImgGo;
+                cachedLbl.Txt = txt;
+                cachedLbl.TxtGo = txtGo;
+                cachedLbl.BaseColor = baseColor;
+                cachedLbl.LastAlpha = alpha;
+                cachedLbl.NextRefreshTime = uNow + 0.50f;
+                cachedLbl.LastActive = true;
+                cachedLbl.IsNonSquadKey = false;
+                cachedLbl.IsSuppressedSquad = false;
+            }
+            catch { }
+        }
+
         [HarmonyPatch(typeof(Marker3DGUI), nameof(Marker3DGUI.DrawOccluded))]
+        [NativeDetourTarget(typeof(Marker3DGUI), nameof(Marker3DGUI.DrawOccluded), typeof(Il2CppSystem.Object), typeof(int), typeof(Texture), typeof(Vector3), typeof(float), typeof(float))]
         public static class Marker3DGUI_DrawOccluded_Patch
         {
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+            private delegate void NativeDrawOccludedDelegate(
+                IntPtr keyPtr, int slot, IntPtr texPtr, IntPtr worldPosPtr, float size, float alpha, IntPtr methodInfo);
+
+            private static INativeDetour _nativeDetour;
+            private static NativeDrawOccludedDelegate _nativeDetourDelegate;
+            private static NativeDrawOccludedDelegate _origDrawOccluded;
+
+            internal static bool InstallNativeDetour()
+            {
+                if (_nativeDetour != null && _origDrawOccluded != null)
+                    return true;
+                try
+                {
+                    if (!OperatingSystem.IsWindows() || IntPtr.Size != 8)
+                        return false;
+
+                    RuntimeHelpers.RunClassConstructor(typeof(Marker3DGUI).TypeHandle);
+                    FieldInfo fi = typeof(Marker3DGUI).GetField(
+                        "NativeMethodInfoPtr_DrawOccluded_Public_Static_Void_Object_Int32_Texture_Vector3_Single_Single_0",
+                        BindingFlags.NonPublic | BindingFlags.Static);
+                    IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
+                    if (methodInfoPtr == IntPtr.Zero)
+                    {
+                        IntPtr cls = Il2CppClassPointerStore<Marker3DGUI>.NativeClassPtr;
+                        if (cls != IntPtr.Zero)
+                        {
+                            methodInfoPtr = IL2CPP.GetIl2CppMethod(
+                                cls, false, "DrawOccluded", "System.Void",
+                                "System.Object", "System.Int32", "UnityEngine.Texture", "UnityEngine.Vector3", "System.Single", "System.Single");
+                        }
+                    }
+                    if (methodInfoPtr == IntPtr.Zero)
+                        return false;
+                    IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
+                    if (fnPtr == IntPtr.Zero)
+                        return false;
+
+                    _nativeDetourDelegate = NativeDrawOccludedDetour;
+                    _nativeDetour = INativeDetour.CreateAndApply(fnPtr, _nativeDetourDelegate, out _origDrawOccluded);
+                    return _nativeDetour != null && _origDrawOccluded != null;
+                }
+                catch
+                {
+                    return false;
+                }
+            }
+
+            private static void NativeDrawOccludedDetour(
+                IntPtr keyPtr, int slot, IntPtr texPtr, IntPtr worldPosPtr, float size, float alpha, IntPtr methodInfo)
+            {
+                if (slot == 0)
+                    _lastPooledMarker3DEntry = null;
+                _origDrawOccluded?.Invoke(keyPtr, slot, texPtr, worldPosPtr, size, alpha, methodInfo);
+                if (slot == 0 && keyPtr != IntPtr.Zero)
+                    ProcessDrawOccludedSlot0(keyPtr, null);
+            }
+
             public static void Prefix(int __1)
             {
                 if (__1 == 0)
@@ -577,203 +838,8 @@ namespace EasyRed2HumanAI
 
             public static void Postfix(Il2CppSystem.Object __0, int __1)
             {
-                try
-                {
-                    if (__1 != 0 || __0 == null || __0.Pointer == IntPtr.Zero)
-                        return;
-
-                    IntPtr keyPtr = __0.Pointer;
-                    if (_lastPooledMarker3DEntry != null)
-                    {
-                        if (_squad3DMarkerEntries.Count > 128)
-                        {
-                            _squad3DMarkerEntries.Clear();
-                            _marker3DEntryOwnerByEntryPtr.Clear();
-                        }
-                        IntPtr pooledPtr = _lastPooledMarker3DEntry.Pointer;
-                        if (_marker3DEntryOwnerByEntryPtr.TryGetValue(pooledPtr, out IntPtr oldOwner) &&
-                            oldOwner != keyPtr &&
-                            _squad3DMarkerEntries.TryGetValue(oldOwner, out Marker3DGUI.Entry oldEntry) &&
-                            oldEntry != null &&
-                            oldEntry.Pointer == pooledPtr)
-                        {
-                            _squad3DMarkerEntries.Remove(oldOwner);
-                        }
-                        _squad3DMarkerEntries[keyPtr] = _lastPooledMarker3DEntry;
-                        _marker3DEntryOwnerByEntryPtr[pooledPtr] = keyPtr;
-                        _lastPooledMarker3DEntry = null;
-                    }
-
-                    if (!_squad3DMarkerEntries.TryGetValue(keyPtr, out Marker3DGUI.Entry entry) ||
-                        entry == null ||
-                        entry.lastFrame != Time.frameCount)
-                    {
-                        return;
-                    }
-
-                    IntPtr entryPtr = entry.Pointer;
-                    if (!_marker3DEntryOwnerByEntryPtr.TryGetValue(entryPtr, out IntPtr ownerPtr) ||
-                        ownerPtr != keyPtr)
-                    {
-                        return;
-                    }
-
-                    bool labelsEnabled = VisionConfig.EnableMod.Value && VisionConfig.EnableMapSquadLabels.Value;
-                    float uNow = Time.unscaledTime;
-                    if (_activeSquad3DLabels.TryGetValue(entryPtr, out ActiveSquad3DLabel cachedLbl) &&
-                        cachedLbl != null &&
-                        cachedLbl.OwnerKeyPtr == keyPtr)
-                    {
-                        if (cachedLbl.IsNonSquadKey)
-                            return;
-
-                        if (!labelsEnabled)
-                        {
-                            if (cachedLbl.LastActive)
-                            {
-                                cachedLbl.LastActive = false;
-                                if (!ReferenceEquals(cachedLbl.TxtGo, null) && cachedLbl.TxtGo != null && cachedLbl.TxtGo.activeSelf)
-                                    cachedLbl.TxtGo.SetActive(false);
-                            }
-                            return;
-                        }
-
-                        if (uNow < cachedLbl.NextRefreshTime && uNow >= cachedLbl.NextRefreshTime - 2.0f)
-                        {
-                            if (cachedLbl.IsSuppressedSquad)
-                                return;
-
-                            if (!ReferenceEquals(cachedLbl.ImgGo, null) && cachedLbl.ImgGo != null && cachedLbl.ImgGo.activeInHierarchy &&
-                                !ReferenceEquals(cachedLbl.Txt, null) && cachedLbl.Txt != null &&
-                                !ReferenceEquals(cachedLbl.TxtGo, null) && cachedLbl.TxtGo != null)
-                            {
-                                if (!cachedLbl.LastActive)
-                                {
-                                    cachedLbl.LastActive = true;
-                                    if (!cachedLbl.TxtGo.activeSelf)
-                                        cachedLbl.TxtGo.SetActive(true);
-                                }
-
-                                float fastAlpha = Mathf.Clamp01(entry.alpha * 1.15f);
-                                if (Mathf.Abs(cachedLbl.LastAlpha - fastAlpha) > 0.01f)
-                                {
-                                    cachedLbl.LastAlpha = fastAlpha;
-                                    Color fc = cachedLbl.BaseColor;
-                                    fc.a = fastAlpha;
-                                    cachedLbl.Txt.color = fc;
-                                }
-                                return;
-                            }
-                        }
-                    }
-
-                    Squad sq = __0.TryCast<Squad>();
-                    if (sq == null)
-                    {
-                        if (_marker3DEntryTexts.TryGetValue(entryPtr, out MiniMapMarkerTextCache nonSqTxt) &&
-                            !ReferenceEquals(nonSqTxt.Txt, null) &&
-                            nonSqTxt.Txt != null &&
-                            !ReferenceEquals(nonSqTxt.Go, null) &&
-                            nonSqTxt.Go != null &&
-                            nonSqTxt.Go.activeSelf)
-                        {
-                            nonSqTxt.Go.SetActive(false);
-                        }
-                        if (cachedLbl == null)
-                        {
-                            cachedLbl = new ActiveSquad3DLabel();
-                            _activeSquad3DLabels[entryPtr] = cachedLbl;
-                        }
-                        cachedLbl.OwnerKeyPtr = keyPtr;
-                        cachedLbl.IsNonSquadKey = true;
-                        cachedLbl.IsSuppressedSquad = false;
-                        cachedLbl.LastActive = false;
-                        return;
-                    }
-
-                    if (!labelsEnabled || !IsFriendlySquadToLocalPlayer(sq))
-                    {
-                        if (_marker3DEntryTexts.TryGetValue(entryPtr, out MiniMapMarkerTextCache existing) &&
-                            !ReferenceEquals(existing.Txt, null) &&
-                            existing.Txt != null &&
-                            !ReferenceEquals(existing.Go, null) &&
-                            existing.Go != null &&
-                            existing.Go.activeSelf)
-                        {
-                            existing.Go.SetActive(false);
-                        }
-                        if (!labelsEnabled)
-                        {
-                            _activeSquad3DLabels.Remove(entryPtr);
-                        }
-                        else
-                        {
-                            if (cachedLbl == null)
-                            {
-                                cachedLbl = new ActiveSquad3DLabel();
-                                _activeSquad3DLabels[entryPtr] = cachedLbl;
-                            }
-                            cachedLbl.OwnerKeyPtr = keyPtr;
-                            cachedLbl.IsNonSquadKey = false;
-                            cachedLbl.IsSuppressedSquad = true;
-                            cachedLbl.NextRefreshTime = uNow + 0.50f;
-                            cachedLbl.LastActive = false;
-                        }
-                        return;
-                    }
-
-                    UnityEngine.UI.RawImage entryImg = entry.img;
-                    GameObject entryImgGo = !ReferenceEquals(entryImg, null) && entryImg != null ? entryImg.gameObject : null;
-                    if (ReferenceEquals(entryImgGo, null) || entryImgGo == null || !entryImgGo.activeInHierarchy)
-                        return;
-
-                    string sqName = sq.squadName;
-                    if (string.IsNullOrEmpty(sqName))
-                    {
-                        _activeSquad3DLabels.Remove(entryPtr);
-                        return;
-                    }
-
-                    UnityEngine.UI.Text txt = GetOrCreateMarker3DSquadText(entry, entryImg, out GameObject txtGo);
-                    if (txt == null || ReferenceEquals(txtGo, null) || txtGo == null)
-                        return;
-
-                    if (cachedLbl == null)
-                    {
-                        cachedLbl = new ActiveSquad3DLabel();
-                        _activeSquad3DLabels[entryPtr] = cachedLbl;
-                    }
-
-                    string letter = sqName.Length == 1 ? sqName : sqName.Substring(0, 1);
-                    if (cachedLbl.CachedLetter != letter)
-                    {
-                        cachedLbl.CachedLetter = letter;
-                        if (txt.text != letter)
-                            txt.text = letter;
-                    }
-
-                    float alpha = Mathf.Clamp01(entry.alpha * 1.15f);
-                    Color baseColor = GetSquadLetterColor(sq, 1.0f);
-                    Color finalColor = baseColor;
-                    finalColor.a = alpha;
-                    txt.color = finalColor;
-                    if (!txtGo.activeSelf)
-                        txtGo.SetActive(true);
-
-                    cachedLbl.OwnerKeyPtr = keyPtr;
-                    cachedLbl.Entry = entry;
-                    cachedLbl.Img = entryImg;
-                    cachedLbl.ImgGo = entryImgGo;
-                    cachedLbl.Txt = txt;
-                    cachedLbl.TxtGo = txtGo;
-                    cachedLbl.BaseColor = baseColor;
-                    cachedLbl.LastAlpha = alpha;
-                    cachedLbl.NextRefreshTime = uNow + 0.50f;
-                    cachedLbl.LastActive = true;
-                    cachedLbl.IsNonSquadKey = false;
-                    cachedLbl.IsSuppressedSquad = false;
-                }
-                catch { }
+                if (__1 == 0 && __0 != null && __0.Pointer != IntPtr.Zero)
+                    ProcessDrawOccludedSlot0(__0.Pointer, __0);
             }
         }
 
@@ -787,23 +853,22 @@ namespace EasyRed2HumanAI
                 {
                     if (VisionConfig.EnableMod.Value)
                     {
-                        float uNow = Time.unscaledTime;
+                        float uNow = AiCore.FastUnscaledTime;
                         if (uNow >= _nextLocalHudVehicleCheckTime || uNow < _nextLocalHudVehicleCheckTime - 2.0f)
                         {
                             _nextLocalHudVehicleCheckTime = uNow + 0.15f;
                             PlayerController pcHud = PlayerController.currentController;
-                            Vehicle ctrlVeh = !ReferenceEquals(pcHud, null) && pcHud != null ? pcHud.ControlledVehicle : null;
-                            IntPtr curVehPtr = !ReferenceEquals(ctrlVeh, null) && ctrlVeh != null ? ctrlVeh.Pointer : IntPtr.Zero;
+                            Vehicle ctrlVeh = AiCore.IsUnityAlive(pcHud) ? pcHud.ControlledVehicle : null;
+                            IntPtr curVehPtr = AiCore.IsUnityAlive(ctrlVeh) ? ctrlVeh.Pointer : IntPtr.Zero;
                             Squad hudSq = curVehPtr != IntPtr.Zero ? PlayerGUI.squad : null;
-                            SquadTask curTask = !ReferenceEquals(hudSq, null) && hudSq != null ? hudSq.currentTask : null;
-                            IntPtr curTaskPtr = !ReferenceEquals(curTask, null) && curTask != null ? curTask.Pointer : IntPtr.Zero;
+                            IntPtr curTaskPtr = AiCore.GetRawSquadCurrentTaskPtr(hudSq);
 
                             if (curVehPtr != _lastLocalHudVehiclePtr ||
                                 (curVehPtr != IntPtr.Zero && curTaskPtr != _lastLocalHudVehicleTaskPtr))
                             {
                                 _lastLocalHudVehiclePtr = curVehPtr;
                                 _lastLocalHudVehicleTaskPtr = curTaskPtr;
-                                if (PlayerGUI.instance != null)
+                                if (AiCore.IsUnityAlive(PlayerGUI.instance))
                                     PlayerGUI.UpdateSquadGUI();
                             }
                         }
@@ -822,24 +887,21 @@ namespace EasyRed2HumanAI
                         Marker3DGUI.Entry entry = lbl.Entry;
                         UnityEngine.UI.Text txt = lbl.Txt;
                         GameObject txtGo = lbl.TxtGo;
-                        if (ReferenceEquals(txt, null) || txt == null || ReferenceEquals(txtGo, null) || txtGo == null)
+                        if (!AiCore.IsUnityAlive(txt) || !AiCore.IsUnityAlive(txtGo))
                             continue;
 
                         GameObject imgGo = lbl.ImgGo;
                         bool entryVisible = show &&
                                             entry != null &&
-                                            !ReferenceEquals(lbl.Img, null) &&
-                                            lbl.Img != null &&
-                                            !ReferenceEquals(imgGo, null) &&
-                                            imgGo != null &&
-                                            imgGo.activeSelf &&
+                                            AiCore.IsUnityAlive(lbl.Img) &&
+                                            AiCore.FastActiveSelf(imgGo) &&
                                             entry.alpha > 0.01f;
                         if (!entryVisible)
                         {
                             if (lbl.LastActive)
                             {
                                 lbl.LastActive = false;
-                                if (txtGo.activeSelf)
+                                if (AiCore.FastActiveSelf(txtGo))
                                     txtGo.SetActive(false);
                             }
                             continue;
@@ -848,12 +910,12 @@ namespace EasyRed2HumanAI
                         if (!lbl.LastActive)
                         {
                             lbl.LastActive = true;
-                            if (!txtGo.activeSelf)
+                            if (!AiCore.FastActiveSelf(txtGo))
                                 txtGo.SetActive(true);
                         }
 
-                        float targetAlpha = Mathf.Clamp01(entry.alpha * 1.15f);
-                        if (Mathf.Abs(lbl.LastAlpha - targetAlpha) > 0.01f)
+                        float targetAlpha = AiCore.Clamp01(entry.alpha * 1.15f);
+                        if (AiCore.Abs(lbl.LastAlpha - targetAlpha) > 0.01f)
                         {
                             lbl.LastAlpha = targetAlpha;
                             Color c = txt.color;
@@ -889,7 +951,7 @@ namespace EasyRed2HumanAI
                 long profStart = HitchProfiler.BeginModScope();
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value || __instance == null || !MiniMapGUI.MiniMapOpened)
+                    if (!VisionConfig.EnableMod.Value || !AiCore.IsUnityAlive(__instance) || !MiniMapGUI.MiniMapOpened)
                         return;
 
                     if (!TryGetActivePendingPlayerHqOrder(out PlayerPendingHqOrderState pending))
@@ -905,7 +967,7 @@ namespace EasyRed2HumanAI
                     UnityEngine.UI.Text badgeTxt = _lastUnitMarkerTextComp;
                     _lastUnitMarkerTextComp = null;
                     _lastUnitMarkerTextGo = null;
-                    if (img == null || img.rectTransform == null)
+                    if (!AiCore.IsUnityAlive(img) || !AiCore.IsUnityAlive(img.rectTransform))
                         return;
 
                     Sprite orderSprite = null;
@@ -913,11 +975,11 @@ namespace EasyRed2HumanAI
                     {
                         try { orderSprite = pending.TargetTask.GetTaskIcon(); } catch { }
                     }
-                    if (orderSprite == null && PlayerGUI.instance != null && PlayerGUI.instance.squadOrderPosIcon != null)
+                    if (!AiCore.IsUnityAlive(orderSprite) && AiCore.IsUnityAlive(PlayerGUI.instance) && AiCore.IsUnityAlive(PlayerGUI.instance.squadOrderPosIcon))
                     {
                         orderSprite = PlayerGUI.instance.squadOrderPosIcon.sprite;
                     }
-                    if (orderSprite != null)
+                    if (AiCore.IsUnityAlive(orderSprite))
                     {
                         img.sprite = orderSprite;
                     }
@@ -925,7 +987,7 @@ namespace EasyRed2HumanAI
                     RectTransform rt = img.rectTransform;
                     rt.anchoredPosition = __instance.GetPositionInContainer(pending.WorldPos, true);
                     img.color = new Color(1.0f, 0.85f, 0.28f, 0.52f);
-                    if (badgeTxt != null)
+                    if (AiCore.IsUnityAlive(badgeTxt))
                     {
                         badgeTxt.color = new Color(1.0f, 0.92f, 0.55f, 0.72f);
                     }
@@ -935,15 +997,16 @@ namespace EasyRed2HumanAI
                     // miniMap.localScale (1 + 30 * zoomValue^2, or rectZoom scale), NOT raw zoomValue (which is 0 when unzoomed!).
                     float z = MiniMapGUI.zoomValue;
                     float mapScale = 1.0f + 30.0f * z * z;
-                    if (__instance.miniMap != null)
+                    if (AiCore.IsUnityAlive(__instance.miniMap))
                     {
                         Vector3 mScale = __instance.miniMap.localScale;
-                        float liveMapScale = Mathf.Max(mScale.x, mScale.y);
+                        float liveMapScale = AiCore.Max(mScale.x, mScale.y);
                         if (liveMapScale > 0.1f)
                             mapScale = liveMapScale;
                     }
 
-                    rt.localScale = Vector3.one * (0.78f / Mathf.Max(1.0f, mapScale));
+                    float uiInv = 0.78f / AiCore.Max(1.0f, mapScale);
+                    rt.localScale = new Vector3(uiInv, uiInv, uiInv);
                 }
                 catch { }
                 finally

@@ -1,6 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using BepInEx.Unity.IL2CPP.Hook;
 using HarmonyLib;
+using Il2CppInterop.Runtime;
 using UnityEngine;
 
 namespace EasyRed2HumanAI
@@ -1642,9 +1647,189 @@ namespace EasyRed2HumanAI
         // =====================================================================
         // Tank Rock / Rubble Belly High-Center Crawl Assist (VehicleTank.FixedUpdate)
         // =====================================================================
+        private static void ApplyTankRockUnstickAssist(VehicleTank tank, AiCore.VehicleFastHandles vh)
+        {
+            if (vh == null)
+                return;
+
+            // Evaluate raycasts & damage/input state at most once per rendered frame per tank;
+            // replay only cached AddForce on subsequent FixedUpdate physics substeps.
+            int curFrame = AiCore.FastFrameCount;
+            if (vh.UnstickLastFrame == curFrame)
+            {
+                if (vh.UnstickApplyForce)
+                {
+                    Rigidbody cachedRb = AiCore.GetCachedVehicleRb(vh);
+                    if (AiCore.IsUnityAlive(cachedRb) && !cachedRb.isKinematic)
+                        cachedRb.AddForce(vh.UnstickForceVec, ForceMode.Acceleration);
+                }
+                return;
+            }
+
+            vh.UnstickLastFrame = curFrame;
+
+            if (!AiCore.IsVehicleOwnedFast(tank) ||
+                !tank.engineStarted ||
+                AiCore.IsVehicleDisabledFast(tank) ||
+                !AiCore.IsUnityAlive(vh.Tr))
+            {
+                vh.UnstickApplyForce = false;
+                return;
+            }
+
+            float throttleY = tank.GetMovingDir().y;
+            if (AiCore.Abs(throttleY) <= 0.25f ||
+                tank.GetPercentageDamageFor(VehicleInternalPart.tracks) <= 0.05f ||
+                tank.GetPercentageDamageFor(VehicleInternalPart.engine) <= 0.05f)
+            {
+                vh.HighCenteredDuration = 0f;
+                vh.UnstickApplyForce = false;
+                return;
+            }
+
+            Rigidbody rb = AiCore.GetCachedVehicleRb(vh);
+            if (!AiCore.IsUnityAlive(rb) || rb.isKinematic)
+            {
+                vh.UnstickApplyForce = false;
+                return;
+            }
+
+            float speedSq = AiCore.VecSqrMag(rb.velocity);
+            if (speedSq > 2.25f * 2.25f)
+            {
+                vh.HighCenteredDuration = 0f;
+                vh.UnstickApplyForce = false;
+                return;
+            }
+
+            if (speedSq < 0.85f * 0.85f)
+            {
+                vh.HighCenteredDuration += AiCore.Min(AiCore.FastDeltaTime, 0.10f);
+            }
+            else if (vh.HighCenteredDuration < 1.40f)
+            {
+                vh.UnstickApplyForce = false;
+                return;
+            }
+
+            if (vh.HighCenteredDuration < 1.40f)
+            {
+                vh.UnstickApplyForce = false;
+                return;
+            }
+
+            Vector3 tankPos = AiCore.FastGetPosition(vh.Tr);
+            Vector3 rawFwd = AiCore.FastGetForward(vh.Tr);
+            Vector3 driveDir = throttleY >= 0f ? AiCore.Vec3(rawFwd.x, 0f, rawFwd.z) : AiCore.Vec3(-rawFwd.x, 0f, -rawFwd.z);
+            if (AiCore.VecSqrMag(driveDir) < 0.001f)
+            {
+                vh.UnstickApplyForce = false;
+                return;
+            }
+            driveDir = AiCore.VecNorm(driveDir);
+
+            if (AiCore.IsDirectionBlockedByEnvironment(AiCore.VecAddScaled(tankPos, AiCore.VecUp, 1.55f), driveDir, 4.2f, vh.RootTr))
+            {
+                vh.UnstickApplyForce = false;
+                return;
+            }
+
+            Vector3 forceVec = AiCore.Vec3(driveDir.x * 5.8f, driveDir.y * 5.8f + 1.35f, driveDir.z * 5.8f);
+            vh.UnstickApplyForce = true;
+            vh.UnstickForceVec = forceVec;
+            rb.AddForce(forceVec, ForceMode.Acceleration);
+
+            float now = AiCore.FastTime;
+            if (now >= vh.NextUnstickCountTime)
+            {
+                vh.NextUnstickCountTime = now + 5.0f;
+                TankRockUnsticksCount++;
+                if (VisionConfig.DebugLogging.Value)
+                {
+                    AiCore.LogDebug("TankUnstick", $"Applied sprocket/track rock-crawl assist to '{tank.name}'.");
+                }
+            }
+        }
+
         [HarmonyPatch(typeof(VehicleTank), nameof(VehicleTank.FixedUpdate))]
+        [NativeDetourTarget(typeof(VehicleTank), nameof(VehicleTank.FixedUpdate))]
         public static class VehicleTank_FixedUpdate_Patch
         {
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+            private delegate void NativeFixedUpdateDelegate(IntPtr selfPtr, IntPtr methodInfo);
+
+            private static INativeDetour _nativeDetour;
+            private static NativeFixedUpdateDelegate _nativeDetourDelegate;
+            private static NativeFixedUpdateDelegate _origFixedUpdate;
+
+            internal static bool InstallNativeDetour()
+            {
+                if (_nativeDetour != null && _origFixedUpdate != null)
+                    return true;
+                try
+                {
+                    if (!OperatingSystem.IsWindows() || IntPtr.Size != 8)
+                        return false;
+
+                    RuntimeHelpers.RunClassConstructor(typeof(VehicleTank).TypeHandle);
+                    FieldInfo fi = typeof(VehicleTank).GetField(
+                        "NativeMethodInfoPtr_FixedUpdate_Protected_Void_0",
+                        BindingFlags.NonPublic | BindingFlags.Static);
+                    IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
+                    if (methodInfoPtr == IntPtr.Zero)
+                    {
+                        IntPtr cls = Il2CppClassPointerStore<VehicleTank>.NativeClassPtr;
+                        if (cls != IntPtr.Zero)
+                            methodInfoPtr = IL2CPP.GetIl2CppMethod(cls, false, "FixedUpdate", "System.Void");
+                    }
+                    if (methodInfoPtr == IntPtr.Zero)
+                        return false;
+                    IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
+                    if (fnPtr == IntPtr.Zero)
+                        return false;
+
+                    _nativeDetourDelegate = NativeFixedUpdateDetour;
+                    _nativeDetour = INativeDetour.CreateAndApply(fnPtr, _nativeDetourDelegate, out _origFixedUpdate);
+                    return _nativeDetour != null && _origFixedUpdate != null;
+                }
+                catch
+                {
+                    return false;
+                }
+            }
+
+            private static void NativeFixedUpdateDetour(IntPtr selfPtr, IntPtr methodInfo)
+            {
+                long profStart = HitchProfiler.Begin();
+                try
+                {
+                    _origFixedUpdate?.Invoke(selfPtr, methodInfo);
+                    if (!VisionConfig.EnableMod.Value ||
+                        !VisionConfig.EnableTankRockUnstickAssist.Value ||
+                        selfPtr == IntPtr.Zero ||
+                        !AiCore.IsUnityNativePtrAlive(selfPtr))
+                    {
+                        return;
+                    }
+
+                    if (!AiCore.TryGetVehicleHandles(selfPtr, out AiCore.VehicleFastHandles vh) || ReferenceEquals(vh.Tank, null))
+                    {
+                        VehicleTank resolved = Il2CppInterop.Runtime.Runtime.Il2CppObjectPool.Get<VehicleTank>(selfPtr);
+                        vh = AiCore.GetOrCreateVehicleHandles(resolved);
+                    }
+                    if (vh != null && !ReferenceEquals(vh.Tank, null))
+                        ApplyTankRockUnstickAssist(vh.Tank, vh);
+                }
+                catch (Exception ex)
+                {
+                    AiCore.ReportPatchException("TankFixedUpd", ex);
+                }
+                finally
+                {
+                    HitchProfiler.End(HitchBucket.VehFixedUpdate, profStart);
+                }
+            }
+
             public static void Prefix(out long __state)
             {
                 __state = HitchProfiler.Begin();
@@ -1656,114 +1841,13 @@ namespace EasyRed2HumanAI
                 {
                     if (!VisionConfig.EnableMod.Value ||
                         !VisionConfig.EnableTankRockUnstickAssist.Value ||
-                        ReferenceEquals(__instance, null) ||
-                        __instance == null ||
-                        __instance.Pointer == IntPtr.Zero)
+                        !AiCore.IsUnityAlive(__instance))
                     {
                         return;
                     }
 
                     AiCore.VehicleFastHandles vh = AiCore.GetOrCreateVehicleHandles(__instance);
-                    if (vh == null)
-                        return;
-
-                    // Evaluate raycasts & damage/input state at most once per rendered frame per tank;
-                    // replay only cached AddForce on subsequent FixedUpdate physics substeps.
-                    int curFrame = Time.frameCount;
-                    if (vh.UnstickLastFrame == curFrame)
-                    {
-                        if (vh.UnstickApplyForce)
-                        {
-                            Rigidbody cachedRb = AiCore.GetCachedVehicleRb(vh);
-                            if (cachedRb != null && !cachedRb.isKinematic)
-                                cachedRb.AddForce(vh.UnstickForceVec, ForceMode.Acceleration);
-                        }
-                        return;
-                    }
-
-                    vh.UnstickLastFrame = curFrame;
-
-                    if (!__instance.OwnDriverOrVehicle() ||
-                        !__instance.engineStarted ||
-                        __instance.IsDisabled() ||
-                        vh.Tr == null)
-                    {
-                        vh.UnstickApplyForce = false;
-                        return;
-                    }
-
-                    float throttleY = __instance.GetMovingDir().y;
-                    if (Mathf.Abs(throttleY) <= 0.25f ||
-                        __instance.GetPercentageDamageFor(VehicleInternalPart.tracks) <= 0.05f ||
-                        __instance.GetPercentageDamageFor(VehicleInternalPart.engine) <= 0.05f)
-                    {
-                        vh.HighCenteredDuration = 0f;
-                        vh.UnstickApplyForce = false;
-                        return;
-                    }
-
-                    Rigidbody rb = AiCore.GetCachedVehicleRb(vh);
-                    if (rb == null || rb.isKinematic)
-                    {
-                        vh.UnstickApplyForce = false;
-                        return;
-                    }
-
-                    float speedSq = rb.velocity.sqrMagnitude;
-                    if (speedSq > 2.25f * 2.25f)
-                    {
-                        vh.HighCenteredDuration = 0f;
-                        vh.UnstickApplyForce = false;
-                        return;
-                    }
-
-                    if (speedSq < 0.85f * 0.85f)
-                    {
-                        vh.HighCenteredDuration += Mathf.Min(Time.deltaTime, 0.10f);
-                    }
-                    else if (vh.HighCenteredDuration < 1.40f)
-                    {
-                        vh.UnstickApplyForce = false;
-                        return;
-                    }
-
-                    if (vh.HighCenteredDuration < 1.40f)
-                    {
-                        vh.UnstickApplyForce = false;
-                        return;
-                    }
-
-                    Vector3 tankPos = vh.Tr.position;
-                    Vector3 driveDir = throttleY >= 0f ? vh.Tr.forward : -vh.Tr.forward;
-                    driveDir.y = 0f;
-                    if (driveDir.sqrMagnitude < 0.001f)
-                    {
-                        vh.UnstickApplyForce = false;
-                        return;
-                    }
-                    driveDir.Normalize();
-
-                    if (AiCore.IsDirectionBlockedByEnvironment(tankPos + Vector3.up * 1.55f, driveDir, 4.2f, vh.RootTr))
-                    {
-                        vh.UnstickApplyForce = false;
-                        return;
-                    }
-
-                    Vector3 forceVec = driveDir * 5.8f + Vector3.up * 1.35f;
-                    vh.UnstickApplyForce = true;
-                    vh.UnstickForceVec = forceVec;
-                    rb.AddForce(forceVec, ForceMode.Acceleration);
-
-                    float now = Time.time;
-                    if (now >= vh.NextUnstickCountTime)
-                    {
-                        vh.NextUnstickCountTime = now + 5.0f;
-                        TankRockUnsticksCount++;
-                        if (VisionConfig.DebugLogging.Value)
-                        {
-                            AiCore.LogDebug("TankUnstick", $"Applied sprocket/track rock-crawl assist to '{__instance.name}'.");
-                        }
-                    }
+                    ApplyTankRockUnstickAssist(__instance, vh);
                 }
                 catch (Exception ex)
                 {
@@ -1780,8 +1864,71 @@ namespace EasyRed2HumanAI
         // Urgent Straightaway AI Vehicle Cruise Speed (Preserves Corner Braking)
         // =====================================================================
         [HarmonyPatch(typeof(AIVehicle), nameof(AIVehicle.MoveTowardCurrentNodeWheeledVehicle))]
+        [NativeDetourTarget(typeof(AIVehicle), nameof(AIVehicle.MoveTowardCurrentNodeWheeledVehicle))]
         public static class AIVehicle_MoveTowardCurrentNodeWheeledVehicle_Patch
         {
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+            private delegate void NativeMoveWheeledDelegate(IntPtr selfPtr, IntPtr methodInfo);
+
+            private static INativeDetour _nativeDetour;
+            private static NativeMoveWheeledDelegate _nativeDetourDelegate;
+            private static NativeMoveWheeledDelegate _origMoveWheeled;
+
+            internal static bool InstallNativeDetour()
+            {
+                if (_nativeDetour != null && _origMoveWheeled != null)
+                    return true;
+                try
+                {
+                    if (!OperatingSystem.IsWindows() || IntPtr.Size != 8)
+                        return false;
+
+                    RuntimeHelpers.RunClassConstructor(typeof(AIVehicle).TypeHandle);
+                    FieldInfo fi = typeof(AIVehicle).GetField(
+                        "NativeMethodInfoPtr_MoveTowardCurrentNodeWheeledVehicle_Private_Void_0",
+                        BindingFlags.NonPublic | BindingFlags.Static);
+                    IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
+                    if (methodInfoPtr == IntPtr.Zero)
+                    {
+                        IntPtr cls = Il2CppClassPointerStore<AIVehicle>.NativeClassPtr;
+                        if (cls != IntPtr.Zero)
+                            methodInfoPtr = IL2CPP.GetIl2CppMethod(cls, false, "MoveTowardCurrentNodeWheeledVehicle", "System.Void");
+                    }
+                    if (methodInfoPtr == IntPtr.Zero)
+                        return false;
+                    IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
+                    if (fnPtr == IntPtr.Zero)
+                        return false;
+
+                    _nativeDetourDelegate = NativeMoveWheeledDetour;
+                    _nativeDetour = INativeDetour.CreateAndApply(fnPtr, _nativeDetourDelegate, out _origMoveWheeled);
+                    return _nativeDetour != null && _origMoveWheeled != null;
+                }
+                catch
+                {
+                    return false;
+                }
+            }
+
+            private static void NativeMoveWheeledDetour(IntPtr selfPtr, IntPtr methodInfo)
+            {
+                _origMoveWheeled?.Invoke(selfPtr, methodInfo);
+                try
+                {
+                    if (!VisionConfig.EnableMod.Value ||
+                        !VisionConfig.EnableUrgentVehicleCruiseSpeed.Value ||
+                        selfPtr == IntPtr.Zero)
+                    {
+                        return;
+                    }
+
+                    AiCore.VehicleFastHandles vh = AiCore.GetOrCreateVehicleHandlesByAiVehiclePtr(selfPtr);
+                    if (vh != null && !ReferenceEquals(vh.AiVeh, null))
+                        ApplyUrgentStraightawayCruiseBoost(vh.AiVeh, isTank: false, vh: vh);
+                }
+                catch { }
+            }
+
             public static void Postfix(AIVehicle __instance)
             {
                 try
@@ -1793,8 +1940,71 @@ namespace EasyRed2HumanAI
         }
 
         [HarmonyPatch(typeof(AIVehicle), nameof(AIVehicle.MoveTowardCurrentNodeTank))]
+        [NativeDetourTarget(typeof(AIVehicle), nameof(AIVehicle.MoveTowardCurrentNodeTank))]
         public static class AIVehicle_MoveTowardCurrentNodeTank_Patch
         {
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+            private delegate void NativeMoveTankDelegate(IntPtr selfPtr, IntPtr methodInfo);
+
+            private static INativeDetour _nativeDetour;
+            private static NativeMoveTankDelegate _nativeDetourDelegate;
+            private static NativeMoveTankDelegate _origMoveTank;
+
+            internal static bool InstallNativeDetour()
+            {
+                if (_nativeDetour != null && _origMoveTank != null)
+                    return true;
+                try
+                {
+                    if (!OperatingSystem.IsWindows() || IntPtr.Size != 8)
+                        return false;
+
+                    RuntimeHelpers.RunClassConstructor(typeof(AIVehicle).TypeHandle);
+                    FieldInfo fi = typeof(AIVehicle).GetField(
+                        "NativeMethodInfoPtr_MoveTowardCurrentNodeTank_Private_Void_0",
+                        BindingFlags.NonPublic | BindingFlags.Static);
+                    IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
+                    if (methodInfoPtr == IntPtr.Zero)
+                    {
+                        IntPtr cls = Il2CppClassPointerStore<AIVehicle>.NativeClassPtr;
+                        if (cls != IntPtr.Zero)
+                            methodInfoPtr = IL2CPP.GetIl2CppMethod(cls, false, "MoveTowardCurrentNodeTank", "System.Void");
+                    }
+                    if (methodInfoPtr == IntPtr.Zero)
+                        return false;
+                    IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
+                    if (fnPtr == IntPtr.Zero)
+                        return false;
+
+                    _nativeDetourDelegate = NativeMoveTankDetour;
+                    _nativeDetour = INativeDetour.CreateAndApply(fnPtr, _nativeDetourDelegate, out _origMoveTank);
+                    return _nativeDetour != null && _origMoveTank != null;
+                }
+                catch
+                {
+                    return false;
+                }
+            }
+
+            private static void NativeMoveTankDetour(IntPtr selfPtr, IntPtr methodInfo)
+            {
+                _origMoveTank?.Invoke(selfPtr, methodInfo);
+                try
+                {
+                    if (!VisionConfig.EnableMod.Value ||
+                        !VisionConfig.EnableUrgentVehicleCruiseSpeed.Value ||
+                        selfPtr == IntPtr.Zero)
+                    {
+                        return;
+                    }
+
+                    AiCore.VehicleFastHandles vh = AiCore.GetOrCreateVehicleHandlesByAiVehiclePtr(selfPtr);
+                    if (vh != null && !ReferenceEquals(vh.AiVeh, null))
+                        ApplyUrgentStraightawayCruiseBoost(vh.AiVeh, isTank: true, vh: vh);
+                }
+                catch { }
+            }
+
             public static void Postfix(AIVehicle __instance)
             {
                 try
@@ -1805,17 +2015,18 @@ namespace EasyRed2HumanAI
             }
         }
 
-        private static void ApplyUrgentStraightawayCruiseBoost(AIVehicle ai, bool isTank)
+        private static void ApplyUrgentStraightawayCruiseBoost(AIVehicle ai, bool isTank, AiCore.VehicleFastHandles vh = null)
         {
             if (!VisionConfig.EnableMod.Value || !VisionConfig.EnableUrgentVehicleCruiseSpeed.Value)
                 return;
 
-            if (ai == null || ai.going_in_retro || ai.lastDriveThrottle < 0f || ai.placingInUnstuck)
+            if (!AiCore.IsUnityAlive(ai) || ai.going_in_retro || ai.lastDriveThrottle < 0f || ai.placingInUnstuck)
                 return;
 
-            AiCore.VehicleFastHandles vh = AiCore.GetCachedVehicleHandlesForAiVehicle(ai);
+            if (vh == null)
+                vh = AiCore.GetCachedVehicleHandlesForAiVehicle(ai);
             Vehicle veh = vh != null ? vh.Ref : null;
-            if (veh == null || vh.Ptr == IntPtr.Zero || vh.Tr == null ||
+            if (!AiCore.IsUnityAlive(veh) || vh.Ptr == IntPtr.Zero || !AiCore.IsUnityAlive(vh.Tr) ||
                 veh.IsDisabled() || vh.IsAir || AiCore.IsAnyHumanPlayerDriving(veh) ||
                 !AiCore.IsLocallyOwnedVehicle(veh))
             {
@@ -1823,7 +2034,7 @@ namespace EasyRed2HumanAI
             }
 
             VehicleWithWheels wheeled = vh.Wheeled;
-            if (wheeled == null)
+            if (!AiCore.IsUnityAlive(wheeled))
                 return;
 
             if (!vh.FloatingChecked)
@@ -1831,7 +2042,7 @@ namespace EasyRed2HumanAI
                 vh.FloatingChecked = true;
                 vh.CachedFloating = wheeled.floatingObject;
             }
-            if (vh.CachedFloating != null && vh.CachedFloating.OnWater)
+            if (AiCore.IsUnityAlive(vh.CachedFloating) && vh.CachedFloating.OnWater)
                 return;
 
             A.d path = AiCore.GetCachedAiVehiclePath(vh, ai);
@@ -1859,62 +2070,59 @@ namespace EasyRed2HumanAI
             float straightCap;
             if (isTank)
             {
-                straightCap = Mathf.Clamp(vehMaxKmh * 0.78f, 22.0f, 34.0f);
+                straightCap = AiCore.Clamp(vehMaxKmh * 0.78f, 22.0f, 34.0f);
                 if (ai.hasEnemy)
-                    straightCap = Mathf.Min(straightCap, 25.0f);
+                    straightCap = AiCore.Min(straightCap, 25.0f);
             }
             else
             {
                 bool isTransport = veh.IsTransportVehicle();
                 straightCap = isTransport
-                    ? Mathf.Clamp(vehMaxKmh * 0.74f, 28.0f, 46.0f)
-                    : Mathf.Clamp(vehMaxKmh * 0.70f, 26.0f, 40.0f);
+                    ? AiCore.Clamp(vehMaxKmh * 0.74f, 28.0f, 46.0f)
+                    : AiCore.Clamp(vehMaxKmh * 0.70f, 26.0f, 40.0f);
                 if (!isTransport && ai.hasEnemy)
-                    straightCap = Mathf.Min(straightCap, 30.0f);
+                    straightCap = AiCore.Min(straightCap, 30.0f);
             }
 
-            Vector3 vPos = vh.Tr.position;
+            Vector3 vPos = AiCore.FastGetPosition(vh.Tr);
             Vector3 n0 = path.A(0);
-            Vector3 seg0 = n0 - vPos;
-            seg0.y = 0f;
-            float dist0 = seg0.magnitude;
+            Vector3 seg0 = AiCore.Vec3(n0.x - vPos.x, 0f, n0.z - vPos.z);
+            float dist0 = AiCore.VecMag(seg0);
             float cornerCap = straightCap;
 
             if (nodesCount >= 2 && dist0 > 0.25f)
             {
                 Vector3 n1 = path.A(1);
-                Vector3 seg1 = n1 - n0;
-                seg1.y = 0f;
-                if (seg1.sqrMagnitude > 0.25f)
+                Vector3 seg1 = AiCore.Vec3(n1.x - n0.x, 0f, n1.z - n0.z);
+                if (AiCore.VecSqrMag(seg1) > 0.25f)
                 {
-                    float turn1 = Vector3.Angle(seg0, seg1);
+                    float turn1 = AiCore.VecAngle(in seg0, in seg1);
                     if (turn1 > 20.0f && dist0 < 28.0f)
                     {
-                        float prox1 = Mathf.Clamp01(dist0 / 28.0f);
+                        float prox1 = AiCore.Clamp01(dist0 / 28.0f);
                         float turn1Max = turn1 >= 45.0f
                             ? 14.0f
-                            : Mathf.Lerp(28.0f, 15.0f, (turn1 - 20.0f) / 25.0f);
-                        cornerCap = Mathf.Min(cornerCap, Mathf.Lerp(turn1Max, straightCap, prox1 * prox1));
+                            : AiCore.Lerp(28.0f, 15.0f, (turn1 - 20.0f) / 25.0f);
+                        cornerCap = AiCore.Min(cornerCap, AiCore.Lerp(turn1Max, straightCap, prox1 * prox1));
                     }
 
                     if (nodesCount >= 3)
                     {
-                        float dist1 = dist0 + seg1.magnitude;
+                        float dist1 = dist0 + AiCore.VecMag(seg1);
                         if (dist1 < 34.0f)
                         {
                             Vector3 n2 = path.A(2);
-                            Vector3 seg2 = n2 - n1;
-                            seg2.y = 0f;
-                            if (seg2.sqrMagnitude > 0.25f)
+                            Vector3 seg2 = AiCore.Vec3(n2.x - n1.x, 0f, n2.z - n1.z);
+                            if (AiCore.VecSqrMag(seg2) > 0.25f)
                             {
-                                float turn2 = Vector3.Angle(seg1, seg2);
+                                float turn2 = AiCore.VecAngle(in seg1, in seg2);
                                 if (turn2 > 28.0f)
                                 {
-                                    float prox2 = Mathf.Clamp01(dist1 / 34.0f);
+                                    float prox2 = AiCore.Clamp01(dist1 / 34.0f);
                                     float turn2Max = turn2 >= 50.0f
                                         ? 15.0f
-                                        : Mathf.Lerp(28.0f, 16.0f, (turn2 - 28.0f) / 22.0f);
-                                    cornerCap = Mathf.Min(cornerCap, Mathf.Lerp(turn2Max, straightCap, prox2 * prox2));
+                                        : AiCore.Lerp(28.0f, 16.0f, (turn2 - 28.0f) / 22.0f);
+                                    cornerCap = AiCore.Min(cornerCap, AiCore.Lerp(turn2Max, straightCap, prox2 * prox2));
                                 }
                             }
                         }
@@ -1923,15 +2131,15 @@ namespace EasyRed2HumanAI
             }
             else if (nodesCount == 1)
             {
-                float destProx = Mathf.Clamp01((dist0 - 18.0f) / 26.0f);
-                cornerCap = Mathf.Min(cornerCap, Mathf.Lerp(17.0f, straightCap, destProx));
+                float destProx = AiCore.Clamp01((dist0 - 18.0f) / 26.0f);
+                cornerCap = AiCore.Min(cornerCap, AiCore.Lerp(17.0f, straightCap, destProx));
             }
 
             float alignFactor = isTank
-                ? (dirAngle <= 5.0f ? 1.0f : Mathf.Clamp01(1.0f - (dirAngle - 5.0f) / 15.0f))
-                : (dirAngle <= 8.0f ? 1.0f : Mathf.Clamp01(1.0f - (dirAngle - 8.0f) / 16.0f));
+                ? (dirAngle <= 5.0f ? 1.0f : AiCore.Clamp01(1.0f - (dirAngle - 5.0f) / 15.0f))
+                : (dirAngle <= 8.0f ? 1.0f : AiCore.Clamp01(1.0f - (dirAngle - 8.0f) / 16.0f));
             float vanillaCap = isTank ? 17.0f : 16.0f;
-            float targetKmh = Mathf.Lerp(vanillaCap, cornerCap, alignFactor);
+            float targetKmh = AiCore.Lerp(vanillaCap, cornerCap, alignFactor);
             if (targetKmh <= vanillaCap + 0.5f)
                 return;
 
@@ -1942,13 +2150,13 @@ namespace EasyRed2HumanAI
                 {
                     steerX = 0f;
                 }
-                else if (Mathf.Abs(steerX) > 0.001f)
+                else if (AiCore.Abs(steerX) > 0.001f)
                 {
-                    float speedRatio = Mathf.Clamp01(kmhSpeed / Mathf.Max(10.0f, vehMaxKmh));
-                    float vanillaRatio = Mathf.Clamp01(17.0f / Mathf.Max(10.0f, vehMaxKmh));
+                    float speedRatio = AiCore.Clamp01(kmhSpeed / AiCore.Max(10.0f, vehMaxKmh));
+                    float vanillaRatio = AiCore.Clamp01(17.0f / AiCore.Max(10.0f, vehMaxKmh));
                     float gainComp = (1.0f + vanillaRatio) / (1.0f + speedRatio);
-                    float dampedMag = Mathf.Clamp01((dirAngle - 3.5f) / 28.0f) * gainComp;
-                    steerX = Mathf.Sign(steerX) * Mathf.Min(Mathf.Abs(steerX), dampedMag);
+                    float dampedMag = AiCore.Clamp01((dirAngle - 3.5f) / 28.0f) * gainComp;
+                    steerX = (steerX < 0f ? -1f : 1f) * AiCore.Min(AiCore.Abs(steerX), dampedMag);
                 }
             }
 
@@ -1957,7 +2165,7 @@ namespace EasyRed2HumanAI
             {
                 float throttle = kmhSpeed < (targetKmh - 3.0f)
                     ? 1.0f
-                    : Mathf.Lerp(1.0f, 0.35f, (kmhSpeed - (targetKmh - 3.0f)) / 3.0f);
+                    : AiCore.Lerp(1.0f, 0.35f, (kmhSpeed - (targetKmh - 3.0f)) / 3.0f);
                 wheeled.lastHoldBrakeFrame = -10;
                 wheeled.lastBrakeRequestFrame = -10;
                 ai.lastDriveThrottle = throttle;
@@ -2002,9 +2210,56 @@ namespace EasyRed2HumanAI
 
         private static long PackVehicleCell(Vector3 worldPos)
         {
-            int cx = Mathf.RoundToInt(worldPos.x * 0.25f);
-            int cz = Mathf.RoundToInt(worldPos.z * 0.25f);
+            int cx = (int)MathF.Round(worldPos.x * 0.25f);
+            int cz = (int)MathF.Round(worldPos.z * 0.25f);
             return PackVehicleCell(cx, cz);
+        }
+
+        private static bool _afOffsetsAttempted;
+        private static bool _afOffsetsReady;
+        private static int _afPathInsideColOff = -1;
+        private static int _afNodeWidthOff = -1;
+        private static int _afPreferOpenOff = -1;
+        private static int _agWorldPosOff = -1;
+        private static int _agHCostOff = -1;
+        private static int _agPrevNodeOff = -1;
+
+        private static bool EnsureAfFieldOffsetsResolved()
+        {
+            if (_afOffsetsAttempted)
+                return _afOffsetsReady;
+            _afOffsetsAttempted = true;
+            _afOffsetsReady =
+                AiCore.TryResolveFieldOffset(typeof(global::A.f), "NativeFieldInfoPtr_pathIsInsideCollider", out _afPathInsideColOff) &&
+                AiCore.TryResolveFieldOffset(typeof(global::A.f), "NativeFieldInfoPtr_nodeWidth", out _afNodeWidthOff) &&
+                AiCore.TryResolveFieldOffset(typeof(global::A.f), "NativeFieldInfoPtr_preferOpenFieldNodes", out _afPreferOpenOff) &&
+                AiCore.TryResolveFieldOffset(typeof(global::A.G), "NativeFieldInfoPtr_worldPosition", out _agWorldPosOff) &&
+                AiCore.TryResolveFieldOffset(typeof(global::A.G), "NativeFieldInfoPtr_h_cost", out _agHCostOff) &&
+                AiCore.TryResolveFieldOffset(typeof(global::A.G), "NativeFieldInfoPtr__PreviousNode_k__BackingField", out _agPrevNodeOff);
+            return _afOffsetsReady;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool IsVehicleGridPtr(IntPtr gridPtr)
+        {
+            if (gridPtr == IntPtr.Zero)
+                return false;
+
+            if (_cachedVehicleGridPtr == IntPtr.Zero)
+            {
+                global::A.f vg = global::A.F.vehicleGrid;
+                if (!ReferenceEquals(vg, null) && vg != null)
+                    _cachedVehicleGridPtr = vg.Pointer;
+            }
+
+            if (_cachedVehicleGridPtr != IntPtr.Zero)
+                return gridPtr == _cachedVehicleGridPtr;
+
+            if (!_afOffsetsReady)
+                return false;
+
+            return Marshal.ReadByte(gridPtr + _afPreferOpenOff) != 0 ||
+                   BitConverter.Int32BitsToSingle(Marshal.ReadInt32(gridPtr + _afNodeWidthOff)) >= 3.5f;
         }
 
         private static bool IsVehicleGrid(global::A.f grid)
@@ -2044,6 +2299,7 @@ namespace EasyRed2HumanAI
 
         internal static void ClearVehiclePathingCaches(bool keepRoadMap = false)
         {
+            _nonSoldierTriggerColliders.Clear();
             _vehicleCellClearanceActive.Clear();
             _vehicleCellClearancePrevious.Clear();
             if (!keepRoadMap)
@@ -2346,21 +2602,21 @@ namespace EasyRed2HumanAI
         private static byte ProbeVehicleCellClearance(Vector3 worldPos)
         {
             int mask = GetVehicleStaticObstacleMask();
-            Vector3 outerCenter = new Vector3(worldPos.x, worldPos.y + 2.6f, worldPos.z);
+            Vector3 outerCenter = AiCore.Vec3(worldPos.x, worldPos.y + 2.6f, worldPos.z);
             bool hitOuter = Physics.CheckBox(
                 outerCenter,
-                new Vector3(3.8f, 0.9f, 3.8f),
-                Quaternion.identity,
+                AiCore.Vec3(3.8f, 0.9f, 3.8f),
+                AiCore.QuatIdentity,
                 mask,
                 QueryTriggerInteraction.Ignore);
             if (!hitOuter)
                 return VehicleCellClearOpen;
 
-            Vector3 innerCenter = new Vector3(worldPos.x, worldPos.y + 2.3f, worldPos.z);
+            Vector3 innerCenter = AiCore.Vec3(worldPos.x, worldPos.y + 2.3f, worldPos.z);
             bool hitInner = Physics.CheckBox(
                 innerCenter,
-                new Vector3(2.2f, 0.85f, 2.2f),
-                Quaternion.identity,
+                AiCore.Vec3(2.2f, 0.85f, 2.2f),
+                AiCore.QuatIdentity,
                 mask,
                 QueryTriggerInteraction.Ignore);
             return hitInner ? VehicleCellTightObstructed : VehicleCellModerateClutter;
@@ -2396,12 +2652,133 @@ namespace EasyRed2HumanAI
             return cls;
         }
 
+        private static float ComputeOpenNodeCostMultiplier(
+            in Vector3 pos,
+            float hCost,
+            bool hasPrev,
+            in Vector3 prevPos,
+            float baseMult)
+        {
+            EnsureVehicleRoadCellsBuilt();
+
+            long cellKey = PackVehicleCell(pos);
+            bool isRoad = pos.y >= -0.35f && _vehicleRoadCells.Count > 0 && _vehicleRoadCells.Contains(cellKey);
+            byte clearance = GetOrClassifyVehicleCell(cellKey, pos, storeInCache: true);
+
+            float desiredMult;
+            if (isRoad)
+            {
+                desiredMult = clearance == VehicleCellClearOpen ? 0.62f
+                    : (clearance == VehicleCellModerateClutter ? 0.72f : 0.92f);
+                if (baseMult > 1.05f)
+                    desiredMult *= 1.10f;
+            }
+            else
+            {
+                desiredMult = clearance == VehicleCellClearOpen ? 1.00f
+                    : (clearance == VehicleCellModerateClutter ? 1.48f : 2.05f);
+                desiredMult *= (baseMult > 0.01f ? baseMult : 1.0f);
+            }
+
+            if (hasPrev)
+            {
+                float dx = pos.x - prevPos.x;
+                float dz = pos.z - prevPos.z;
+                float horizSq = (dx * dx) + (dz * dz);
+                if (horizSq > 0.25f)
+                {
+                    float grade = AiCore.Abs(pos.y - prevPos.y) / AiCore.Sqrt(horizSq);
+                    if (grade > 0.25f)
+                    {
+                        float slopePenalty = 1.0f + AiCore.Clamp01((grade - 0.25f) / 0.20f) * 0.45f;
+                        desiredMult *= slopePenalty;
+                    }
+                }
+            }
+
+            desiredMult = AiCore.Clamp(desiredMult, 0.55f, 3.20f);
+            if (hCost < 400f)
+                desiredMult = AiCore.Lerp(baseMult, desiredMult, AiCore.Clamp01(hCost / 400f));
+
+            return desiredMult;
+        }
+
         [HarmonyPatch(typeof(global::A.f), nameof(global::A.f.A), new[] { typeof(global::A.G), typeof(float) })]
+        [NativeDetourTarget(typeof(global::A.f), nameof(global::A.f.A), typeof(global::A.G), typeof(float))]
         public static class A_f_EnqueueOrUpdateOpenNode_Patch
         {
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+            private delegate void NativeEnqueueOpenNodeDelegate(IntPtr selfPtr, IntPtr nodePtr, float costMult, IntPtr methodInfo);
+
+            private static INativeDetour _nativeDetour;
+            private static NativeEnqueueOpenNodeDelegate _nativeDetourDelegate;
+            private static NativeEnqueueOpenNodeDelegate _origEnqueue;
+
+            internal static bool InstallNativeDetour()
+            {
+                if (_nativeDetour != null && _origEnqueue != null)
+                    return true;
+                try
+                {
+                    if (!OperatingSystem.IsWindows() || IntPtr.Size != 8 || !EnsureAfFieldOffsetsResolved())
+                        return false;
+
+                    RuntimeHelpers.RunClassConstructor(typeof(global::A.f).TypeHandle);
+                    FieldInfo fi = typeof(global::A.f).GetField(
+                        "NativeMethodInfoPtr_A_Private_Void_G_Single_0",
+                        BindingFlags.NonPublic | BindingFlags.Static);
+                    IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
+                    if (methodInfoPtr == IntPtr.Zero)
+                    {
+                        IntPtr cls = Il2CppClassPointerStore<global::A.f>.NativeClassPtr;
+                        if (cls != IntPtr.Zero)
+                            methodInfoPtr = IL2CPP.GetIl2CppMethod(cls, false, "A", "System.Void", "A.G", "System.Single");
+                    }
+                    if (methodInfoPtr == IntPtr.Zero)
+                        return false;
+                    IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
+                    if (fnPtr == IntPtr.Zero)
+                        return false;
+
+                    _nativeDetourDelegate = NativeEnqueueOpenNodeDetour;
+                    _nativeDetour = INativeDetour.CreateAndApply(fnPtr, _nativeDetourDelegate, out _origEnqueue);
+                    return _nativeDetour != null && _origEnqueue != null;
+                }
+                catch
+                {
+                    return false;
+                }
+            }
+
+            private static void NativeEnqueueOpenNodeDetour(IntPtr selfPtr, IntPtr nodePtr, float costMult, IntPtr methodInfo)
+            {
+                try
+                {
+                    if (VisionConfig.EnableMod.Value &&
+                        VisionConfig.EnableVehicleRoadAndClearPathing.Value &&
+                        selfPtr != IntPtr.Zero &&
+                        nodePtr != IntPtr.Zero &&
+                        IsVehicleGridPtr(selfPtr) &&
+                        Marshal.ReadByte(selfPtr + _afPathInsideColOff) == 0)
+                    {
+                        float hCost = BitConverter.Int32BitsToSingle(Marshal.ReadInt32(nodePtr + _agHCostOff));
+                        if (hCost > 0.01f && !float.IsNaN(hCost) && !float.IsInfinity(hCost))
+                        {
+                            Vector3 pos = AiCore.ReadVector3Native(nodePtr, _agWorldPosOff);
+                            IntPtr prevPtr = Marshal.ReadIntPtr(nodePtr + _agPrevNodeOff);
+                            bool hasPrev = prevPtr != IntPtr.Zero && prevPtr != nodePtr;
+                            Vector3 prevPos = hasPrev ? AiCore.ReadVector3Native(prevPtr, _agWorldPosOff) : AiCore.VecZero;
+                            costMult = ComputeOpenNodeCostMultiplier(in pos, hCost, hasPrev, in prevPos, costMult);
+                        }
+                    }
+                }
+                catch { }
+                _origEnqueue?.Invoke(selfPtr, nodePtr, costMult, methodInfo);
+            }
+
             static void Prefix(global::A.f __instance, global::A.G __0, ref float __1)
             {
-                if (!VisionConfig.EnableVehicleRoadAndClearPathing.Value)
+                if (!VisionConfig.EnableMod.Value || !VisionConfig.EnableVehicleRoadAndClearPathing.Value)
                     return;
                 if (!IsVehicleGrid(__instance))
                     return;
@@ -2412,58 +2789,18 @@ namespace EasyRed2HumanAI
                 if (hCost <= 0.01f || float.IsNaN(hCost) || float.IsInfinity(hCost))
                     return;
 
-                EnsureVehicleRoadCellsBuilt();
-
                 Vector3 pos = __0.worldPosition;
-                long cellKey = PackVehicleCell(pos);
-                bool isRoad = pos.y >= -0.35f && _vehicleRoadCells.Count > 0 && _vehicleRoadCells.Contains(cellKey);
-                byte clearance = GetOrClassifyVehicleCell(cellKey, pos, storeInCache: true);
-
-                float desiredMult;
-                if (isRoad)
-                {
-                    desiredMult = clearance == VehicleCellClearOpen ? 0.62f
-                        : (clearance == VehicleCellModerateClutter ? 0.72f : 0.92f);
-                    if (__1 > 1.05f)
-                        desiredMult *= 1.10f;
-                }
-                else
-                {
-                    desiredMult = clearance == VehicleCellClearOpen ? 1.00f
-                        : (clearance == VehicleCellModerateClutter ? 1.48f : 2.05f);
-                    desiredMult *= (__1 > 0.01f ? __1 : 1.0f);
-                }
-
                 global::A.G prev = __0.PreviousNode;
-                if (prev != null && prev.Pointer != IntPtr.Zero && prev.Pointer != __0.Pointer)
-                {
-                    Vector3 prevPos = prev.worldPosition;
-                    float dx = pos.x - prevPos.x;
-                    float dz = pos.z - prevPos.z;
-                    float horizSq = (dx * dx) + (dz * dz);
-                    if (horizSq > 0.25f)
-                    {
-                        float grade = Mathf.Abs(pos.y - prevPos.y) / Mathf.Sqrt(horizSq);
-                        if (grade > 0.25f)
-                        {
-                            float slopePenalty = 1.0f + Mathf.Clamp01((grade - 0.25f) / 0.20f) * 0.45f;
-                            desiredMult *= slopePenalty;
-                        }
-                    }
-                }
-
-                desiredMult = Mathf.Clamp(desiredMult, 0.55f, 3.20f);
-                if (hCost < 400f)
-                    desiredMult = Mathf.Lerp(__1, desiredMult, Mathf.Clamp01(hCost / 400f));
-
-                __1 = desiredMult;
+                bool hasPrev = prev != null && prev.Pointer != IntPtr.Zero && prev.Pointer != __0.Pointer;
+                Vector3 prevPos = hasPrev ? prev.worldPosition : AiCore.VecZero;
+                __1 = ComputeOpenNodeCostMultiplier(in pos, hCost, hasPrev, in prevPos, __1);
             }
         }
 
         private static bool IsRoadCellOrAdjacent(Vector3 worldPos)
         {
-            int cx = Mathf.RoundToInt(worldPos.x * 0.25f);
-            int cz = Mathf.RoundToInt(worldPos.z * 0.25f);
+            int cx = (int)MathF.Round(worldPos.x * 0.25f);
+            int cz = (int)MathF.Round(worldPos.z * 0.25f);
             for (int dx = -1; dx <= 1; dx++)
             {
                 for (int dz = -1; dz <= 1; dz++)
@@ -2475,12 +2812,117 @@ namespace EasyRed2HumanAI
             return false;
         }
 
+        private static bool ShouldAllowStringPullSkip(in Vector3 a, in Vector3 b)
+        {
+            Vector3 mid = AiCore.Vec3((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f, (a.z + b.z) * 0.5f);
+            long keyA = PackVehicleCell(a);
+            long keyB = PackVehicleCell(b);
+            long keyMid = PackVehicleCell(mid);
+
+            bool hasRoads = _vehicleRoadCells.Count > 0;
+            bool aRoad = hasRoads && _vehicleRoadCells.Contains(keyA);
+            bool bRoad = hasRoads && _vehicleRoadCells.Contains(keyB);
+
+            // Preserve road curve anchors while still string-pulling straight road segments cleanly.
+            if (aRoad && bRoad)
+            {
+                float chordSq = (a.x - b.x) * (a.x - b.x) + (a.z - b.z) * (a.z - b.z);
+                if (chordSq > 144f && !IsRoadCellOrAdjacent(mid))
+                    return false;
+
+                if (chordSq > 324f)
+                {
+                    Vector3 p1 = AiCore.Vec3(AiCore.Lerp(a.x, b.x, 0.333f), AiCore.Lerp(a.y, b.y, 0.333f), AiCore.Lerp(a.z, b.z, 0.333f));
+                    Vector3 p2 = AiCore.Vec3(AiCore.Lerp(a.x, b.x, 0.667f), AiCore.Lerp(a.y, b.y, 0.667f), AiCore.Lerp(a.z, b.z, 0.667f));
+                    if (!IsRoadCellOrAdjacent(p1) || !IsRoadCellOrAdjacent(p2))
+                        return false;
+                }
+            }
+
+            // Prevent string-pulling from cutting across tight obstructed woods, fences, or rubble corners.
+            byte midClear = GetOrClassifyVehicleCell(keyMid, mid, storeInCache: true);
+            if (midClear == VehicleCellTightObstructed)
+            {
+                byte aClear = GetOrClassifyVehicleCell(keyA, a, storeInCache: true);
+                byte bClear = GetOrClassifyVehicleCell(keyB, b, storeInCache: true);
+                if (aClear != VehicleCellTightObstructed || bClear != VehicleCellTightObstructed)
+                    return false;
+            }
+
+            return true;
+        }
+
         [HarmonyPatch(typeof(global::A.f), nameof(global::A.f.A), new[] { typeof(global::A.G), typeof(global::A.G), typeof(byte) })]
+        [NativeDetourTarget(typeof(global::A.f), nameof(global::A.f.A), typeof(global::A.G), typeof(global::A.G), typeof(byte))]
         public static class A_f_CanSkipStringPullNode_Patch
         {
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+            private delegate byte NativeCanSkipStringPullDelegate(IntPtr selfPtr, IntPtr nodeAPtr, IntPtr nodeBPtr, byte flags, IntPtr methodInfo);
+
+            private static INativeDetour _nativeDetour;
+            private static NativeCanSkipStringPullDelegate _nativeDetourDelegate;
+            private static NativeCanSkipStringPullDelegate _origCanSkip;
+
+            internal static bool InstallNativeDetour()
+            {
+                if (_nativeDetour != null && _origCanSkip != null)
+                    return true;
+                try
+                {
+                    if (!OperatingSystem.IsWindows() || IntPtr.Size != 8 || !EnsureAfFieldOffsetsResolved())
+                        return false;
+
+                    RuntimeHelpers.RunClassConstructor(typeof(global::A.f).TypeHandle);
+                    FieldInfo fi = typeof(global::A.f).GetField(
+                        "NativeMethodInfoPtr_A_Private_Boolean_G_G_Byte_0",
+                        BindingFlags.NonPublic | BindingFlags.Static);
+                    IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
+                    if (methodInfoPtr == IntPtr.Zero)
+                    {
+                        IntPtr cls = Il2CppClassPointerStore<global::A.f>.NativeClassPtr;
+                        if (cls != IntPtr.Zero)
+                            methodInfoPtr = IL2CPP.GetIl2CppMethod(cls, false, "A", "System.Boolean", "A.G", "A.G", "System.Byte");
+                    }
+                    if (methodInfoPtr == IntPtr.Zero)
+                        return false;
+                    IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
+                    if (fnPtr == IntPtr.Zero)
+                        return false;
+
+                    _nativeDetourDelegate = NativeCanSkipStringPullDetour;
+                    _nativeDetour = INativeDetour.CreateAndApply(fnPtr, _nativeDetourDelegate, out _origCanSkip);
+                    return _nativeDetour != null && _origCanSkip != null;
+                }
+                catch
+                {
+                    return false;
+                }
+            }
+
+            private static byte NativeCanSkipStringPullDetour(IntPtr selfPtr, IntPtr nodeAPtr, IntPtr nodeBPtr, byte flags, IntPtr methodInfo)
+            {
+                try
+                {
+                    if (VisionConfig.EnableMod.Value &&
+                        VisionConfig.EnableVehicleRoadAndClearPathing.Value &&
+                        selfPtr != IntPtr.Zero &&
+                        nodeAPtr != IntPtr.Zero &&
+                        nodeBPtr != IntPtr.Zero &&
+                        IsVehicleGridPtr(selfPtr))
+                    {
+                        Vector3 a = AiCore.ReadVector3Native(nodeAPtr, _agWorldPosOff);
+                        Vector3 b = AiCore.ReadVector3Native(nodeBPtr, _agWorldPosOff);
+                        if (!ShouldAllowStringPullSkip(in a, in b))
+                            return 0;
+                    }
+                }
+                catch { }
+                return _origCanSkip != null ? _origCanSkip(selfPtr, nodeAPtr, nodeBPtr, flags, methodInfo) : (byte)0;
+            }
+
             static bool Prefix(global::A.f __instance, global::A.G __0, global::A.G __1, byte __2, ref bool __result)
             {
-                if (!VisionConfig.EnableVehicleRoadAndClearPathing.Value)
+                if (!VisionConfig.EnableMod.Value || !VisionConfig.EnableVehicleRoadAndClearPathing.Value)
                     return true;
                 if (!IsVehicleGrid(__instance))
                     return true;
@@ -2489,48 +2931,10 @@ namespace EasyRed2HumanAI
 
                 Vector3 a = __0.worldPosition;
                 Vector3 b = __1.worldPosition;
-                Vector3 mid = (a + b) * 0.5f;
-                long keyA = PackVehicleCell(a);
-                long keyB = PackVehicleCell(b);
-                long keyMid = PackVehicleCell(mid);
-
-                bool hasRoads = _vehicleRoadCells.Count > 0;
-                bool aRoad = hasRoads && _vehicleRoadCells.Contains(keyA);
-                bool bRoad = hasRoads && _vehicleRoadCells.Contains(keyB);
-
-                // Preserve road curve anchors while still string-pulling straight road segments cleanly.
-                if (aRoad && bRoad)
+                if (!ShouldAllowStringPullSkip(in a, in b))
                 {
-                    float chordSq = (a.x - b.x) * (a.x - b.x) + (a.z - b.z) * (a.z - b.z);
-                    if (chordSq > 144f && !IsRoadCellOrAdjacent(mid))
-                    {
-                        __result = false;
-                        return false;
-                    }
-
-                    if (chordSq > 324f)
-                    {
-                        Vector3 p1 = Vector3.Lerp(a, b, 0.333f);
-                        Vector3 p2 = Vector3.Lerp(a, b, 0.667f);
-                        if (!IsRoadCellOrAdjacent(p1) || !IsRoadCellOrAdjacent(p2))
-                        {
-                            __result = false;
-                            return false;
-                        }
-                    }
-                }
-
-                // Prevent string-pulling from cutting across tight obstructed woods, fences, or rubble corners.
-                byte midClear = GetOrClassifyVehicleCell(keyMid, mid, storeInCache: true);
-                if (midClear == VehicleCellTightObstructed)
-                {
-                    byte aClear = GetOrClassifyVehicleCell(keyA, a, storeInCache: true);
-                    byte bClear = GetOrClassifyVehicleCell(keyB, b, storeInCache: true);
-                    if (aClear != VehicleCellTightObstructed || bClear != VehicleCellTightObstructed)
-                    {
-                        __result = false;
-                        return false;
-                    }
+                    __result = false;
+                    return false;
                 }
 
                 return true;

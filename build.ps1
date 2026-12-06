@@ -225,6 +225,7 @@ $cscArgs = @(
     "/r:$coreDir\BepInEx.Unity.Common.dll",
     "/r:$coreDir\BepInEx.Unity.IL2CPP.dll",
     "/r:$coreDir\0Harmony.dll",
+    "/r:$coreDir\MonoMod.RuntimeDetour.dll",
     "/r:$coreDir\Il2CppInterop.Runtime.dll",
     "/r:$interopDir\Il2Cppmscorlib.dll",
     "/r:$interopDir\UnityEngine.CoreModule.dll",

@@ -1,8 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using BepInEx.Unity.IL2CPP.Hook;
 using Corvostudio.CinematicCamera;
 using Corvostudio.Weapons;
 using HarmonyLib;
+using Il2CppInterop.Runtime;
 using Photon.Pun;
 using UnityEngine;
 using UnityEngine.UI;
@@ -110,108 +115,183 @@ namespace EasyRed2HumanAI
         // pitch spikes (<= 0.22), and low-pass filters pitch changes to eliminate the
         // repetitive "wah-wah" flyby throbbing across single or multiple aircraft.
         // ============================================================================
+        private static void ApplyPlaneMotorSoundSmoothing(VehiclePlane vp, AiCore.VehicleFastHandles vh)
+        {
+            if (vh == null || !AiCore.IsUnityAlive(vp))
+                return;
+
+            if (!vh.EngineSourceChecked)
+            {
+                vh.EngineSourceChecked = true;
+                vh.CachedEngineSource = vp.engine_source;
+            }
+            AudioSource src = vh.CachedEngineSource;
+            if (!AiCore.IsUnityAlive(src) || !src.isPlaying)
+                return;
+
+            IntPtr planePtr = vh.Ptr;
+            if (!_planeAudioStates.TryGetValue(planePtr, out PlaneAudioState state))
+            {
+                uint hash = (uint)planePtr.ToInt64();
+                hash ^= hash >> 16;
+                hash *= 0x85ebca6bu;
+                hash ^= hash >> 13;
+                float norm = (hash & 0xFFFFu) / 65535f;
+
+                state = new PlaneAudioState
+                {
+                    LastClipPtr = IntPtr.Zero,
+                    SmoothedPitch = AiCore.Clamp(src.pitch, 0.85f, 1.15f),
+                    PhaseOffset = 0.10f + norm * 0.78f,
+                    PitchDetune = (norm - 0.5f) * 0.045f
+                };
+            }
+
+            float t = AiCore.FastUnscaledTime;
+            if (t >= vh.NextPlaneAudioClipCheckTime || t < vh.NextPlaneAudioClipCheckTime - 2.0f)
+            {
+                vh.NextPlaneAudioClipCheckTime = t + 0.25f;
+                AudioClip clip = src.clip;
+                if (AiCore.IsUnityAlive(clip))
+                {
+                    if (clip.Pointer != state.LastClipPtr)
+                    {
+                        state.LastClipPtr = clip.Pointer;
+                        AudioClip startClip = vp.engine_start;
+                        bool isStartupClip = vp.engineStarting ||
+                                             (AiCore.IsUnityAlive(startClip) && startClip.Pointer == clip.Pointer);
+
+                        // Never seek compressed FMOD startup streams or the local player's own cockpit audio
+                        // (prevents synchronous decode hitches on plane entry and preserves startup sound).
+                        if (!isStartupClip && !vp.PlayerIsInside())
+                        {
+                            float len = clip.length;
+                            if (len > 0.45f && src.time < 0.08f)
+                            {
+                                float targetTime = ((state.PhaseOffset + t * 0.29f) % 0.82f + 0.08f) * len;
+                                src.time = AiCore.Clamp(targetTime, 0.05f, len - 0.05f);
+                                PlaneAudioLoopsDesyncedCount++;
+                                if (VisionConfig.DebugLogging.Value)
+                                    AiCore.LogDebug("PlaneAudio", $"Desynchronized plane motor loop '{clip.name}' to {src.time:F2}s/{len:F2}s (detune={state.PitchDetune:+0.000;-0.000}).", 8.0f);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Clamp excessive Unity Doppler pitch warble on high-speed diving/flyby passes
+            if (src.dopplerLevel > 0.22f)
+                src.dopplerLevel = 0.22f;
+
+            // Break up the rigid metronome cadence of short engine_move loops at constant throttle:
+            // 1. Climb/dive vertical-velocity load (climbing lags RPM slightly; diving winds up prop RPM)
+            // 2. Bank-angle aerodynamic load
+            // 3. Incommensurate dual-sine governor micro-drift so consecutive loop wraps never fall on identical cadence
+            float flightLoadPitch = 0f;
+            Rigidbody rb = AiCore.GetCachedVehicleRb(vh);
+            if (AiCore.IsUnityAlive(rb))
+            {
+                float vy = rb.velocity.y;
+                flightLoadPitch += AiCore.Clamp(-vy * 0.0022f, -0.045f, 0.055f);
+            }
+            flightLoadPitch += AiCore.Clamp(AiCore.Abs(vp.rollAngle) * 0.0004f, 0f, 0.02f);
+
+            float phase = state.PhaseOffset * 6.283185f;
+            float rpmDrift = MathF.Sin(t * 1.37f + phase) * 0.015f + MathF.Sin(t * 3.11f + phase * 1.7f) * 0.010f;
+
+            // Low-pass filter engine pitch transitions & apply per-plane harmonic detune + flight load
+            float targetPitch = AiCore.Clamp(src.pitch + state.PitchDetune + flightLoadPitch + rpmDrift, 0.76f, 1.24f);
+            float dt = AiCore.Clamp(AiCore.FastDeltaTime, 0.001f, 0.1f);
+            state.SmoothedPitch = AiCore.Lerp(state.SmoothedPitch, targetPitch, dt * 4.8f);
+            src.pitch = state.SmoothedPitch;
+
+            _planeAudioStates[planePtr] = state;
+        }
+
         [HarmonyPatch(typeof(VehiclePlane), nameof(VehiclePlane.UpdateMotorSound))]
+        [NativeDetourTarget(typeof(VehiclePlane), nameof(VehiclePlane.UpdateMotorSound))]
         public static class VehiclePlane_UpdateMotorSound_Patch
         {
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+            private delegate void NativeUpdateMotorSoundDelegate(IntPtr selfPtr, IntPtr methodInfo);
+
+            private static INativeDetour _nativeDetour;
+            private static NativeUpdateMotorSoundDelegate _nativeDetourDelegate;
+            private static NativeUpdateMotorSoundDelegate _origUpdateMotorSound;
+
+            internal static bool InstallNativeDetour()
+            {
+                if (_nativeDetour != null && _origUpdateMotorSound != null)
+                    return true;
+                try
+                {
+                    if (!OperatingSystem.IsWindows() || IntPtr.Size != 8)
+                        return false;
+
+                    RuntimeHelpers.RunClassConstructor(typeof(VehiclePlane).TypeHandle);
+                    FieldInfo fi = typeof(VehiclePlane).GetField(
+                        "NativeMethodInfoPtr_UpdateMotorSound_Protected_Virtual_Void_0",
+                        BindingFlags.NonPublic | BindingFlags.Static);
+                    IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
+                    if (methodInfoPtr == IntPtr.Zero)
+                    {
+                        IntPtr cls = Il2CppClassPointerStore<VehiclePlane>.NativeClassPtr;
+                        if (cls != IntPtr.Zero)
+                            methodInfoPtr = IL2CPP.GetIl2CppMethod(cls, false, "UpdateMotorSound", "System.Void");
+                    }
+                    if (methodInfoPtr == IntPtr.Zero)
+                        return false;
+                    IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
+                    if (fnPtr == IntPtr.Zero)
+                        return false;
+
+                    _nativeDetourDelegate = NativeUpdateMotorSoundDetour;
+                    _nativeDetour = INativeDetour.CreateAndApply(fnPtr, _nativeDetourDelegate, out _origUpdateMotorSound);
+                    return _nativeDetour != null && _origUpdateMotorSound != null;
+                }
+                catch
+                {
+                    return false;
+                }
+            }
+
+            private static void NativeUpdateMotorSoundDetour(IntPtr selfPtr, IntPtr methodInfo)
+            {
+                _origUpdateMotorSound?.Invoke(selfPtr, methodInfo);
+                try
+                {
+                    if (!VisionConfig.EnableMod.Value ||
+                        !VisionConfig.EnablePlaneAudioSmoothing.Value ||
+                        selfPtr == IntPtr.Zero ||
+                        !AiCore.IsUnityNativePtrAlive(selfPtr))
+                    {
+                        return;
+                    }
+
+                    if (!AiCore.TryGetVehicleHandles(selfPtr, out AiCore.VehicleFastHandles vh) || ReferenceEquals(vh.Plane, null))
+                    {
+                        VehiclePlane resolvedP = Il2CppInterop.Runtime.Runtime.Il2CppObjectPool.Get<VehiclePlane>(selfPtr);
+                        vh = AiCore.GetOrCreateVehicleHandles(resolvedP);
+                    }
+                    if (vh != null && !ReferenceEquals(vh.Plane, null))
+                        ApplyPlaneMotorSoundSmoothing(vh.Plane, vh);
+                }
+                catch { }
+            }
+
             public static void Postfix(VehiclePlane __instance)
             {
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value || !VisionConfig.EnablePlaneAudioSmoothing.Value)
+                    if (!VisionConfig.EnableMod.Value ||
+                        !VisionConfig.EnablePlaneAudioSmoothing.Value ||
+                        !AiCore.IsUnityAlive(__instance))
+                    {
                         return;
-
-                    if (__instance == null || __instance.Pointer == IntPtr.Zero)
-                        return;
+                    }
 
                     AiCore.VehicleFastHandles vh = AiCore.GetOrCreateVehicleHandles(__instance);
-                    if (vh == null)
-                        return;
-
-                    if (!vh.EngineSourceChecked)
-                    {
-                        vh.EngineSourceChecked = true;
-                        vh.CachedEngineSource = __instance.engine_source;
-                    }
-                    AudioSource src = vh.CachedEngineSource;
-                    if (src == null || !src.isPlaying)
-                        return;
-
-                    IntPtr planePtr = __instance.Pointer;
-                    if (!_planeAudioStates.TryGetValue(planePtr, out PlaneAudioState state))
-                    {
-                        uint hash = (uint)planePtr.ToInt64();
-                        hash ^= hash >> 16;
-                        hash *= 0x85ebca6bu;
-                        hash ^= hash >> 13;
-                        float norm = (hash & 0xFFFFu) / 65535f;
-
-                        state = new PlaneAudioState
-                        {
-                            LastClipPtr = IntPtr.Zero,
-                            SmoothedPitch = Mathf.Clamp(src.pitch, 0.85f, 1.15f),
-                            PhaseOffset = 0.10f + norm * 0.78f,
-                            PitchDetune = (norm - 0.5f) * 0.045f
-                        };
-                    }
-
-                    float t = Time.unscaledTime;
-                    if (t >= vh.NextPlaneAudioClipCheckTime || t < vh.NextPlaneAudioClipCheckTime - 2.0f)
-                    {
-                        vh.NextPlaneAudioClipCheckTime = t + 0.25f;
-                        AudioClip clip = src.clip;
-                        if (clip != null && clip.Pointer != IntPtr.Zero)
-                        {
-                            if (clip.Pointer != state.LastClipPtr)
-                            {
-                                state.LastClipPtr = clip.Pointer;
-                                AudioClip startClip = __instance.engine_start;
-                                bool isStartupClip = __instance.engineStarting ||
-                                                     (startClip != null && startClip.Pointer == clip.Pointer);
-
-                                // Never seek compressed FMOD startup streams or the local player's own cockpit audio
-                                // (prevents synchronous decode hitches on plane entry and preserves startup sound).
-                                if (!isStartupClip && !__instance.PlayerIsInside())
-                                {
-                                    float len = clip.length;
-                                    if (len > 0.45f && src.time < 0.08f)
-                                    {
-                                        float targetTime = ((state.PhaseOffset + t * 0.29f) % 0.82f + 0.08f) * len;
-                                        src.time = Mathf.Clamp(targetTime, 0.05f, len - 0.05f);
-                                        PlaneAudioLoopsDesyncedCount++;
-                                        AiCore.LogDebug("PlaneAudio", $"Desynchronized plane motor loop '{clip.name}' to {src.time:F2}s/{len:F2}s (detune={state.PitchDetune:+0.000;-0.000}).", 8.0f);
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Clamp excessive Unity Doppler pitch warble on high-speed diving/flyby passes
-                    if (src.dopplerLevel > 0.22f)
-                        src.dopplerLevel = 0.22f;
-
-                    // Break up the rigid metronome cadence of short engine_move loops at constant throttle:
-                    // 1. Climb/dive vertical-velocity load (climbing lags RPM slightly; diving winds up prop RPM)
-                    // 2. Bank-angle aerodynamic load
-                    // 3. Incommensurate dual-sine governor micro-drift so consecutive loop wraps never fall on identical cadence
-                    float flightLoadPitch = 0f;
-                    Rigidbody rb = AiCore.GetCachedVehicleRb(vh);
-                    if (rb != null)
-                    {
-                        float vy = rb.velocity.y;
-                        flightLoadPitch += Mathf.Clamp(-vy * 0.0022f, -0.045f, 0.055f);
-                    }
-                    flightLoadPitch += Mathf.Clamp(Mathf.Abs(__instance.rollAngle) * 0.0004f, 0f, 0.02f);
-
-                    float phase = state.PhaseOffset * 6.283185f;
-                    float rpmDrift = Mathf.Sin(t * 1.37f + phase) * 0.015f + Mathf.Sin(t * 3.11f + phase * 1.7f) * 0.010f;
-
-                    // Low-pass filter engine pitch transitions & apply per-plane harmonic detune + flight load
-                    float targetPitch = Mathf.Clamp(src.pitch + state.PitchDetune + flightLoadPitch + rpmDrift, 0.76f, 1.24f);
-                    float dt = Mathf.Clamp(Time.deltaTime, 0.001f, 0.1f);
-                    state.SmoothedPitch = Mathf.Lerp(state.SmoothedPitch, targetPitch, dt * 4.8f);
-                    src.pitch = state.SmoothedPitch;
-
-                    _planeAudioStates[planePtr] = state;
+                    ApplyPlaneMotorSoundSmoothing(__instance, vh);
                 }
                 catch { }
             }
@@ -506,6 +586,8 @@ namespace EasyRed2HumanAI
         [HarmonyPatch(typeof(BulletInstance), nameof(BulletInstance.OnHit))]
         public static class BulletInstance_OnHit_Patch
         {
+            private static Soldier _activeOnHitShooter;
+
             public static bool Prefix(
                 BulletInstance __instance,
                 Vector3 hitDirection,
@@ -514,36 +596,38 @@ namespace EasyRed2HumanAI
                 out bool __state)
             {
                 __state = false;
+                _activeOnHitShooter = null;
 
                 try
                 {
                     // Prevent vanilla BulletInstance.OnHit NullReferenceException (0x1809DE99C / 0x1809E03ED)
                     // when two simultaneous projectiles/explosions destroy a destructible prop collider on the same tick!
-                    if (__instance == null || __instance.Pointer == IntPtr.Zero || bulletData == null || bulletData.Pointer == IntPtr.Zero)
+                    if (ReferenceEquals(__instance, null) || __instance.Pointer == IntPtr.Zero || ReferenceEquals(bulletData, null) || bulletData.Pointer == IntPtr.Zero)
                         return false;
 
                     Collider hitCol = hit.collider;
-                    if (hitCol == null || hitCol.Pointer == IntPtr.Zero || hitCol.transform == null || hitCol.gameObject == null)
+                    if (!AiCore.IsUnityAlive(hitCol))
                         return false;
 
                     Soldier rawShooter = __instance.shooter;
-                    if (ReferenceEquals(rawShooter, null) || rawShooter.Pointer == IntPtr.Zero)
+                    if (!AiCore.IsUnityAlive(rawShooter))
                         return false;
 
                     // BulletInstance.OnHit (0x1809DEC0C) dereferences shooter.gameObject only for incendiary/fire ammo.
-                    if (bulletData.IsFire() && (rawShooter == null || rawShooter.gameObject == null))
+                    if (AiCore.IsBulletFireFast(bulletData) && !AiCore.IsUnityAlive(rawShooter.gameObject))
                         return false;
 
+                    _activeOnHitShooter = rawShooter;
                     VeteranAndTacticsPatches.BeginProjectileImpactContext(__instance, bulletData, hitDirection);
 
                     if (!VisionConfig.EnableMod.Value)
                         return true;
 
-                    int colId = hit.colliderInstanceID;
+                    int colId = hit.m_Collider;
                     ColliderImpactEntry colMeta = GetOrBuildColliderImpactBase(hitCol, colId);
 
-                    VeteranAndTacticsPatches.NotifyProjectileImpactReaction(__instance, hitDirection, bulletData, hit, hitCol, in colMeta);
-                    VeteranAndTacticsPatches.TryRecordRemoteVisualProjectileHitOnLocalPlayer(__instance, bulletData, hit, hitCol, in colMeta);
+                    VeteranAndTacticsPatches.NotifyProjectileImpactReaction(__instance, hitDirection, bulletData, hit, hitCol, in colMeta, rawShooter);
+                    VeteranAndTacticsPatches.TryRecordRemoteVisualProjectileHitOnLocalPlayer(__instance, bulletData, hit, hitCol, in colMeta, rawShooter);
 
                     // Prevent diving aircraft AP cannons/HMGs from falsely ricocheting off simplified
                     // tank hull/turret box colliders before VehicleDamagablePart.TryPenetrateArmor runs,
@@ -552,19 +636,20 @@ namespace EasyRed2HumanAI
                     {
                         Soldier shooter = rawShooter;
                         bool isAirOrTopAttack =
-                            ((__instance.startPosition.y - hit.point.y) >= 20.0f && hitDirection.y <= -0.15f);
+                            ((__instance.startPosition.y - hit.m_Point.y) >= 20.0f && hitDirection.y <= -0.15f);
 
-                        if (!isAirOrTopAttack && shooter != null && shooter.Pointer != IntPtr.Zero && shooter.IsOnVehicle())
+                        if (!isAirOrTopAttack && AiCore.IsUnityAlive(shooter) && AiCore.IsOnVehicleFast(shooter))
                         {
-                            Vehicle shooterVeh = shooter.GetCurrentVehicle();
-                            if (shooterVeh != null && shooterVeh.Pointer != IntPtr.Zero && shooterVeh.IsAirVehicle())
+                            AiCore.SoldierFastHandles sh = AiCore.GetOrCreateSoldierHandles(shooter);
+                            AiCore.VehicleFastHandles shooterVehH = sh != null ? AiCore.GetCachedCurrentVehicleHandles(sh, AiCore.FastTime) : null;
+                            if (shooterVehH != null && shooterVehH.IsAir)
                                 isAirOrTopAttack = true;
                         }
 
                         if (isAirOrTopAttack)
                         {
                             VehicleDamagablePart vPart = colMeta.VehiclePart;
-                            if (vPart != null && vPart.Pointer != IntPtr.Zero)
+                            if (AiCore.IsUnityAlive(vPart))
                             {
                                 __instance.canRicochet = false;
 
@@ -583,19 +668,18 @@ namespace EasyRed2HumanAI
                                     AiCore.IsMasterClient())
                                 {
                                     Vehicle rootVeh = vPart.rootVeh;
-                                    if (rootVeh != null &&
-                                        rootVeh.Pointer != IntPtr.Zero &&
+                                    if (AiCore.IsUnityAlive(rootVeh) &&
                                         !rootVeh.IsAirVehicle() &&
                                         AiCore.IsLocallyOwnedVehicleSyncher(rootVeh) &&
-                                        shooter != null &&
-                                        shooter.Pointer != IntPtr.Zero &&
+                                        AiCore.IsUnityAlive(shooter) &&
                                         AiCore.IsAnyHumanPlayerSoldier(shooter) &&
                                         !AiCore.IsPlayerRunningBattleHardened(shooter))
                                     {
-                                        float dist = Vector3.Distance(__instance.startPosition, hit.point);
+                                        float dist = AiCore.VecDist(__instance.startPosition, hit.m_Point);
                                         float mmPen = bulletData.CalculateMmPenetrationWithFallof(dist);
                                         float baseArmor = (float)(int)vPart.armorThickness;
-                                        float obliquity = Vector3.Angle(-hitDirection, hit.normal);
+                                        Vector3 invHitDir = AiCore.VecScale(in hitDirection, -1f);
+                                        float obliquity = AiCore.VecAngle(in invHitDir, hit.m_Normal);
                                         float vanillaArmor = vPart.considerAngledArmor
                                             ? (float)vPart.GetPenetrationAtAngle(obliquity)
                                             : baseArmor;
@@ -627,7 +711,7 @@ namespace EasyRed2HumanAI
                 long profStart = HitchProfiler.BeginModScope();
                 try
                 {
-                    if (__state && __instance != null)
+                    if (__state && !ReferenceEquals(__instance, null) && __instance.Pointer != IntPtr.Zero)
                         __instance.canDamage = false;
 
                     VeteranAndTacticsPatches.EndProjectileImpactContext();
@@ -645,19 +729,27 @@ namespace EasyRed2HumanAI
 
                     // Penetrated continuation bullets are spawned with canRicochet = false,
                     // which guarantees each projectile can penetrate thin cover or human flesh at most once.
-                    if (__instance == null ||
+                    Soldier shooter = _activeOnHitShooter;
+                    if (ReferenceEquals(__instance, null) ||
+                        __instance.Pointer == IntPtr.Zero ||
                         !__instance.canRicochet ||
-                        bulletData == null ||
-                        ReferenceEquals(__instance.shooter, null) ||
-                        __instance.shooter.Pointer == IntPtr.Zero)
+                        ReferenceEquals(bulletData, null) ||
+                        bulletData.Pointer == IntPtr.Zero ||
+                        !AiCore.IsUnityAlive(shooter))
                     {
                         return;
                     }
 
-                    if (bulletData.IsHe() || bulletData.IsSmoke() || bulletData.IsFire() || bulletData.IsFlak() || bulletData.IsShotgun())
+                    if (AiCore.IsBulletHeFast(bulletData) ||
+                        AiCore.IsBulletSmokeFast(bulletData) ||
+                        AiCore.IsBulletFireFast(bulletData) ||
+                        AiCore.IsBulletFlakFast(bulletData) ||
+                        AiCore.IsBulletShotgunFast(bulletData))
+                    {
                         return;
+                    }
 
-                    int colId = hit.colliderInstanceID;
+                    int colId = hit.m_Collider;
                     Collider col = null;
                     ColliderImpactEntry colMeta;
                     if (colId != 0 && _colliderImpactCache.TryGetValue(colId, out colMeta))
@@ -668,21 +760,21 @@ namespace EasyRed2HumanAI
                     else
                     {
                         col = hit.collider;
-                        if (col == null || col.Pointer == IntPtr.Zero || col.isTrigger)
+                        if (!AiCore.IsUnityAlive(col) || col.isTrigger)
                             return;
                         colMeta = BuildColliderImpactBase(col);
                     }
 
                     if (colMeta.ImpactCode == ImpactUnclassified)
                     {
-                        if (col == null)
+                        if (!AiCore.IsUnityAlive(col))
                         {
                             col = hit.collider;
-                            if (col == null || col.Pointer == IntPtr.Zero || col.isTrigger)
+                            if (!AiCore.IsUnityAlive(col) || col.isTrigger)
                                 return;
                         }
                         colMeta.ImpactCode = ClassifyColliderImpactType(col, out Creature helmetVictim);
-                        if (helmetVictim != null && helmetVictim.Pointer != IntPtr.Zero)
+                        if (AiCore.IsUnityAlive(helmetVictim))
                             colMeta.VictimCreature = helmetVictim;
                         if (colId != 0)
                         {
@@ -698,7 +790,7 @@ namespace EasyRed2HumanAI
                     if (colMeta.ImpactCode == ImpactHumanBodyPart || colMeta.ImpactCode == ImpactHumanHelmet)
                     {
                         if (allowHumanPen)
-                            TryHandleHumanOverPenetration(__instance, hitDirection, impactSpeed, bulletData, hit, colId, col, in colMeta);
+                            TryHandleHumanOverPenetration(__instance, hitDirection, impactSpeed, bulletData, hit, colId, col, in colMeta, shooter);
                         return;
                     }
 
@@ -706,49 +798,49 @@ namespace EasyRed2HumanAI
                         return;
 
                     ImpactType impactType = (ImpactType)colMeta.ImpactCode;
-                    bool isHighCal = bulletData.IsHighCaliber();
+                    bool isHighCal = AiCore.IsBulletHighCaliberFast(bulletData);
 
                     bool canPenetrateMaterial =
                         impactType == ImpactType.wood ||
                         (isHighCal && bulletData.mmPenetration >= 14 && (impactType == ImpactType.generic || impactType == ImpactType.metal));
 
-                    if (!canPenetrateMaterial || hitDirection.sqrMagnitude < 0.0001f)
+                    if (!canPenetrateMaterial || AiCore.VecSqrMag(in hitDirection) < 0.0001f)
                         return;
 
-                    if (col == null)
+                    if (!AiCore.IsUnityAlive(col))
                     {
                         col = hit.collider;
-                        if (col == null || col.Pointer == IntPtr.Zero)
+                        if (!AiCore.IsUnityAlive(col))
                             return;
                     }
 
-                    Vector3 dir = hitDirection.normalized;
+                    Vector3 dir = AiCore.VecNorm(in hitDirection);
                     float maxThickness = isHighCal ? 0.48f : 0.35f;
-                    Vector3 probeOrigin = hit.point + dir * (maxThickness + 0.04f);
-                    Ray backRay = new Ray(probeOrigin, -dir);
+                    Vector3 probeOrigin = AiCore.VecAddScaled(hit.m_Point, in dir, maxThickness + 0.04f);
+                    Ray backRay = new Ray(probeOrigin, AiCore.VecScale(in dir, -1f));
 
                     // Single-collider back-face probe (O(1), no physics world broadphase)
                     if (!col.Raycast(backRay, out RaycastHit exitHit, maxThickness + 0.03f))
                         return;
 
-                    float thickness = Vector3.Distance(hit.point, exitHit.point);
+                    float thickness = AiCore.VecDist(hit.m_Point, exitHit.m_Point);
                     if (thickness < 0.008f || thickness > maxThickness)
                         return;
 
-                    Vector3 exitPos = exitHit.point + dir * 0.035f;
-                    float thicknessRatio = Mathf.Clamp01(thickness / maxThickness);
-                    float exitSpeed = impactSpeed * Mathf.Lerp(0.64f, 0.42f, thicknessRatio);
+                    Vector3 exitPos = AiCore.VecAddScaled(exitHit.m_Point, in dir, 0.035f);
+                    float thicknessRatio = AiCore.Clamp01(thickness / maxThickness);
+                    float exitSpeed = impactSpeed * AiCore.Lerp(0.64f, 0.42f, thicknessRatio);
                     if (exitSpeed < 120f)
                         return;
 
                     // Deterministic slight deflection (~1.1 deg max) after passing through cover
-                    Vector3 jitter = new Vector3(
-                        Mathf.Sin(hit.point.x * 37.3f + hit.point.z * 13.7f) * 0.016f,
-                        Mathf.Cos(hit.point.y * 29.1f + hit.point.x * 19.3f) * 0.014f,
-                        Mathf.Sin(hit.point.z * 43.7f + hit.point.y * 17.1f) * 0.016f);
-                    Vector3 exitDir = (dir + jitter).normalized;
+                    Vector3 rawExitDir = AiCore.Vec3(
+                        dir.x + MathF.Sin(hit.m_Point.x * 37.3f + hit.m_Point.z * 13.7f) * 0.016f,
+                        dir.y + MathF.Cos(hit.m_Point.y * 29.1f + hit.m_Point.x * 19.3f) * 0.014f,
+                        dir.z + MathF.Sin(hit.m_Point.z * 43.7f + hit.m_Point.y * 17.1f) * 0.016f);
+                    Vector3 exitDir = AiCore.VecNorm(in rawExitDir);
 
-                    SpawnPenetratedContinuationBullet(__instance, bulletData, exitPos, exitDir, exitSpeed);
+                    SpawnPenetratedContinuationBullet(__instance, bulletData, shooter, exitPos, exitDir, exitSpeed);
 
                     ThinCoverPenetrationsCount++;
                     AiCore.LogDebug("Ballistics", $"Bullet penetrated {thickness:F2}m {impactType} cover (in={impactSpeed:F0}m/s -> out={exitSpeed:F0}m/s, pen={bulletData.mmPenetration}mm).", 5.0f);
@@ -756,6 +848,7 @@ namespace EasyRed2HumanAI
                 catch { }
                 finally
                 {
+                    _activeOnHitShooter = null;
                     HitchProfiler.EndModScope(HitchBucket.BallisticsExpl, profStart);
                 }
             }
@@ -763,6 +856,7 @@ namespace EasyRed2HumanAI
             private static void SpawnPenetratedContinuationBullet(
                 BulletInstance src,
                 BulletData bulletData,
+                Soldier shooter,
                 Vector3 exitPos,
                 Vector3 exitDir,
                 float exitSpeed)
@@ -771,10 +865,9 @@ namespace EasyRed2HumanAI
                 if (!penCanDamage &&
                     AiCore.IsInMultiplayerRoom() &&
                     AiCore.IsMasterClient() &&
-                    src.shooter != null &&
-                    src.shooter.Pointer != IntPtr.Zero &&
-                    AiCore.IsAnyHumanPlayerSoldier(src.shooter) &&
-                    !AiCore.IsPlayerRunningBattleHardened(src.shooter))
+                    AiCore.IsUnityAlive(shooter) &&
+                    AiCore.IsAnyHumanPlayerSoldier(shooter) &&
+                    !AiCore.IsPlayerRunningBattleHardened(shooter))
                 {
                     // Unmodded vanilla client's own bullet stopped on the front face (0% double-damage risk);
                     // promote Host's penetrated continuation round to authoritative damage for two-way fairness!
@@ -787,13 +880,13 @@ namespace EasyRed2HumanAI
                     exitDir,
                     exitSpeed,
                     bulletData,
-                    src.shooter,
+                    shooter,
                     false, // Prevents a penetrated round from penetrating or ricocheting a second time
                     penCanDamage,
                     null);
 
                 ProjectilesManager pm = ProjectilesManager.instance;
-                if (pm != null && pm.activeBullets != null)
+                if (AiCore.IsUnityAlive(pm) && pm.activeBullets != null)
                 {
                     int count = pm.activeBullets.Count;
                     if (count == 0 || pm.activeBullets[count - 1] == null || pm.activeBullets[count - 1].Pointer != penetratedBullet.Pointer)
@@ -808,7 +901,7 @@ namespace EasyRed2HumanAI
                 if (ancestorPtr == IntPtr.Zero)
                     return false;
 
-                for (int hop = 0; hop < 14 && tr != null && tr.Pointer != IntPtr.Zero; hop++)
+                for (int hop = 0; hop < 14 && AiCore.IsUnityAlive(tr); hop++)
                 {
                     if (tr.Pointer == ancestorPtr)
                         return true;
@@ -825,9 +918,10 @@ namespace EasyRed2HumanAI
                 RaycastHit hit,
                 int colId,
                 Collider col,
-                in ColliderImpactEntry colMeta)
+                in ColliderImpactEntry colMeta,
+                Soldier shooter)
             {
-                if (hitDirection.sqrMagnitude < 0.0001f)
+                if (AiCore.VecSqrMag(in hitDirection) < 0.0001f)
                     return;
 
                 bool isHelmet = colMeta.ImpactCode == ImpactHumanHelmet;
@@ -836,25 +930,25 @@ namespace EasyRed2HumanAI
                 if (!isHelmet)
                 {
                     BodyPart bp = colMeta.BodyPart;
-                    if (bp == null || bp.Pointer == IntPtr.Zero)
+                    if (!AiCore.IsUnityAlive(bp))
                         return;
-                    if (victim == null || victim.Pointer == IntPtr.Zero)
+                    if (!AiCore.IsUnityAlive(victim))
                         victim = bp.unit;
-                    partType = bp.bodyPart == BodyPartType.auto_detect ? bp.GetNearestBodyPart(hit.point) : bp.bodyPart;
+                    partType = bp.bodyPart == BodyPartType.auto_detect ? bp.GetNearestBodyPart(hit.m_Point) : bp.bodyPart;
                 }
                 else
                 {
                     partType = BodyPartType.head;
                 }
 
-                if (victim == null || victim.Pointer == IntPtr.Zero || victim.transform == null || victim.Pointer == bullet.shooter.Pointer)
+                if (!AiCore.IsUnityAlive(victim) || !AiCore.IsUnityAlive(victim.transform) || victim.Pointer == shooter.Pointer)
                     return;
 
                 bool isLimb = partType == BodyPartType.arm_l ||
                               partType == BodyPartType.arm_r ||
                               partType == BodyPartType.leg_l ||
                               partType == BodyPartType.leg_r;
-                bool isHighCal = bulletData.IsHighCaliber();
+                bool isHighCal = AiCore.IsBulletHighCaliberFast(bulletData);
 
                 // Fast kinetic/velocity gate before any physics exit probe (zero overhead for pistols/SMGs/slow bullets).
                 if (!TryComputeHumanOverPenetration(
@@ -872,33 +966,36 @@ namespace EasyRed2HumanAI
                     return;
                 }
 
-                if (col == null)
+                if (!AiCore.IsUnityAlive(col))
                 {
                     col = hit.collider;
-                    if (col == null || col.Pointer == IntPtr.Zero)
+                    if (!AiCore.IsUnityAlive(col))
                         return;
                 }
 
-                Vector3 dir = hitDirection.normalized;
+                Vector3 dir = AiCore.VecNorm(in hitDirection);
                 float entryExitDist = isLimb ? 0.14f : 0.26f;
-                if (col.Raycast(new Ray(hit.point + dir * 0.85f, -dir), out RaycastHit entryBackHit, 0.84f))
+                if (col.Raycast(new Ray(AiCore.VecAddScaled(hit.m_Point, in dir, 0.85f), AiCore.VecScale(in dir, -1f)), out RaycastHit entryBackHit, 0.84f))
                 {
-                    float backD = Vector3.Dot(entryBackHit.point - hit.point, dir);
+                    float backD = AiCore.VecDot(AiCore.VecSub(entryBackHit.m_Point, hit.m_Point), in dir);
                     if (backD > 0.02f && backD <= 0.85f)
-                        entryExitDist = Mathf.Clamp(backD, 0.04f, 0.85f);
+                        entryExitDist = AiCore.Clamp(backD, 0.04f, 0.85f);
                 }
 
                 if (_overPenHits == null)
                     _overPenHits = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<RaycastHit>(16);
 
                 IntPtr victimTrPtr = victim.transform.Pointer;
-                Transform shooterRoot = bullet.shooter.transform != null ? bullet.shooter.transform.root : null;
-                IntPtr shooterRootPtr = (shooterRoot != null && shooterRoot.Pointer != IntPtr.Zero) ? shooterRoot.Pointer : IntPtr.Zero;
+                AiCore.SoldierFastHandles sh = AiCore.GetOrCreateSoldierHandles(shooter);
+                Transform shooterRoot = sh != null && AiCore.IsUnityAlive(sh.RootTr)
+                    ? sh.RootTr
+                    : (AiCore.IsUnityAlive(shooter.transform) ? shooter.transform.root : null);
+                IntPtr shooterRootPtr = AiCore.IsUnityAlive(shooterRoot) ? shooterRoot.Pointer : IntPtr.Zero;
 
                 float nearestOtherDist = 999f;
                 float farthestVictimExitDist = entryExitDist;
                 int hitCount = Physics.RaycastNonAlloc(
-                    hit.point + dir * 0.02f,
+                    AiCore.VecAddScaled(hit.m_Point, in dir, 0.02f),
                     dir,
                     _overPenHits,
                     1.40f,
@@ -907,11 +1004,12 @@ namespace EasyRed2HumanAI
 
                 for (int i = 0; i < hitCount; i++)
                 {
-                    if (colId != 0 && _overPenHits[i].colliderInstanceID == colId)
+                    RaycastHit penHit = _overPenHits[i];
+                    if (colId != 0 && penHit.m_Collider == colId)
                         continue;
 
-                    Collider hCol = _overPenHits[i].collider;
-                    if (hCol == null || hCol.Pointer == IntPtr.Zero || hCol.isTrigger || hCol.Pointer == col.Pointer)
+                    Collider hCol = penHit.collider;
+                    if (!AiCore.IsUnityAlive(hCol) || hCol.isTrigger || hCol.Pointer == col.Pointer)
                         continue;
 
                     Transform hTr = hCol.transform;
@@ -921,31 +1019,32 @@ namespace EasyRed2HumanAI
                     if (IsTransformDescendantOf(hTr, victimTrPtr))
                         continue;
 
-                    float d = Vector3.Dot(_overPenHits[i].point - hit.point, dir);
+                    float d = AiCore.VecDot(AiCore.VecSub(penHit.m_Point, hit.m_Point), in dir);
                     if (d > 0.005f && d < nearestOtherDist)
                         nearestOtherDist = d;
                 }
 
                 for (int i = 0; i < hitCount; i++)
                 {
-                    if (colId != 0 && _overPenHits[i].colliderInstanceID == colId)
+                    RaycastHit penHit = _overPenHits[i];
+                    if (colId != 0 && penHit.m_Collider == colId)
                         continue;
 
-                    float forwardD = Vector3.Dot(_overPenHits[i].point - hit.point, dir);
+                    float forwardD = AiCore.VecDot(AiCore.VecSub(penHit.m_Point, hit.m_Point), in dir);
                     if (forwardD >= nearestOtherDist)
                         continue;
 
-                    Collider hCol = _overPenHits[i].collider;
-                    if (hCol == null || hCol.Pointer == IntPtr.Zero || hCol.isTrigger || hCol.Pointer == col.Pointer)
+                    Collider hCol = penHit.collider;
+                    if (!AiCore.IsUnityAlive(hCol) || hCol.isTrigger || hCol.Pointer == col.Pointer)
                         continue;
 
                     if (!IsTransformDescendantOf(hCol.transform, victimTrPtr))
                         continue;
 
                     float subExit = forwardD + 0.14f;
-                    if (hCol.Raycast(new Ray(_overPenHits[i].point + dir * 0.70f, -dir), out RaycastHit vBack, 0.69f))
+                    if (hCol.Raycast(new Ray(AiCore.VecAddScaled(penHit.m_Point, in dir, 0.70f), AiCore.VecScale(in dir, -1f)), out RaycastHit vBack, 0.69f))
                     {
-                        float bd = Vector3.Dot(vBack.point - hit.point, dir);
+                        float bd = AiCore.VecDot(AiCore.VecSub(vBack.m_Point, hit.m_Point), in dir);
                         if (bd > forwardD && bd <= 1.25f)
                             subExit = bd;
                     }
@@ -980,14 +1079,14 @@ namespace EasyRed2HumanAI
                     exitDist = nearestOtherDist - 0.025f;
                 }
 
-                Vector3 exitPos = hit.point + dir * exitDist;
-                Vector3 jitter = new Vector3(
-                    Mathf.Sin(hit.point.x * 41.3f + hit.point.z * 17.9f) * deflectionRad,
-                    Mathf.Cos(hit.point.y * 31.7f + hit.point.x * 23.1f) * (deflectionRad * 0.85f),
-                    Mathf.Sin(hit.point.z * 47.1f + hit.point.y * 19.7f) * deflectionRad);
-                Vector3 exitDir = (dir + jitter).normalized;
+                Vector3 exitPos = AiCore.VecAddScaled(hit.m_Point, in dir, exitDist);
+                Vector3 rawExitDir = AiCore.Vec3(
+                    dir.x + MathF.Sin(hit.m_Point.x * 41.3f + hit.m_Point.z * 17.9f) * deflectionRad,
+                    dir.y + MathF.Cos(hit.m_Point.y * 31.7f + hit.m_Point.x * 23.1f) * (deflectionRad * 0.85f),
+                    dir.z + MathF.Sin(hit.m_Point.z * 47.1f + hit.m_Point.y * 19.7f) * deflectionRad);
+                Vector3 exitDir = AiCore.VecNorm(in rawExitDir);
 
-                SpawnPenetratedContinuationBullet(bullet, bulletData, exitPos, exitDir, exitSpeed);
+                SpawnPenetratedContinuationBullet(bullet, bulletData, shooter, exitPos, exitDir, exitSpeed);
                 HumanOverPenetrationsCount++;
                 AiCore.LogDebug(
                     "Ballistics",
@@ -997,6 +1096,7 @@ namespace EasyRed2HumanAI
 
             public static void Finalizer(BulletInstance __instance, bool __state)
             {
+                _activeOnHitShooter = null;
                 if (__state && !ReferenceEquals(__instance, null) && __instance.Pointer != IntPtr.Zero)
                 {
                     try { __instance.canDamage = false; } catch { }
@@ -1103,17 +1203,19 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value || __instance == null || __0 == null || __0.Pointer == IntPtr.Zero)
+                    if (!VisionConfig.EnableMod.Value || ReferenceEquals(__instance, null) || __instance.Pointer == IntPtr.Zero || !AiCore.IsUnityAlive(__0))
                         return;
 
                     Vector3 cur = __instance.curPos;
-                    if (cur.sqrMagnitude > 0.01f && (cur - __instance.startPosition).sqrMagnitude > 0.25f && __0.transform != null)
+                    Transform fxTr = __0.transform;
+                    Vector3 deltaStart = AiCore.VecSub(in cur, __instance.startPosition);
+                    if (AiCore.VecSqrMag(in cur) > 0.01f && AiCore.VecSqrMag(in deltaStart) > 0.25f && AiCore.IsUnityAlive(fxTr))
                     {
-                        __0.transform.position = cur;
+                        fxTr.position = cur;
                         Vector3 vel = __instance.curVelocity;
-                        if (vel.sqrMagnitude > 0.01f)
+                        if (AiCore.VecSqrMag(in vel) > 0.01f)
                         {
-                            __0.transform.rotation = Quaternion.LookRotation(vel.normalized);
+                            fxTr.rotation = Quaternion.LookRotation(AiCore.VecNorm(in vel));
                         }
                     }
 
@@ -1130,11 +1232,11 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value || __instance == null)
+                    if (!VisionConfig.EnableMod.Value || ReferenceEquals(__instance, null) || __instance.Pointer == IntPtr.Zero)
                         return;
 
                     TracerBehaviour tracer = __instance.tracerInstance;
-                    if (tracer != null && tracer.Pointer != IntPtr.Zero && tracer.gameObject != null)
+                    if (AiCore.IsUnityAlive(tracer) && AiCore.IsUnityAlive(tracer.gameObject))
                     {
                         ClearTracerTrailsCached(tracer.gameObject);
                     }
@@ -1155,14 +1257,14 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value || __instance == null)
+                    if (!VisionConfig.EnableMod.Value || ReferenceEquals(__instance, null) || __instance.Pointer == IntPtr.Zero)
                         return true;
 
                     // Plunging mortar and heavy indirect-fire artillery shells should detonate/impact cleanly
                     // rather than bouncing at bizarre 90-degree angles off tree canopies or roof edges.
                     if (__instance.isMortar ||
-                        (__3 != null && __3.caliber >= 50.0f &&
-                         (__1.y <= -0.32f || (__instance.startPosition.y - __4.point.y) >= 18.0f)))
+                        (!ReferenceEquals(__3, null) && __3.Pointer != IntPtr.Zero && __3.caliber >= 50.0f &&
+                         (__1.y <= -0.32f || (__instance.startPosition.y - __4.m_Point.y) >= 18.0f)))
                     {
                         __result = false;
                         return false;
@@ -1638,8 +1740,61 @@ namespace EasyRed2HumanAI
         // Prevent vanilla NullReferenceException (and ~175ms exception hitch) in ResourcesManager.FactionCanDamageFaction
         // when unowned map/artillery shrapnel or projectiles from a despawned shooter hit a VehicleDamagablePart or Soldier.
         [HarmonyPatch(typeof(ResourcesManager), nameof(ResourcesManager.FactionCanDamageFaction))]
+        [NativeDetourTarget(typeof(ResourcesManager), nameof(ResourcesManager.FactionCanDamageFaction), typeof(Soldier), typeof(string))]
         public static class ResourcesManager_FactionCanDamageFaction_Patch
         {
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+            private delegate byte NativeFactionCanDamageDelegate(IntPtr shooterPtr, IntPtr hitFactionPtr, IntPtr methodInfo);
+
+            private static INativeDetour _nativeDetour;
+            private static NativeFactionCanDamageDelegate _nativeDetourDelegate;
+            private static NativeFactionCanDamageDelegate _origFactionCanDamage;
+
+            internal static bool InstallNativeDetour()
+            {
+                if (_nativeDetour != null && _origFactionCanDamage != null)
+                    return true;
+                try
+                {
+                    if (!OperatingSystem.IsWindows() || IntPtr.Size != 8)
+                        return false;
+
+                    RuntimeHelpers.RunClassConstructor(typeof(ResourcesManager).TypeHandle);
+                    FieldInfo fi = typeof(ResourcesManager).GetField(
+                        "NativeMethodInfoPtr_FactionCanDamageFaction_Public_Static_Boolean_Soldier_String_0",
+                        BindingFlags.NonPublic | BindingFlags.Static);
+                    IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
+                    if (methodInfoPtr == IntPtr.Zero)
+                    {
+                        IntPtr cls = Il2CppClassPointerStore<ResourcesManager>.NativeClassPtr;
+                        if (cls != IntPtr.Zero)
+                            methodInfoPtr = IL2CPP.GetIl2CppMethod(cls, true, "FactionCanDamageFaction", "System.Boolean", "Soldier", "System.String");
+                    }
+                    if (methodInfoPtr == IntPtr.Zero)
+                        return false;
+                    IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
+                    if (fnPtr == IntPtr.Zero)
+                        return false;
+
+                    _nativeDetourDelegate = NativeFactionCanDamageDetour;
+                    _nativeDetour = INativeDetour.CreateAndApply(fnPtr, _nativeDetourDelegate, out _origFactionCanDamage);
+                    return _nativeDetour != null && _origFactionCanDamage != null;
+                }
+                catch
+                {
+                    return false;
+                }
+            }
+
+            private static byte NativeFactionCanDamageDetour(IntPtr shooterPtr, IntPtr hitFactionPtr, IntPtr methodInfo)
+            {
+                if (shooterPtr == IntPtr.Zero || AiCore.IsIl2CppStringNullOrEmptyFast(hitFactionPtr))
+                    return 1;
+                return _origFactionCanDamage != null
+                    ? _origFactionCanDamage(shooterPtr, hitFactionPtr, methodInfo)
+                    : (byte)1;
+            }
+
             public static bool Prefix(Soldier __0, string __1, ref bool __result)
             {
                 if (__0 == null || __0.Pointer == IntPtr.Zero || string.IsNullOrEmpty(__1))

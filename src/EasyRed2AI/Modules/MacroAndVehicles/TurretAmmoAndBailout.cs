@@ -1,6 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using BepInEx.Unity.IL2CPP.Hook;
 using HarmonyLib;
+using Il2CppInterop.Runtime;
 using UnityEngine;
 
 namespace EasyRed2HumanAI
@@ -1414,20 +1419,89 @@ namespace EasyRed2HumanAI
         }
 
         [HarmonyPatch(typeof(TurretGun), nameof(TurretGun.SelectBestAmmo), new Type[] { typeof(Spottable) })]
+        [NativeDetourTarget(typeof(TurretGun), nameof(TurretGun.SelectBestAmmo), typeof(Spottable))]
         public static class TurretGun_SelectBestAmmo_Patch
         {
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+            private delegate byte NativeSelectBestAmmoDelegate(IntPtr selfPtr, IntPtr targetPtr, IntPtr methodInfo);
+
+            private static INativeDetour _nativeDetour;
+            private static NativeSelectBestAmmoDelegate _nativeDetourDelegate;
+            private static NativeSelectBestAmmoDelegate _origSelectBestAmmo;
+
+            internal static bool InstallNativeDetour()
+            {
+                if (_nativeDetour != null && _origSelectBestAmmo != null)
+                    return true;
+                try
+                {
+                    if (!OperatingSystem.IsWindows() || IntPtr.Size != 8)
+                        return false;
+
+                    RuntimeHelpers.RunClassConstructor(typeof(TurretGun).TypeHandle);
+                    FieldInfo fi = typeof(TurretGun).GetField(
+                        "NativeMethodInfoPtr_SelectBestAmmo_Public_Virtual_Boolean_Spottable_0",
+                        BindingFlags.NonPublic | BindingFlags.Static);
+                    IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
+                    if (methodInfoPtr == IntPtr.Zero)
+                    {
+                        IntPtr cls = Il2CppClassPointerStore<TurretGun>.NativeClassPtr;
+                        if (cls != IntPtr.Zero)
+                            methodInfoPtr = IL2CPP.GetIl2CppMethod(cls, false, "SelectBestAmmo", "System.Boolean", "Spottable");
+                    }
+                    if (methodInfoPtr == IntPtr.Zero)
+                        return false;
+                    IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
+                    if (fnPtr == IntPtr.Zero)
+                        return false;
+
+                    _nativeDetourDelegate = NativeSelectBestAmmoDetour;
+                    _nativeDetour = INativeDetour.CreateAndApply(fnPtr, _nativeDetourDelegate, out _origSelectBestAmmo);
+                    return _nativeDetour != null && _origSelectBestAmmo != null;
+                }
+                catch
+                {
+                    return false;
+                }
+            }
+
+            private static byte NativeSelectBestAmmoDetour(IntPtr selfPtr, IntPtr targetPtr, IntPtr methodInfo)
+            {
+                byte orig = _origSelectBestAmmo != null ? _origSelectBestAmmo(selfPtr, targetPtr, methodInfo) : (byte)0;
+                if (!VisionConfig.EnableMod.Value ||
+                    !VisionConfig.EnableSmartVehicleAmmoSelection.Value ||
+                    selfPtr == IntPtr.Zero ||
+                    targetPtr == IntPtr.Zero)
+                {
+                    return orig;
+                }
+
+                bool res = orig != 0;
+                TurretGun tg = Il2CppInterop.Runtime.Runtime.Il2CppObjectPool.Get<TurretGun>(selfPtr);
+                EvaluateSelectBestAmmoPostfix(tg, targetPtr, null, ref res);
+                return res ? (byte)1 : (byte)0;
+            }
+
             public static void Postfix(TurretGun __instance, Spottable __0, ref bool __result)
+            {
+                if (!VisionConfig.EnableMod.Value ||
+                    !VisionConfig.EnableSmartVehicleAmmoSelection.Value ||
+                    __instance == null ||
+                    __0 == null ||
+                    __0.Pointer == IntPtr.Zero)
+                {
+                    return;
+                }
+
+                EvaluateSelectBestAmmoPostfix(__instance, __0.Pointer, __0, ref __result);
+            }
+
+            private static void EvaluateSelectBestAmmoPostfix(TurretGun __instance, IntPtr targetPtr, Spottable targetOrNull, ref bool __result)
             {
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value ||
-                        !VisionConfig.EnableSmartVehicleAmmoSelection.Value ||
-                        __instance == null ||
-                        __0 == null ||
-                        __0.Pointer == IntPtr.Zero)
-                    {
+                    if (__instance == null || targetPtr == IntPtr.Zero)
                         return;
-                    }
 
                     var weapons = __instance.weapons;
                     if (weapons == null || weapons.Length == 0)
@@ -1435,20 +1509,44 @@ namespace EasyRed2HumanAI
 
                     int selW = __instance.selectedWeapon_id;
                     int selA = __instance.selectedAmmo_id;
-                    float now = Time.time;
+                    float now = AiCore.FastTime;
                     Vehicle rootVeh = __instance.rootVehicle;
                     InventoryManager inv = rootVeh != null ? rootVeh.GetInventory() : null;
 
-                    // 1. Classify target: Aircraft vs. Armored Vehicle (Hull >= 8mm) vs. Soft/Infantry/Emplacement
-                    bool isAirTarget = __0.IsAirVehicle();
+                    // 1. Classify target without pool eviction: Aircraft vs. Armored Vehicle (Hull >= 8mm) vs. Soft/Infantry/Emplacement
+                    bool isAirTarget;
                     bool isArmoredTarget = false;
                     float targetArmorMm = 0f;
-                    Soldier targetSol = !isAirTarget ? __0.TryCast<Soldier>() : null;
+                    Soldier targetSol = null;
+                    Vehicle targetVeh = null;
+
+                    AiCore.TryResolveSpottableByPtr(targetPtr, out AiCore.SoldierFastHandles tgtSolH, out AiCore.VehicleFastHandles tgtVehH, out _);
+                    if (tgtVehH != null)
+                    {
+                        isAirTarget = tgtVehH.IsAir;
+                        targetVeh = tgtVehH.Ref;
+                    }
+                    else if (tgtSolH != null)
+                    {
+                        isAirTarget = false;
+                        targetSol = tgtSolH.Ref;
+                    }
+                    else
+                    {
+                        targetOrNull ??= AiCore.GetCachedSpottableByPtr(targetPtr);
+                        if (ReferenceEquals(targetOrNull, null))
+                            return;
+                        isAirTarget = targetOrNull.IsAirVehicle();
+                        if (!isAirTarget)
+                        {
+                            targetSol = targetOrNull.TryCast<Soldier>();
+                            targetVeh = targetOrNull.TryCast<Vehicle>();
+                        }
+                    }
 
                     if (!isAirTarget)
                     {
-                        Vehicle targetVeh = __0.TryCast<Vehicle>();
-                        if (targetVeh == null && targetSol != null && targetSol.IsOnVehicle())
+                        if (targetVeh == null && targetSol != null && AiCore.IsOnVehicleFast(targetSol))
                         {
                             Vehicle seatVeh = targetSol.GetCurrentVehicle();
                             if (seatVeh != null && seatVeh.Pointer != IntPtr.Zero)
@@ -1525,7 +1623,13 @@ namespace EasyRed2HumanAI
                         // preferring APHE when penetration suffices to pierce the target's armor, and APCR/HEAT when
                         // maximum penetration is required. Fall back to heavy HE (>= 37mm) before coaxial MGs.
                         float dist = __instance.transform != null
-                            ? Vector3.Distance(__instance.transform.position, __0.GetPosition())
+                            ? Vector3.Distance(
+                                __instance.transform.position,
+                                (tgtVehH != null && AiCore.IsUnityAlive(tgtVehH.Tr))
+                                    ? AiCore.FastGetPosition(tgtVehH.Tr)
+                                    : (targetVeh != null && targetVeh.transform != null
+                                        ? targetVeh.transform.position
+                                        : (targetOrNull ??= AiCore.GetCachedSpottableByPtr(targetPtr)).GetPosition()))
                             : 100f;
                         float penThreshold = Mathf.Max(8f, targetArmorMm * 0.85f);
                         float bestArmorScore = -1f;
@@ -1676,7 +1780,11 @@ namespace EasyRed2HumanAI
                             targetSol != null &&
                             !targetSol.IsOnVehicle())
                         {
-                            Vector3 softPos = targetSol.transform != null ? targetSol.transform.position : __0.GetPosition();
+                            Vector3 softPos = (tgtSolH != null && AiCore.IsUnityAlive(tgtSolH.Tr))
+                                ? AiCore.GetCachedPosition(tgtSolH, AiCore.FastFrameCount)
+                                : (targetSol.transform != null
+                                    ? targetSol.transform.position
+                                    : (targetOrNull ??= AiCore.GetCachedSpottableByPtr(targetPtr)).GetPosition());
                             softDist = __instance.transform != null
                                 ? Vector3.Distance(__instance.transform.position, softPos)
                                 : 80f;

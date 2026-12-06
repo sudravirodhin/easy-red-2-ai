@@ -2380,6 +2380,10 @@ namespace EasyRed2HumanAI
             return aliveFootFollowers == 0 || (closeFollowers * 2 >= aliveFootFollowers);
         }
 
+        private static readonly float[] _contourLatWeights = { 0.90f, -0.90f, 1.0f, -1.0f };
+        private static readonly float[] _contourFwdWeights = { 0.44f, 0.44f, 0.0f, 0.0f };
+        private static readonly float[] _contourDistances = { 22.0f, 26.0f, 18.0f };
+
         private static bool TryFindSquadHillsideContourPoint(
             Vector3 leaderPos,
             Vector3 objPos,
@@ -2387,32 +2391,32 @@ namespace EasyRed2HumanAI
             int stallCount,
             out Vector3 detourPos)
         {
-            detourPos = Vector3.zero;
-            Vector3 toObj = objPos - leaderPos;
-            toObj.y = 0f;
-            if (toObj.sqrMagnitude < 16.0f)
+            detourPos = AiCore.VecZero;
+            Vector3 toObj = new Vector3(objPos.x - leaderPos.x, 0f, objPos.z - leaderPos.z);
+            float sqMag = AiCore.VecSqrMag(in toObj);
+            if (sqMag < 16.0f)
                 return false;
 
-            Vector3 fwd = toObj.normalized;
+            Vector3 fwd = AiCore.VecScale(in toObj, 1f / AiCore.Sqrt(sqMag));
             Vector3 right = new Vector3(fwd.z, 0f, -fwd.x);
             int primarySign = ((AiCore.GetDeterministicHash(sqPtr, stallCount) & 1) == 0) ? 1 : -1;
             int moveMask = AiCore.GetMovementObstacleMask();
             bool hasWater = AiCore.TryGetActiveWaterLevel(out float waterLevel);
+            Vector3 rayOrigin = new Vector3(leaderPos.x, leaderPos.y + 1.1f, leaderPos.z);
 
-            float[] latWeights = { 0.90f, -0.90f, 1.0f, -1.0f };
-            float[] fwdWeights = { 0.44f, 0.44f, 0.0f, 0.0f };
-            float[] distances = { 22.0f, 26.0f, 18.0f };
-
-            for (int i = 0; i < latWeights.Length; i++)
+            for (int i = 0; i < _contourLatWeights.Length; i++)
             {
-                Vector3 dir = (right * (latWeights[i] * primarySign) + fwd * fwdWeights[i]).normalized;
-                for (int dIdx = 0; dIdx < distances.Length; dIdx++)
+                float rw = _contourLatWeights[i] * primarySign;
+                float fw = _contourFwdWeights[i];
+                Vector3 rawDir = new Vector3(right.x * rw + fwd.x * fw, 0f, right.z * rw + fwd.z * fw);
+                Vector3 dir = AiCore.VecNorm(in rawDir);
+                for (int dIdx = 0; dIdx < _contourDistances.Length; dIdx++)
                 {
-                    float dist = distances[dIdx];
-                    if (Physics.Raycast(leaderPos + Vector3.up * 1.1f, dir, Mathf.Min(dist, 12.0f), moveMask, QueryTriggerInteraction.Ignore))
+                    float dist = _contourDistances[dIdx];
+                    if (Physics.Raycast(rayOrigin, dir, AiCore.Min(dist, 12.0f), moveMask, QueryTriggerInteraction.Ignore))
                         continue;
 
-                    Vector3 cand = leaderPos + dir * dist;
+                    Vector3 cand = AiCore.VecAddScaled(in leaderPos, in dir, dist);
                     float detourLift = dist * 1.35f;
                     if (!AiCore.TrySnapWalkableGroundProbe(leaderPos, cand, detourLift, detourLift * 2.0f, 0.60f, 2.4f, hasWater, waterLevel, out Vector3 snappedDetour))
                         continue;

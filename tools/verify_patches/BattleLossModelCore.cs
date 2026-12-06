@@ -64,6 +64,10 @@ namespace UnityEngine
         public Vector3 normal;
         internal Collider _collider;
         public Collider collider => _collider;
+        public Vector3 m_Point => point;
+        public Vector3 m_Normal => normal;
+        public int m_Collider => _collider != null ? System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(_collider) : 0;
+        public float m_Distance => 0f;
     }
 
     public static class Physics
@@ -365,6 +369,17 @@ namespace EasyRed2HumanAI
         public static bool IsTerrainCollider(Collider col) => col != null && col.IsTerrain;
         public static bool IsVehicleCollider(Collider col) => col != null && col.IsVehicle;
         public static bool TryGetActiveWaterLevel(out float wl) { wl = t_waterLevel; return t_hasWater; }
+        public static bool IsUnityAlive(object o) => o != null;
+        public static float Abs(float v) => v < 0f ? -v : v;
+        public static float Min(float a, float b) => a < b ? a : b;
+        public static float Max(float a, float b) => a > b ? a : b;
+        public static float Clamp(float v, float mn, float mx) => v < mn ? mn : (v > mx ? mx : v);
+        public static float Clamp01(float v) => v < 0f ? 0f : (v > 1f ? 1f : v);
+        public static float Lerp(float a, float b, float t) => a + (b - a) * Clamp01(t);
+        public static float Sqrt(float v) => MathF.Sqrt(v);
+        public static Vector3 Vec3(float x, float y, float z) => new Vector3(x, y, z);
+        public static Vector3 VecAddScaled(in Vector3 a, in Vector3 dir, float s) => new Vector3(a.x + dir.x * s, a.y + dir.y * s, a.z + dir.z * s);
+        public static Vector3 VecDown => new Vector3(0f, -1f, 0f);
     }
 
     public static partial class VeteranAndTacticsPatches

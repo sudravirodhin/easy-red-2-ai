@@ -6,9 +6,9 @@ labels: bug
 ---
 
 ## Environment
-- **Battle Hardened Version:** *(e.g. `v0.9.9`)*
+- **Battle Hardened Version:** *(e.g. `v1.0.0`)*
 - **Easy Red 2 Steam Build / Branch:** *(e.g. Build `921` / Public)*
-- **OS / Runtime:** *(e.g. Windows 11 / Linux Steam Deck Proton Experimental)*
+- **OS / Runtime:** *(e.g. Windows 11 / Linux Steam Deck Proton Experimental / macOS)*
 - **Mode:** *(Singleplayer / Co-op Host / Co-op Client — note whether teammates are modded or vanilla)*
 - **Other Installed BepInEx / Workshop Mods:** *(e.g. Realism Overhaul, Gunplay Overhaul, Workshop map)*
 
@@ -21,5 +21,7 @@ labels: bug
 3. Does toggling the mod OFF via **`F8`** immediately return behavior to vanilla? *(Yes / No / Not tested)*
 
 ## Logs & Diagnostics (Please Attach!)
-- **`BepInEx/LogOutput.log`** *(drag & drop or paste relevant errors/`[HitchAutopsy]` lines)*
-- **Optional:** If reproducible and you toggled `EnableBotActionTrace` or `EnableHitchFlightRecorder` under `F6 -> 5. Optimizations & QoL -> Developer Diagnostics`, attach `BepInEx/BotActionTrace.jsonl`.
+All debug logging and flight recorders ship **OFF by default** for zero runtime overhead. Please attach the logs from the session so we can diagnose the exact root cause:
+- **`Easy Red 2\BepInEx\LogOutput.log`** *(most important — drag & drop directly onto this GitHub issue; captures the startup banner, Harmony/`NativeDetour` patch status, and any runtime errors)*
+- **`%USERPROFILE%\AppData\LocalLow\Corvostudio\Easy Red 2\Player.log`** *(Unity engine & crash log — especially helpful for freezes or CTDs)*
+- **Optional Reproduction Diagnostics (All OFF by default):** If a frame hitch, stutter, or AI decision bug is reproducible, temporarily enable **`Hitch Flight Recorder`**, **`Per-Bot Action Trace`** (`Easy Red 2\BepInEx\BotActionTrace.jsonl`), and/or **`Emergent Signal Debug Telemetry`** under **`F6 -> 5. Optimizations & QoL -> Performance & Diagnostics (Default OFF)`**, reproduce briefly, attach the resulting `LogOutput.log` and `BotActionTrace.jsonl`, and toggle them back OFF when finished.

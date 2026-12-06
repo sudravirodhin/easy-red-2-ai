@@ -1657,6 +1657,10 @@ namespace EasyRed2HumanAI
         [HarmonyPatch(typeof(Soldier), nameof(Soldier.RefreshAnimatorState))]
         public static class Soldier_RefreshAnimatorState_Patch
         {
+            private static readonly int AnimHashSurrended = Animator.StringToHash("Surrended");
+            private static readonly int AnimHashInjured = Animator.StringToHash("Injured");
+            private static readonly int AnimHashStartInjured = Animator.StringToHash("StartInjured");
+
             public static void Postfix(Soldier __instance)
             {
                 try
@@ -1670,30 +1674,30 @@ namespace EasyRed2HumanAI
 
                     if ((__instance.IsInjured || !__instance.IsAlive) && !__instance.IsDead)
                     {
-                        anim.SetBool("Surrended", false);
-                        anim.SetBool("Injured", true);
+                        anim.SetBool(AnimHashSurrended, false);
+                        anim.SetBool(AnimHashInjured, true);
                         if (anim.layerCount > 1)
                             anim.SetLayerWeight(1, 0f);
-                        if (!__instance.IsOnVehicle())
+                        if (!AiCore.IsOnVehicleFast(__instance))
                         {
-                            anim.ResetTrigger("StartInjured");
+                            anim.ResetTrigger(AnimHashStartInjured);
                             __instance.ForceAnimatorState("Injured", 0, 0f);
                         }
                     }
                     else if (__instance.IsAlive && !__instance.IsInjured)
                     {
-                        anim.ResetTrigger("StartInjured");
-                        anim.SetBool("Injured", false);
-                        if (__instance.HasSurrended())
+                        anim.ResetTrigger(AnimHashStartInjured);
+                        anim.SetBool(AnimHashInjured, false);
+                        if (AiCore.HasSurrendedFast(__instance))
                         {
                             AiCore.SoldierFastHandles h = AiCore.GetOrCreateSoldierHandles(__instance);
                             if (h != null && h.IsRetreatDespawning)
                             {
-                                anim.SetBool("Surrended", false);
+                                anim.SetBool(AnimHashSurrended, false);
                             }
                             else
                             {
-                                anim.SetBool("Surrended", true);
+                                anim.SetBool(AnimHashSurrended, true);
                                 if (anim.layerCount > 1)
                                     anim.SetLayerWeight(1, 1.0f);
                             }

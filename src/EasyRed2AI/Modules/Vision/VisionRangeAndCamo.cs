@@ -1,6 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using BepInEx.Unity.IL2CPP.Hook;
 using HarmonyLib;
+using Il2CppInterop.Runtime;
 using UnityEngine;
 
 namespace EasyRed2HumanAI
@@ -59,6 +64,7 @@ namespace EasyRed2HumanAI
         private const int GunfireRingMask = GunfireRingSize - 1;
         private static readonly RecentGunfireEntry[] _gunfireRing = new RecentGunfireEntry[GunfireRingSize];
         private static int _gunfireRingHead;
+        private static float _lastExplosionRecordedTime = -999f;
         private static int _explosionSeqCounter = 1;
 
         private const int FootstepRingSize = 32;
@@ -75,19 +81,20 @@ namespace EasyRed2HumanAI
             return isSprinting ? 18.0f : 11.5f;
         }
 
-        private static void RecordSoldierFootstep(Soldier s)
+        private static void RecordSoldierFootstep(AiCore.SoldierFastHandles h)
         {
-            if (s == null || s.Pointer == IntPtr.Zero || s.transform == null)
+            if (h == null || ReferenceEquals(h.Ref, null) || h.Tr == null)
                 return;
 
+            Soldier s = h.Ref;
             // Prone = silent; quiet crouch-walk = 4.5m; crouch-sprint = 7.0m; standing = 11.5m/18.0m.
             if (s.m_pose == SoldierPose.Prone)
                 return;
 
             float now = Time.time;
-            IntPtr ptr = s.Pointer;
-            Vector3 pos = s.transform.position;
-            string fac = AiCore.GetCachedFaction(s);
+            IntPtr ptr = h.Ptr;
+            Vector3 pos = h.Tr.position;
+            string fac = AiCore.GetCachedFaction(h, now);
             if (string.IsNullOrEmpty(fac))
                 return;
 
@@ -116,28 +123,6 @@ namespace EasyRed2HumanAI
             };
         }
 
-        internal static bool HasAnyLoudEventNear(Vector3 observerPos, float maxRadius, float maxAgeSeconds, float now)
-        {
-            float maxDistSq = maxRadius * maxRadius;
-            for (int i = 0; i < GunfireRingSize; i++)
-            {
-                ref RecentGunfireEntry e = ref _gunfireRing[i];
-                if (e.ShooterPtr == IntPtr.Zero)
-                    continue;
-
-                float age = now - e.FiredTime;
-                if (age < 0f || age > maxAgeSeconds)
-                    continue;
-
-                float dx = e.Pos.x - observerPos.x;
-                float dy = e.Pos.y - observerPos.y;
-                float dz = e.Pos.z - observerPos.z;
-                if (dx * dx + dy * dy + dz * dz <= maxDistSq)
-                    return true;
-            }
-            return false;
-        }
-
         public static bool TryGetNearestCloseAcousticThreat(
             Vector3 observerPos,
             string observerFaction,
@@ -152,8 +137,9 @@ namespace EasyRed2HumanAI
             if (string.IsNullOrEmpty(observerFaction))
                 return false;
 
-            float gunRainMult = ComputeGunfireRainMaskMultiplier(AiCore.RainIntensity01);
-            float maxGunR = 20.0f * gunRainMult;
+            float rain01 = AiCore.RainIntensity01;
+            float deafening01 = ComputeAmbientAcousticDeafening01(observerPos, now);
+            float maxGunR = 20.0f * ComputeGunfireMaskMultiplier(rain01, deafening01);
             float maxGunRSq = maxGunR * maxGunR;
             float bestDistSq = 20.0f * 20.0f + 1.0f;
             bool found = false;
@@ -187,10 +173,7 @@ namespace EasyRed2HumanAI
                 found = true;
             }
 
-            float rain01 = AiCore.RainIntensity01;
-            float rainStepMult = rain01 > 0.05f ? Mathf.Lerp(1.0f, 0.55f, rain01) : 1.0f;
-            float combatStepMult = HasAnyLoudEventNear(observerPos, 35.0f, 3.0f, now) ? 0.62f : 1.0f;
-            float stepMaskMult = Mathf.Max(0.35f, rainStepMult * combatStepMult);
+            float stepMaskMult = ComputeFootstepMaskMultiplier(rain01, deafening01);
             for (int i = 0; i < FootstepRingSize; i++)
             {
                 ref FootstepEntry fe = ref _footstepRing[i];
@@ -336,6 +319,9 @@ namespace EasyRed2HumanAI
             float maxAudibleRadius,
             bool isExplosionImpact)
         {
+            if (isExplosionImpact && now > _lastExplosionRecordedTime)
+                _lastExplosionRecordedTime = now;
+
             if (!isExplosionImpact)
             {
                 // Coalesce rapid-fire bursts from the same shooter/turret so one MG42 doesn't evict 63 other shooters
@@ -370,12 +356,115 @@ namespace EasyRed2HumanAI
             return rain01 > 0.05f ? Mathf.Lerp(1.0f, 0.78f, Mathf.Clamp01(rain01)) : 1.0f;
         }
 
+        /// <summary>
+        /// Zero-allocation scan over recent explosions and local weapons fire computing observer ear-ringing /
+        /// ambient acoustic masking in [0..1]: 0.35 = nearby small arms, 0.50 = heavy turret fire,
+        /// 0.35..0.85 = nearby grenade/mortar/rocket blasts (up to 45m / 4.5s),
+        /// 0.45..1.0 = close heavy artillery / bomb blasts (up to 75m / 7.0s).
+        /// </summary>
+        public static float ComputeAmbientAcousticDeafening01(Vector3 observerPos, float now, bool explosionsOnly = false)
+        {
+            if (explosionsOnly && (_lastExplosionRecordedTime < -100f || now < _lastExplosionRecordedTime || now - _lastExplosionRecordedTime > 7.2f))
+                return 0f;
+
+            float maxDeaf = 0f;
+            for (int i = 0; i < GunfireRingSize; i++)
+            {
+                ref RecentGunfireEntry e = ref _gunfireRing[i];
+                if (e.ShooterPtr == IntPtr.Zero)
+                    continue;
+
+                float age = now - e.FiredTime;
+                if (age < 0f || age > 7.0f)
+                    continue;
+
+                float dx = e.Pos.x - observerPos.x;
+                float dy = e.Pos.y - observerPos.y;
+                float dz = e.Pos.z - observerPos.z;
+                float distSq = dx * dx + dy * dy + dz * dz;
+                float contrib = 0f;
+
+                if (e.IsExplosionImpact)
+                {
+                    if (e.MaxAudibleRadius >= 280.0f)
+                    {
+                        if (distSq <= 75.0f * 75.0f)
+                        {
+                            float dist = Mathf.Sqrt(distSq);
+                            float distFactor = dist <= 30.0f ? 1.0f : Mathf.Lerp(1.0f, 0.45f, (dist - 30.0f) / 45.0f);
+                            float timeFactor = age <= 2.5f ? 1.0f : Mathf.Clamp01(1.0f - (age - 2.5f) / 4.5f);
+                            contrib = distFactor * timeFactor;
+                        }
+                    }
+                    else if (age <= 4.5f && distSq <= 45.0f * 45.0f)
+                    {
+                        float dist = Mathf.Sqrt(distSq);
+                        float distFactor = dist <= 18.0f ? 0.85f : Mathf.Lerp(0.85f, 0.35f, (dist - 18.0f) / 27.0f);
+                        float timeFactor = age <= 1.5f ? 1.0f : Mathf.Clamp01(1.0f - (age - 1.5f) / 3.0f);
+                        contrib = distFactor * timeFactor;
+                    }
+                }
+                else if (!explosionsOnly && age <= 3.0f)
+                {
+                    if (e.MaxAudibleRadius >= 250.0f)
+                    {
+                        if (distSq <= 38.0f * 38.0f)
+                        {
+                            float timeFactor = age <= 1.5f ? 1.0f : Mathf.Clamp01(1.0f - (age - 1.5f) / 1.5f);
+                            contrib = 0.50f * timeFactor;
+                        }
+                    }
+                    else if (distSq <= 35.0f * 35.0f)
+                    {
+                        contrib = 0.35f;
+                    }
+                }
+
+                if (contrib > maxDeaf)
+                {
+                    maxDeaf = contrib;
+                    if (maxDeaf >= 0.999f)
+                        return 1.0f;
+                }
+            }
+
+            return Mathf.Clamp01(maxDeaf);
+        }
+
+        public static float ComputeFootstepMaskMultiplier(float rain01, float deafening01)
+        {
+            float rainMult = rain01 > 0.05f ? Mathf.Lerp(1.0f, 0.55f, Mathf.Clamp01(rain01)) : 1.0f;
+            float d = Mathf.Clamp01(deafening01);
+            float combatMult = d <= 0.35f
+                ? Mathf.Lerp(1.0f, 0.62f, d / 0.35f)
+                : Mathf.Lerp(0.62f, 0.15f, (d - 0.35f) / 0.65f);
+            return Mathf.Max(0.12f, rainMult * combatMult);
+        }
+
+        public static float ComputeGunfireMaskMultiplier(float rain01, float deafening01)
+        {
+            float rainMult = ComputeGunfireRainMaskMultiplier(rain01);
+            float d = Mathf.Clamp01(deafening01);
+            float blastMult = d > 0.35f ? Mathf.Lerp(1.0f, 0.55f, (d - 0.35f) / 0.65f) : 1.0f;
+            return Mathf.Max(0.45f, rainMult * blastMult);
+        }
+
         public static float ComputeVehicleEngineAudibleRadius(
             float vehicleMaxSoundDist,
             bool isTank,
             bool isMoving,
             float rain01,
             bool loudCombatNear)
+        {
+            return ComputeVehicleEngineAudibleRadius(vehicleMaxSoundDist, isTank, isMoving, rain01, loudCombatNear ? 0.35f : 0.0f);
+        }
+
+        public static float ComputeVehicleEngineAudibleRadius(
+            float vehicleMaxSoundDist,
+            bool isTank,
+            bool isMoving,
+            float rain01,
+            float deafening01)
         {
             float playerCap = vehicleMaxSoundDist > 10.0f
                 ? Mathf.Clamp(vehicleMaxSoundDist, 25.0f, 300.0f)
@@ -397,8 +486,11 @@ namespace EasyRed2HumanAI
             rawRadius = Mathf.Min(rawRadius, playerCap * 0.85f);
 
             float rainMult = rain01 > 0.05f ? Mathf.Lerp(1.0f, 0.65f, Mathf.Clamp01(rain01)) : 1.0f;
-            float combatMult = loudCombatNear ? 0.62f : 1.0f;
-            float maskMult = Mathf.Max(0.38f, rainMult * combatMult);
+            float d = Mathf.Clamp01(deafening01);
+            float combatMult = d <= 0.35f
+                ? Mathf.Lerp(1.0f, 0.62f, d / 0.35f)
+                : Mathf.Lerp(0.62f, 0.28f, (d - 0.35f) / 0.65f);
+            float maskMult = Mathf.Max(0.22f, rainMult * combatMult);
             return rawRadius * maskMult;
         }
 
@@ -440,7 +532,8 @@ namespace EasyRed2HumanAI
                 return false;
 
             float now = Time.time;
-            float rainMult = ComputeGunfireRainMaskMultiplier(AiCore.RainIntensity01);
+            float blastDeaf01 = ComputeAmbientAcousticDeafening01(observerPos, now, explosionsOnly: true);
+            float gunMaskMult = ComputeGunfireMaskMultiplier(AiCore.RainIntensity01, blastDeaf01);
             float maxDistSq = maxRadius * maxRadius;
             float bestDistSq = maxDistSq + 1f;
             bool found = false;
@@ -455,7 +548,7 @@ namespace EasyRed2HumanAI
                 if (age < 0f || age > maxAgeSeconds)
                     continue;
 
-                float entryCap = (e.MaxAudibleRadius > 0f ? e.MaxAudibleRadius : 200.0f) * rainMult;
+                float entryCap = (e.MaxAudibleRadius > 0f ? e.MaxAudibleRadius : 200.0f) * gunMaskMult;
                 float allowedSq = Mathf.Min(maxDistSq, entryCap * entryCap);
 
                 float dx = e.Pos.x - observerPos.x;
@@ -523,7 +616,8 @@ namespace EasyRed2HumanAI
                 return false;
 
             float now = Time.time;
-            float rainMult = ComputeGunfireRainMaskMultiplier(AiCore.RainIntensity01);
+            float blastDeaf01 = ComputeAmbientAcousticDeafening01(observerPos, now, explosionsOnly: true);
+            float gunMaskMult = ComputeGunfireMaskMultiplier(AiCore.RainIntensity01, blastDeaf01);
             float maxDistSq = maxRadius * maxRadius;
             float bestDistSq = maxDistSq + 1f;
             Vector3 weightedSum = Vector3.zero;
@@ -544,7 +638,7 @@ namespace EasyRed2HumanAI
                 if (age < 0f || age > maxAgeSeconds)
                     continue;
 
-                float entryCap = (e.MaxAudibleRadius > 0f ? e.MaxAudibleRadius : 200.0f) * rainMult;
+                float entryCap = (e.MaxAudibleRadius > 0f ? e.MaxAudibleRadius : 200.0f) * gunMaskMult;
                 float allowedSq = Mathf.Min(maxDistSq, entryCap * entryCap);
 
                 float dx = e.Pos.x - observerPos.x;
@@ -666,6 +760,8 @@ namespace EasyRed2HumanAI
 
             float now = Time.time;
             float rainMult = ComputeGunfireRainMaskMultiplier(AiCore.RainIntensity01);
+            float blastDeaf01 = ComputeAmbientAcousticDeafening01(observerPos, now, explosionsOnly: true);
+            float weaponMaskMult = ComputeGunfireMaskMultiplier(AiCore.RainIntensity01, blastDeaf01);
             bool found = false;
 
             for (int i = 0; i < GunfireRingSize; i++)
@@ -682,7 +778,8 @@ namespace EasyRed2HumanAI
                 float dx = e.Pos.x - observerPos.x;
                 float dz = e.Pos.z - observerPos.z;
                 float horizSq = dx * dx + dz * dz;
-                float cap = (e.MaxAudibleRadius > 0f ? e.MaxAudibleRadius : 200.0f) * rainMult;
+                float rawCap = e.MaxAudibleRadius > 0f ? e.MaxAudibleRadius : 200.0f;
+                float cap = rawCap * (e.IsExplosionImpact ? rainMult : weaponMaskMult);
                 if (horizSq > cap * cap || horizSq < (e.IsExplosionImpact ? 36.0f * 36.0f : 1.0f))
                     continue;
 
@@ -721,7 +818,7 @@ namespace EasyRed2HumanAI
             if (h == null)
                 return false;
 
-            float now = Time.time;
+            float now = AiCore.FastTime;
             if (s.pressTriggerRequest)
             {
                 h.Vision.LastFiredTime = now;
@@ -776,6 +873,7 @@ namespace EasyRed2HumanAI
         {
             Array.Clear(_gunfireRing, 0, GunfireRingSize);
             _gunfireRingHead = 0;
+            _lastExplosionRecordedTime = -999f;
             Array.Clear(_footstepRing, 0, FootstepRingSize);
             _footstepRingHead = 0;
             _nextCleanupTime = 0f;
@@ -820,11 +918,11 @@ namespace EasyRed2HumanAI
 
                     IntPtr visPtr = (h != null && h.Ai != null) ? AiCore.GetRawVisibleTargetPtr(h.Ai) : IntPtr.Zero;
                     bool targetIsVehicle = visPtr != IntPtr.Zero &&
-                                           (AiCore.TryGetVehicleHandles(visPtr, out AiCore.VehicleFastHandles visVh)
+                                           AiCore.TryResolveSpottableByPtr(visPtr, out AiCore.SoldierFastHandles visSolH, out AiCore.VehicleFastHandles visVh, out bool visNonUnit) &&
+                                           (visVh != null
                                                ? visVh.IsWheeledOrTank
-                                               : (!AiCore.TryGetSoldierHandles(visPtr, out _) &&
-                                                  h.Ai.visibleTarget != null &&
-                                                  h.Ai.visibleTarget.IsWheeledVehicleOrTank()));
+                                               : (visSolH == null && visNonUnit &&
+                                                  (AiCore.GetCachedSpottableByPtr(visPtr)?.IsWheeledVehicleOrTank() ?? false)));
                     if (VeteranAndTacticsPatches.IsBotGunClippedThroughWall(__instance, targetIsVehicle, shooterH: h))
                     {
                         __instance.SetGunTriggerPressed(false);
@@ -850,27 +948,96 @@ namespace EasyRed2HumanAI
         }
 
         [HarmonyPatch(typeof(Soldier), nameof(Soldier.TryPlayStepSound))]
+        [NativeDetourTarget(typeof(Soldier), nameof(Soldier.TryPlayStepSound))]
         public static class Soldier_TryPlayStepSound_Patch
         {
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+            private delegate byte NativeTryPlayStepSoundDelegate(IntPtr selfPtr, IntPtr methodInfo);
+
+            private static INativeDetour _nativeDetour;
+            private static NativeTryPlayStepSoundDelegate _nativeDetourDelegate;
+            private static NativeTryPlayStepSoundDelegate _origTryPlayStepSound;
+
+            internal static bool InstallNativeDetour()
+            {
+                if (_nativeDetour != null && _origTryPlayStepSound != null)
+                    return true;
+                try
+                {
+                    if (!OperatingSystem.IsWindows() || IntPtr.Size != 8)
+                        return false;
+
+                    RuntimeHelpers.RunClassConstructor(typeof(Soldier).TypeHandle);
+                    FieldInfo fi = typeof(Soldier).GetField(
+                        "NativeMethodInfoPtr_TryPlayStepSound_Public_Boolean_0",
+                        BindingFlags.NonPublic | BindingFlags.Static);
+                    IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
+                    if (methodInfoPtr == IntPtr.Zero)
+                    {
+                        IntPtr cls = Il2CppClassPointerStore<Soldier>.NativeClassPtr;
+                        if (cls != IntPtr.Zero)
+                            methodInfoPtr = IL2CPP.GetIl2CppMethod(cls, false, "TryPlayStepSound", "System.Boolean");
+                    }
+                    if (methodInfoPtr == IntPtr.Zero)
+                        return false;
+                    IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
+                    if (fnPtr == IntPtr.Zero)
+                        return false;
+
+                    _nativeDetourDelegate = NativeTryPlayStepSoundDetour;
+                    _nativeDetour = INativeDetour.CreateAndApply(fnPtr, _nativeDetourDelegate, out _origTryPlayStepSound);
+                    return _nativeDetour != null && _origTryPlayStepSound != null;
+                }
+                catch
+                {
+                    return false;
+                }
+            }
+
+            private static byte NativeTryPlayStepSoundDetour(IntPtr selfPtr, IntPtr methodInfo)
+            {
+                byte res = _origTryPlayStepSound != null ? _origTryPlayStepSound(selfPtr, methodInfo) : (byte)0;
+                if (res == 0 || !VisionConfig.EnableMod.Value || selfPtr == IntPtr.Zero)
+                    return res;
+
+                try
+                {
+                    AiCore.SoldierFastHandles stepH = AiCore.TryGetSoldierHandles(selfPtr, out AiCore.SoldierFastHandles existing)
+                        ? existing
+                        : (AiCore.IsUnityNativePtrAlive(selfPtr)
+                            ? AiCore.GetOrCreateSoldierHandles(Il2CppInterop.Runtime.Runtime.Il2CppObjectPool.Get<Soldier>(selfPtr))
+                            : null);
+                    if (stepH != null &&
+                        AiCore.IsUnityAlive(stepH.Tr) &&
+                        AiCore.IsAliveFast(stepH) &&
+                        !AiCore.IsSoldierInVehicleOrTransition(stepH.Ref) &&
+                        !AiCore.HasSurrendedFast(stepH.Ref))
+                    {
+                        RecordSoldierFootstep(stepH);
+                    }
+                }
+                catch { }
+                return res;
+            }
+
             public static void Postfix(Soldier __instance, bool __result)
             {
                 try
                 {
                     if (!__result ||
                         !VisionConfig.EnableMod.Value ||
-                        __instance == null ||
-                        !__instance.IsAlive ||
+                        !AiCore.IsUnityAlive(__instance) ||
                         AiCore.IsSoldierInVehicleOrTransition(__instance) ||
-                        __instance.HasSurrended())
+                        AiCore.HasSurrendedFast(__instance))
                     {
                         return;
                     }
 
                     AiCore.SoldierFastHandles stepH = AiCore.GetOrCreateSoldierHandles(__instance);
-                    if (stepH == null || stepH.Tr == null)
+                    if (stepH == null || !AiCore.IsUnityAlive(stepH.Tr) || !AiCore.IsAliveFast(stepH))
                         return;
 
-                    RecordSoldierFootstep(__instance);
+                    RecordSoldierFootstep(stepH);
                 }
                 catch { }
             }
@@ -923,15 +1090,15 @@ namespace EasyRed2HumanAI
 
             if (night01 > 0.05f)
             {
-                float denom = Mathf.Max(0.25f, vanillaNightDenom);
-                float silentNightDist = baseDist * Mathf.Lerp(1.0f, 0.30f, night01);
+                float denom = AiCore.Max(0.25f, vanillaNightDenom);
+                float silentNightDist = baseDist * AiCore.Lerp(1.0f, 0.30f, night01);
                 if (sinceShot >= 0f && sinceShot <= 1.85f)
                 {
                     // Active muzzle flare in darkness: pops starkly against night sky/ground (155m-215m in FOV cone),
                     // decaying rapidly over 1.85s so night shoot-and-scoot stealth works once firing stops!
                     float flare01 = 1.0f - (sinceShot / 1.85f);
-                    float flarePeakDist = baseDist * Mathf.Lerp(1.0f, 0.72f, night01) + Mathf.Lerp(85f, 130f, night01);
-                    float worldTargetDist = Mathf.Lerp(silentNightDist, flarePeakDist, flare01);
+                    float flarePeakDist = baseDist * AiCore.Lerp(1.0f, 0.72f, night01) + AiCore.Lerp(85f, 130f, night01);
+                    float worldTargetDist = AiCore.Lerp(silentNightDist, flarePeakDist, flare01);
                     return (worldTargetDist * camoMultiplier * opticMultiplier) / denom;
                 }
                 return (silentNightDist * camoMultiplier * opticMultiplier) / denom;
@@ -941,41 +1108,109 @@ namespace EasyRed2HumanAI
         }
 
         [HarmonyPatch(typeof(Soldier), nameof(Soldier.CamoDistanceAwareEnemies))]
+        [NativeDetourTarget(typeof(Soldier), nameof(Soldier.CamoDistanceAwareEnemies), typeof(bool))]
         public static class Soldier_CamoDistanceAwareEnemies_Patch
         {
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+            private delegate float NativeCamoDistanceAwareEnemiesDelegate(IntPtr selfPtr, byte aware, IntPtr methodInfo);
+
+            private static INativeDetour _nativeDetour;
+            private static NativeCamoDistanceAwareEnemiesDelegate _nativeDetourDelegate;
+            private static NativeCamoDistanceAwareEnemiesDelegate _origCamoDistance;
+
+            internal static bool InstallNativeDetour()
+            {
+                if (_nativeDetour != null && _origCamoDistance != null)
+                    return true;
+                try
+                {
+                    if (!OperatingSystem.IsWindows() || IntPtr.Size != 8)
+                        return false;
+
+                    RuntimeHelpers.RunClassConstructor(typeof(Soldier).TypeHandle);
+                    FieldInfo fi = typeof(Soldier).GetField(
+                        "NativeMethodInfoPtr_CamoDistanceAwareEnemies_Public_Single_Boolean_0",
+                        BindingFlags.NonPublic | BindingFlags.Static);
+                    IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
+                    if (methodInfoPtr == IntPtr.Zero)
+                    {
+                        IntPtr cls = Il2CppClassPointerStore<Soldier>.NativeClassPtr;
+                        if (cls != IntPtr.Zero)
+                            methodInfoPtr = IL2CPP.GetIl2CppMethod(cls, false, "CamoDistanceAwareEnemies", "System.Single", "System.Boolean");
+                    }
+                    if (methodInfoPtr == IntPtr.Zero)
+                        return false;
+                    IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
+                    if (fnPtr == IntPtr.Zero)
+                        return false;
+
+                    _nativeDetourDelegate = NativeCamoDistanceDetour;
+                    _nativeDetour = INativeDetour.CreateAndApply(fnPtr, _nativeDetourDelegate, out _origCamoDistance);
+                    return _nativeDetour != null && _origCamoDistance != null;
+                }
+                catch
+                {
+                    return false;
+                }
+            }
+
+            private static float NativeCamoDistanceDetour(IntPtr selfPtr, byte aware, IntPtr methodInfo)
+            {
+                if (!VisionConfig.EnableMod.Value || selfPtr == IntPtr.Zero)
+                    return _origCamoDistance != null ? _origCamoDistance(selfPtr, aware, methodInfo) : 0f;
+
+                try
+                {
+                    AiCore.SoldierFastHandles h = AiCore.TryGetSoldierHandles(selfPtr, out AiCore.SoldierFastHandles existing)
+                        ? existing
+                        : (AiCore.IsUnityNativePtrAlive(selfPtr)
+                            ? AiCore.GetOrCreateSoldierHandles(Il2CppInterop.Runtime.Runtime.Il2CppObjectPool.Get<Soldier>(selfPtr))
+                            : null);
+                    if (h != null && !ReferenceEquals(h.Ref, null))
+                        return EvaluateCamoDistance(h, h.Ref, aware != 0);
+                }
+                catch { }
+                return _origCamoDistance != null ? _origCamoDistance(selfPtr, aware, methodInfo) : 0f;
+            }
+
+            private static float EvaluateCamoDistance(AiCore.SoldierFastHandles h, Soldier s, bool aware)
+            {
+                float now = AiCore.FastTime;
+                float camoMultiplier = AiCore.GetCachedCamoMultiplier(h, now);
+                float night01 = (VisionConfig.EnableRealisticNightDarkness != null && VisionConfig.EnableRealisticNightDarkness.Value)
+                    ? AiCore.NightDarkness01
+                    : 0f;
+                float sinceShot = h.Vision.LastFiredTime > 0f ? (now - h.Vision.LastFiredTime) : 999f;
+                float firingBonus = night01 > 0.05f ? 0f : GetFiringVisibilityBonus(s);
+
+                return ComputeEffectiveSoldierSightRange(
+                    s.m_pose,
+                    aware,
+                    VisionConfig.PreserveStanceStealthInCombat.Value,
+                    VisionConfig.StandingSightRange.Value,
+                    VisionConfig.CrouchingSightRange.Value,
+                    VisionConfig.ProneSightRange.Value,
+                    VisionConfig.CombatAwareStanceMultiplier.Value,
+                    night01,
+                    AiCore.VanillaNightFactor,
+                    sinceShot,
+                    firingBonus,
+                    camoMultiplier,
+                    GetObserverOpticMultiplier());
+            }
+
             public static bool Prefix(Soldier __instance, bool __0, ref float __result)
             {
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value || ReferenceEquals(__instance, null) || __instance.Pointer == IntPtr.Zero)
+                    if (!VisionConfig.EnableMod.Value || !AiCore.IsUnityAlive(__instance))
                         return true;
 
                     AiCore.SoldierFastHandles h = AiCore.GetOrCreateSoldierHandles(__instance);
                     if (h == null)
                         return true;
 
-                    float now = Time.time;
-                    float camoMultiplier = AiCore.GetCachedCamoMultiplier(h, now);
-                    float night01 = (VisionConfig.EnableRealisticNightDarkness != null && VisionConfig.EnableRealisticNightDarkness.Value)
-                        ? AiCore.NightDarkness01
-                        : 0f;
-                    float sinceShot = h.Vision.LastFiredTime > 0f ? (now - h.Vision.LastFiredTime) : 999f;
-                    float firingBonus = night01 > 0.05f ? 0f : GetFiringVisibilityBonus(__instance);
-
-                    __result = ComputeEffectiveSoldierSightRange(
-                        __instance.m_pose,
-                        __0,
-                        VisionConfig.PreserveStanceStealthInCombat.Value,
-                        VisionConfig.StandingSightRange.Value,
-                        VisionConfig.CrouchingSightRange.Value,
-                        VisionConfig.ProneSightRange.Value,
-                        VisionConfig.CombatAwareStanceMultiplier.Value,
-                        night01,
-                        AiCore.VanillaNightFactor,
-                        sinceShot,
-                        firingBonus,
-                        camoMultiplier,
-                        GetObserverOpticMultiplier());
+                    __result = EvaluateCamoDistance(h, __instance, __0);
                     return false;
                 }
                 catch
@@ -1012,29 +1247,153 @@ namespace EasyRed2HumanAI
         }
 
         [HarmonyPatch(typeof(Creature), nameof(Creature.CanSee))]
+        [NativeDetourTarget(typeof(Creature), nameof(Creature.CanSee), typeof(Spottable))]
         public static class Creature_CanSee_Patch
         {
-            public static bool Prefix(Creature __instance, Spottable __0, ref bool __result, out long __state)
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+            private delegate byte NativeCanSeeDelegate(IntPtr selfPtr, IntPtr targetPtr, IntPtr methodInfo);
+
+            private static INativeDetour _nativeDetour;
+            private static NativeCanSeeDelegate _nativeDetourDelegate;
+            private static NativeCanSeeDelegate _origCanSee;
+
+            internal static bool InstallNativeDetour()
             {
-                long pStart = HitchProfiler.BeginModScope();
-                __state = pStart;
-                bool runVanillaLinecast = true;
+                if (_nativeDetour != null && _origCanSee != null)
+                    return true;
+                try
+                {
+                    RuntimeHelpers.RunClassConstructor(typeof(Creature).TypeHandle);
+                    FieldInfo fi = typeof(Creature).GetField("NativeMethodInfoPtr_CanSee_Public_Boolean_Spottable_0", BindingFlags.NonPublic | BindingFlags.Static);
+                    IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
+                    if (methodInfoPtr == IntPtr.Zero)
+                    {
+                        IntPtr cls = Il2CppClassPointerStore<Creature>.NativeClassPtr;
+                        if (cls != IntPtr.Zero)
+                            methodInfoPtr = IL2CPP.GetIl2CppMethod(cls, false, "CanSee", "System.Boolean", "Spottable");
+                    }
+                    if (methodInfoPtr == IntPtr.Zero)
+                        return false;
+                    IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
+                    if (fnPtr == IntPtr.Zero)
+                        return false;
+
+                    _nativeDetourDelegate = NativeCanSeeDetour;
+                    _nativeDetour = INativeDetour.CreateAndApply(fnPtr, _nativeDetourDelegate, out _origCanSee);
+                    return _nativeDetour != null && _origCanSee != null;
+                }
+                catch
+                {
+                    return false;
+                }
+            }
+
+            private static byte NativeCanSeeDetour(IntPtr selfPtr, IntPtr targetPtr, IntPtr methodInfo)
+            {
+                long totalStart = HitchProfiler.Begin();
                 _currentObserverOpticMultiplier = 1.0f;
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value || ReferenceEquals(__instance, null) || ReferenceEquals(__0, null))
-                        return true;
+                    if (!VisionConfig.EnableMod.Value || selfPtr == IntPtr.Zero || targetPtr == IntPtr.Zero)
+                        return _origCanSee != null ? _origCanSee(selfPtr, targetPtr, methodInfo) : (byte)0;
 
-                    if (!AiCore.TryResolveSpottableFast(__0, out AiCore.SoldierFastHandles targetSolH, out AiCore.VehicleFastHandles targetVehH))
+                    bool passThrough = EvaluateCanSeePrefix(
+                        selfPtr,
+                        targetPtr,
+                        out bool forcedResult,
+                        out bool runVanillaLinecast);
+
+                    byte res;
+                    if (!passThrough)
                     {
-                        __result = false;
+                        res = forcedResult ? (byte)1 : (byte)0;
+                    }
+                    else
+                    {
+                        if (runVanillaLinecast)
+                            HitchProfiler.RecordCanSeeLinecastPassThrough();
+                        res = _origCanSee != null ? _origCanSee(selfPtr, targetPtr, methodInfo) : (byte)0;
+                    }
+
+                    if (res == 0 && VisionConfig.EnableMod.Value)
+                        BlockedByRange++;
+                    return res;
+                }
+                catch (Exception ex)
+                {
+                    AiCore.ReportPatchException("CanSeeDetour", ex);
+                    _currentObserverOpticMultiplier = 1.0f;
+                    try { return _origCanSee != null ? _origCanSee(selfPtr, targetPtr, methodInfo) : (byte)0; } catch { return 0; }
+                }
+                finally
+                {
+                    _currentObserverOpticMultiplier = 1.0f;
+                    HitchProfiler.End(HitchBucket.CanSeeTotal, totalStart);
+                }
+            }
+
+            public static bool Prefix(Creature __instance, Spottable __0, ref bool __result, out long __state)
+            {
+                __state = HitchProfiler.Begin();
+                _currentObserverOpticMultiplier = 1.0f;
+                if (!VisionConfig.EnableMod.Value || ReferenceEquals(__instance, null) || ReferenceEquals(__0, null))
+                {
+                    HitchProfiler.RecordCanSeeLinecastPassThrough();
+                    return true;
+                }
+
+                IntPtr selfPtr = __instance.Pointer;
+                IntPtr targetPtr = __0.Pointer;
+                if (selfPtr == IntPtr.Zero || targetPtr == IntPtr.Zero)
+                    return true;
+
+                bool passThrough = EvaluateCanSeePrefix(selfPtr, targetPtr, out bool forcedResult, out bool runVanillaLinecast);
+                if (!passThrough)
+                {
+                    __result = forcedResult;
+                    return false;
+                }
+                if (runVanillaLinecast)
+                    HitchProfiler.RecordCanSeeLinecastPassThrough();
+                return true;
+            }
+
+            public static void Postfix(bool __result, long __state)
+            {
+                if (!__result && VisionConfig.EnableMod.Value)
+                {
+                    BlockedByRange++;
+                }
+                _currentObserverOpticMultiplier = 1.0f;
+                HitchProfiler.End(HitchBucket.CanSeeTotal, __state);
+            }
+
+            private static bool EvaluateCanSeePrefix(
+                IntPtr selfPtr,
+                IntPtr targetPtr,
+                out bool forcedResult,
+                out bool runVanillaLinecast)
+            {
+                long pStart = HitchProfiler.BeginModScope();
+                forcedResult = false;
+                runVanillaLinecast = true;
+                try
+                {
+                    if (!AiCore.TryResolveSpottableByPtr(
+                            targetPtr,
+                            out AiCore.SoldierFastHandles targetSolH,
+                            out AiCore.VehicleFastHandles targetVehH,
+                            out bool isNonUnitAlive))
+                    {
+                        forcedResult = false;
                         runVanillaLinecast = false;
                         return false;
                     }
 
-                    float now = Time.time;
+                    float now = AiCore.FastTime;
+                    int frameCount = AiCore.FastFrameCount;
                     Soldier targetSoldier = targetSolH != null ? targetSolH.Ref : null;
-                    if (targetSoldier != null && targetSoldier.IsOnVehicle())
+                    if (!ReferenceEquals(targetSoldier, null) && AiCore.IsOnVehicleFast(targetSoldier))
                     {
                         AiCore.VehicleFastHandles tvH = AiCore.GetCachedCurrentVehicleHandles(targetSolH, now);
                         if (tvH != null && (tvH.IsAir || AiCore.IsButtonedUpArmoredVehicleCrew(targetSolH, tvH)))
@@ -1042,7 +1401,7 @@ namespace EasyRed2HumanAI
                             // Never allow ground infantry to X-ray target a pilot inside an aircraft cockpit OR a buttoned-up
                             // crewman (!seat.showUnitSet) inside an armored hull (fixes vanilla Soldier.GetBestVisibleEnemy
                             // Crewman #2+ foot-soldier fallthrough causing riflemen to dump clips into tank hulls!).
-                            __result = false;
+                            forcedResult = false;
                             runVanillaLinecast = false;
                             return false;
                         }
@@ -1050,7 +1409,16 @@ namespace EasyRed2HumanAI
 
                     TotalSightChecks++;
 
-                    if (!AiCore.TryGetSoldierHandlesFromCreature(__instance, out AiCore.SoldierFastHandles obsH) || obsH.Tr == null)
+                    if (!AiCore.TryGetSoldierHandlesByPtr(selfPtr, out AiCore.SoldierFastHandles obsH))
+                    {
+                        if (!AiCore.IsUnityNativePtrAlive(selfPtr))
+                            return true;
+                        Creature obsCreature = new Creature(selfPtr);
+                        if (!AiCore.TryGetSoldierHandlesFromCreature(obsCreature, out obsH))
+                            return true;
+                    }
+
+                    if (!AiCore.IsUnityAlive(obsH.Tr))
                         return true;
 
                     float night01 = (VisionConfig.EnableRealisticNightDarkness != null && VisionConfig.EnableRealisticNightDarkness.Value)
@@ -1061,10 +1429,27 @@ namespace EasyRed2HumanAI
                                               (targetVehH != null && targetVehH.LastTurretFiredTime > 0f && (now - targetVehH.LastTurretFiredTime) <= 2.20f));
 
                     Soldier observer = obsH.Ref;
-                    Vector3 observerPos = observer.FacePosition();
-                    Vector3 targetPos = __0.SpotPosition();
-                    Vector3 toTarget = targetPos - observerPos;
-                    float dist = toTarget.magnitude;
+                    Vector3 observerPos = AiCore.GetCachedFacePosition(obsH, frameCount);
+                    Spottable lazyNonUnitSpot = null;
+                    Vector3 targetPos;
+                    if (targetSolH != null)
+                        targetPos = AiCore.GetCachedSpotPosition(targetSolH, frameCount);
+                    else if (targetVehH != null)
+                        targetPos = AiCore.GetCachedVehicleSpotPosition(targetVehH, frameCount);
+                    else
+                    {
+                        if (!isNonUnitAlive)
+                        {
+                            forcedResult = false;
+                            runVanillaLinecast = false;
+                            return false;
+                        }
+                        lazyNonUnitSpot = new Spottable(targetPtr);
+                        targetPos = lazyNonUnitSpot.SpotPosition();
+                    }
+
+                    Vector3 toTarget = AiCore.VecSub(in targetPos, in observerPos);
+                    float dist = AiCore.VecMag(in toTarget);
 
                     if (dist > 4.5f && !targetMuzzleFlare)
                     {
@@ -1077,37 +1462,37 @@ namespace EasyRed2HumanAI
                         }
                         if (obsH.InSmokeCached)
                         {
-                            __result = false;
+                            forcedResult = false;
+                            runVanillaLinecast = false;
                             return false;
                         }
                     }
 
-                    Vector3 bodyFwd = obsH.Tr.forward;
+                    Vector3 bodyFwd = AiCore.GetCachedForward(obsH, frameCount);
                     float angle;
-                    if (observer.IsAiming)
+                    if (AiCore.IsAimingFast(observer))
                     {
-                        Vector3 gunDir = observer.GetFireDir();
-                        float gunAngle = Vector3.Angle(toTarget, gunDir);
+                        Vector3 gunDir = AiCore.GetCachedFireDir(obsH, frameCount);
+                        float gunAngle = AiCore.VecAngle(in toTarget, in gunDir);
                         // At close/near combat range (<= 34m), human peripheral vision includes torso/head orientation
                         // even when shouldering a rifle slightly off to one side.
                         angle = dist <= 34.0f
-                            ? Mathf.Min(gunAngle, Vector3.Angle(toTarget, bodyFwd))
+                            ? AiCore.Min(gunAngle, AiCore.VecAngle(in toTarget, in bodyFwd))
                             : gunAngle;
                     }
                     else
                     {
-                        angle = Vector3.Angle(toTarget, bodyFwd);
+                        angle = AiCore.VecAngle(in toTarget, in bodyFwd);
                     }
 
-                    bool targetFiredRecently = targetSolH != null
-                        ? (targetSolH.Vision.LastFiredTime > 0f && (now - targetSolH.Vision.LastFiredTime) <= 4.0f)
-                        : HasFiredRecently(targetSoldier, 4.0f);
-                    bool isQuietFlanker = targetSoldier != null &&
-                                          !targetSoldier.IsSpotted &&
+                    bool targetFiredRecently = !ReferenceEquals(targetSoldier, null) &&
+                                               HasFiredRecently(targetSoldier, 4.0f);
+                    bool isQuietFlanker = !ReferenceEquals(targetSoldier, null) &&
+                                          !AiCore.IsSpottedFast(targetSoldier, now) &&
                                           !targetFiredRecently;
                     bool isActiveUnderFireAttacker = now < obsH.Vision.UnderFireUntil &&
                                                      obsH.Vision.UnderFireAttackerPtr != IntPtr.Zero &&
-                                                     __0.Pointer == obsH.Vision.UnderFireAttackerPtr;
+                                                     targetPtr == obsH.Vision.UnderFireAttackerPtr;
                     bool overwatchEnabled = VisionConfig.EnableThreatSectorConcentration.Value;
                     bool overwatchEvaluated = false;
                     bool isStationaryOverwatch = false;
@@ -1119,13 +1504,32 @@ namespace EasyRed2HumanAI
                         if (night01 > 0.05f && !targetMuzzleFlare)
                         {
                             // Shrink 360-degree footstep/breathing sense radius in darkness (12m -> ~4.5m)
-                            closeOmni = Mathf.Lerp(closeOmni, Mathf.Min(closeOmni, 4.5f), night01);
+                            closeOmni = AiCore.Lerp(closeOmni, AiCore.Min(closeOmni, 4.5f), night01);
                         }
 
                         float rain01 = AiCore.RainIntensity01;
                         if (rain01 > 0.05f && !targetMuzzleFlare)
                         {
-                            closeOmni = Mathf.Max(3.5f, closeOmni * Mathf.Lerp(1.0f, 0.58f, rain01));
+                            closeOmni = AiCore.Max(3.5f, closeOmni * AiCore.Lerp(1.0f, 0.58f, rain01));
+                        }
+
+                        if (!targetMuzzleFlare &&
+                            _lastExplosionRecordedTime > -100f &&
+                            now >= _lastExplosionRecordedTime &&
+                            now - _lastExplosionRecordedTime <= 7.2f)
+                        {
+                            if (now >= obsH.Vision.NextBlastMaskCheckTime || now < obsH.Vision.NextBlastMaskCheckTime - 2.0f)
+                            {
+                                obsH.Vision.NextBlastMaskCheckTime = now + 0.25f;
+                                obsH.Vision.CachedBlastDeafening01 = ComputeAmbientAcousticDeafening01(observerPos, now, explosionsOnly: true);
+                            }
+
+                            float blastDeaf01 = obsH.Vision.CachedBlastDeafening01;
+                            if (blastDeaf01 > 0.35f)
+                            {
+                                float blastT = (blastDeaf01 - 0.35f) / 0.65f;
+                                closeOmni = AiCore.Max(3.0f, AiCore.Lerp(closeOmni, AiCore.Min(closeOmni, 3.5f), blastT));
+                            }
                         }
 
                         float allowedHalfFOV = AiCore.EvaluateHumanSquintHalfFov(
@@ -1137,15 +1541,15 @@ namespace EasyRed2HumanAI
 
                         if (AiCore.IsAsymmetricDefender(AiCore.GetCachedFaction(obsH, now)))
                         {
-                            allowedHalfFOV = Mathf.Min(110.0f, allowedHalfFOV + 8.0f);
+                            allowedHalfFOV = AiCore.Min(110.0f, allowedHalfFOV + 8.0f);
                         }
 
                         if (night01 > 0.05f)
                         {
                             if (targetMuzzleFlare)
-                                allowedHalfFOV = Mathf.Min(102.0f, allowedHalfFOV + 8.0f * night01);
+                                allowedHalfFOV = AiCore.Min(102.0f, allowedHalfFOV + 8.0f * night01);
                             else if (dist > closeOmni)
-                                allowedHalfFOV *= Mathf.Lerp(1.0f, 0.74f, night01);
+                                allowedHalfFOV *= AiCore.Lerp(1.0f, 0.74f, night01);
                         }
 
                         // Only narrow peripheral awareness for stationary overwatch beyond 34m so close-quarters
@@ -1156,28 +1560,28 @@ namespace EasyRed2HumanAI
                             isStationaryOverwatch = !AiCore.IsAnyHumanPlayerSoldier(obsH) &&
                                                     !AiCore.IsSoldierInVehicleOrTransition(observer) &&
                                                     !ReferenceEquals(obsAi, null) &&
-                                                    obsAi != null &&
-                                                    !obsAi.IsMoving();
+                                                    AiCore.IsUnityNativePtrAlive(obsH.AiPtr) &&
+                                                    !AiCore.IsMovingFast(obsH, obsAi, now);
                             hasActiveThreatSector = isStationaryOverwatch &&
                                                     VeteranAndTacticsPatches.HasActiveThreatSectorContact(obsH, now);
                             overwatchEvaluated = true;
                             if (hasActiveThreatSector)
                             {
-                                float focusCap = Mathf.Lerp(76.0f, 52.0f, Mathf.InverseLerp(34.0f, 95.0f, dist));
-                                allowedHalfFOV = Mathf.Min(allowedHalfFOV, focusCap);
+                                float focusCap = AiCore.Lerp(76.0f, 52.0f, AiCore.InverseLerp(34.0f, 95.0f, dist));
+                                allowedHalfFOV = AiCore.Min(allowedHalfFOV, focusCap);
                             }
                         }
 
                         if (isActiveUnderFireAttacker)
                         {
                             // Human glance toward active incoming fire bearing while still obeying vanilla LOS raycasts.
-                            allowedHalfFOV = Mathf.Max(allowedHalfFOV, dist <= 85.0f ? 135.0f : 95.0f);
+                            allowedHalfFOV = AiCore.Max(allowedHalfFOV, dist <= 85.0f ? 135.0f : 95.0f);
                         }
 
                         if (angle > allowedHalfFOV)
                         {
                             BlockedByFOV++;
-                            __result = false;
+                            forcedResult = false;
                             runVanillaLinecast = false;
                             return false;
                         }
@@ -1208,8 +1612,8 @@ namespace EasyRed2HumanAI
                         isStationaryOverwatch = !AiCore.IsAnyHumanPlayerSoldier(obsH) &&
                                                 !AiCore.IsSoldierInVehicleOrTransition(observer) &&
                                                 !ReferenceEquals(obsAi, null) &&
-                                                obsAi != null &&
-                                                !obsAi.IsMoving();
+                                                AiCore.IsUnityNativePtrAlive(obsH.AiPtr) &&
+                                                !AiCore.IsMovingFast(obsH, obsAi, now);
                         hasActiveThreatSector = isStationaryOverwatch &&
                                                 VeteranAndTacticsPatches.HasActiveThreatSectorContact(obsH, now);
                     }
@@ -1222,7 +1626,7 @@ namespace EasyRed2HumanAI
                                                observerPers == VeteranAndTacticsPatches.SoldierPersonality.Marksman_Spotter)
                                 ? 1.28f
                                 : 1.20f;
-                            _currentObserverOpticMultiplier = Mathf.Max(_currentObserverOpticMultiplier, focusMult);
+                            _currentObserverOpticMultiplier = AiCore.Max(_currentObserverOpticMultiplier, focusMult);
                         }
                         else if (hasActiveThreatSector && isQuietFlanker && angle > 38f)
                         {
@@ -1230,21 +1634,23 @@ namespace EasyRed2HumanAI
                         }
                     }
 
-                    bool isWheeledOrTank = targetVehH != null ? targetVehH.IsWheeledOrTank : (targetSolH == null && __0.IsWheeledVehicleOrTank());
+                    bool isWheeledOrTank = targetVehH != null
+                        ? targetVehH.IsWheeledOrTank
+                        : (targetSolH == null && !ReferenceEquals(lazyNonUnitSpot, null) && lazyNonUnitSpot.IsWheeledVehicleOrTank());
                     if (isWheeledOrTank)
                     {
                         float vehSightCap = VisionConfig.VehicleCamoDistance.Value * GetObserverOpticMultiplier();
                         if (night01 > 0.05f)
                         {
                             vehSightCap = targetMuzzleFlare
-                                ? Mathf.Max(vehSightCap, 240.0f)
-                                : vehSightCap * Mathf.Lerp(1.0f, 0.34f, night01);
+                                ? AiCore.Max(vehSightCap, 240.0f)
+                                : vehSightCap * AiCore.Lerp(1.0f, 0.34f, night01);
                         }
 
                         if (dist > vehSightCap)
                         {
                             BlockedByRange++;
-                            __result = false;
+                            forcedResult = false;
                             runVanillaLinecast = false;
                             return false;
                         }
@@ -1259,9 +1665,9 @@ namespace EasyRed2HumanAI
                         obsRoot = obsH.Tr.root;
                         obsH.RootTr = obsRoot;
                     }
-                    if (IsObserverBlockedByCloseThinWall(observer.IsOnVehicle(), observerPos, toTarget, dist, obsRoot, isWheeledOrTank))
+                    if (IsObserverBlockedByCloseThinWall(AiCore.IsOnVehicleFast(observer), observerPos, toTarget, dist, obsRoot, isWheeledOrTank))
                     {
-                        __result = false;
+                        forcedResult = false;
                         runVanillaLinecast = false;
                         return false;
                     }
@@ -1277,19 +1683,7 @@ namespace EasyRed2HumanAI
                 finally
                 {
                     HitchProfiler.EndModScope(HitchBucket.CanSeeMod, pStart);
-                    if (runVanillaLinecast && !ReferenceEquals(__instance, null) && !ReferenceEquals(__0, null))
-                        HitchProfiler.RecordCanSeeLinecastPassThrough();
                 }
-            }
-
-            public static void Postfix(bool __result, long __state)
-            {
-                if (!__result && VisionConfig.EnableMod.Value)
-                {
-                    BlockedByRange++;
-                }
-                _currentObserverOpticMultiplier = 1.0f;
-                HitchProfiler.End(HitchBucket.CanSeeTotal, __state);
             }
         }
 
@@ -1297,34 +1691,135 @@ namespace EasyRed2HumanAI
         // 4. Vehicle & Tank Turret Vision (TurretAI.CanSee)
         // =====================================================================
         [HarmonyPatch(typeof(TurretAI), nameof(TurretAI.CanSee))]
+        [NativeDetourTarget(typeof(TurretAI), nameof(TurretAI.CanSee), typeof(Spottable))]
         public static class TurretAI_CanSee_Patch
         {
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+            private delegate byte NativeTurretCanSeeDelegate(IntPtr selfPtr, IntPtr targetPtr, IntPtr methodInfo);
+
+            private static INativeDetour _nativeDetour;
+            private static NativeTurretCanSeeDelegate _nativeDetourDelegate;
+            private static NativeTurretCanSeeDelegate _origCanSee;
+
+            internal static bool InstallNativeDetour()
+            {
+                if (_nativeDetour != null && _origCanSee != null)
+                    return true;
+                try
+                {
+                    RuntimeHelpers.RunClassConstructor(typeof(TurretAI).TypeHandle);
+                    FieldInfo fi = typeof(TurretAI).GetField("NativeMethodInfoPtr_CanSee_Public_Boolean_Spottable_0", BindingFlags.NonPublic | BindingFlags.Static);
+                    IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
+                    if (methodInfoPtr == IntPtr.Zero)
+                    {
+                        IntPtr cls = Il2CppClassPointerStore<TurretAI>.NativeClassPtr;
+                        if (cls != IntPtr.Zero)
+                            methodInfoPtr = IL2CPP.GetIl2CppMethod(cls, false, "CanSee", "System.Boolean", "Spottable");
+                    }
+                    if (methodInfoPtr == IntPtr.Zero)
+                        return false;
+                    IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
+                    if (fnPtr == IntPtr.Zero)
+                        return false;
+
+                    _nativeDetourDelegate = NativeTurretCanSeeDetour;
+                    _nativeDetour = INativeDetour.CreateAndApply(fnPtr, _nativeDetourDelegate, out _origCanSee);
+                    return _nativeDetour != null && _origCanSee != null;
+                }
+                catch
+                {
+                    return false;
+                }
+            }
+
+            private static byte NativeTurretCanSeeDetour(IntPtr selfPtr, IntPtr targetPtr, IntPtr methodInfo)
+            {
+                long totalStart = HitchProfiler.Begin();
+                _currentObserverOpticMultiplier = 1.0f;
+                try
+                {
+                    if (!VisionConfig.EnableMod.Value || selfPtr == IntPtr.Zero || targetPtr == IntPtr.Zero)
+                        return _origCanSee != null ? _origCanSee(selfPtr, targetPtr, methodInfo) : (byte)0;
+
+                    if (!EvaluateTurretCanSeePrefix(selfPtr, targetPtr, out bool forcedResult))
+                        return forcedResult ? (byte)1 : (byte)0;
+
+                    return _origCanSee != null ? _origCanSee(selfPtr, targetPtr, methodInfo) : (byte)0;
+                }
+                catch (Exception ex)
+                {
+                    AiCore.ReportPatchException("TurretCanSeeDetour", ex);
+                    _currentObserverOpticMultiplier = 1.0f;
+                    try { return _origCanSee != null ? _origCanSee(selfPtr, targetPtr, methodInfo) : (byte)0; } catch { return 0; }
+                }
+                finally
+                {
+                    _currentObserverOpticMultiplier = 1.0f;
+                    HitchProfiler.End(HitchBucket.TurretPlaneSee, totalStart);
+                }
+            }
+
             public static bool Prefix(TurretAI __instance, Spottable __0, ref bool __result, out long __state)
             {
                 __state = HitchProfiler.Begin();
                 _currentObserverOpticMultiplier = 1.0f;
+                if (!VisionConfig.EnableMod.Value || ReferenceEquals(__instance, null) || ReferenceEquals(__0, null))
+                    return true;
+
+                IntPtr selfPtr = __instance.Pointer;
+                IntPtr targetPtr = __0.Pointer;
+                if (selfPtr == IntPtr.Zero || targetPtr == IntPtr.Zero)
+                    return true;
+
+                if (!EvaluateTurretCanSeePrefix(selfPtr, targetPtr, out bool forcedResult))
+                {
+                    __result = forcedResult;
+                    return false;
+                }
+                return true;
+            }
+
+            public static void Postfix(long __state)
+            {
+                _currentObserverOpticMultiplier = 1.0f;
+                HitchProfiler.End(HitchBucket.TurretPlaneSee, __state);
+            }
+
+            private static bool EvaluateTurretCanSeePrefix(
+                IntPtr selfPtr,
+                IntPtr targetPtr,
+                out bool forcedResult)
+            {
+                forcedResult = false;
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value || ReferenceEquals(__instance, null) || ReferenceEquals(__0, null))
-                        return true;
-
-                    Turret turret = AiCore.GetCachedTurretForAi(__instance);
-                    if (turret == null || !AiCore.TryResolveSpottableFast(__0, out AiCore.SoldierFastHandles targetSolH, out AiCore.VehicleFastHandles targetVehH))
+                    if (!AiCore.TryGetCachedTurretForAiPtr(selfPtr, out Turret turret) || ReferenceEquals(turret, null))
                     {
-                        __result = false;
+                        forcedResult = false;
                         return false;
                     }
 
-                    float now = Time.time;
+                    if (!AiCore.TryResolveSpottableByPtr(
+                            targetPtr,
+                            out AiCore.SoldierFastHandles targetSolH,
+                            out AiCore.VehicleFastHandles targetVehH,
+                            out bool isNonUnitAlive))
+                    {
+                        forcedResult = false;
+                        return false;
+                    }
+
+                    float now = AiCore.FastTime;
+                    int frameCount = AiCore.FastFrameCount;
                     Soldier targetSoldier = targetSolH != null ? targetSolH.Ref : null;
-                    if (targetSoldier != null && targetSoldier.IsOnVehicle())
+                    if (!ReferenceEquals(targetSoldier, null) && AiCore.IsOnVehicleFast(targetSoldier))
                     {
                         AiCore.VehicleFastHandles tvH = AiCore.GetCachedCurrentVehicleHandles(targetSolH, now);
                         if (tvH != null && (tvH.IsAir || AiCore.IsButtonedUpArmoredVehicleCrew(targetSolH, tvH)))
                         {
                             // Never allow turrets to target the pilot inside an airplane cockpit OR a buttoned-up crewman
                             // inside an armored vehicle hull; turrets must target the Vehicle itself.
-                            __result = false;
+                            forcedResult = false;
                             return false;
                         }
                     }
@@ -1339,14 +1834,34 @@ namespace EasyRed2HumanAI
                                               (targetVehH != null && targetVehH.LastTurretFiredTime > 0f && (now - targetVehH.LastTurretFiredTime) <= 2.20f));
 
                     Vector3 firePos = turret.GetFirePos();
-                    Vector3 targetPos = __0.SpotPosition();
-                    Vector3 toTarget = targetPos - firePos;
-                    float dist = toTarget.magnitude;
-                    Vector3 fireDir = turret.GetFireDir();
-                    float angle = Vector3.Angle(toTarget, fireDir);
+                    Spottable lazyNonUnitSpot = null;
+                    Vector3 targetPos;
+                    if (targetSolH != null)
+                        targetPos = AiCore.GetCachedSpotPosition(targetSolH, frameCount);
+                    else if (targetVehH != null)
+                        targetPos = AiCore.GetCachedVehicleSpotPosition(targetVehH, frameCount);
+                    else
+                    {
+                        if (!isNonUnitAlive)
+                        {
+                            forcedResult = false;
+                            return false;
+                        }
+                        lazyNonUnitSpot = new Spottable(targetPtr);
+                        targetPos = lazyNonUnitSpot.SpotPosition();
+                    }
 
-                    bool isWheeledOrTank = targetVehH != null ? targetVehH.IsWheeledOrTank : (targetSolH == null && __0.IsWheeledVehicleOrTank());
-                    bool isAir = targetVehH != null ? targetVehH.IsAir : (targetSolH == null && __0.IsAirVehicle());
+                    Vector3 toTarget = AiCore.VecSub(in targetPos, in firePos);
+                    float dist = AiCore.VecMag(in toTarget);
+                    Vector3 fireDir = turret.GetFireDir();
+                    float angle = AiCore.VecAngle(in toTarget, in fireDir);
+
+                    bool isWheeledOrTank = targetVehH != null
+                        ? targetVehH.IsWheeledOrTank
+                        : (targetSolH == null && !ReferenceEquals(lazyNonUnitSpot, null) && lazyNonUnitSpot.IsWheeledVehicleOrTank());
+                    bool isAir = targetVehH != null
+                        ? targetVehH.IsAir
+                        : (targetSolH == null && !ReferenceEquals(lazyNonUnitSpot, null) && lazyNonUnitSpot.IsAirVehicle());
                     bool isInfantryTarget = !isWheeledOrTank && !isAir;
 
                     AiCore.TurretFastTraits traits = AiCore.GetCachedTurretTraits(turret);
@@ -1361,9 +1876,11 @@ namespace EasyRed2HumanAI
                                                         !traits.IsAA &&
                                                         (!traits.CanShoot360 || traits.IsSecondaryTurret);
                     float visionAngle = angle;
-                    if (isSecondaryOrLimitedEnclosed && !traits.CanShoot360 && turret.transform != null)
+                    Transform tTr;
+                    if (isSecondaryOrLimitedEnclosed && !traits.CanShoot360 && AiCore.IsUnityAlive(tTr = turret.transform))
                     {
-                        float mountAngle = Vector3.Angle(toTarget, turret.transform.forward);
+                        Vector3 tFwd = AiCore.FastGetForward(tTr);
+                        float mountAngle = AiCore.VecAngle(in toTarget, in tFwd);
                         if (mountAngle < visionAngle)
                             visionAngle = mountAngle;
                     }
@@ -1375,32 +1892,33 @@ namespace EasyRed2HumanAI
                         if (!crewPersChecked)
                         {
                             crewPersChecked = true;
-                            if (turretVeh != null)
+                            if (!ReferenceEquals(turretVeh, null) && AiCore.IsUnityAlive(turretVeh))
                                 cachedCrewPers = VeteranAndTacticsPatches.GetVehicleCrewPersonality(turretVeh);
                         }
                         return cachedCrewPers;
                     }
 
-                    IntPtr curTrackedPtr = AiCore.GetRawTurretVisibleTargetPtr(__instance);
-                    bool isAlreadyTrackingThis = curTrackedPtr != IntPtr.Zero && curTrackedPtr == __0.Pointer;
+                    IntPtr curTrackedPtr = AiCore.GetRawTurretVisibleTargetByPtr(selfPtr);
+                    bool isAlreadyTrackingThis = curTrackedPtr != IntPtr.Zero && curTrackedPtr == targetPtr;
                     bool isUnderFireAttacker = obsVehH != null &&
                                                now < obsVehH.UnderFireUntil &&
                                                obsVehH.UnderFireAttackerPtr != IntPtr.Zero &&
-                                               obsVehH.UnderFireAttackerPtr == __0.Pointer;
+                                               obsVehH.UnderFireAttackerPtr == targetPtr;
 
                     if (VisionConfig.EnforceHumanFOVWhenAlerted.Value &&
                         !isAlreadyTrackingThis &&
                         !AllowCommanderIntercomFovBypass &&
                         !isUnderFireAttacker)
                     {
-                        if (AllowLoneDriverSeatSwitchFovBypass && obsVehH != null && obsVehH.Tr != null)
+                        if (AllowLoneDriverSeatSwitchFovBypass && obsVehH != null && AiCore.IsUnityAlive(obsVehH.Tr))
                         {
-                            float driverAngle = Vector3.Angle(toTarget, obsVehH.Tr.forward);
+                            Vector3 vehFwd = AiCore.GetCachedVehicleForward(obsVehH, frameCount);
+                            float driverAngle = AiCore.VecAngle(in toTarget, in vehFwd);
                             float driverHalfFov = dist <= 28.0f ? 115.0f : (dist <= 110.0f ? 72.0f : 50.0f);
                             if (driverAngle > driverHalfFov)
                             {
                                 BlockedByFOV++;
-                                __result = false;
+                                forcedResult = false;
                                 return false;
                             }
                         }
@@ -1410,34 +1928,26 @@ namespace EasyRed2HumanAI
 
                             if (traits.IsCommanderTurret)
                             {
-                                // 1. Tank Commander Cupola / Periscope / Binoculars:
-                                //    Directional periscope/vision-block cone aligned with TurretCommander.GetFireDir() as the
-                                //    Commander actively pans 360 degrees (only unbuttoned cupolas get <= 7.5m ear awareness).
                                 if (traits.IsExposedCrewSeat && dist <= 7.5f)
                                     allowedTurretHalfFov = 180.0f;
                                 else if (dist <= 55.0f)
-                                    allowedTurretHalfFov = Mathf.Lerp(78.0f, 62.0f, Mathf.Clamp01((dist - 7.5f) / 47.5f));
+                                    allowedTurretHalfFov = AiCore.Lerp(78.0f, 62.0f, AiCore.Clamp01((dist - 7.5f) / 47.5f));
                                 else
-                                    allowedTurretHalfFov = Mathf.Lerp(62.0f, 42.0f, Mathf.Clamp01((dist - 55.0f) / 155.0f));
+                                    allowedTurretHalfFov = AiCore.Lerp(62.0f, 42.0f, AiCore.Clamp01((dist - 55.0f) / 155.0f));
                             }
                             else if (obsVehH != null && obsVehH.IsAir)
                             {
-                                // 2. Aircraft Defensive / Flexible Gunners: wide framed hemisphere, squinting at range.
                                 allowedTurretHalfFov = dist <= 120.0f
                                     ? 86.0f
-                                    : Mathf.Lerp(86.0f, 54.0f, Mathf.Clamp01((dist - 120.0f) / 280.0f));
+                                    : AiCore.Lerp(86.0f, 54.0f, AiCore.Clamp01((dist - 120.0f) / 280.0f));
                             }
                             else if (obsVehH != null && obsVehH.IsWheeledOrTank && !traits.IsExposedCrewSeat && !traits.IsAA)
                             {
-                                // 3. Enclosed / Buttoned-Up Tank & Armored Vehicle Guns (Main Cannon, Coax, Hull Bow MG):
-                                //    NO magical 360-degree bubble! Gunner stares through a narrow telescope/ball-mount slit;
-                                //    flankers outside this bore cone require an alive Commander / escort intercom handoff!
                                 float closeSlit = turretAimFov < 42.0f ? 28.0f : 34.0f;
                                 float midSlit = turretAimFov < 42.0f ? 22.0f : 27.0f;
                                 float farSlit = turretAimFov < 42.0f ? 15.0f : 19.0f;
                                 if (!isInfantryTarget)
                                 {
-                                    // Large vehicle silhouettes & muzzle flashes are slightly easier to catch at the edge of a vision block
                                     closeSlit += 8.0f;
                                     midSlit += 6.0f;
                                     farSlit += 4.0f;
@@ -1446,15 +1956,15 @@ namespace EasyRed2HumanAI
                                 if (dist <= 10.0f)
                                     allowedTurretHalfFov = closeSlit + 6.0f;
                                 else if (dist <= 45.0f)
-                                    allowedTurretHalfFov = Mathf.Lerp(closeSlit, midSlit, (dist - 10.0f) / 35.0f);
+                                    allowedTurretHalfFov = AiCore.Lerp(closeSlit, midSlit, (dist - 10.0f) / 35.0f);
                                 else
-                                    allowedTurretHalfFov = Mathf.Lerp(midSlit, farSlit, Mathf.Clamp01((dist - 45.0f) / 165.0f));
+                                    allowedTurretHalfFov = AiCore.Lerp(midSlit, farSlit, AiCore.Clamp01((dist - 45.0f) / 165.0f));
 
                                 if (isSecondaryOrLimitedEnclosed)
                                 {
                                     if (!traits.CanShoot360)
                                     {
-                                        float mountViewport = Mathf.Min(traits.YawBondDeg + 8.0f, dist <= 55.0f ? 48.0f : 36.0f);
+                                        float mountViewport = AiCore.Min(traits.YawBondDeg + 8.0f, dist <= 55.0f ? 48.0f : 36.0f);
                                         if (mountViewport > allowedTurretHalfFov)
                                             allowedTurretHalfFov = mountViewport;
                                     }
@@ -1466,32 +1976,25 @@ namespace EasyRed2HumanAI
                             }
                             else if (traits.IsAA)
                             {
-                                // 4A. Open 360-degree Flak / AA Mounts: point-blank ear awareness + wide sky/horizon scan.
                                 if (dist <= 9.5f)
                                     allowedTurretHalfFov = 180.0f;
                                 else if (dist <= 125.0f)
                                     allowedTurretHalfFov = 90.0f + (GetCrewPers() == VeteranAndTacticsPatches.SoldierPersonality.LightCrew_FlakWatch ? 12.0f : 0f);
                                 else
-                                    allowedTurretHalfFov = Mathf.Lerp(88.0f, 58.0f, Mathf.Clamp01((dist - 125.0f) / 220.0f));
+                                    allowedTurretHalfFov = AiCore.Lerp(88.0f, 58.0f, AiCore.Clamp01((dist - 125.0f) / 220.0f));
                             }
                             else
                             {
-                                // 4B. Static Emplacements (Shielded AT Guns, HMG Tripods/Pillboxes) & Open-Top Pintle MGs:
-                                //     Exposed crew hear/sense point-blank threats (<= 8.5m), restricted laterally by gun shield / embrasure.
                                 if (traits.IsExposedCrewSeat && dist <= 8.5f)
                                     allowedTurretHalfFov = 180.0f;
                                 else if (dist <= 35.0f)
-                                    allowedTurretHalfFov = Mathf.Lerp(traits.IsExposedCrewSeat ? 68.0f : 52.0f, 48.0f, Mathf.Clamp01((dist - 8.5f) / 26.5f));
+                                    allowedTurretHalfFov = AiCore.Lerp(traits.IsExposedCrewSeat ? 68.0f : 52.0f, 48.0f, AiCore.Clamp01((dist - 8.5f) / 26.5f));
                                 else
-                                    allowedTurretHalfFov = Mathf.Lerp(48.0f, 30.0f, Mathf.Clamp01((dist - 35.0f) / 150.0f));
+                                    allowedTurretHalfFov = AiCore.Lerp(48.0f, 30.0f, AiCore.Clamp01((dist - 35.0f) / 150.0f));
                             }
 
-                            // Tank Hull Dead-Zone & Low-Profile Stealth:
-                            // Buttoned-up tanks/armored vehicles cannot see silent crouching/prone infantry hugging within 11.5m
-                            // below their cupola/gun-depression line (outside the dead-ahead 20-deg bore), and silent prone
-                            // infantry in craters/tall grass within 38m require a direct narrow sight sweep to spot!
                             if (isInfantryTarget &&
-                                targetSoldier != null &&
+                                !ReferenceEquals(targetSoldier, null) &&
                                 obsVehH != null &&
                                 obsVehH.IsWheeledOrTank &&
                                 !traits.IsExposedCrewSeat &&
@@ -1499,19 +2002,19 @@ namespace EasyRed2HumanAI
                                 !HasFiredRecently(targetSoldier, 3.2f))
                             {
                                 float closeDeadZoneAngle = (isSecondaryOrLimitedEnclosed && !traits.CanShoot360)
-                                    ? Mathf.Max(20.0f, traits.YawBondDeg)
+                                    ? AiCore.Max(20.0f, traits.YawBondDeg)
                                     : 20.0f;
                                 if (dist <= 11.5f && visionAngle > closeDeadZoneAngle)
                                 {
                                     BlockedByFOV++;
-                                    __result = false;
+                                    forcedResult = false;
                                     return false;
                                 }
                                 if (targetSoldier.m_pose == SoldierPose.Prone && dist <= 38.0f)
                                 {
                                     float proneScale = allowedTurretHalfFov * 0.55f;
                                     allowedTurretHalfFov = (isSecondaryOrLimitedEnclosed && !traits.CanShoot360)
-                                        ? Mathf.Max(proneScale, Mathf.Min(traits.YawBondDeg, 18.0f))
+                                        ? AiCore.Max(proneScale, AiCore.Min(traits.YawBondDeg, 18.0f))
                                         : proneScale;
                                 }
                             }
@@ -1519,7 +2022,7 @@ namespace EasyRed2HumanAI
                             if (visionAngle > allowedTurretHalfFov)
                             {
                                 BlockedByFOV++;
-                                __result = false;
+                                forcedResult = false;
                                 return false;
                             }
                         }
@@ -1531,7 +2034,7 @@ namespace EasyRed2HumanAI
                     {
                         if (traits.IsCommanderTurret && angle <= 26.0f)
                         {
-                            pendingOpticMult = Mathf.Min(1.45f, VisionConfig.MaxOpticZoomMultiplier.Value);
+                            pendingOpticMult = AiCore.Min(1.45f, VisionConfig.MaxOpticZoomMultiplier.Value);
                             didScopeBoost = true;
                         }
                         else if (turretAimFov > 1f && turretAimFov < 45f)
@@ -1545,7 +2048,7 @@ namespace EasyRed2HumanAI
 
                                 if (angle <= opticCone)
                                 {
-                                    pendingOpticMult = Mathf.Clamp(50f / turretAimFov, 1.0f, VisionConfig.MaxOpticZoomMultiplier.Value);
+                                    pendingOpticMult = AiCore.Clamp(50f / turretAimFov, 1.0f, VisionConfig.MaxOpticZoomMultiplier.Value);
                                     didScopeBoost = true;
                                 }
                             }
@@ -1559,23 +2062,24 @@ namespace EasyRed2HumanAI
                         if (night01 > 0.05f)
                         {
                             vehSightCap = targetMuzzleFlare
-                                ? Mathf.Max(vehSightCap, 250.0f)
-                                : vehSightCap * Mathf.Lerp(1.0f, 0.34f, night01);
+                                ? AiCore.Max(vehSightCap, 250.0f)
+                                : vehSightCap * AiCore.Lerp(1.0f, 0.34f, night01);
                         }
 
                         if (dist > vehSightCap)
                         {
                             BlockedByRange++;
-                            __result = false;
+                            forcedResult = false;
                             return false;
                         }
 
                         if (!traits.IsCommanderTurret &&
                             targetVehH != null &&
-                            targetVehH.Ref != null &&
+                            !ReferenceEquals(targetVehH.Ref, null) &&
+                            AiCore.IsUnityNativePtrAlive(targetVehH.Ptr) &&
                             !VeteranAndTacticsPatches.CanTurretEffectivelyDamageArmoredVehicle(turret, targetVehH.Ref, dist, targetVehH))
                         {
-                            __result = false;
+                            forcedResult = false;
                             return false;
                         }
                     }
@@ -1593,20 +2097,81 @@ namespace EasyRed2HumanAI
                     return true;
                 }
             }
-
-            public static void Postfix(long __state)
-            {
-                _currentObserverOpticMultiplier = 1.0f;
-                HitchProfiler.End(HitchBucket.TurretPlaneSee, __state);
-            }
         }
 
         // =====================================================================
         // 5. Aircraft Ground Spotting & CAS Target Priority (AIPlane.GetBestAircraftVisibleEnemy)
         // =====================================================================
         [HarmonyPatch(typeof(AIPlane), nameof(AIPlane.GetBestAircraftVisibleEnemy))]
+        [NativeDetourTarget(typeof(AIPlane), nameof(AIPlane.GetBestAircraftVisibleEnemy))]
         public static class AIPlane_GetBestAircraftVisibleEnemy_Patch
         {
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+            private delegate IntPtr NativeGetBestAirEnemyDelegate(IntPtr selfPtr, IntPtr methodInfo);
+
+            private static INativeDetour _nativeDetour;
+            private static NativeGetBestAirEnemyDelegate _nativeDetourDelegate;
+            private static NativeGetBestAirEnemyDelegate _origGetBestAirEnemy;
+
+            internal static bool InstallNativeDetour()
+            {
+                if (_nativeDetour != null && _origGetBestAirEnemy != null)
+                    return true;
+                try
+                {
+                    if (!OperatingSystem.IsWindows() || IntPtr.Size != 8)
+                        return false;
+
+                    RuntimeHelpers.RunClassConstructor(typeof(AIPlane).TypeHandle);
+                    FieldInfo fi = typeof(AIPlane).GetField(
+                        "NativeMethodInfoPtr_GetBestAircraftVisibleEnemy_Public_Spottable_0",
+                        BindingFlags.NonPublic | BindingFlags.Static);
+                    IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
+                    if (methodInfoPtr == IntPtr.Zero)
+                    {
+                        IntPtr cls = Il2CppClassPointerStore<AIPlane>.NativeClassPtr;
+                        if (cls != IntPtr.Zero)
+                            methodInfoPtr = IL2CPP.GetIl2CppMethod(cls, false, "GetBestAircraftVisibleEnemy", "Spottable");
+                    }
+                    if (methodInfoPtr == IntPtr.Zero)
+                        return false;
+                    IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
+                    if (fnPtr == IntPtr.Zero)
+                        return false;
+
+                    _nativeDetourDelegate = NativeGetBestAirEnemyDetour;
+                    _nativeDetour = INativeDetour.CreateAndApply(fnPtr, _nativeDetourDelegate, out _origGetBestAirEnemy);
+                    return _nativeDetour != null && _origGetBestAirEnemy != null;
+                }
+                catch
+                {
+                    return false;
+                }
+            }
+
+            private static IntPtr NativeGetBestAirEnemyDetour(IntPtr selfPtr, IntPtr methodInfo)
+            {
+                long profStart = HitchProfiler.Begin();
+                IntPtr resPtr = _origGetBestAirEnemy != null ? _origGetBestAirEnemy(selfPtr, methodInfo) : IntPtr.Zero;
+                try
+                {
+                    if (!VisionConfig.EnableMod.Value || selfPtr == IntPtr.Zero || !AiCore.IsUnityNativePtrAlive(selfPtr))
+                        return resPtr;
+
+                    AIPlane plane = Il2CppInterop.Runtime.Runtime.Il2CppObjectPool.Get<AIPlane>(selfPtr);
+                    EvaluateGetBestAircraftVisibleEnemyPostfix(plane, ref resPtr, null);
+                    return resPtr;
+                }
+                catch
+                {
+                    return resPtr;
+                }
+                finally
+                {
+                    HitchProfiler.End(HitchBucket.TurretPlaneSee, profStart);
+                }
+            }
+
             public static void Prefix(out long __state)
             {
                 __state = HitchProfiler.Begin();
@@ -1616,59 +2181,117 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value || __instance == null)
+                    if (!VisionConfig.EnableMod.Value || ReferenceEquals(__instance, null) || !AiCore.IsUnityAlive(__instance))
                         return;
 
-                    float night01 = (VisionConfig.EnableRealisticNightDarkness != null && VisionConfig.EnableRealisticNightDarkness.Value)
-                        ? AiCore.NightDarkness01
-                        : 0f;
-
-                    if (__result != null && !__result.IsAirVehicle())
+                    IntPtr resPtr = (!ReferenceEquals(__result, null) && __result != null) ? __result.Pointer : IntPtr.Zero;
+                    IntPtr origPtr = resPtr;
+                    EvaluateGetBestAircraftVisibleEnemyPostfix(__instance, ref resPtr, __result);
+                    if (resPtr != origPtr)
                     {
-                        if (VeteranAndTacticsPatches.IsAircraftTargetDangerCloseToFriendlySquad(
-                                __instance,
-                                __result.GetPosition(),
-                                __instance.HasBombsToDeliver()))
+                        __result = resPtr != IntPtr.Zero ? AiCore.GetCachedSpottableByPtr(resPtr) : null;
+                    }
+                }
+                catch { }
+                finally
+                {
+                    HitchProfiler.End(HitchBucket.TurretPlaneSee, __state);
+                }
+            }
+
+            private static void EvaluateGetBestAircraftVisibleEnemyPostfix(AIPlane __instance, ref IntPtr resPtr, Spottable resOrNull)
+            {
+                if (ReferenceEquals(__instance, null) || !AiCore.IsUnityAlive(__instance))
+                    return;
+
+                float night01 = (VisionConfig.EnableRealisticNightDarkness != null && VisionConfig.EnableRealisticNightDarkness.Value)
+                    ? AiCore.NightDarkness01
+                    : 0f;
+
+                if (resPtr != IntPtr.Zero)
+                {
+                    AiCore.TryResolveSpottableByPtr(
+                        resPtr,
+                        out AiCore.SoldierFastHandles targetSolH,
+                        out AiCore.VehicleFastHandles targetVehH,
+                        out _);
+
+                    bool isAir = false;
+                    bool isWheeledOrTank = false;
+                    if (targetVehH != null)
+                    {
+                        isAir = targetVehH.IsAir;
+                        isWheeledOrTank = targetVehH.IsWheeledOrTank;
+                    }
+                    else if (targetSolH == null)
+                    {
+                        resOrNull ??= AiCore.GetCachedSpottableByPtr(resPtr);
+                        if (!ReferenceEquals(resOrNull, null))
                         {
-                            BlockedPlaneSpot++;
-                            __result = null;
+                            isAir = resOrNull.IsAirVehicle();
+                            if (!isAir)
+                                isWheeledOrTank = resOrNull.IsWheeledVehicleOrTank();
                         }
                     }
 
-                    if (__result != null && !__result.IsAirVehicle())
+                    if (!isAir)
                     {
-                        if (!__result.IsWheeledVehicleOrTank())
+                        Vector3 checkPos = AiCore.VecZero;
+                        if (targetSolH != null && AiCore.IsUnityAlive(targetSolH.Tr))
+                            checkPos = AiCore.GetCachedPosition(targetSolH, AiCore.FastFrameCount);
+                        else if (targetVehH != null && AiCore.IsUnityAlive(targetVehH.Tr))
+                            checkPos = AiCore.FastGetPosition(targetVehH.Tr);
+                        else
+                        {
+                            resOrNull ??= AiCore.GetCachedSpottableByPtr(resPtr);
+                            if (!ReferenceEquals(resOrNull, null))
+                                checkPos = resOrNull.GetPosition();
+                        }
+
+                        if (VeteranAndTacticsPatches.IsAircraftTargetDangerCloseToFriendlySquad(
+                                __instance,
+                                checkPos,
+                                __instance.HasBombsToDeliver()))
+                        {
+                            BlockedPlaneSpot++;
+                            resPtr = IntPtr.Zero;
+                            resOrNull = null;
+                        }
+                    }
+
+                    if (resPtr != IntPtr.Zero && !isAir)
+                    {
+                        if (!isWheeledOrTank)
                         {
                             if (VisionConfig.LimitAircraftInfantrySpotting.Value || night01 >= 0.30f)
                             {
-                                Soldier targetSoldier = __result.TryCast<Soldier>();
-                                if (targetSoldier != null)
+                                Soldier targetSoldier = targetSolH != null ? targetSolH.Ref : (resOrNull ??= AiCore.GetCachedSpottableByPtr(resPtr))?.TryCast<Soldier>();
+                                if (!ReferenceEquals(targetSoldier, null) && AiCore.IsUnityAlive(targetSoldier))
                                 {
-                                    Squad sq = targetSoldier.joinedSquad;
+                                    float now = AiCore.FastTime;
+                                    Squad sq = targetSolH != null ? AiCore.GetCachedSquad(targetSolH, now) : targetSoldier.joinedSquad;
                                     bool isMarkedSquad = sq != null && (sq.isMarked || sq.isHalfMarked || sq.isMarkedPinPoint);
                                     if (!isMarkedSquad)
                                     {
-                                        Vector3 planePos = __instance.transform.position;
-                                        Vector3 solPos = targetSoldier.GetPosition();
+                                        int frame = AiCore.FastFrameCount;
+                                        Vector3 planePos = AiCore.FastGetPosition(__instance.transform);
+                                        Vector3 solPos = targetSolH != null ? AiCore.GetCachedPosition(targetSolH, frame) : targetSoldier.GetPosition();
                                         float dx = planePos.x - solPos.x;
                                         float dz = planePos.z - solPos.z;
-                                        float horizDist = Mathf.Sqrt(dx * dx + dz * dz);
-                                        float altAbove = Mathf.Max(0f, planePos.y - solPos.y);
+                                        float horizDist = AiCore.Sqrt(dx * dx + dz * dz);
+                                        float altAbove = AiCore.Max(0f, planePos.y - solPos.y);
 
-                                        AiCore.TryGetSoldierHandles(targetSoldier.Pointer, out AiCore.SoldierFastHandles tSolH);
-                                        bool activeMuzzleFlare = tSolH != null && tSolH.Vision.LastFiredTime > 0f && (Time.time - tSolH.Vision.LastFiredTime) <= 2.50f;
+                                        bool activeMuzzleFlare = targetSolH != null && targetSolH.Vision.LastFiredTime > 0f && (now - targetSolH.Vision.LastFiredTime) <= 2.50f;
                                         bool recentlyFired = activeMuzzleFlare || GetFiringVisibilityBonus(targetSoldier) > 8f;
                                         bool squadEngaged = sq != null && sq.IsEnemyAwareOfThisSquad;
 
-                                        // Account for 350m-500m patrol altitude geometry: a 55-deg forward cone at 400m altitude
-                                        // has a minimum 3D slant distance of ~490m (horizontal standoff ~280m-580m).
-                                        float baseHorizDist = Mathf.Min(720.0f, Mathf.Max(VisionConfig.AircraftUnmarkedInfantryMaxDist.Value * 2.5f, altAbove * 1.35f + 140.0f));
+                                        float baseHorizDist = AiCore.Min(720.0f, AiCore.Max(VisionConfig.AircraftUnmarkedInfantryMaxDist.Value * 2.5f, altAbove * 1.35f + 140.0f));
                                         float maxAirInfHorizDist = baseHorizDist;
                                         if (night01 >= 0.30f)
                                         {
                                             maxAirInfHorizDist = activeMuzzleFlare
-                                                ? Mathf.Max(baseHorizDist * 0.75f, 320.0f)
-                                                : Mathf.Lerp(baseHorizDist, 45.0f, night01);
+                                                ? AiCore.Max(baseHorizDist * 0.75f, 320.0f)
+                                                : AiCore.Lerp(baseHorizDist, 45.0f, night01);
                                         }
 
                                         bool concealedProne = VisionConfig.LimitAircraftInfantrySpotting.Value &&
@@ -1681,7 +2304,8 @@ namespace EasyRed2HumanAI
                                             concealedProne)
                                         {
                                             BlockedPlaneSpot++;
-                                            __result = null;
+                                            resPtr = IntPtr.Zero;
+                                            resOrNull = null;
                                         }
                                     }
                                 }
@@ -1689,34 +2313,37 @@ namespace EasyRed2HumanAI
                         }
                         else if (night01 >= 0.35f)
                         {
-                            // Unlit ground vehicles at night: aircraft cannot spot blacked-out armor from 500m+ unless firing tracers/cannons!
-                            Vehicle targetVeh = __result.TryCast<Vehicle>();
-                            if (targetVeh != null)
+                            Vehicle targetVeh = targetVehH != null ? targetVehH.Ref : (resOrNull ??= AiCore.GetCachedSpottableByPtr(resPtr))?.TryCast<Vehicle>();
+                            if (!ReferenceEquals(targetVeh, null) && AiCore.IsUnityAlive(targetVeh))
                             {
-                                AiCore.VehicleFastHandles tvH = AiCore.GetOrCreateVehicleHandles(targetVeh);
-                                bool vehFiringFlare = tvH != null && tvH.LastTurretFiredTime > 0f && (Time.time - tvH.LastTurretFiredTime) <= 2.50f;
+                                AiCore.VehicleFastHandles tvH = targetVehH ?? AiCore.GetOrCreateVehicleHandles(targetVeh);
+                                float now = AiCore.FastTime;
+                                bool vehFiringFlare = tvH != null && tvH.LastTurretFiredTime > 0f && (now - tvH.LastTurretFiredTime) <= 2.50f;
                                 if (!vehFiringFlare)
                                 {
-                                    float dist = Vector3.Distance(__instance.transform.position, __result.GetPosition());
-                                    if (dist > Mathf.Lerp(450.0f, 115.0f, night01))
+                                    Vector3 planePos = AiCore.FastGetPosition(__instance.transform);
+                                    Vector3 vehPos = tvH != null ? AiCore.GetCachedVehicleSpotPosition(tvH, AiCore.FastFrameCount) : (resOrNull ??= AiCore.GetCachedSpottableByPtr(resPtr)).GetPosition();
+                                    float dist = AiCore.VecDist(in planePos, in vehPos);
+                                    if (dist > AiCore.Lerp(450.0f, 115.0f, night01))
                                     {
                                         BlockedPlaneSpot++;
-                                        __result = null;
+                                        resPtr = IntPtr.Zero;
+                                        resOrNull = null;
                                     }
                                 }
                             }
                         }
                     }
-
-                    if (VisionConfig.EnableCombinedArmsPrioritySupport.Value)
-                    {
-                        VeteranAndTacticsPatches.TrySelectKnownAircraftTarget(__instance, ref __result);
-                    }
                 }
-                catch { }
-                finally
+
+                if (VisionConfig.EnableCombinedArmsPrioritySupport.Value)
                 {
-                    HitchProfiler.End(HitchBucket.TurretPlaneSee, __state);
+                    Spottable candObj = resPtr != IntPtr.Zero ? (resOrNull ?? AiCore.GetCachedSpottableByPtr(resPtr)) : null;
+                    IntPtr preCandPtr = !ReferenceEquals(candObj, null) ? candObj.Pointer : IntPtr.Zero;
+                    VeteranAndTacticsPatches.TrySelectKnownAircraftTarget(__instance, ref candObj);
+                    IntPtr postCandPtr = (!ReferenceEquals(candObj, null) && candObj != null) ? candObj.Pointer : IntPtr.Zero;
+                    if (postCandPtr != preCandPtr)
+                        resPtr = postCandPtr;
                 }
             }
         }

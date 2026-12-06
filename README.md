@@ -1,7 +1,7 @@
-# Easy Red 2: Battle Hardened (`v0.10.12`)
+# Easy Red 2: Battle Hardened (`v1.0.0`)
 *H.A.R.M. 3-Tier Emergent Decision Engine, Humanized Vision & Footstep Hearing, 9 Battle Atmosphere Directives, Asymmetric Danger Stamps, Radioman Intel Nets, 15-Minute Veterancy, 30 Personalities & Combined-Arms Overhaul*
 
-**[What Is Battle Hardened](#what-is-battle-hardened)** · **[Why Vanilla Needed That Push](#why-vanilla-easy-red-2-needed-that-extra-push)** · **[Install & Mod Compatibility](#installation-and-mod-compatibility)** · **[Multiplayer Matrix](#multiplayer-compatibility-matrix)** · **[What Changes In-Game](#what-changes-on-the-battlefield)** · **[H.A.R.M. Architecture & Personalities](#harm-emergent-decision-engine-and-personalities)** · **[Hotkeys](#in-game-hotkeys-and-menus)** · **[Verification & Performance](#automated-verification-and-performance-profiling)** · **[Engineering Deep-Dive](docs/design-and-justifications.md)** · **[Changelog](CHANGELOG.md)**
+**[What Is Battle Hardened](#what-is-battle-hardened)** · **[Screenshots & Live A/B](#screenshots-and-live-ab-showcase)** · **[Why Vanilla Needed That Push](#why-vanilla-easy-red-2-needed-that-extra-push)** · **[Install & Mod Compatibility](#installation-and-mod-compatibility)** · **[Multiplayer Matrix](#multiplayer-compatibility-matrix)** · **[What Changes In-Game](#what-changes-on-the-battlefield)** · **[H.A.R.M. Architecture & Personalities](#harm-emergent-decision-engine-and-personalities)** · **[Hotkeys](#in-game-hotkeys-and-menus)** · **[Verification & Performance](#automated-verification-and-performance-profiling)** · **[Reporting Bugs](#reporting-bugs-and-diagnostic-logs)** · **[Engineering Deep-Dive](docs/design-and-justifications.md)** · **[Changelog](CHANGELOG.md)**
 
 ---
 
@@ -13,8 +13,20 @@
 *Battle Hardened* is not a "hardcore laser-bot" mod. Powered by **H.A.R.M. (*Heuristic Action & Risk Model*)**, our custom 3-Tier Emergent Decision Engine gives bots real human sight cones, footstep acoustics, reaction delays, fear, and self-preservation—so sneaking, flanking armor, and knocking out enemy Radiomen or Officers genuinely pay off while your own teammates fight smarter beside you (the previous legacy GOAP architecture is archived on the `GOAP` git tag).
 
 * **Co-op Host-Only Friendly**: Host for **unmodded vanilla friends** (they experience the upgraded AI, resurrected vanilla voice lines, Host-Assist wood/top-attack penetration, and targeted radio/welcome briefings with zero install) or play **100% client-side** on vanilla servers.
-* **Built for `140+` Bot Battles (`60 FPS` Target + Live Self-Verification)**: Zero-allocation bit-packed stimulus & world structs, chunked world/inventory snapshots, `43`-bucket `Stopwatch` flight recording, `64/64` leak-audited scene-reset caches, automatic `< 40 FPS` brain-tick backoff, and an opt-in **Live Performance & Mod CPU Overlay** (`F6 -> Tab 5`) so you can verify exact `ms/frame` cost mid-battle against `F8` Vanilla.
+* **Built for `140+` Bot Battles (`60 FPS` Target + Live Self-Verification)**: Zero-allocation bit-packed stimulus & world structs, `28` Win64 native `INativeDetour` hot-path hooks, chunked world/inventory snapshots, `43`-bucket `Stopwatch` flight recording, `67` static `IntPtr` dictionaries & `25` sets verified leak-free, automatic `< 40 FPS` brain-tick backoff, and an opt-in **Live Performance & Mod CPU Overlay** (`F6 -> Tab 5`) so you can verify exact `ms/frame` cost (`0.41–0.56ms/f`, `0` `.NET 6` GCs) mid-battle against `F8` Vanilla.
 * **100% Live-Configurable (`F6`) & Toggleable (`F8`)**: Tune or disable **`116` options** across **5 tabs** mid-match from the `F6` menu (`BepInEx\config\com.antigravity.easyred2.humanai.cfg`), or press **`F8`** at any moment to switch cleanly back to 100% vanilla behavior without restarting.
+
+---
+
+## Screenshots and Live A/B Showcase
+
+| Overhead Command Net A/B (`F8 OFF` vs `F8 ON`) | Live `F8` Performance & Mod CPU Proof |
+| :---: | :---: |
+| ![Overhead Command Net A/B](docs/images/ab-beach-comparison.jpg) | ![Live F8 Perf Proof](docs/images/perf-ab-proof.jpg) |
+| **Ground H.A.R.M. Inspector (`AdvanceBound` + Smoke)** | **Command Net + Live `8/8` Cyan A\* Hedgerow Paths** |
+| ![Ground H.A.R.M. Inspector](docs/images/ground-harm-inspector.jpg) | ![Command Net A* Paths](docs/images/command-net-astar.jpg) |
+| **`F6` 5-Tab Live Feature Menu (`116` Options)** | **`F5` Playlist & Bot-Scale Picker + `F10` Telemetry** |
+| ![F6 Config Menu](docs/images/ui-f6-config-menu.jpg) | ![F5 & F10 QoL Suite](docs/images/ui-f5-f10-qol.jpg) |
 
 ---
 
@@ -25,7 +37,7 @@ Vanilla *Easy Red 2* puts **140+ infantry, tanks, halftracks, artillery, and air
 | Area | What Vanilla Does Under the Hood | How *Battle Hardened* Fixes It |
 | :--- | :--- | :--- |
 | **Reaction & Brain Ticks** | `Creature.ProcessSequentialUpdates` ticks **only 1 unit per frame** (even dead or passenger slots) — leaving bots waiting **`~2.0–2.5s`** between brain updates in 140-bot battles, or frozen behind a flat `2.5s` `alertStartTime` delay. | **Adaptive Brain Scheduler (`~0.6s` latency)** skips wasted slots cleanly (backing off automatically if frame time exceeds `25ms`) and adds **Dynamic Human Reaction ("Watching vs. Caught Out")**: `0.18s–0.32s` if pre-aimed downrange vs. `0.38s–0.65s+` when caught sprinting or flanked. |
-| **Sight Cones, Footsteps & Stealth** | When hidden, prone visibility is `37m`. The instant *any* squadmate fires (`IsEnemyAwareOfThisSquad`), every member jumps to **`300m` detection** and alerted bots skip FOV checks completely (**360° eyes in the back of their head**, even inside buttoned tanks!). | Preserves stance stealth (`150m` Standing / `80m` Crouched / `40m` Prone), reveals **only the soldier who fired** for `4.0s`, applies a continuous human **"Squint" cone** (`<= 12m` close awareness narrowing smoothly to `±32°` long range), adds **player-parity acoustics** (`<= 17m`/`9.5m` crouch-silent footsteps, `200m` small arms / `340m` tank guns, `9.5m`/`12m` near-miss cracks, `<= 155m` enemy tank engines damped by rain & combat — never hearing farther than players), and gives enclosed tank gunners narrow optical slits fed by a **`0.65s–1.48s` Commander Intercom handoff**. |
+| **Sight Cones, Footsteps & Stealth** | When hidden, prone visibility is `37m`. The instant *any* squadmate fires (`IsEnemyAwareOfThisSquad`), every member jumps to **`300m` detection** and alerted bots skip FOV checks completely (**360° eyes in the back of their head**, even inside buttoned tanks!). | Preserves stance stealth (`150m` Standing / `80m` Crouched / `40m` Prone), reveals **only the soldier who fired** for `4.0s`, applies a continuous human **"Squint" cone** (`<= 12m` close awareness narrowing smoothly to `±32°` long range), adds **player-parity acoustics** (`<= 17m`/`9.5m` crouch-silent footsteps, `200m` small arms / `340m` tank guns, `9.5m`/`12m` near-miss cracks, `<= 155m` enemy tank engines damped by rain & volume-scaled gunfire, grenades & artillery blasts — never hearing farther than players), and gives enclosed tank gunners narrow optical slits fed by a **`0.65s–1.48s` Commander Intercom handoff**. |
 | **Self-Preservation & Pathing** | Bots holster rifles to bandage in front of shooters, throw blind smoke backward along `LookRotation()`, get trapped on 2nd-story ruined floors or inside deep trenches, stand on the *enemy-facing side* of walls, walk under rolling friendly tanks, and mag-dump rifles & frag grenades at Tiger armor. | **Survival comes first**: **H.A.R.M.** two-speed reflexes, ballistic smoke screening toward real ground threats, gunfire-driven leeward walls, cover-before-bandaging (`CanSafelyBandageNow`), `Layer 14` vaulting + `<= 6.2m` elevated drop-off & trench escape (+ last-resort stuck surrender), moving-tank danger corridors, threat-arc Tank Fear, and shell-shock surrender/liberation. |
 | **Teamwork & Macro Play** | Squads fight with static distance checks, abandon flags the second they're captured, camp *outside* capture circles, charge blindly into doorway conga-line killzones, and never depend on a Radioman to talk to HQ or armor. | **H.A.R.M. 3-Tier Chain of Command** with radio-honest asymmetric **Danger Stamps** (`H_proj`), Squad Leader **Bravery Aura & SL-Death Shock**, strict missing-SL **Command Succession**, Radioman-gated **Command Net**, inside-circle garrisons, NCO balks & smoke pivots, and combined-arms armor/air support. |
 
@@ -38,7 +50,7 @@ Vanilla *Easy Red 2* puts **140+ infantry, tanks, halftracks, artillery, and air
 | **Target Branch** | Steam `public` (Default Branch) |
 | **Confirmed Game Version** | **Easy Red 2 — Game Build `921`** (Steam Build ID `26375879`, Unity `2022.3.62f3` IL2CPP x64) |
 | **Mod Loader** | **[BepInEx 6 Bleeding Edge (`BepInEx-Unity.IL2CPP-win-x64`, build `#791`+)](https://builds.bepinex.dev/projects/bepinex_be)** *(Windows, Linux/Steam Deck via Proton, & Experimental macOS)* |
-| **Last Confirmed Build & Suite Date** | **December 4, 2026** (`2026-12-04`) |
+| **Last Confirmed Build & Suite Date** | **December 6, 2026** (`2026-12-06`) |
 
 Download your preferred package from the **[Releases](https://github.com/sudravirodhin/easy-red-2-ai/releases)** page:
 
@@ -47,20 +59,20 @@ Download **[`Launch-BattleHardened.bat`](Launch-BattleHardened.bat)** (run it fr
 * Automatically locates your Steam `Easy Red 2` folder, checks GitHub Releases for the latest version (`SHA-256` & version verified in `< 1s`), updates `EasyRed2HumanAI.dll` only when a newer release is available (or installs the full `*-with-BepInEx.zip` bundle on a fresh vanilla install), and **launches *Easy Red 2* via Steam automatically**.
 * If you only want to update without launching the game, run **[`Update-BattleHardened.bat`](Update-BattleHardened.bat)** instead.
 
-### Option A: With BepInEx Included (`EasyRed2HumanAI-v0.10.12-with-BepInEx.zip`) — *For Manual Fresh Installs*
+### Option A: With BepInEx Included (`EasyRed2HumanAI-v1.0.0-with-BepInEx.zip`) — *For Manual Fresh Installs*
 Includes **[BepInEx 6.0.0-be.791 (Unity.IL2CPP-win-x64)](https://builds.bepinex.dev/projects/bepinex_be)**, the `.NET 6` runtime, Unity `2022.3.62` base libraries, pre-generated IL2CPP `interop` assemblies for Easy Red 2 Build `921`, `EasyRed2HumanAI.dll`, and `Launch-BattleHardened.bat` / `Update-BattleHardened.bat` (with no other third-party mods).
 1. Open your **Easy Red 2** installation folder (e.g. `Steam\steamapps\common\Easy Red 2`, where `Easy Red 2.exe` is located).
-2. Extract all contents of `EasyRed2HumanAI-v0.10.12-with-BepInEx.zip` directly into the `Easy Red 2` folder.
+2. Extract all contents of `EasyRed2HumanAI-v1.0.0-with-BepInEx.zip` directly into the `Easy Red 2` folder.
 3. Launch the game via Steam or `Launch-BattleHardened.bat`!
 
-### Option B: Without BepInEx / Plugin Only (`EasyRed2HumanAI-v0.10.12-Plugin-Only.zip` or `EasyRed2HumanAI.dll`)
+### Option B: Without BepInEx / Plugin Only (`EasyRed2HumanAI-v1.0.0-Plugin-Only.zip` or `EasyRed2HumanAI.dll`)
 For users who already have **[BepInEx 6 Bleeding Edge (`BepInEx-Unity.IL2CPP-win-x64`)](https://builds.bepinex.dev/projects/bepinex_be)** installed:
-1. Download `EasyRed2HumanAI-v0.10.12-Plugin-Only.zip` (or `EasyRed2HumanAI.dll` directly).
+1. Download `EasyRed2HumanAI-v1.0.0-Plugin-Only.zip` (or `EasyRed2HumanAI.dll` directly).
 2. Place `EasyRed2HumanAI.dll` into:
    ```text
    Easy Red 2\BepInEx\plugins\EasyRed2HumanAI.dll
    ```
-   *(Using **[Quartermaster - ER2 Mod Manager](https://www.nexusmods.com/easyred2/mods/107)**? Import `EasyRed2HumanAI-v0.10.12-Plugin-Only.zip` directly in Quartermaster's Mods tab—do not import `with-BepInEx.zip`.)*
+   *(Using **[Quartermaster - ER2 Mod Manager](https://www.nexusmods.com/easyred2/mods/107)**? Import `EasyRed2HumanAI-v1.0.0-Plugin-Only.zip` directly in Quartermaster's Mods tab—do not import `with-BepInEx.zip`.)*
 
 ### Linux & Steam Deck Setup (via Steam Proton)
 `EasyRed2HumanAI` works out of the box on **Linux Desktop** and **SteamOS / Steam Deck** with 100% Windows Co-op cross-play compatibility by running the Windows IL2CPP build under **Proton**:
@@ -69,16 +81,16 @@ For users who already have **[BepInEx 6 Bleeding Edge (`BepInEx-Unity.IL2CPP-win
    * Check **"Force the use of a specific Steam Play compatibility tool"** and select **Proton Experimental** or **Proton 9.0+**. Let Steam finish downloading `Easy Red 2.exe`.
 2. **Extract the Mod**:
    * Right-click **Easy Red 2** → **Manage** → **Browse local files** (`~/.steam/steam/steamapps/common/Easy Red 2/`).
-   * Extract **`EasyRed2HumanAI-v0.10.12-with-BepInEx.zip`** directly into that folder (`winhttp.dll`, `doorstop_config.ini`, `dotnet/`, and `BepInEx/` next to `Easy Red 2.exe`).
+   * Extract **`EasyRed2HumanAI-v1.0.0-with-BepInEx.zip`** directly into that folder (`winhttp.dll`, `doorstop_config.ini`, `dotnet/`, and `BepInEx/` next to `Easy Red 2.exe`).
 3. **Add the Wine DLL Override Launch Option** *(Required on Linux/Proton so Wine loads BepInEx's `winhttp.dll` proxy)*:
    * In Steam → **Easy Red 2** → **Properties** → **General** → **Launch Options**, paste:
      ```bash
      WINEDLLOVERRIDES="winhttp=n,b" %command%
      ```
-4. Launch the game! Verify `BepInEx/LogOutput.log` shows `Easy Red 2 - Battle Hardened v0.10.12 loaded!`. Both Windows and Linux/Proton players can Host or Join each other's Co-op lobbies. *(Also see [docs/MACOS_EXPERIMENTAL.md](docs/MACOS_EXPERIMENTAL.md) for Apple Silicon macOS testing.)*
+4. Launch the game! Verify `BepInEx/LogOutput.log` shows `Easy Red 2 - Battle Hardened v1.0.0 loaded!`. Both Windows and Linux/Proton players can Host or Join each other's Co-op lobbies. *(Also see [docs/MACOS_EXPERIMENTAL.md](docs/MACOS_EXPERIMENTAL.md) for Apple Silicon macOS testing.)*
 
 ### Switching to Vanilla or Uninstalling (`Uninstall-BepInEx-Mod.bat`)
-Included in `EasyRed2HumanAI-v0.10.12-with-BepInEx.zip` (and in the root of this repository) is **[`Uninstall-BepInEx-Mod.bat`](Uninstall-BepInEx-Mod.bat)**. Run it inside your `Easy Red 2` folder when the game is closed to:
+Included in `EasyRed2HumanAI-v1.0.0-with-BepInEx.zip` (and in the root of this repository) is **[`Uninstall-BepInEx-Mod.bat`](Uninstall-BepInEx-Mod.bat)**. Run it inside your `Easy Red 2` folder when the game is closed to:
 * **`[1] Play Vanilla Temporarily`**: Backs up `BepInEx`, `dotnet`, and `winhttp.dll` into `_BepInEx_Disabled_Backup\` so the game runs 100% vanilla without losing configs or plugins.
 * **`[2] Restore Modded Game`**: Restores everything from `_BepInEx_Disabled_Backup\` in one click.
 * **`[3] Uninstall Completely`**: Permanently deletes BepInEx and installed files.
@@ -117,7 +129,7 @@ Whether you are **joining a 100% vanilla server as a modded client**, **hosting 
 * **Radio-Honest Asymmetric Danger Stamps & Doorway Reflex**: Real friendly casualties and heavy penetrations write directional/weapon-classified danger impulses (`SmallArms`, `ExplosionHE`, `AntiTank`, `Artillery`) into each side's `DangerStampRing`. Fresh (`4m`) doorway casualties immediately halt follower conga-lines (`DoorwayFreshCasualty -> SeekCover` or `PopSmoke`), while enemy casualty stamps emit **Enemy Harm Relief** surges inviting local suppression & flanking pushes—both strictly visible only inside radio range until squad runners or HQ relays connect.
 * **Squad Leader Bravery Aura, SL-Death Shock & Command Succession**: Alive officers and aggressive acting leaders project a proximity-scaled **Bravery Aura** tightening squad grit and pushing borderlines forward (`ComputeLeaderBraveryAura`). When an SL is killed, downed, or surrenders, survivors suffer a decaying **`20s` SL-Death Morale Shock** (`LeaderShockPeak` / `LeaderShockUntil`). When a squad's SL is actually missing/lost (never at vehicle/APC/plane spawn and locked out after one succession attempt until another SL goes missing), the next acting leader—**player or AI identically**—has a veterancy-scaled chance (`20%` Recruit / `30%` Vet I / `45%` Vet II / `60%` Vet III ★) via **Command Succession** to step up into `[Spearhead]`, `[Tactician]`, or `[Old Guard]`, softening morale shock and notifying the player.
 * **Emergent Field Radios, Medic Kits, Primary Upgrades & Bailed Crew Scavenge**: Surviving squadmates inherit fallen **friendly or captured enemy field radios** (`Soldier.SetWerable` + retuned freq) and atomic **3-of-3 syringe kits**, drag wounded buddies out of projected killzones (`pHarm < 0.35`), deploy AT mines / satchel charges safely (`9m` clear step-back), and let **pistol/SMG-disarmed or bailed vehicle crews** urgently upgrade to dropped rifles/SMGs from corpses both before and after joining infantry squads (`NeedsPrimaryWeaponUpgrade`).
-* **Player-Parity Footsteps, Gunfire/Turrets & Enemy Tank Engine Hearing (`<= 155m`) + 4 Resurrected Vanilla Voice Lines**: Zero-allocation acoustic ring buffers and `10 Hz` cached engine listeners detect standing sprints (`<= 17m`), walks (`<= 9.5m`), small arms (`200m`), turret cannons (`200m–340m`), explosions (`235m/290m`), near-miss bullet cracks (`9.5m/12m`), and enemy tank/vehicle engines (`<= 155m` moving, `<= 55m` idling) while staying strictly below player hearing caps, keeping crouch-walk/prone stealth quiet, and attenuating cleanly in heavy rain and nearby combat. Wires **`492` unused universal vanilla voice clips (`48/48` sets)** (`iVeBeenHit`, `attackThatTank`, `attackThatVehicle`, `yes` + safe fallback) over Photon `SyncSay` with deterministic per-soldier **Voice Pitch Personality** (`0.92x–1.08x`).
+* **Player-Parity Footsteps, Gunfire/Turrets & Enemy Tank Engine Hearing (`<= 155m`) + 4 Resurrected Vanilla Voice Lines**: Zero-allocation acoustic ring buffers and `10 Hz` cached engine listeners detect standing sprints (`<= 17m`), walks (`<= 9.5m`), small arms (`200m`), turret cannons (`200m–340m`), explosions (`235m/290m`), near-miss bullet cracks (`9.5m/12m`), and enemy tank/vehicle engines (`<= 155m` moving, `<= 55m` idling) while staying strictly below player hearing caps, keeping crouch-walk/prone stealth quiet, and scaling acoustic ear-ringing/masking smoothly across rain, local weapons fire, grenades (`<= 45m`), and heavy artillery blasts (`<= 75m`). Wires **`492` unused universal vanilla voice clips (`48/48` sets)** (`iVeBeenHit`, `attackThatTank`, `attackThatVehicle`, `yes` + safe fallback) over Photon `SyncSay` with deterministic per-soldier **Voice Pitch Personality** (`0.92x–1.08x`).
 
 ### 2. Infantry Self-Preservation, Ballistic Smoke & Obstacle Escape ([`Modules/Infantry/`](src/EasyRed2AI/Modules/Infantry/))
 * **Committed Fire-and-Movement, Leeward Cover & Crossfire**: Alternates locked **upright sprints (`4.8s–6.8s`)** with **kneeling firing halts (`3.7s–5.35s`)**, reacts with `"Shot-At"` startle drops (`0.16s–0.43s`), chooses cover on the **gunfire leeward side** of walls with circular-coherence crossfire protection (`R < 0.82f` favoring roofed interior/trench shelter without ping-ponging), peeks over waist-high walls only during firing bursts, sidesteps concrete lintels via dual-height barrel checks, and yields out of human players' aim corridors (`PlayerAimLane`).
@@ -203,7 +215,7 @@ Every feature is organized into **5 Tabs** (`1. H.A.R.M. & Bot Behaviors`, `2. V
 * **`F7`**: Open/Close the **Searchable Dogtag Collection Archive** (`Brought Home` vs. `Enemy Trophy`, `My Kills`, Age, rarity, and battle filter).
 * **`F8`**: Master Toggle Mod **ENABLED / DISABLED** live in-game.
 * **`F9`**: **Hot-Reload** `.cfg` from disk without restarting.
-* **`F10`**: Display the **6-Line Live Tactical Telemetry Card** (`MaxFrame`, `Hitches`, `Vet`, `HARM`, `Retreat`, `Smoke`, `WepUp`, `RadioLoot`, `RoadkillSaved`, `FFSaved`, `Surr/Lib`, `PatchErrs`, `Anoms`, etc.). Zero-overhead opt-in **`Live Performance & Mod CPU Overlay`**, **`Hitch Flight Recorder`**, and **`Bot Action Trace`** (`BepInEx/BotActionTrace.jsonl`) live under `F6 -> 5. Optimizations & QoL -> Performance & Diagnostics` (all default `OFF`).
+* **`F10`**: Display the **6-Line Live Tactical Telemetry Card** (`MaxFrame`, `Hitches`, `Vet`, `HARM`, `Retreat`, `Smoke`, `WepUp`, `RadioLoot`, `RoadkillSaved`, `FFSaved`, `Surr/Lib`, `PatchErrs`, `Anoms`, etc.). All **5** runtime diagnostic toggles (**`Live Performance & Mod CPU Overlay`**, **`Hitch Flight Recorder`**, **`Per-Bot Action Trace`** [`BepInEx/BotActionTrace.jsonl`], **`Emergent Signal Debug Telemetry`**, and **`Diagnostic Debug Logs`**) ship **`OFF` by default** under `F6 -> 5. Optimizations & QoL -> Performance & Diagnostics (Default OFF)` for zero runtime overhead.
 
 ---
 
@@ -214,27 +226,50 @@ Every edit compiles through a two-stage verification pipeline and has been teste
 ### 1. Static Signature Checks, Memory-Leak Audit & Headless Simulations (`.\build.ps1 -Test`)
 | Verification Stage | Scope | Verified Result |
 | :--- | :--- | :--- |
-| **IL2CPP Harmony & Animator Verifier** ([`VerifyPatches.cs`](tools/verify_patches/VerifyPatches.cs)) | All `[HarmonyPatch]` classes, `Plugin.Load` `SafePatch` registration CIL audit, `6` `_d__` coroutine targets, and Animator parameter/state literals vs. native `Soldier.asm` | **`211` HarmonyPatch signatures verified (`0` mismatches)**; **`16` Animator string literals verified (`0` mismatches)** |
-| **Static Memory-Leak & IL2CPP Safety Audit** ([`VerifyPatches.cs`](tools/verify_patches/VerifyPatches.cs)) | All static `Dictionary<IntPtr, ...>` caches checked for `Clear`/`Remove`/`Prune` eviction paths + forbidden stripped/generic IL2CPP traps | **`64/64` static `IntPtr` dictionaries verified (`0` leaks)**; **`0` IL2CPP footguns** |
+| **IL2CPP Harmony, Native Detours & Animator Verifier** ([`VerifyPatches.cs`](tools/verify_patches/VerifyPatches.cs)) | All `[HarmonyPatch]` classes, `Plugin.Load` duplicate/registration audit, `Win64` native `INativeDetour` targets (`shared=1`), `6` `_d__` coroutine targets, and Animator parameter/state literals vs. native `Soldier.asm` | **`211` HarmonyPatch signatures + `28` native `INativeDetour` hooks verified (`0` mismatches)**; **`9` Animator string literals verified (`0` mismatches)** |
+| **Static Memory-Leak & IL2CPP Safety Audit** ([`VerifyPatches.cs`](tools/verify_patches/VerifyPatches.cs)) | All static `Dictionary<IntPtr, ...>` / `HashSet<IntPtr>` caches checked for `Clear`/`Remove`/`Prune` eviction paths + forbidden stripped/generic IL2CPP traps | **`67` dictionaries & `25` sets verified (`0` leaks)**; **`12` Co-op bot-RPC call sites (`0` unthrottled)**; **`0` IL2CPP footguns** |
 | **Emergent H.A.R.M. Core Suite** ([`VerifyEmergentEngine.ps1`](tools/verify_patches/VerifyEmergentEngine.ps1)) | `21` test groups covering doorway conga-line reflexes, `DangerStamp` harm relief, `CanHarm` armor immunity, `Safe(x,T)` gating, 2–3 ply chains, `IntentBoard`, `CanAid`, SL Bravery Aura & SL-death shock, doctrines, CQB lock, air CAS/CAP, crew weapon upgrades, scavenging, Co-op squadmate parity, human SL orders, bleed-out urgency, armor evasion & live playtest behavioral invariants | **`68 passed, 0 failed`** |
-| **11-Suite Physics, Geometry, Vision & Armor Matrix** ([`VerifyPhysicsAndAcoustics.ps1`](tools/verify_patches/VerifyPhysicsAndAcoustics.ps1)) | Zero-allocation acoustic ring buffer, player-parity gunfire/turret/near-miss & enemy vehicle engine acoustics + rain masking, ground probes, CQB standoff capsules, 9 Battle Atmosphere profiles, human bullet over-penetration, stealth-crouch & prone-for-safety, medic enemy-heal safety, blind-smoke traversal risk, `1.5m–180m` over-wall & auto-peek geometry, vision/camo curves, armor scoring, large-group/Co-op/satchel grenade FF clearance, 3D vaulting, and tanks/emplacements/planes/crews | **`696 assertions passed (0 failures)`** |
+| **11-Suite Physics, Geometry, Vision & Armor Matrix** ([`VerifyPhysicsAndAcoustics.ps1`](tools/verify_patches/VerifyPhysicsAndAcoustics.ps1)) | Zero-allocation acoustic ring buffer, player-parity gunfire/turret/near-miss & enemy vehicle engine acoustics + rain masking, ground probes, CQB standoff capsules, 9 Battle Atmosphere profiles, human bullet over-penetration, stealth-crouch & prone-for-safety, medic enemy-heal safety, blind-smoke traversal risk, `1.5m–180m` over-wall & auto-peek geometry, vision/camo curves, armor scoring, large-group/Co-op/satchel grenade FF clearance, 3D vaulting, and tanks/emplacements/planes/crews | **`705 assertions passed (0 failures)`** |
 | **Deterministic Battle Loss & Emergence Model + Emergent Path Auditor** ([`Run-BattleLossModel.ps1`](tools/verify_patches/Run-BattleLossModel.ps1), [`Run-EmergentPathAudit.ps1`](tools/verify_patches/Run-EmergentPathAudit.ps1)) | **`687` battles** (`229` scenarios × `3` seeds across **`215` real campaign missions**, **`21/21` doctrines**, **`9` atmosphere directives**) + 5-pass contract/convergence auditor | **`8,385,488` Emergent plans**; **`0` across all `8` zero-tolerance loss counters** (`7,197` live-state audits); **`8/8` determinism**; **`229/229` cross-seed emergence**; `2.65` actions/engaged squad; **`99.2%` plausible combat deaths** (`369,608` deaths); **Path Audit: `CRITICAL:0 HIGH:0 MEDIUM:0`** |
 
-### 2. In-Game Flight Recorder Telemetry (`HitchAutopsy` & `BotActionTrace`)
+### 2. Live Uncapped `1920x1080` `F8` Mid-Match A/B Benchmarks (VSync OFF)
+Automated full-focus benchmarks via `EasyRed2BenchRunner` (`NativeDetours: 28`, `PatchErrs: 0`, `aiCoreFocused=1`) across `1.0x` standard scale (`90s ON -> 90s OFF`) and `2.0x` heavy stress (`120s ON -> 120s OFF`):
+
+| Map & Bot Scale | Pure Vanilla (`F8 OFF`) | Battle Hardened (`F8 ON`) | Mod CPU / `.NET 6` GC (`F8 ON`) |
+| :--- | :---: | :---: | :---: |
+| **Omaha Beach** (`1.0x`) | `217.5 FPS` (`4.60ms`, `P99 108 FPS`) | `208.9 FPS` (`4.79ms`, **`P99 109 FPS`**) | `0.48 ms/f` / `1.40 KB/f` (**`0` GCs**) |
+| **Cutting off Bastogne** (`1.0x`) | `172.3 FPS` (`5.80ms`, `P99 102 FPS`) | `195.3 FPS` (`5.12ms`, **`P99 112 FPS`**) | `0.46 ms/f` / `1.20 KB/f` (**`0` GCs**) |
+| **Struggle for Mamayev** (`1.0x`) | `219.2 FPS` (`4.56ms`, `P99 126 FPS`) | `256.0 FPS` (`3.91ms`, **`P99 135 FPS`**) | `0.41 ms/f` / `1.02 KB/f` (**`0` GCs**) |
+| **Cutting off Bastogne** (`2.0x`, `171–253` bots) | `136.3 FPS` (`7.34ms`, `P99 78 FPS`) | `185.1 FPS` (`5.40ms`, **`P99 95 FPS`**) | `0.56 ms/f` / `1.53 KB/f` (**`0` GCs**) |
+| **Struggle for Mamayev** (`2.0x`, `146–261` bots) | `138.4 FPS` (`7.22ms`, `P99 80 FPS`) | `206.9 FPS` (`4.83ms`, **`P99 101 FPS`**) | `0.56 ms/f` / `1.36 KB/f` (**`0` GCs**) |
+
+### 3. In-Game Flight Recorder Telemetry (`HitchAutopsy` & `BotActionTrace`)
 Profiled across long live matches (`~35`-minute full-battle `HitchAutopsy` + `BotActionTrace.jsonl` traces with `32,063` recorded events and `89,120` HARM decisions):
-* **Sustained `60 FPS` (`16.7ms` avg)** with **`0` mod exceptions** and tiny per-frame hook cost (`MovementRoutine ~0.5–1.1ms` across ~200 calls, `CanSeeMod ~0.1–0.3ms`).
+* **Sustained `60 FPS` (`16.7ms` avg)** with **`0` mod exceptions** and tiny per-frame hook cost (`MovementRoutine ~0.5–1.1ms` across ~200 calls, `CanSeeMod ~0.04–0.10ms`).
 * **Runtime Diagnostics**: Opt-in `43`-bucket [`HitchProfiler`](src/EasyRed2AI/Core/HitchProfiler.cs) (`HitchAutopsy` + `15s` `[HitchSummary]`), **Live Performance & Mod CPU Overlay**, lock-free [`BotActionTrace`](src/EasyRed2AI/Core/BotActionTrace.cs) (`InspectInterop.dll --trace <BotId|sq:SqId|ev:Kind>`), `[MatchSummary]`, `PatchErrs`, and a `6`-detector runtime `AnomalyWatchdog`.
 
-### 3. Verify Performance Yourself (Zero-Trust Guarantee)
-* **Live `F8` A/B & Mod CPU Pill**: Enable **`Live Performance & Mod CPU Overlay (F8 A/B)`** under `F6 -> 5. Optimizations & QoL`, turn VSync OFF, and press **`F8`** mid-battle to watch `Mod CPU` drop to `0.00ms/f` in real time.
+### 4. Verify Performance Yourself (Zero-Trust Guarantee)
+* **Live `F8` A/B & Mod CPU Pill**: Enable **`Live Performance & Mod CPU Overlay (F8 A/B)`** under `F6 -> 5. Optimizations & QoL`, turn VSync OFF, and press **`F8`** mid-battle to watch all AI/tactics hooks bypass live while Mod CPU stays `0.41–0.56ms/f` with `0` `.NET 6` GCs and `0` `PatchErrs`.
 * **Two-Minute Reproducible Benchmark + Trace/Log CLI**: Run `dotnet tools/gen_interop/InspectInterop.dll --hitch-compare` to output a frame-weighted Markdown/BBCode `F8 OFF` vs. `F8 ON` comparison from `LogOutput.log`, or `--trace` to inspect any bot/squad in `BotActionTrace.jsonl`. Full guide in **[`docs/PERFORMANCE_BENCHMARKING.md`](docs/PERFORMANCE_BENCHMARKING.md)**.
 
-### 4. Test Hardware Transparency & Tuning
+### 5. Test Hardware Transparency & Tuning
 Live profiling runs were captured on:
 * **CPU**: AMD Ryzen 7 9800X3D (8-Core) · **GPU**: AMD Radeon RX 7900 XTX · **RAM**: 64 GB · **OS**: Windows 11 Pro
 
 Optimization targets hardware-independent bottlenecks that help mid-range and lower-spec CPUs as well: primitive `IntPtr` handle caches (`AiCore.SoldierFastHandles` / `VehicleFastHandles`), octant-cached cover probes (`<= 40/frame`), progressive vault slope backoff (`0.85s -> 1.50s -> 2.35s`), automatic `< 40 FPS` brain-tick backoff, RPC rate-limiting, and `45 FPS` unfocused Co-op Host cap.  
 **Honest tradeoff note:** Cranking **Bot Scale (`200%–300%`)** in `F5` multiplies *vanilla* Unity physics, pathfinding, and ragdolls regardless of AI settings; keep Bot Scale near `100%` on older CPUs.
+
+---
+
+## Reporting Bugs and Diagnostic Logs
+
+Found a gameplay quirk, Co-op desync, crash, or frame stutter? Bug reports with logs are genuinely appreciated—please submit them using the **[GitHub Bug Report Template](https://github.com/sudravirodhin/easy-red-2-ai/issues/new?template=bug_report.md)** so nothing important gets missed!
+
+* **Debug & Profiler Overhead Is `OFF` by Default:** All 5 diagnostic toggles (`Live Performance & Mod CPU Overlay`, `Hitch Flight Recorder`, `Per-Bot Action Trace`, `Emergent Signal Debug Telemetry`, and `Diagnostic Debug Logs`) ship disabled (`false`) out of the box.
+* **Attach Your Session Logs** *(drag & drop directly onto the GitHub issue)*:
+  1. **`Easy Red 2\BepInEx\LogOutput.log`** *(most important — includes mod version, OS, `Patches` / `NativeDetours` banner, and any runtime exceptions)*
+  2. **`%USERPROFILE%\AppData\LocalLow\Corvostudio\Easy Red 2\Player.log`** *(Unity engine & crash log — especially valuable for freezes or crashes)*
+* **For Reproducible Hitches or AI Decision Bugs (Optional):** Open **`F6` -> `5. Optimizations & QoL` -> `Performance & Diagnostics (Default OFF)`**, temporarily toggle **`Hitch Flight Recorder`**, **`Per-Bot Action Trace`** (`Easy Red 2\BepInEx\BotActionTrace.jsonl`), and/or **`Emergent Signal Debug Telemetry`**, reproduce briefly (note whether pressing **`F8`** returns behavior to vanilla), attach `LogOutput.log` + `BotActionTrace.jsonl`, and toggle those diagnostics back `OFF` afterward.
 
 ---
 

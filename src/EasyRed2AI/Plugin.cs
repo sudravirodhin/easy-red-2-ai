@@ -16,13 +16,14 @@ namespace EasyRed2HumanAI
     {
         public const string PluginGuid = "com.antigravity.easyred2.humanai";
         public const string PluginName = "Easy Red 2 - Battle Hardened";
-        public const string PluginVersion = "0.10.12";
+        public const string PluginVersion = "1.0.0";
 
         internal static Plugin Instance;
         internal static new ManualLogSource Log;
         private Harmony _harmony;
         private int _patchesApplied;
         private int _patchesFailed;
+        private int _nativeDetoursInstalled;
 
         private void SafePatch(Type patchType)
         {
@@ -52,10 +53,22 @@ namespace EasyRed2HumanAI
             SafePatch(typeof(AiCore.Soldier_AngleToDirection_Patch));
             SafePatch(typeof(AiCore.Soldier_SignedAngleToDirection_Patch));
             SafePatch(typeof(VisionPatches.Soldier_StartFire_Patch));
-            SafePatch(typeof(VisionPatches.Soldier_CamoDistanceAwareEnemies_Patch));
-            SafePatch(typeof(VisionPatches.Creature_CanSee_Patch));
-            SafePatch(typeof(VisionPatches.TurretAI_CanSee_Patch));
-            SafePatch(typeof(VisionPatches.AIPlane_GetBestAircraftVisibleEnemy_Patch));
+            if (VisionPatches.Soldier_CamoDistanceAwareEnemies_Patch.InstallNativeDetour())
+                _nativeDetoursInstalled++;
+            else
+                SafePatch(typeof(VisionPatches.Soldier_CamoDistanceAwareEnemies_Patch));
+            if (VisionPatches.Creature_CanSee_Patch.InstallNativeDetour())
+                _nativeDetoursInstalled++;
+            else
+                SafePatch(typeof(VisionPatches.Creature_CanSee_Patch));
+            if (VisionPatches.TurretAI_CanSee_Patch.InstallNativeDetour())
+                _nativeDetoursInstalled++;
+            else
+                SafePatch(typeof(VisionPatches.TurretAI_CanSee_Patch));
+            if (VisionPatches.AIPlane_GetBestAircraftVisibleEnemy_Patch.InstallNativeDetour())
+                _nativeDetoursInstalled++;
+            else
+                SafePatch(typeof(VisionPatches.AIPlane_GetBestAircraftVisibleEnemy_Patch));
             SafePatch(typeof(VisionPatches.BattleManager_Update_Patch));
             SafePatch(typeof(VisionPatches.BattleManager_OnGUI_Patch));
             SafePatch(typeof(VisionPatches.ResourcesManager_UsingGUI_Patch));
@@ -68,14 +81,23 @@ namespace EasyRed2HumanAI
             SafePatch(typeof(VeteranAndTacticsPatches.SoldierAI_SequentialUpdate_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.SoldierAI_TryStopBleeding_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Soldier_UseBandages_Patch));
-            SafePatch(typeof(VeteranAndTacticsPatches.SoldierAI_IsMoveTime_Patch));
+            if (VeteranAndTacticsPatches.SoldierAI_IsMoveTime_Patch.InstallNativeDetour())
+                _nativeDetoursInstalled++;
+            else
+                SafePatch(typeof(VeteranAndTacticsPatches.SoldierAI_IsMoveTime_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.SoldierAI_ProcessAiAccuracy_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.SoldierAI_OnSuppressed_Patch));
-            SafePatch(typeof(VeteranAndTacticsPatches.SoldierAI_UpdateMoveDirection_Patch));
+            if (VeteranAndTacticsPatches.SoldierAI_UpdateMoveDirection_Patch.InstallNativeDetour())
+                _nativeDetoursInstalled++;
+            else
+                SafePatch(typeof(VeteranAndTacticsPatches.SoldierAI_UpdateMoveDirection_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.SoldierAI_GetSpacingFromSquad_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.SoldierAI_CalculateMoveOrderDestination_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.SoldierAI_RotateAndFireToward_Patch));
-            SafePatch(typeof(VeteranAndTacticsPatches.SoldierAI_MovementRoutine_Patch));
+            if (VeteranAndTacticsPatches.SoldierAI_MovementRoutine_Patch.InstallNativeDetour())
+                _nativeDetoursInstalled++;
+            else
+                SafePatch(typeof(VeteranAndTacticsPatches.SoldierAI_MovementRoutine_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.SoldierAI_MoveDirectlyToward_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.SoldierAI_MoveDirectlyTowardNonPhysical_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.SoldierAI_MakeSureAiIsNotClippedInsideCollider_Patch));
@@ -84,9 +106,15 @@ namespace EasyRed2HumanAI
             SafePatch(typeof(VeteranAndTacticsPatches.VehicleRepairTask_GetCoverPosition_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.VehicleRepairTask_IsReached_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.VehicleRepairTask_OnCoverReached_Patch));
-            SafePatch(typeof(VeteranAndTacticsPatches.CombatCover_IsCoverAvailable_Patch));
+            if (VeteranAndTacticsPatches.CombatCover_IsCoverAvailable_Patch.InstallNativeDetour())
+                _nativeDetoursInstalled++;
+            else
+                SafePatch(typeof(VeteranAndTacticsPatches.CombatCover_IsCoverAvailable_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Squad_SendUnitsToCovers_Patch));
-            SafePatch(typeof(VeteranAndTacticsPatches.Squad_GetCoveredPositionInArea_Patch));
+            if (VeteranAndTacticsPatches.Squad_GetCoveredPositionInArea_Patch.InstallNativeDetour())
+                _nativeDetoursInstalled++;
+            else
+                SafePatch(typeof(VeteranAndTacticsPatches.Squad_GetCoveredPositionInArea_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Soldier_CheckAndOpenDoor_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.AmmoRefillCrate_Start_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Soldier_OnSetPlayer_Patch));
@@ -97,11 +125,24 @@ namespace EasyRed2HumanAI
             SafePatch(typeof(VeteranAndTacticsPatches.Bullet_BulletDamage_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.DeathPanel_ShowDeath_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Soldier_ExtractDogTag_Patch));
-            SafePatch(typeof(VeteranAndTacticsPatches.TurretAI_RefreshTargets_Patch));
-            SafePatch(typeof(VeteranAndTacticsPatches.TurretAI_AutoPilot_Patch));
+            if (VeteranAndTacticsPatches.BodyPart_HitPart_Patch.InstallNativeDetour())
+                _nativeDetoursInstalled++;
+            else
+                SafePatch(typeof(VeteranAndTacticsPatches.BodyPart_HitPart_Patch));
+            if (VeteranAndTacticsPatches.TurretAI_RefreshTargets_Patch.InstallNativeDetour())
+                _nativeDetoursInstalled++;
+            else
+                SafePatch(typeof(VeteranAndTacticsPatches.TurretAI_RefreshTargets_Patch));
+            if (VeteranAndTacticsPatches.TurretAI_AutoPilot_Patch.InstallNativeDetour())
+                _nativeDetoursInstalled++;
+            else
+                SafePatch(typeof(VeteranAndTacticsPatches.TurretAI_AutoPilot_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.TurretGun_SetGunTriggerPressed_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.TurretGun_StartFire_Patch));
-            SafePatch(typeof(VeteranAndTacticsPatches.AIPlane_Update_Patch));
+            if (VeteranAndTacticsPatches.AIPlane_Update_Patch.InstallNativeDetour())
+                _nativeDetoursInstalled++;
+            else
+                SafePatch(typeof(VeteranAndTacticsPatches.AIPlane_Update_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.AIPlane_ExitDive_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.AIPlane_NeedRefill_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.AIPlane_RetreatCrew_Patch));
@@ -131,24 +172,51 @@ namespace EasyRed2HumanAI
             SafePatch(typeof(VeteranAndTacticsPatches.MovableVehicle_OnDisableVehicle_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Vehicle_OnRepaired_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.AIVehicle_RetreatCrew_Patch));
-            SafePatch(typeof(VeteranAndTacticsPatches.AIVehicle_MovableVehicleRoutine_Patch));
-            SafePatch(typeof(VeteranAndTacticsPatches.AIVehicle_MoveTowardCurrentNodeWheeledVehicle_Patch));
-            SafePatch(typeof(VeteranAndTacticsPatches.AIVehicle_MoveTowardCurrentNodeTank_Patch));
-            SafePatch(typeof(VeteranAndTacticsPatches.VehicleTank_FixedUpdate_Patch));
-            SafePatch(typeof(VeteranAndTacticsPatches.A_f_EnqueueOrUpdateOpenNode_Patch));
-            SafePatch(typeof(VeteranAndTacticsPatches.A_f_CanSkipStringPullNode_Patch));
+            if (VeteranAndTacticsPatches.AIVehicle_MovableVehicleRoutine_Patch.InstallNativeDetour())
+                _nativeDetoursInstalled++;
+            else
+                SafePatch(typeof(VeteranAndTacticsPatches.AIVehicle_MovableVehicleRoutine_Patch));
+            if (VeteranAndTacticsPatches.AIVehicle_MoveTowardCurrentNodeWheeledVehicle_Patch.InstallNativeDetour())
+                _nativeDetoursInstalled++;
+            else
+                SafePatch(typeof(VeteranAndTacticsPatches.AIVehicle_MoveTowardCurrentNodeWheeledVehicle_Patch));
+            if (VeteranAndTacticsPatches.AIVehicle_MoveTowardCurrentNodeTank_Patch.InstallNativeDetour())
+                _nativeDetoursInstalled++;
+            else
+                SafePatch(typeof(VeteranAndTacticsPatches.AIVehicle_MoveTowardCurrentNodeTank_Patch));
+            if (VeteranAndTacticsPatches.VehicleTank_FixedUpdate_Patch.InstallNativeDetour())
+                _nativeDetoursInstalled++;
+            else
+                SafePatch(typeof(VeteranAndTacticsPatches.VehicleTank_FixedUpdate_Patch));
+            if (VeteranAndTacticsPatches.A_f_EnqueueOrUpdateOpenNode_Patch.InstallNativeDetour())
+                _nativeDetoursInstalled++;
+            else
+                SafePatch(typeof(VeteranAndTacticsPatches.A_f_EnqueueOrUpdateOpenNode_Patch));
+            if (VeteranAndTacticsPatches.A_f_CanSkipStringPullNode_Patch.InstallNativeDetour())
+                _nativeDetoursInstalled++;
+            else
+                SafePatch(typeof(VeteranAndTacticsPatches.A_f_CanSkipStringPullNode_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.A_f_ClearGrid_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.A_f_InvalidateRadius_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Vehicle_OnVehicleSuppressed_Patch));
-            SafePatch(typeof(VeteranAndTacticsPatches.VehicleWithWheels_OnTriggerEnter_Patch));
+            if (VeteranAndTacticsPatches.VehicleWithWheels_OnTriggerEnter_Patch.InstallNativeDetour())
+                _nativeDetoursInstalled++;
+            else
+                SafePatch(typeof(VeteranAndTacticsPatches.VehicleWithWheels_OnTriggerEnter_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.VehiclePlane_OnSquadSpawnInside_Patch));
-            SafePatch(typeof(VeteranAndTacticsPatches.VehiclePlane_FixedUpdate_Patch));
+            if (VeteranAndTacticsPatches.VehiclePlane_FixedUpdate_Patch.InstallNativeDetour())
+                _nativeDetoursInstalled++;
+            else
+                SafePatch(typeof(VeteranAndTacticsPatches.VehiclePlane_FixedUpdate_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.VehiclePlane_OnCollisionEnter_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.VehiclePlane_Explode_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.SyncVehiclePlane_SyncVehiclePosition_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.SyncVehiclePlane_UpdatePosAndRot_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.SyncSoldier_OnPhotonSerializeView_Patch));
-            SafePatch(typeof(VeteranAndTacticsPatches.TurretGun_SelectBestAmmo_Patch));
+            if (VeteranAndTacticsPatches.TurretGun_SelectBestAmmo_Patch.InstallNativeDetour())
+                _nativeDetoursInstalled++;
+            else
+                SafePatch(typeof(VeteranAndTacticsPatches.TurretGun_SelectBestAmmo_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.TurretWeapon_Reload_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.SoldierAI_UseBestWearedWeaponCheck_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Squad_MedicRoutine_Patch));
@@ -161,14 +229,20 @@ namespace EasyRed2HumanAI
             SafePatch(typeof(VeteranAndTacticsPatches.Soldier_OnRetreat_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Soldier_UnSurrender_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Soldier_MeleeDamageCR_Patch));
-            SafePatch(typeof(VeteranAndTacticsPatches.ResourcesManager_TrySpotSquad_Patch));
+            if (VeteranAndTacticsPatches.ResourcesManager_TrySpotSquad_Patch.InstallNativeDetour())
+                _nativeDetoursInstalled++;
+            else
+                SafePatch(typeof(VeteranAndTacticsPatches.ResourcesManager_TrySpotSquad_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.SpawnManager_SpawnAISquadMoveNext_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.SpawnManager_SpawnUnitMoveNext_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.MiniMapGUI_GetNextUnitMarker_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Squad_GetMarkerIcon_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.MiniMapGUI_Update_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Marker3DGUI_GetPooled_Patch));
-            SafePatch(typeof(VeteranAndTacticsPatches.Marker3DGUI_DrawOccluded_Patch));
+            if (VeteranAndTacticsPatches.Marker3DGUI_DrawOccluded_Patch.InstallNativeDetour())
+                _nativeDetoursInstalled++;
+            else
+                SafePatch(typeof(VeteranAndTacticsPatches.Marker3DGUI_DrawOccluded_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Marker3DGUI_LateUpdate_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.CircularMenu2_ShowCircle_Patch));
 
@@ -196,7 +270,10 @@ namespace EasyRed2HumanAI
             SafePatch(typeof(VeteranAndTacticsPatches.Squad_SetFullySpawned_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.SyncSoldier_SyncSquad_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Squad_Join_Patch));
-            SafePatch(typeof(VisionPatches.Soldier_TryPlayStepSound_Patch));
+            if (VisionPatches.Soldier_TryPlayStepSound_Patch.InstallNativeDetour())
+                _nativeDetoursInstalled++;
+            else
+                SafePatch(typeof(VisionPatches.Soldier_TryPlayStepSound_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.PlayerGUI_ClearSquadList_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.PlayerGUI_ShowSquadList_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.PlayerGUI_LayoutSquadEntries_Patch));
@@ -210,7 +287,10 @@ namespace EasyRed2HumanAI
             SafePatch(typeof(VeteranAndTacticsPatches.GameStatistics_OnAlliedRevived_Patch));
 
             // Bundle 6: Ballistics, Plane Audio De-Throbber & Battlefield Immersion
-            SafePatch(typeof(VeteranAndTacticsPatches.VehiclePlane_UpdateMotorSound_Patch));
+            if (VeteranAndTacticsPatches.VehiclePlane_UpdateMotorSound_Patch.InstallNativeDetour())
+                _nativeDetoursInstalled++;
+            else
+                SafePatch(typeof(VeteranAndTacticsPatches.VehiclePlane_UpdateMotorSound_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Soldier_Say_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Soldier_SyncSay_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Soldier_SayClip_Patch));
@@ -220,13 +300,15 @@ namespace EasyRed2HumanAI
             SafePatch(typeof(VeteranAndTacticsPatches.BulletInstance_TryRichochet_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.VehicleDamagablePart_TryPenetrateArmor_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Soldier_Damage_Patch));
-            SafePatch(typeof(VeteranAndTacticsPatches.BodyPart_HitPart_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Soldier_DamageWithAnimation_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.LoadBalancingClient_OnEvent_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.PhotonNetwork_ExecuteRpc_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.SyncSoldier_UpdateSoldierLife_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.SyncSoldier_SyncDeath_Patch));
-            SafePatch(typeof(VeteranAndTacticsPatches.ResourcesManager_FactionCanDamageFaction_Patch));
+            if (VeteranAndTacticsPatches.ResourcesManager_FactionCanDamageFaction_Patch.InstallNativeDetour())
+                _nativeDetoursInstalled++;
+            else
+                SafePatch(typeof(VeteranAndTacticsPatches.ResourcesManager_FactionCanDamageFaction_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.BodyPart_TryDamageWithExplosion_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.ItemGrenade_ActivateGrenade_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.ItemGrenade_ExplodeAfter_Patch));
@@ -253,7 +335,10 @@ namespace EasyRed2HumanAI
             SafePatch(typeof(VeteranAndTacticsPatches.MissionTaskScripted_GetTaskCompletationColor_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.MissionTaskConquerArea_GetTaskCompletationColor_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.ObjectiveGUI_SetPhase_Patch));
-            SafePatch(typeof(VeteranAndTacticsPatches.ResourcesManager_PlayImpactEffect_Patch));
+            if (VeteranAndTacticsPatches.ResourcesManager_PlayImpactEffect_Patch.InstallNativeDetour())
+                _nativeDetoursInstalled++;
+            else
+                SafePatch(typeof(VeteranAndTacticsPatches.ResourcesManager_PlayImpactEffect_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.LimbLeftoverManager_Start_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.CorvoDecal_ApplyMeshData_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.GenericGun_ReloadCR_Patch));
@@ -281,7 +366,7 @@ namespace EasyRed2HumanAI
                 : OperatingSystem.IsMacOS() ? "macOS"
                 : OperatingSystem.IsLinux() ? "Linux"
                 : "OtherOS";
-            Log.LogInfo($"Platform: {osLabel} ({IntPtr.Size * 8}-bit) | Patches: {_patchesApplied}/{_patchesApplied + _patchesFailed} OK ({_patchesFailed} failed) | Offsets: {AiCore.FormatNativeFieldOffsetsSummary()}");
+            Log.LogInfo($"Platform: {osLabel} ({IntPtr.Size * 8}-bit) | Patches: {_patchesApplied}/{_patchesApplied + _patchesFailed} OK ({_patchesFailed} failed) | NativeDetours: {_nativeDetoursInstalled} | Offsets: {AiCore.FormatNativeFieldOffsetsSummary()}");
 
             string cfgHotkeyLabel = VisionConfig.ConfigMenuHotkey != null ? VisionConfig.ConfigMenuHotkey.Value.ToString() : "F6";
             Log.LogInfo($"{PluginName} v{PluginVersion}{hitchTag}{traceTag} loaded! (Hotkeys: F5 Map Picker, {cfgHotkeyLabel} Config Menu, F7 Dogtag Archive, F8 Toggle ON/OFF, F9 Reload Config, F10 Show Live Stats)");
