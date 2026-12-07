@@ -1,6 +1,8 @@
 # Easy Red 2: Battle Hardened (`v1.0.0`)
 *H.A.R.M. 3-Tier Emergent Decision Engine, Humanized Vision & Footstep Hearing, 9 Battle Atmosphere Directives, Asymmetric Danger Stamps, Radioman Intel Nets, 15-Minute Veterancy, 30 Personalities & Combined-Arms Overhaul*
 
+**Also shared on:** **[Nexus Mods](https://www.nexusmods.com/easyred2/mods/180)** · **[Steam Community Guide](https://steamcommunity.com/sharedfiles/filedetails/?id=3852152723)** · **[Steam Discussions](https://steamcommunity.com/app/1324780/discussions/0/564801369037487413/)** · **[Official ER2 Discord (`||mod-sharing`)](https://discord.com/channels/778000642932211752/1579279784632918086)**
+
 **[What Is Battle Hardened](#what-is-battle-hardened)** · **[Screenshots & Live A/B](#screenshots-and-live-ab-showcase)** · **[Why Vanilla Needed That Push](#why-vanilla-easy-red-2-needed-that-extra-push)** · **[Install & Mod Compatibility](#installation-and-mod-compatibility)** · **[Multiplayer Matrix](#multiplayer-compatibility-matrix)** · **[What Changes In-Game](#what-changes-on-the-battlefield)** · **[H.A.R.M. Architecture & Personalities](#harm-emergent-decision-engine-and-personalities)** · **[Hotkeys](#in-game-hotkeys-and-menus)** · **[Verification & Performance](#automated-verification-and-performance-profiling)** · **[Reporting Bugs](#reporting-bugs-and-diagnostic-logs)** · **[Engineering Deep-Dive](docs/design-and-justifications.md)** · **[Changelog](CHANGELOG.md)**
 
 ---
@@ -52,7 +54,7 @@ Vanilla *Easy Red 2* puts **140+ infantry, tanks, halftracks, artillery, and air
 | **Mod Loader** | **[BepInEx 6 Bleeding Edge (`BepInEx-Unity.IL2CPP-win-x64`, build `#791`+)](https://builds.bepinex.dev/projects/bepinex_be)** *(Windows, Linux/Steam Deck via Proton, & Experimental macOS)* |
 | **Last Confirmed Build & Suite Date** | **December 6, 2026** (`2026-12-06`) |
 
-Download your preferred package from the **[Releases](https://github.com/sudravirodhin/easy-red-2-ai/releases)** page:
+Download your preferred package from the **[Releases](https://github.com/sudravirodhin/easy-red-2-ai/releases)** page (or **[Nexus Mods](https://www.nexusmods.com/easyred2/mods/180)** for Quartermaster / `Plugin-Only.zip` installs):
 
 ### 1-Click Auto-Updating Launcher (`Launch-BattleHardened.bat`) — *Recommended*
 Download **[`Launch-BattleHardened.bat`](Launch-BattleHardened.bat)** (run it from anywhere on Windows, or create a Desktop shortcut to it):
@@ -263,7 +265,7 @@ Optimization targets hardware-independent bottlenecks that help mid-range and lo
 
 ## Reporting Bugs and Diagnostic Logs
 
-Found a gameplay quirk, Co-op desync, crash, or frame stutter? Bug reports with logs are genuinely appreciated—please submit them using the **[GitHub Bug Report Template](https://github.com/sudravirodhin/easy-red-2-ai/issues/new?template=bug_report.md)** so nothing important gets missed!
+Found a gameplay quirk, Co-op desync, crash, or frame stutter? Bug reports with logs are genuinely appreciated—please submit them using the **[GitHub Bug Report Template](https://github.com/sudravirodhin/easy-red-2-ai/issues/new?template=bug_report.md)** (or the **[Nexus Mods Bugs tab](https://www.nexusmods.com/easyred2/mods/180?tab=bugs)**) so nothing important gets missed!
 
 * **Debug & Profiler Overhead Is `OFF` by Default:** All 5 diagnostic toggles (`Live Performance & Mod CPU Overlay`, `Hitch Flight Recorder`, `Per-Bot Action Trace`, `Emergent Signal Debug Telemetry`, and `Diagnostic Debug Logs`) ship disabled (`false`) out of the box.
 * **Attach Your Session Logs** *(drag & drop directly onto the GitHub issue)*:
