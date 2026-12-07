@@ -660,8 +660,15 @@ namespace EasyRed2HumanAI
                 return false;
             }
 
-            // 1. Ensure parabolic 4-segment throw arc is not blocked by walls, trees, props, or window lintels
-            if (!AiCore.IsThrowableArcClearOfObstacles(myPos, targetPos, thrower.transform.root, isLethal: true, out _))
+            // 1. Ensure pose-aware parabolic 4-segment throw arc is not blocked by walls, trees, props, or window lintels
+            float releaseHeight = 1.45f;
+            SoldierPose curPose = thrower.m_pose;
+            if (curPose == SoldierPose.Prone)
+                releaseHeight = 0.55f;
+            else if (curPose == SoldierPose.Crouch && thrower.GetSuppressionValue() >= 65.0f)
+                releaseHeight = 1.15f;
+
+            if (!AiCore.IsThrowableArcClearOfObstacles(myPos, targetPos, thrower.transform.root, isLethal: true, out _, releaseHeight))
             {
                 VeteranAndTacticsPatches.WallsBlocked++;
                 return false;
@@ -784,6 +791,19 @@ namespace EasyRed2HumanAI
             if (extraSafetyPos.HasValue && (extraSafetyDist < minDist || extraSafetyDist > maxDist))
                 return false;
 
+            if (thrower.m_pose == SoldierPose.Prone && thrower.transform != null)
+            {
+                Vector3 mPos = thrower.transform.position;
+                Vector3 toTgtFlat = targetPos - mPos;
+                toTgtFlat.y = 0f;
+                if (thrower.IsOnCover() ||
+                    (toTgtFlat.sqrMagnitude > 0.01f &&
+                     AiCore.IsDirectionBlockedByEnvironment(mPos + Vector3.up * 0.55f, toTgtFlat.normalized, 2.2f, thrower.transform.root)))
+                {
+                    return false;
+                }
+            }
+
             VirtualItem fragItem = AiCore.FindThrowableGrenadeInInventory(thrower, findAtGrenade: false, findFragGrenade: true);
             float checkRangeDist = extraSafetyPos.HasValue ? Mathf.Max(dist, extraSafetyDist) : dist;
             if (fragItem == null || checkRangeDist > thrower.GetGrenadeThrowRange(fragItem))
@@ -803,7 +823,17 @@ namespace EasyRed2HumanAI
 
             AiCore.SoldierFastHandles sh = AiCore.GetOrCreateSoldierHandles(thrower);
             if (sh != null)
+            {
                 sh.Vision.NextSuppressiveGrenadeTime = now + cooldownSeconds;
+                if (thrower.m_pose == SoldierPose.Crouch &&
+                    thrower.GetSuppressionValue() < 65.0f &&
+                    thrower.transform != null &&
+                    !AiCore.HasLowCeilingOverhead(thrower.transform.position, 1.85f) &&
+                    !ReferenceEquals(sh.Ai, null))
+                {
+                    sh.Ai.actualPose = SoldierPose.Idle;
+                }
+            }
 
             thrower.Throw(fragItem, target);
             AiCore.InvalidateSoldierInventoryCache(sh);

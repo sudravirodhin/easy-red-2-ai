@@ -5,6 +5,33 @@ For pre-compiled downloads, see **[GitHub Releases](https://github.com/sudraviro
 
 ---
 
+## `v1.1.3` — Adaptive Grenade Ballistics, Anti-Clip Barrier Pop Guard & Dense-Urban Frame-Pacing Polish
+
+### 1. Adaptive Grenade Ballistics & Dead-Target Recovery (`CloseCombatAndSupport.cs`, `ThreatMemoryAndWatchSectors.cs`, `VeterancyAndPersonalities.cs`, `AiCore.cs`, `AiCore.WorldQuery.cs` — `Animal Xavier`)
+* Replaced vanilla `Soldier.CalculateBallisticThrow`'s fixed-`40°` failure path with `TrySolveAdaptiveBallisticThrow` (testing default `40°`, optimal elevation angle, `54°`, `64°`, `30°`, and `22°` with zero-alloc 4-segment exact-parabola environment checks and a `0.97 * maxSpeed` on-bearing clamp if a target steps slightly past max range during wind-up).
+* Extended `Soldier._InstantiateAndThrowAfter_d__594.MoveNext` and `Soldier.CalculateBallisticThrow` interception so lethal throws recover the cached aim point even if `aimTarget` dies/nulls mid-wind-up instead of falling back to blind `Soldier.LookRotation()`, synced `ItemGrenade.ActivateGrenade` wall-pullback (+`0.18m` lift) coordinates directly into the solver start position, added pose-aware throw release heights plus an unsuppressed crouch stand-up nudge when overhead ceiling clearance allows, and scaled medium/long scatter cleanly by soldier veterancy.
+* Preserved grenade throw cooldowns and cadence completely untouched (zero increase in throw frequency).
+
+### 2. Barrier Teleport-Pop Rollback & Hitch-Frame Vault Guard (`LocomotionAndVaulting.cs`, `SoldierGoapExecution.cs` — `Animal Xavier`)
+* Added `ShouldRejectAntiClipVerticalPop` inside `SoldierAI_MakeSureAiIsNotClippedInsideCollider_Patch` to reject vanilla's unanimated `TeleportTo(hit.collider.bounds.center)` snaps onto or over barriers same-frame, clear `currentVelocity`, and route around via validated sidestepping or `UpdatePath()`.
+* Tightened `IsValidVaultObstacle` horizontal approach distance (`<= 0.88m`), fallback normal span (`<= 2.05m`), and crest probe bounds (`<= 1.38m`), and deferred `Vault` triggers on hitch frames (`dt > 55ms`).
+
+### 3. Dense-Urban Frame Pacing, Stride-Capped Cover Scans & Background JIT Prewarming (`StanceAndCoverTactics.cs`, `FriendlyFireAndYield.cs`, `TeamNetAndSquadCommand.cs`, `EmergentRuntimeBridge.cs`, `AiCore.WorldQuery.cs`, `SquadMapAndWorldMarkers.cs`, `Plugin.cs` — `Animal Xavier`)
+* Added deterministic stride-capped octree cover sampling (`GetCoverScanParams`), expanded `StaticCoverMeta` and front-shelter exposure caching before `TryCast<CombatCover>()`, lowered uncached cover exposure probe budgets (`40 -> 16`), throttled world snapshot/bot-wake/squad-board work during frame-time spikes, moved 3D squad label updates to even frames, and scheduled background `ThreadPool` `RuntimeHelpers.PrepareMethod` JIT prewarming across 9 cold-JIT methods (`RunEmergentCommandNetTick`, `ExecuteEmergentSquadLeaderOrders`, `ExecuteEmergentTeamNetManeuvers`, `GetOrUpdateSquadBlackboard`, `GetFactionCommandProfile`, `TrySteerAircraftOrbitTowardKnownThreat`, `UpdateAircraftDiveTerrainSafetyAndPersonality`, `TryExecuteJapaneseKamikazeDive`, and `TrySolveAdaptiveBallisticThrow`).
+
+### Community Credits
+* Special thanks to **`Animal Xavier`** (Shanghai urban playtest report on grenade accuracy, barrier teleport-pops, and frame-pacing) and **`lovlxshed`** (author of *Advanced Combat Movement*).
+
+### Release Status & Verification Receipts (`v1.1.3`)
+* **Release Status:** Passes all automated QA gates, static IL2CPP/leak audits, `687`-battle deterministic simulations, and live `1920x1080` BEFORE/AFTER Shanghai Mission #1 (`sp_ME_Shanghai_g7u50356`) benchmarks (`PatchErrs: 0`); **pending live human & Co-op playtest feedback**.
+* **Offline QA (`.\build.ps1 -Test` & `--review-map --section dead`):** `219` HarmonyPatch signatures (`0` mismatches), `20` NativeDetours (`0` mismatches), `9` Animator literals (`0` mismatches), `68` static `IntPtr` dicts & `25` sets (`0` leaks), `12` Co-op bot-RPC sites (`0` unthrottled), `0` IL2CPP footguns, `0` unread config keys & `0` low-ref state fields; `VerifyEmergentEngine` **`85/85`**, `VerifyPhysicsAndAcoustics` **`742` assertions (`0` failures)**, `687` simulated battles (`8,302,579` plans, `0/8` loss counters across `7,196` audits, `99.2%` plausible deaths), `Run-EmergentPathAudit` **`CRITICAL:0 HIGH:0 MEDIUM:0`**.
+* **Live `1920x1080` Uncapped BEFORE (`v1.1.2`) vs AFTER (`v1.1.3`) Shanghai Mission #1 (*Towards the SNLF Barracks*, `sp_ME_Shanghai_g7u50356`, `1.0x` BotScale, `60s`, `-EnableTrace`, `PatchErrs: 0`):**
+  * **Frame Pacing (`HitchSummary ~45s` aggregate):** `130.4 -> 221.9 FPS` (`P99 77 -> 106 FPS` / `13.0ms -> 9.4ms`, `Max 78.8ms -> 62.8ms`, hitches `>28ms` **`7 -> 6`**; `Sol:57` BEFORE vs `Sol:49` AFTER).
+  * **Mod CPU & Memory:** `ModCPU 0.69 -> 0.51ms/f`, `IL2CPP 101.6 -> 77.8 KB/f` (Peak `7784 -> 6764 KB`), `Net6 2.05 -> 1.10 KB/f`, `0` Anomalies, `8/8` (`100%`) plausible deaths.
+  * **Cold-JIT Spikes & Stalls Eliminated:** `TeamNetGoap=25.80ms` and `Aircraft=6.32ms` cold-JIT autopsy spikes eliminated in AFTER; worst autopsy `MovementRoutine` dropped **`27.41ms -> 0.35ms`**; `grenade_evade` increased **`4 -> 16`** (`grenade_kick 3 -> 4`) and `vault=7` (`vault_rejected 62 -> 35`).
+
+---
+
 ## `v1.1.2` — Close-Quarters Urgent-Wake & Cap-Point Responsiveness Hotfix
 
 ### 1. Sub-50 FPS Urgent CQB Wake Continuity (`AiCore.cs`, `AiCore.WorldQuery.cs` — `YouMoMCallME`, `lovlxshed`)

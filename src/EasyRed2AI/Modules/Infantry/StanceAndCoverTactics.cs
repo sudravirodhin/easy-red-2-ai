@@ -1249,6 +1249,12 @@ namespace EasyRed2HumanAI
 
             if (now < board.NextBuildingScanTime)
                 return;
+
+            if (AiCore.IsHeavyWorkFrame() || AiCore.FastUnscaledDeltaTime > 0.030f)
+            {
+                board.NextBuildingScanTime = now + 0.50f;
+                return;
+            }
             board.NextBuildingScanTime = now + 12.0f;
 
             if (board.HasBuildingStrongpoint)
@@ -1290,8 +1296,9 @@ namespace EasyRed2HumanAI
                 if (!AiCore.IsCombatCoverIntact(cc))
                     continue;
 
-                Vector3 cPos = cc.GetCoverPosition();
-                if (!AiCore.HasLowCeilingOverhead(cPos, 5.5f))
+                StaticCoverMeta meta = GetOrCacheStaticCoverMeta(cc, cc.Pointer);
+                Vector3 cPos = meta.Pos;
+                if (!GetStaticCoverIsIndoorCached(cc.Pointer, cPos, now))
                     continue;
 
                 if (indoorCount == 0)
@@ -1495,7 +1502,9 @@ namespace EasyRed2HumanAI
             try
             {
                 int count = nearby.Count;
-                for (int i = 0; i < count; i++)
+                int stride = AiCore.GetCoverScanParams(count, 40, soldier.Pointer, out int startOff);
+                IntPtr coverCls = AiCore.CombatCoverClassPtr;
+                for (int i = startOff; i < count; i += stride)
                 {
                     AiDestination dest = nearby[i];
                     if (dest == null || dest.Pointer == IntPtr.Zero)
@@ -1503,17 +1512,37 @@ namespace EasyRed2HumanAI
                     if (unreachable != null && unreachable.Contains(dest))
                         continue;
 
+                    IntPtr destPtr = dest.Pointer;
+                    if (TryGetCachedStaticCoverMeta(destPtr, out StaticCoverMeta preMeta))
+                    {
+                        float preDy = preMeta.Pos.y - myPos.y;
+                        if (preDy < -1.0f || preDy > 7.5f)
+                            continue;
+                        if (taskCenter != Vector3.zero)
+                        {
+                            float dx = preMeta.Pos.x - taskCenter.x;
+                            float dz = preMeta.Pos.z - taskCenter.z;
+                            if (dx * dx + dz * dz > maxObjDistSq)
+                                continue;
+                        }
+                    }
+                    else if (!AiCore.IsNativePtrAssignableTo(destPtr, coverCls))
+                    {
+                        continue;
+                    }
+
                     CombatCover cc = dest.TryCast<CombatCover>();
                     if (!AiCore.IsCombatCoverIntact(cc))
                         continue;
 
-                    Vector3 covPos = cc.GetCoverPosition();
+                    StaticCoverMeta meta = GetOrCacheStaticCoverMeta(cc, destPtr);
+                    Vector3 covPos = meta.Pos;
                     float dy = covPos.y - myPos.y;
                     if (dy < -1.0f || dy > 7.5f)
                         continue;
 
                     bool isElevated = dy >= 2.0f;
-                    bool isIndoorWindow = cc.GetCoverPose() == SoldierPose.Idle && AiCore.HasLowCeilingOverhead(covPos, 5.5f);
+                    bool isIndoorWindow = (SoldierPose)meta.Pose == SoldierPose.Idle && GetStaticCoverIsIndoorCached(destPtr, covPos, now);
                     if (!isElevated && !isIndoorWindow)
                         continue;
 
@@ -1525,9 +1554,7 @@ namespace EasyRed2HumanAI
                             continue;
                     }
 
-                    Vector3 covFwd = cc.GetLookRotation() * Vector3.forward;
-                    covFwd.y = 0f;
-                    float threatDot = covFwd.sqrMagnitude > 0.001f ? Vector3.Dot(covFwd.normalized, threatDir) : 0f;
+                    float threatDot = AiCore.VecSqrMag(in meta.FwdFlat) > 0.001f ? Vector3.Dot(meta.FwdFlat, threatDir) : 0f;
                     if (threatDot < 0.45f)
                         continue;
 
@@ -1535,7 +1562,7 @@ namespace EasyRed2HumanAI
                         continue;
 
                     AiCore.EvaluateCoverSpotCrowding(
-                        cc.Pointer,
+                        destPtr,
                         covPos,
                         myFaction,
                         soldier.Pointer,
@@ -1639,7 +1666,9 @@ namespace EasyRed2HumanAI
             try
             {
                 int count = nearby.Count;
-                for (int i = 0; i < count; i++)
+                int stride = AiCore.GetCoverScanParams(count, 40, soldier.Pointer, out int startOff);
+                IntPtr coverCls = AiCore.CombatCoverClassPtr;
+                for (int i = startOff; i < count; i += stride)
                 {
                     AiDestination dest = nearby[i];
                     if (dest == null || dest.Pointer == IntPtr.Zero)
@@ -1647,11 +1676,27 @@ namespace EasyRed2HumanAI
                     if (unreachable != null && unreachable.Contains(dest))
                         continue;
 
+                    IntPtr destPtr = dest.Pointer;
+                    if (TryGetCachedStaticCoverMeta(destPtr, out StaticCoverMeta preMeta))
+                    {
+                        if (Mathf.Abs(preMeta.Pos.y - myPos.y) > 6.5f ||
+                            (preMeta.Pos - myPos).sqrMagnitude < 8.0f * 8.0f ||
+                            (preMeta.Pos - objCenter).sqrMagnitude > maxObjDistSq)
+                        {
+                            continue;
+                        }
+                    }
+                    else if (!AiCore.IsNativePtrAssignableTo(destPtr, coverCls))
+                    {
+                        continue;
+                    }
+
                     CombatCover cc = dest.TryCast<CombatCover>();
                     if (!AiCore.IsCombatCoverIntact(cc))
                         continue;
 
-                    Vector3 covPos = cc.GetCoverPosition();
+                    StaticCoverMeta meta = GetOrCacheStaticCoverMeta(cc, destPtr);
+                    Vector3 covPos = meta.Pos;
                     if (Mathf.Abs(covPos.y - myPos.y) > 6.5f)
                         continue;
                     if ((covPos - myPos).sqrMagnitude < 8.0f * 8.0f)
@@ -1662,7 +1707,7 @@ namespace EasyRed2HumanAI
                         continue;
 
                     AiCore.EvaluateCoverSpotCrowding(
-                        cc.Pointer,
+                        destPtr,
                         covPos,
                         fac,
                         soldier.Pointer,
@@ -1831,7 +1876,14 @@ namespace EasyRed2HumanAI
                         try
                         {
                             int count = nearby.Count;
-                            for (int i = 0; i < count; i++)
+                            int stride = AiCore.GetCoverScanParams(count, 48, soldier.Pointer, out int startOff);
+                            IntPtr coverCls = AiCore.CombatCoverClassPtr;
+                            float minDyPre = isOnBridge ? -1.15f : -2.4f;
+                            float maxDyPre = isOnBridge ? 1.15f : (wantsVantage ? 7.5f : 2.4f);
+                            int uncachedWallProbes = 0;
+                            int multiSidedProbes = 0;
+
+                            for (int i = startOff; i < count; i += stride)
                             {
                                 AiDestination dest = nearby[i];
                                 if (dest == null || dest.Pointer == IntPtr.Zero)
@@ -1839,13 +1891,38 @@ namespace EasyRed2HumanAI
                                 if (unreachable != null && unreachable.Contains(dest))
                                     continue;
 
+                                IntPtr destPtr = dest.Pointer;
+                                if (TryGetCachedStaticCoverMeta(destPtr, out StaticCoverMeta preMeta))
+                                {
+                                    float preDy = preMeta.Pos.y - myPos.y;
+                                    if (preDy < minDyPre || preDy > maxDyPre)
+                                        continue;
+                                    if (wantsVantage && preDy >= 1.8f && maxObjDistSq > 0f)
+                                    {
+                                        float pdx = preMeta.Pos.x - taskCenter.x;
+                                        float pdz = preMeta.Pos.z - taskCenter.z;
+                                        if (pdx * pdx + pdz * pdz > maxObjDistSq)
+                                            continue;
+                                    }
+                                    float preDSq = (preMeta.Pos - myPos).sqrMagnitude;
+                                    if (indoorsAlreadySheltered && preDSq > 8.5f * 8.5f)
+                                        continue;
+                                    if (preDSq * earlyPruneScoreMult >= bestCovScore2)
+                                        continue;
+                                }
+                                else if (!AiCore.IsNativePtrAssignableTo(destPtr, coverCls))
+                                {
+                                    continue;
+                                }
+
                                 CombatCover cc = dest.TryCast<CombatCover>();
                                 if (!AiCore.IsCombatCoverIntact(cc))
                                     continue;
 
-                                Vector3 covPos = cc.GetCoverPosition();
+                                StaticCoverMeta covMeta = GetOrCacheStaticCoverMeta(cc, destPtr);
+                                Vector3 covPos = covMeta.Pos;
                                 float dy = covPos.y - myPos.y;
-                                if (dy < (isOnBridge ? -1.15f : -2.4f) || dy > (isOnBridge ? 1.15f : (wantsVantage ? 7.5f : 2.4f)))
+                                if (dy < minDyPre || dy > maxDyPre)
                                     continue;
 
                                 if (wantsVantage && dy >= 1.8f && maxObjDistSq > 0f)
@@ -1870,7 +1947,7 @@ namespace EasyRed2HumanAI
                                     continue;
 
                                 AiCore.EvaluateCoverSpotCrowding(
-                                    cc.Pointer,
+                                    destPtr,
                                     covPos,
                                     myFaction,
                                     soldier.Pointer,
@@ -1885,23 +1962,50 @@ namespace EasyRed2HumanAI
                                     continue;
                                 }
 
-                                // When taking fire from multiple sides without a single direct target, do not reject
-                                // cover spots just because another wall is behind them; prefer indoor or multi-sided shelter!
-                                if (VisionConfig.EnableSmartWallSideCover.Value &&
-                                    !isCrossfire &&
-                                    IsPositionOnExposedSideOfWall(covPos, threatDir, null, out _))
+                                // Reuse exposure + front-shelter result already computed by CombatCover.IsCoverAvailable
+                                // so urban cover scans do not fire duplicate wall-side raycasts per candidate.
+                                bool isLeewardSheltered;
+                                if (TryGetCachedCoverExposure(destPtr, threatDir, now, out bool covExposed, out bool covFrontSheltered))
                                 {
-                                    continue;
+                                    if (VisionConfig.EnableSmartWallSideCover.Value && !isCrossfire && covExposed)
+                                        continue;
+                                    isLeewardSheltered = covFrontSheltered;
+                                }
+                                else
+                                {
+                                    if (VisionConfig.EnableSmartWallSideCover.Value && !isCrossfire)
+                                    {
+                                        if (uncachedWallProbes < 6)
+                                        {
+                                            uncachedWallProbes++;
+                                            if (IsPositionOnExposedSideOfWall(covPos, threatDir, null, out _, out bool fbFront))
+                                                continue;
+                                            isLeewardSheltered = fbFront;
+                                        }
+                                        else
+                                        {
+                                            isLeewardSheltered = false;
+                                        }
+                                    }
+                                    else
+                                    {
+                                        isLeewardSheltered = uncachedWallProbes < 6 &&
+                                                             IsPositionShelteredByFrontCover(covPos, threatDir, null);
+                                        if (isLeewardSheltered || uncachedWallProbes < 6)
+                                            uncachedWallProbes++;
+                                    }
                                 }
 
-                                bool isLeewardSheltered = IsPositionShelteredByFrontCover(covPos, threatDir, null);
                                 float scoreMult = isLeewardSheltered ? 0.42f : 1.45f;
 
                                 bool isIndoorCov = false;
                                 if (!isOnBridge)
                                 {
-                                    if (currentlyIndoors || isCrossfire || (!hasDirectTarget && curSupp >= 22f))
+                                    if ((currentlyIndoors || isCrossfire || (!hasDirectTarget && curSupp >= 22f)) &&
+                                        dSq <= 12.0f * 12.0f &&
+                                        multiSidedProbes < 6)
                                     {
+                                        multiSidedProbes++;
                                         if (IsPositionInMultiSidedOrIndoorShelter(covPos, out isIndoorCov, out int blockedDirs))
                                         {
                                             if (isIndoorCov)
@@ -1910,7 +2014,7 @@ namespace EasyRed2HumanAI
                                                 scoreMult = Mathf.Min(scoreMult, 0.32f);
                                         }
                                     }
-                                    else if (AiCore.HasLowCeilingOverhead(covPos, 5.5f))
+                                    else if (GetStaticCoverIsIndoorCached(destPtr, covPos, now))
                                     {
                                         isIndoorCov = true;
                                         scoreMult = Mathf.Min(scoreMult, 0.35f);
@@ -1923,11 +2027,10 @@ namespace EasyRed2HumanAI
                                 if (currentlyIndoors && !isIndoorCov)
                                     scoreMult *= 2.4f;
 
+                                bool isWindowSeat = (SoldierPose)covMeta.Pose == SoldierPose.Idle;
                                 if (wantsVantage)
                                 {
-                                    Vector3 covFwd = cc.GetLookRotation() * Vector3.forward;
-                                    covFwd.y = 0f;
-                                    float threatDot = covFwd.sqrMagnitude > 0.001f ? Vector3.Dot(covFwd.normalized, threatDir) : 0f;
+                                    float threatDot = AiCore.VecSqrMag(in covMeta.FwdFlat) > 0.001f ? Vector3.Dot(covMeta.FwdFlat, threatDir) : 0f;
                                     if (threatDot >= 0.45f)
                                     {
                                         if (dy >= 2.0f)
@@ -1935,14 +2038,13 @@ namespace EasyRed2HumanAI
                                         else if (dy >= 0.9f)
                                             scoreMult *= 0.65f;
 
-                                        if (isIndoorCov && cc.GetCoverPose() == SoldierPose.Idle && threatDot >= 0.50f)
+                                        if (isIndoorCov && isWindowSeat && threatDot >= 0.50f)
                                             scoreMult *= (isOverwatchRole ? 0.36f : 0.50f);
                                     }
                                 }
 
                                 if (hasBldgStrongpoint && isIndoorCov && (covPos - bldgBoard.BuildingAnchorPos).sqrMagnitude <= 14.0f * 14.0f)
                                 {
-                                    bool isWindowSeat = cc.GetCoverPose() == SoldierPose.Idle;
                                     if (bldgBoard.BuildingBunkerDown)
                                     {
                                         scoreMult *= isWindowSeat ? 2.5f : 0.35f;
@@ -2673,14 +2775,101 @@ namespace EasyRed2HumanAI
             return isIndoorRoofed || blockedDirections >= 2;
         }
 
+        internal static bool TryGetCachedStaticCoverMeta(IntPtr covPtr, out StaticCoverMeta meta)
+        {
+            if (covPtr != IntPtr.Zero)
+                return _staticCoverMetaCache.TryGetValue(covPtr, out meta);
+            meta = default;
+            return false;
+        }
+
+        internal static StaticCoverMeta GetOrCacheStaticCoverMeta(CombatCover cov, IntPtr covPtr, bool cacheIfStatic = true)
+        {
+            if (covPtr != IntPtr.Zero && _staticCoverMetaCache.TryGetValue(covPtr, out StaticCoverMeta meta))
+                return meta;
+
+            Vector3 pos = cov.GetCoverPosition();
+            Quaternion rot = cov.GetLookRotation();
+            Vector3 fwd = AiCore.QuaternionForward(in rot);
+            fwd.y = 0f;
+            float fSq = AiCore.VecSqrMag(in fwd);
+            Vector3 fwdFlat = fSq > 0.001f ? AiCore.VecScale(in fwd, 1f / AiCore.Sqrt(fSq)) : AiCore.VecZero;
+
+            meta = new StaticCoverMeta
+            {
+                Pos = pos,
+                FwdFlat = fwdFlat,
+                LookWideness = cov.localLookAngleWideness,
+                Pose = (byte)cov.GetCoverPose()
+            };
+
+            if (cacheIfStatic && covPtr != IntPtr.Zero && !cov.IsVehicle())
+            {
+                if (_staticCoverMetaCache.Count > 4096)
+                    _staticCoverMetaCache.Clear();
+                _staticCoverMetaCache[covPtr] = meta;
+            }
+            return meta;
+        }
+
+        internal static bool GetStaticCoverIsIndoorCached(IntPtr covPtr, Vector3 covPos, float now)
+        {
+            if (covPtr != IntPtr.Zero &&
+                _staticCoverMetaCache.TryGetValue(covPtr, out StaticCoverMeta meta) &&
+                meta.IndoorFlag != 0 &&
+                now < meta.IndoorExpireTime)
+            {
+                return meta.IndoorFlag == 2;
+            }
+
+            bool isIndoor = AiCore.HasLowCeilingOverhead(covPos, 5.5f);
+            if (covPtr != IntPtr.Zero && _staticCoverMetaCache.TryGetValue(covPtr, out meta))
+            {
+                meta.IndoorFlag = isIndoor ? (byte)2 : (byte)1;
+                meta.IndoorExpireTime = now + 25.0f;
+                _staticCoverMetaCache[covPtr] = meta;
+            }
+            return isIndoor;
+        }
+
+        internal static bool TryGetCachedCoverExposure(
+            IntPtr covPtr,
+            Vector3 threatDir,
+            float now,
+            out bool isInvalid,
+            out bool isFrontSheltered)
+        {
+            isInvalid = false;
+            isFrontSheltered = false;
+            if (covPtr == IntPtr.Zero || AiCore.VecSqrMag(in threatDir) < 0.001f)
+                return false;
+
+            int octant = ComputeDirectionOctant(threatDir);
+            long cacheKey = ((long)covPtr << 4) | (uint)octant;
+            if (_coverExposureCache.TryGetValue(cacheKey, out CoverExposureCacheEntry entry) && now < entry.ExpireTime)
+            {
+                isInvalid = entry.IsInvalid;
+                isFrontSheltered = entry.IsFrontSheltered;
+                return true;
+            }
+            return false;
+        }
+
         private static bool IsPositionOnExposedSideOfWall(Vector3 pos, Vector3 threatDir, Transform ignoreRoot, out RaycastHit rearWallHit)
+            => IsPositionOnExposedSideOfWall(pos, threatDir, ignoreRoot, out rearWallHit, out _);
+
+        private static bool IsPositionOnExposedSideOfWall(Vector3 pos, Vector3 threatDir, Transform ignoreRoot, out RaycastHit rearWallHit, out bool isFrontSheltered)
         {
             rearWallHit = default;
+            isFrontSheltered = false;
             if (threatDir.sqrMagnitude < 0.001f)
                 return false;
 
             if (IsPositionShelteredByFrontCover(pos, threatDir, ignoreRoot))
+            {
+                isFrontSheltered = true;
                 return false;
+            }
 
             // Never mistake the interior back wall of a 1- or 2-story building, bunker, barn, or pillbox (<= 6.5m ceiling)
             // for an exposed exterior wall face!
@@ -5884,8 +6073,9 @@ namespace EasyRed2HumanAI
 
                     string resolvedFaction = factionOrNull;
                     bool resolvedFactionChecked = factionOrNull != null;
-                    Vector3 cachedCovPos = default;
-                    bool hasCovPos = false;
+                    StaticCoverMeta cachedMeta = default;
+                    bool hasCovMeta = false;
+                    bool isVehCov = false;
 
                     if (AiCore.ActiveCoverReservationCount > 0 || AiCore.WorldSoldierCount > 0)
                     {
@@ -5897,15 +6087,11 @@ namespace EasyRed2HumanAI
                         }
                         if (!string.IsNullOrEmpty(resolvedFaction))
                         {
-                            if (!_staticCoverPosCache.TryGetValue(covPtr, out cachedCovPos))
-                            {
-                                cachedCovPos = cov.GetCoverPosition();
-                                if (!cov.IsVehicle())
-                                    _staticCoverPosCache[covPtr] = cachedCovPos;
-                            }
-                            hasCovPos = true;
+                            isVehCov = cov.IsVehicle();
+                            cachedMeta = GetOrCacheStaticCoverMeta(cov, covPtr, cacheIfStatic: !isVehCov);
+                            hasCovMeta = true;
 
-                            if (AiCore.IsCoverPositionBlockedForIsAvailable(covPtr, cachedCovPos, resolvedFaction, querySoldierPtr, nowAvail))
+                            if (AiCore.IsCoverPositionBlockedForIsAvailable(covPtr, cachedMeta.Pos, resolvedFaction, querySoldierPtr, nowAvail))
                             {
                                 AiCore.CoverReservationsBlockedCount++;
                                 return false;
@@ -5934,18 +6120,14 @@ namespace EasyRed2HumanAI
                             AiCore.EnsurePlayerAimLanesUpdated();
                             if (AiCore.ActivePlayerAimLaneCount > 0)
                             {
-                                if (!hasCovPos)
+                                if (!hasCovMeta)
                                 {
-                                    if (!_staticCoverPosCache.TryGetValue(covPtr, out cachedCovPos))
-                                    {
-                                        cachedCovPos = cov.GetCoverPosition();
-                                        if (!cov.IsVehicle())
-                                            _staticCoverPosCache[covPtr] = cachedCovPos;
-                                    }
-                                    hasCovPos = true;
+                                    isVehCov = cov.IsVehicle();
+                                    cachedMeta = GetOrCacheStaticCoverMeta(cov, covPtr, cacheIfStatic: !isVehCov);
+                                    hasCovMeta = true;
                                 }
 
-                                if (AiCore.IsCoverInPlayerAimLane(cachedCovPos, threatDir))
+                                if (AiCore.IsCoverInPlayerAimLane(cachedMeta.Pos, threatDir))
                                     return false;
                             }
                         }
@@ -5962,18 +6144,14 @@ namespace EasyRed2HumanAI
                                 }
                                 if (!string.IsNullOrEmpty(resolvedFaction))
                                 {
-                                    if (!hasCovPos)
+                                    if (!hasCovMeta)
                                     {
-                                        if (!_staticCoverPosCache.TryGetValue(covPtr, out cachedCovPos))
-                                        {
-                                            cachedCovPos = cov.GetCoverPosition();
-                                            if (!cov.IsVehicle())
-                                                _staticCoverPosCache[covPtr] = cachedCovPos;
-                                        }
-                                        hasCovPos = true;
+                                        isVehCov = cov.IsVehicle();
+                                        cachedMeta = GetOrCacheStaticCoverMeta(cov, covPtr, cacheIfStatic: !isVehCov);
+                                        hasCovMeta = true;
                                     }
 
-                                    if (AiCore.IsPointInFriendlyVehicleDangerCorridor(cachedCovPos, resolvedFaction, 0.45f))
+                                    if (AiCore.IsPointInFriendlyVehicleDangerCorridor(cachedMeta.Pos, resolvedFaction, 0.45f))
                                         return false;
                                 }
                             }
@@ -5983,12 +6161,15 @@ namespace EasyRed2HumanAI
                     if (!wallSideEnabled)
                         return true;
 
-                    if (cov.localLookAngleWideness < 175f)
+                    if (!hasCovMeta)
                     {
-                        Quaternion covRot = cov.GetLookRotation();
-                        Vector3 coverFwd = AiCore.QuaternionForward(in covRot);
-                        coverFwd.y = 0f;
-                        if (AiCore.VecSqrMag(in coverFwd) > 0.001f && AiCore.VecAngle(in coverFwd, in threatDir) > 78f)
+                        isVehCov = cov.IsVehicle();
+                        cachedMeta = GetOrCacheStaticCoverMeta(cov, covPtr, cacheIfStatic: !isVehCov);
+                    }
+
+                    if (cachedMeta.LookWideness < 175f)
+                    {
+                        if (AiCore.VecSqrMag(in cachedMeta.FwdFlat) > 0.001f && AiCore.VecAngle(in cachedMeta.FwdFlat, in threatDir) > 78f)
                             return false;
                     }
 
@@ -6003,39 +6184,30 @@ namespace EasyRed2HumanAI
                     }
                     else
                     {
-                        // Cap uncached IsPositionOnExposedSideOfWall raycast sweeps to <= 40 per frame
-                        // so CoverManager.GetCovers octree sweeps filter windward walls cleanly without spiking frame time!
+                        // Cap uncached IsPositionOnExposedSideOfWall raycast sweeps to <= 16 per frame
+                        // so dense urban CoverManager.GetCovers octree sweeps never spike frame time!
                         int curFrame = AiCore.FastFrameCount;
                         if (curFrame != _coverExposureProbeFrame)
                         {
                             _coverExposureProbeFrame = curFrame;
                             _coverExposureUncachedProbesThisFrame = 0;
                         }
-                        if (_coverExposureUncachedProbesThisFrame >= 40)
+                        if (_coverExposureUncachedProbesThisFrame >= 16)
                             return true;
 
                         _coverExposureUncachedProbesThisFrame++;
                         HitchProfiler.RecordUncachedCoverProbe();
-                        if (!_staticCoverPosCache.TryGetValue(covPtr, out Vector3 coverPos))
-                        {
-                            coverPos = cov.GetCoverPosition();
-                            if (!cov.IsVehicle())
-                                _staticCoverPosCache[covPtr] = coverPos;
-                        }
-                        isInvalid = IsPositionOnExposedSideOfWall(coverPos, threatDir, null, out _);
+                        Vector3 coverPos = cachedMeta.Pos;
+                        isInvalid = IsPositionOnExposedSideOfWall(coverPos, threatDir, null, out _, out bool isFrontSheltered);
                         if (!isInvalid &&
-                            !cov.IsVehicle() &&
-                            cov.localLookAngleWideness < 175f &&
-                            cov.GetCoverPose() != SoldierPose.Prone &&
-                            !AiCore.HasLowCeilingOverhead(coverPos, 5.5f))
+                            !isVehCov &&
+                            cachedMeta.LookWideness < 175f &&
+                            (SoldierPose)cachedMeta.Pose != SoldierPose.Prone &&
+                            !GetStaticCoverIsIndoorCached(covPtr, coverPos, now))
                         {
-                            Quaternion covRot2 = cov.GetLookRotation();
-                            Vector3 checkFwd = AiCore.QuaternionForward(in covRot2);
-                            checkFwd.y = 0f;
-                            float cfSq = AiCore.VecSqrMag(in checkFwd);
-                            Vector3 barrierDir = cfSq > 0.001f ? AiCore.VecScale(in checkFwd, 1f / AiCore.Sqrt(cfSq)) : threatDir;
+                            Vector3 barrierDir = AiCore.VecSqrMag(in cachedMeta.FwdFlat) > 0.001f ? cachedMeta.FwdFlat : threatDir;
                             if (!IsPositionShelteredByFrontCover(coverPos, barrierDir, null, 1.85f) &&
-                                !IsPositionShelteredByFrontCover(coverPos, threatDir, null, 1.85f))
+                                !isFrontSheltered)
                             {
                                 isInvalid = true;
                             }
@@ -6043,24 +6215,21 @@ namespace EasyRed2HumanAI
                         _coverExposureCache[cacheKey] = new CoverExposureCacheEntry
                         {
                             ExpireTime = now + 12.0f,
-                            IsInvalid = isInvalid
+                            IsInvalid = isInvalid,
+                            IsFrontSheltered = isFrontSheltered
                         };
                     }
 
                     if (isInvalid)
                         return false;
 
-                    if (!cov.IsVehicle() && _coverExposureUncachedProbesThisFrame < 6)
+                    if (!isVehCov && _coverExposureUncachedProbesThisFrame < 6)
                     {
                         _coverExposureUncachedProbesThisFrame++;
-                        Vector3 covBasePos = cov.GetCoverPosition();
+                        Vector3 covBasePos = cachedMeta.Pos;
                         Vector3 eyePos = AiCore.Vec3(covBasePos.x, covBasePos.y + 1.15f, covBasePos.z);
-                        Quaternion covRot3 = cov.GetLookRotation();
-                        Vector3 coverFwd = AiCore.QuaternionForward(in covRot3);
-                        coverFwd.y = 0f;
-                        float cfSq3 = AiCore.VecSqrMag(in coverFwd);
-                        bool fwdBlocked = cfSq3 < 0.01f ||
-                                          AiCore.IsDirectionBlockedByEnvironment(eyePos, AiCore.VecScale(in coverFwd, 1f / AiCore.Sqrt(cfSq3)), 2.2f, null);
+                        bool fwdBlocked = AiCore.VecSqrMag(in cachedMeta.FwdFlat) < 0.01f ||
+                                          AiCore.IsDirectionBlockedByEnvironment(eyePos, cachedMeta.FwdFlat, 2.2f, null);
                         bool threatBlocked = AiCore.IsDirectionBlockedByEnvironment(eyePos, threatDir, 2.2f, null);
                         if (fwdBlocked && threatBlocked)
                             return false;

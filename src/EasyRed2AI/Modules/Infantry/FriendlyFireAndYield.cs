@@ -59,10 +59,21 @@ namespace EasyRed2HumanAI
         {
             public float ExpireTime;
             public bool IsInvalid;
+            public bool IsFrontSheltered;
+        }
+
+        internal struct StaticCoverMeta
+        {
+            public Vector3 Pos;
+            public Vector3 FwdFlat;
+            public float LookWideness;
+            public byte Pose;
+            public byte IndoorFlag;
+            public float IndoorExpireTime;
         }
 
         private static readonly Dictionary<long, CoverExposureCacheEntry> _coverExposureCache = new Dictionary<long, CoverExposureCacheEntry>(1024);
-        private static readonly Dictionary<IntPtr, Vector3> _staticCoverPosCache = new Dictionary<IntPtr, Vector3>(1024);
+        private static readonly Dictionary<IntPtr, StaticCoverMeta> _staticCoverMetaCache = new Dictionary<IntPtr, StaticCoverMeta>(1024);
         private static float _nextPlayerCrosshairYieldPassTime;
 
         private struct CachedDoorInfo
@@ -89,8 +100,8 @@ namespace EasyRed2HumanAI
                 _nextDoorToggleTime.Clear();
             if (forceFull || _meleeTargetSlots.Count > 128)
                 _meleeTargetSlots.Clear();
-            if (forceFull || _staticCoverPosCache.Count > 4096)
-                _staticCoverPosCache.Clear();
+            if (forceFull || _staticCoverMetaCache.Count > 4096)
+                _staticCoverMetaCache.Clear();
             _nextPlayerCrosshairYieldPassTime = 0f;
         }
 

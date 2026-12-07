@@ -1435,21 +1435,37 @@ namespace EasyRed2HumanAI
                             if (nearCovs != null && nearCovs.Count > 0)
                             {
                                 var unreach = soldier.nonReachableCovers;
-                                for (int ci = 0; ci < nearCovs.Count; ci++)
+                                int ncCount = nearCovs.Count;
+                                int ncStride = AiCore.GetCoverScanParams(ncCount, 28, h.Ptr, out int ncStart);
+                                IntPtr coverCls = AiCore.CombatCoverClassPtr;
+                                for (int ci = ncStart; ci < ncCount; ci += ncStride)
                                 {
                                     AiDestination cd = nearCovs[ci];
                                     if (cd == null || cd.Pointer == IntPtr.Zero || (unreach != null && unreach.Contains(cd)))
                                         continue;
+
+                                    IntPtr cdPtr = cd.Pointer;
+                                    if (VeteranAndTacticsPatches.TryGetCachedStaticCoverMeta(cdPtr, out var ncMeta))
+                                    {
+                                        if (Mathf.Abs(ncMeta.Pos.y - myPos.y) > 2.4f)
+                                            continue;
+                                    }
+                                    else if (!AiCore.IsNativePtrAssignableTo(cdPtr, coverCls))
+                                    {
+                                        continue;
+                                    }
+
                                     CombatCover cc = cd.TryCast<CombatCover>();
                                     if (!AiCore.IsCombatCoverIntact(cc))
                                         continue;
-                                    Vector3 cp = cc.GetCoverPosition();
+                                    Vector3 cp = VeteranAndTacticsPatches.GetOrCacheStaticCoverMeta(cc, cdPtr).Pos;
                                     if (Mathf.Abs(cp.y - myPos.y) > 2.4f)
                                         continue;
+
                                     float dx = cp.x - myPos.x;
                                     float dz = cp.z - myPos.z;
                                     float d = Mathf.Sqrt(dx * dx + dz * dz);
-                                    if (d < probed && !AiCore.IsCombatCoverReservedByOther(cc.Pointer, h.Ptr, now))
+                                    if (d < probed && !AiCore.IsCombatCoverReservedByOther(cdPtr, h.Ptr, now))
                                         probed = d;
                                 }
                             }
@@ -2430,11 +2446,11 @@ namespace EasyRed2HumanAI
             Array.Clear(sideTankNeedsScreen, 0, 2);
             sideFaction[0] = null;
             sideFaction[1] = null;
-            bool issuedSquadCoverOrderThisTick = false;
+            bool issuedSquadCoverOrderThisTick = AiCore.FastUnscaledDeltaTime > 0.032f;
 
             _reusableConnectedInfSquads.Clear();
             _reusableActiveVehAnvils.Clear();
-            int squadBoardRefreshBudget = 4;
+            int squadBoardRefreshBudget = 2;
 
             var squads = AiCore.WorldSquads;
             _seenAliveSquadPtrs.Clear();

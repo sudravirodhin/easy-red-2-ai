@@ -1355,14 +1355,35 @@ namespace EasyRed2HumanAI
                     try
                     {
                         int nearbyCount = nearby.Count;
-                        for (int i = 0; i < nearbyCount; i++)
+                        int fbStride = AiCore.GetCoverScanParams(nearbyCount, 40, soldier.Pointer, out int fbStart);
+                        IntPtr coverCls = AiCore.CombatCoverClassPtr;
+                        for (int i = fbStart; i < nearbyCount; i += fbStride)
                         {
                             AiDestination d = nearby[i];
-                            CombatCover cc = d != null ? d.TryCast<CombatCover>() : null;
+                            if (d == null || d.Pointer == IntPtr.Zero)
+                                continue;
+
+                            IntPtr dPtr = d.Pointer;
+                            if (TryGetCachedStaticCoverMeta(dPtr, out StaticCoverMeta preFb))
+                            {
+                                if (Mathf.Abs(preFb.Pos.y - fromPos.y) > 6.5f)
+                                    continue;
+                                Vector3 preStep = preFb.Pos - fromPos;
+                                preStep.y = 0f;
+                                if (preStep.sqrMagnitude < (minDist * 0.65f) * (minDist * 0.65f) || Vector3.Dot(preStep.normalized, awayDir) < 0.15f)
+                                    continue;
+                            }
+                            else if (!AiCore.IsNativePtrAssignableTo(dPtr, coverCls))
+                            {
+                                continue;
+                            }
+
+                            CombatCover cc = d.TryCast<CombatCover>();
                             if (!AiCore.IsCombatCoverIntact(cc))
                                 continue;
 
-                            Vector3 cPos = cc.GetCoverPosition();
+                            StaticCoverMeta fbMeta = GetOrCacheStaticCoverMeta(cc, dPtr);
+                            Vector3 cPos = fbMeta.Pos;
                             if (Mathf.Abs(cPos.y - fromPos.y) > 6.5f)
                                 continue;
 
@@ -1375,7 +1396,7 @@ namespace EasyRed2HumanAI
                                 continue;
 
                             AiCore.EvaluateCoverSpotCrowding(
-                                cc.Pointer,
+                                dPtr,
                                 cPos,
                                 myFac,
                                 soldier.Pointer,
@@ -2336,7 +2357,7 @@ namespace EasyRed2HumanAI
                         board.NextFlankCoverScanTime = now + 4.5f;
                         CombatCover prevLeft = (now < board.FlankUntil && board.FlankerLeftPtr != IntPtr.Zero) ? board.FlankLeftCover : null;
                         CombatCover prevRight = (now < board.FlankUntil && board.FlankerRightPtr != IntPtr.Zero) ? board.FlankRightCover : null;
-                        FindSquadFlankCovers(sqCenter, board.ThreatPosition, board.ThreatDirection, leader.faction, out CombatCover newLeft, out CombatCover newRight);
+                        FindSquadFlankCovers(sqCenter, board.ThreatPosition, board.ThreatDirection, leader.faction, out CombatCover newLeft, out CombatCover newRight, sqPtr);
                         board.FlankLeftCover = prevLeft != null ? prevLeft : newLeft;
                         board.FlankRightCover = prevRight != null ? prevRight : newRight;
                     }
@@ -2424,7 +2445,8 @@ namespace EasyRed2HumanAI
             Vector3 threatDir,
             string faction,
             out CombatCover leftFlankCover,
-            out CombatCover rightFlankCover)
+            out CombatCover rightFlankCover,
+            IntPtr sqPtr = default)
         {
             long profFlankStart = HitchProfiler.Begin();
             try
@@ -2448,17 +2470,41 @@ namespace EasyRed2HumanAI
             AiCore.EnsureWorldSnapshot();
             float nowFlank = AiCore.FastTime;
             int count = nearby.Count;
-            for (int i = 0; i < count; i++)
+            int flStride = AiCore.GetCoverScanParams(count, 40, sqPtr, out int flStart);
+            IntPtr coverCls = AiCore.CombatCoverClassPtr;
+            int uncachedFlankShieldProbes = 0;
+
+            for (int i = flStart; i < count; i += flStride)
             {
                 AiDestination dest = nearby[i];
                 if (dest == null || dest.Pointer == IntPtr.Zero)
                     continue;
 
+                IntPtr destPtr = dest.Pointer;
+                if (TryGetCachedStaticCoverMeta(destPtr, out StaticCoverMeta preFlank))
+                {
+                    if (Mathf.Abs(preFlank.Pos.y - squadCenter.y) > 3.2f)
+                        continue;
+                    Vector3 preToThreat = threatPos - preFlank.Pos;
+                    preToThreat.y = 0f;
+                    float preDist = preToThreat.magnitude;
+                    if (preDist < 6.5f || preDist > 45.0f)
+                        continue;
+                    float preAng = Vector3.Angle(threatDir, preToThreat / preDist);
+                    if (preAng < 18f || preAng > 75f)
+                        continue;
+                }
+                else if (!AiCore.IsNativePtrAssignableTo(destPtr, coverCls))
+                {
+                    continue;
+                }
+
                 CombatCover cc = dest.TryCast<CombatCover>();
                 if (!AiCore.IsCombatCoverIntact(cc))
                     continue;
 
-                Vector3 covPos = cc.GetCoverPosition();
+                StaticCoverMeta flankMeta = GetOrCacheStaticCoverMeta(cc, destPtr);
+                Vector3 covPos = flankMeta.Pos;
                 if (Mathf.Abs(covPos.y - squadCenter.y) > 3.2f)
                     continue;
 
@@ -2477,7 +2523,7 @@ namespace EasyRed2HumanAI
                     continue;
 
                 AiCore.EvaluateCoverSpotCrowding(
-                    cc.Pointer,
+                    destPtr,
                     covPos,
                     faction,
                     IntPtr.Zero,
@@ -2493,15 +2539,41 @@ namespace EasyRed2HumanAI
                     continue;
                 }
 
-                if (VisionConfig.EnableSmartWallSideCover.Value &&
-                    IsPositionOnExposedSideOfWall(covPos, covToThreatDir, null, out _))
+                bool flankSheltered;
+                if (TryGetCachedCoverExposure(destPtr, covToThreatDir, nowFlank, out bool flankExposed, out bool cachedFrontSheltered))
                 {
-                    continue;
+                    if (VisionConfig.EnableSmartWallSideCover.Value && flankExposed)
+                        continue;
+                    flankSheltered = cachedFrontSheltered;
+                }
+                else
+                {
+                    if (VisionConfig.EnableSmartWallSideCover.Value)
+                    {
+                        if (uncachedFlankShieldProbes < 6)
+                        {
+                            uncachedFlankShieldProbes++;
+                            if (IsPositionOnExposedSideOfWall(covPos, covToThreatDir, null, out _, out bool fbShield))
+                                continue;
+                            flankSheltered = fbShield;
+                        }
+                        else
+                        {
+                            flankSheltered = false;
+                        }
+                    }
+                    else
+                    {
+                        flankSheltered = uncachedFlankShieldProbes < 6 &&
+                                         IsPositionShelteredByFrontCover(covPos, covToThreatDir, null);
+                        if (flankSheltered || uncachedFlankShieldProbes < 6)
+                            uncachedFlankShieldProbes++;
+                    }
                 }
 
                 AiCore.ComputeCoverCrowdingPenalty(false, nearestFriendlySq, out float flankCrowdMult, out _);
                 float crowdPen = flankCrowdMult > 1.0f ? 12.0f : 0f;
-                float leewardBonus = IsPositionShelteredByFrontCover(covPos, covToThreatDir, null) ? 8.0f : 0f;
+                float leewardBonus = flankSheltered ? 8.0f : 0f;
                 float side = Vector3.Dot(covPos - squadCenter, rightPerp);
                 float score = angleOffAxis * 0.5f - Mathf.Abs(distToThreat - 18f) * 0.4f + leewardBonus - crowdPen;
                 if (side < -2.5f && score > bestLeftScore)

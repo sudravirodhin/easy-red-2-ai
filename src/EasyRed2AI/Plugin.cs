@@ -1,5 +1,7 @@
 using System;
 using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Threading;
 using BepInEx;
 using BepInEx.Logging;
 using BepInEx.Unity.IL2CPP;
@@ -37,7 +39,7 @@ namespace EasyRed2HumanAI
     {
         public const string PluginGuid = "com.antigravity.easyred2.humanai";
         public const string PluginName = "Easy Red 2 - Battle Hardened";
-        public const string PluginVersion = "1.1.2";
+        public const string PluginVersion = "1.1.3";
 
         internal static Plugin Instance;
         internal static new ManualLogSource Log;
@@ -440,6 +442,69 @@ namespace EasyRed2HumanAI
             Log.LogInfo($"{PluginName} v{PluginVersion}{hitchTag}{traceTag} loaded! (Hotkeys: F5 Map Picker, {cfgHotkeyLabel} Config Menu (Main Menu & in-battle), F7 Dogtag Archive, F8 Toggle ON/OFF, F9 Reload Config, F10 Show Live Stats)");
             Log.LogInfo($"Sight Ranges -> Standing: {VisionConfig.StandingSightRange.Value}m | Crouching: {VisionConfig.CrouchingSightRange.Value}m | Prone: {VisionConfig.ProneSightRange.Value}m | MaxOpticZoom: {VisionConfig.MaxOpticZoomMultiplier.Value}x");
             Log.LogInfo($"Tactics -> VeteranCurve: {VisionConfig.VeteranFullMaturitySeconds.Value}s | FFCone: {VisionConfig.FriendlyFireConeDegrees.Value} deg | AntiWall: {VisionConfig.EnableWallShootingPrevention.Value} | Vaulting: {VisionConfig.EnableWallVaulting.Value} | ExtendedRoomNames: {VisionConfig.EnableExtendedRoomNames.Value}");
+            ScheduleBackgroundJitPrewarm();
+        }
+
+        private static void ScheduleBackgroundJitPrewarm()
+        {
+            try
+            {
+                ThreadPool.QueueUserWorkItem(_ => PrewarmColdJitMethods());
+            }
+            catch { }
+        }
+
+        private static void PrewarmColdJitMethods()
+        {
+            PrepareMethodsByName(typeof(EmergentRuntimeBridge), new[]
+            {
+                nameof(EmergentRuntimeBridge.RunEmergentCommandNetTick)
+            });
+            PrepareMethodsByName(typeof(VeteranAndTacticsPatches), new[]
+            {
+                nameof(VeteranAndTacticsPatches.ExecuteEmergentSquadLeaderOrders),
+                nameof(VeteranAndTacticsPatches.ExecuteEmergentTeamNetManeuvers),
+                nameof(VeteranAndTacticsPatches.GetOrUpdateSquadBlackboard),
+                nameof(VeteranAndTacticsPatches.GetFactionCommandProfile),
+                nameof(VeteranAndTacticsPatches.TrySteerAircraftOrbitTowardKnownThreat),
+                nameof(VeteranAndTacticsPatches.UpdateAircraftDiveTerrainSafetyAndPersonality),
+                nameof(VeteranAndTacticsPatches.TryExecuteJapaneseKamikazeDive),
+                nameof(VeteranAndTacticsPatches.TrySolveAdaptiveBallisticThrow)
+            });
+        }
+
+        private static void PrepareMethodsByName(Type ownerType, string[] methodNames)
+        {
+            const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
+            MethodInfo[] all;
+            try
+            {
+                all = ownerType.GetMethods(flags);
+            }
+            catch
+            {
+                return;
+            }
+
+            for (int i = 0; i < methodNames.Length; i++)
+            {
+                try
+                {
+                    string targetName = methodNames[i];
+                    for (int m = 0; m < all.Length; m++)
+                    {
+                        MethodInfo mi = all[m];
+                        if (mi != null &&
+                            string.Equals(mi.Name, targetName, StringComparison.Ordinal) &&
+                            !mi.IsGenericMethodDefinition &&
+                            !mi.ContainsGenericParameters)
+                        {
+                            RuntimeHelpers.PrepareMethod(mi.MethodHandle);
+                        }
+                    }
+                }
+                catch { }
+            }
         }
     }
 }

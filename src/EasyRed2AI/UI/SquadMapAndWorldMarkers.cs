@@ -818,7 +818,7 @@ namespace EasyRed2HumanAI
                         }
                     }
 
-                    if (_activeSquad3DLabels.Count == 0)
+                    if (_activeSquad3DLabels.Count == 0 || (AiCore.FastFrameCount & 1) != 0)
                         return;
 
                     bool show = VisionConfig.EnableMod.Value && VisionConfig.EnableMapSquadLabels.Value;

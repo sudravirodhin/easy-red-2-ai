@@ -904,6 +904,11 @@ namespace EasyRed2HumanAI
             public Vector3 PendingSmokeAimPoint;
             public float PendingSmokeAimUntil;
             public IntPtr PendingSmokePrefabPtr;
+            public Vector3 PendingLethalAimPoint;
+            public float PendingLethalAimUntil;
+            public IntPtr PendingLethalPrefabPtr;
+            public bool PendingLethalIsVehicle;
+            public float PendingLethalVetScale;
             public float ThrowFireHoldUntil;
             public Vector3 PendingThrowFaceDir;
             public float PendingThrowFaceUntil;
@@ -1956,6 +1961,15 @@ namespace EasyRed2HumanAI
         private static IntPtr _classVehicleParachute;
         private static IntPtr _classAutoTransportVehicle;
         private static IntPtr _classCombatCover;
+        internal static IntPtr CombatCoverClassPtr
+        {
+            get
+            {
+                if (!_nativeFieldOffsetsResolved)
+                    EnsureNativeFieldOffsetsResolved();
+                return _classCombatCover;
+            }
+        }
         private static IntPtr _classVehicleRepairTask;
         private static IntPtr _classMedicHealingDest;
         private static IntPtr _classDestWithoutCover;

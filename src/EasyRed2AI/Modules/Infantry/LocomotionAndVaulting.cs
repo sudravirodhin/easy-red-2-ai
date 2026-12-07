@@ -564,12 +564,19 @@ namespace EasyRed2HumanAI
             bool foundFace = Physics.SphereCast(sphereOrigin, 0.22f, fwd, out frontHit, 1.15f, vaultMask, QueryTriggerInteraction.Ignore);
             if (!foundFace || frontHit.distance <= 0.001f)
             {
-                if (!Physics.Raycast(myPos + Vector3.up * 0.38f - fwd * 0.15f, fwd, out frontHit, 1.30f, vaultMask, QueryTriggerInteraction.Ignore) &&
-                    !Physics.Raycast(myPos + Vector3.up * 0.78f - fwd * 0.15f, fwd, out frontHit, 1.30f, vaultMask, QueryTriggerInteraction.Ignore))
+                if (!Physics.Raycast(myPos + Vector3.up * 0.38f - fwd * 0.15f, fwd, out frontHit, 1.05f, vaultMask, QueryTriggerInteraction.Ignore) &&
+                    !Physics.Raycast(myPos + Vector3.up * 0.78f - fwd * 0.15f, fwd, out frontHit, 1.05f, vaultMask, QueryTriggerInteraction.Ignore))
                 {
                     vaultOrRejectReason = "no_solid_face";
                     return false;
                 }
+            }
+
+            float horizToWall = MathF.Sqrt((frontHit.point.x - myPos.x) * (frontHit.point.x - myPos.x) + (frontHit.point.z - myPos.z) * (frontHit.point.z - myPos.z));
+            if (horizToWall > 0.88f)
+            {
+                vaultOrRejectReason = "too_far";
+                return false;
             }
 
             // 2B. Validate & repair vanilla CanVault's vaultPos (allow up to 6.2m drop when trapped inside an elevated
@@ -588,14 +595,14 @@ namespace EasyRed2HumanAI
             float initDrop = myPos.y - vaultPos.y;
             bool landingValid = vaultPos.sqrMagnitude > 0.04f &&
                                 landingHoriz.sqrMagnitude >= 0.16f &&
-                                landingHoriz.sqrMagnitude <= 2.50f * 2.50f &&
+                                landingHoriz.sqrMagnitude <= 2.05f * 2.05f &&
                                 initRise <= 1.68f &&
                                 initDrop <= maxVaultDropY &&
                                 (!hasVaultWater || vaultPos.y > vaultWaterY + 0.15f) &&
                                 !Physics.CheckSphere(vaultPos + Vector3.up * 0.95f, 0.20f, vaultMask | AiCore.GetSolidEnvironmentMask(), QueryTriggerInteraction.Ignore);
             if (!landingValid)
             {
-                Vector3 landProbeStart = myPos + fwd * Mathf.Clamp(frontHit.distance + 0.68f, 0.95f, 1.55f) + Vector3.up * 1.68f;
+                Vector3 landProbeStart = myPos + fwd * Mathf.Clamp(frontHit.distance + 0.68f, 0.95f, 1.38f) + Vector3.up * 1.68f;
                 float rayDist = maxVaultDropY > 2.0f ? (1.68f + maxVaultDropY + 0.60f) : 3.20f;
                 if (!Physics.Raycast(landProbeStart, Vector3.down, out RaycastHit landHit, rayDist, groundMask, QueryTriggerInteraction.Ignore) ||
                     landHit.normal.y < 0.62f ||
@@ -1022,6 +1029,12 @@ namespace EasyRed2HumanAI
 
                     if (!needVault)
                         return;
+
+                    if (AiCore.FastUnscaledDeltaTime > 0.055f)
+                    {
+                        h.Combat.NextVaultCheckTime = now + 0.25f;
+                        return;
+                    }
 
                     h.Combat.NextVaultCheckTime = now + 0.50f;
 
@@ -1627,6 +1640,8 @@ namespace EasyRed2HumanAI
                         sh.Stance.WallBlockedUntil = 0f;
                         sh.Combat.PendingSmokeAimUntil = 0f;
                         sh.Combat.PendingSmokePrefabPtr = IntPtr.Zero;
+                        sh.Combat.PendingLethalAimUntil = 0f;
+                        sh.Combat.PendingLethalPrefabPtr = IntPtr.Zero;
                         sh.Goap.Plan = default;
                         sh.Goap.Scavenge = default;
                         sh.MoveOverride = default;
@@ -1839,12 +1854,49 @@ namespace EasyRed2HumanAI
             new Vector3(0.7071f, 0f, -0.7071f)
         };
 
+        internal static bool ShouldRejectAntiClipVerticalPop(Vector3 prevPos, Vector3 newPos)
+        {
+            float dy = newPos.y - prevPos.y;
+            if (dy > 0.38f || dy < -0.55f)
+                return true;
+
+            float dx = newPos.x - prevPos.x;
+            float dz = newPos.z - prevPos.z;
+            return (dx * dx + dz * dz) > (0.28f * 0.28f);
+        }
+
+        private static bool TryAntiClipValidatedSidestep(
+            SoldierAI ai,
+            Vector3 myPos,
+            float maxFlatDist,
+            float maxStepDeltaY,
+            float probeStepDist,
+            float moveDuration)
+        {
+            for (int i = 0; i < AntiClipProbeDirs.Length; i++)
+            {
+                Vector3 d = AntiClipProbeDirs[i];
+                if (AiCore.TryValidateAndSnapDirectMicroStep(
+                        myPos,
+                        AiCore.VecAddScaled(in myPos, in d, probeStepDist),
+                        out Vector3 safeStep,
+                        out _,
+                        maxFlatDist: maxFlatDist,
+                        maxStepDeltaY: maxStepDeltaY))
+                {
+                    ai.MoveDirectlyToward(safeStep, moveDuration);
+                    return true;
+                }
+            }
+            return false;
+        }
+
         /// <summary>
         /// Intercepts vanilla <see cref="SoldierAI.MakeSureAiIsNotClippedInsideCollider"/>'s blind 6-second
-        /// random-direction <c>10m</c> <c>d.A(myPos, groundPt)</c> panic branch (<c>0x18055C322</c>):
-        /// immediately clears the corrupted synthetic 3D path (which otherwise angles bots on upper floors
-        /// or raised foundations downward through floor slabs while async <c>CPathFinding</c> is in flight),
-        /// restores their prior destination, and uses a surface-snapped <c>1.6m</c> radial sidestep or <c>UpdatePath()</c>.
+        /// random-direction <c>10m</c> <c>d.A(myPos, groundPt)</c> panic branch (<c>0x18055C322</c>) AND its
+        /// unanimated <c>TeleportTo(bounds.center)</c> wall/barrier snap (<c>0x18055C018</c>):
+        /// clears corrupted synthetic 3D paths, rejects vertical/lateral barrier pops same-frame, and uses
+        /// validated surface-snapped micro-sidesteps or <c>UpdatePath()</c>.
         /// </summary>
         [HarmonyPatch(typeof(SoldierAI), nameof(SoldierAI.MakeSureAiIsNotClippedInsideCollider))]
         public static class SoldierAI_MakeSureAiIsNotClippedInsideCollider_Patch
@@ -1854,6 +1906,8 @@ namespace EasyRed2HumanAI
                 public float PrevMoveDirectEnd;
                 public Vector3 PrevMoveDest;
                 public AiDestination PrevTargetDest;
+                public Vector3 PrevPos;
+                public bool HasPrevPos;
             }
 
             public static void Prefix(SoldierAI __instance, out AntiClipSnapshot __state)
@@ -1867,10 +1921,19 @@ namespace EasyRed2HumanAI
                     __state.PrevMoveDirectEnd = __instance.moveDirectlyToward_end;
                     __state.PrevMoveDest = __instance.MoveDestination;
                     AiCore.SoldierFastHandles h = AiCore.GetOrCreateSoldierHandlesByAi(__instance);
-                    if (h != null && h.Ref != null && h.Ptr != IntPtr.Zero &&
-                        AiCore.ResolveTargetDestination(h) != AiCore.CachedDestKind.None)
+                    if (h != null && h.Ref != null && h.Ptr != IntPtr.Zero)
                     {
-                        __state.PrevTargetDest = h.CachedDest;
+                        if (AiCore.ResolveTargetDestination(h) != AiCore.CachedDestKind.None)
+                            __state.PrevTargetDest = h.CachedDest;
+
+                        if (AiCore.IsLocallyOwnedBot(h) &&
+                            AiCore.IsUnityAlive(h.Tr) &&
+                            !AiCore.IsSoldierInVehicleOrTransition(h.Ref) &&
+                            !h.Ref.FallingWithParachute())
+                        {
+                            __state.PrevPos = h.Tr.position;
+                            __state.HasPrevPos = true;
+                        }
                     }
                 }
                 catch { }
@@ -1883,56 +1946,61 @@ namespace EasyRed2HumanAI
                     if (!VisionConfig.EnableMod.Value || ReferenceEquals(__instance, null) || __instance.Pointer == IntPtr.Zero)
                         return;
 
-                    // Detect vanilla's +6.0s blind IsInsideCollider escape without disrupting shorter normal steps.
-                    if (__instance.moveDirectlyToward_end <= __state.PrevMoveDirectEnd + 4.5f)
-                        return;
-
                     AiCore.SoldierFastHandles h = AiCore.GetOrCreateSoldierHandlesByAi(__instance);
-                    if (!AiCore.IsLocallyOwnedBot(h) || h.Tr == null)
+                    if (!AiCore.IsLocallyOwnedBot(h) || !AiCore.IsUnityAlive(h.Tr))
                         return;
 
                     Soldier s = h.Ref;
                     if (AiCore.IsSoldierInVehicleOrTransition(s) || s.FallingWithParachute())
                         return;
 
-                    Vector3 myPos = h.Tr.position;
-                    if (AiCore.TryGetActiveWaterLevel(out float waterY) && myPos.y <= waterY + 0.10f)
-                        return;
-
-                    // CRITICAL: Immediately wipe vanilla's d.A(myPos, random10mGround) synthetic path AND +6s timers
-                    // BEFORE UpdateMoveDirection can translate the bot diagonally through an upper floor / foundation!
-                    __instance.moveDirectlyToward_end = 0f;
-                    __instance.pathRefreshTime = 0f;
-                    __instance.Stop(true);
-
-                    // Restore the bot's real combat/objective destination that vanilla overwrote at 0x18055C2EA..0x18055C2F9.
-                    if (!ReferenceEquals(__state.PrevTargetDest, null) && __state.PrevTargetDest.Pointer != IntPtr.Zero)
+                    // Detect vanilla's +6.0s blind IsInsideCollider escape without disrupting shorter normal steps.
+                    if (__instance.moveDirectlyToward_end > __state.PrevMoveDirectEnd + 4.5f)
                     {
-                        s.CoverPosition(__state.PrevTargetDest);
-                    }
-                    if (__state.PrevMoveDest.sqrMagnitude > 0.01f)
-                    {
-                        __instance.MoveDestination = __state.PrevMoveDest;
-                    }
-
-                    for (int i = 0; i < AntiClipProbeDirs.Length; i++)
-                    {
-                        Vector3 d = AntiClipProbeDirs[i];
-                        if (AiCore.TryValidateAndSnapDirectMicroStep(
-                                myPos,
-                                myPos + d * 1.6f,
-                                out Vector3 safeStep,
-                                out _,
-                                maxFlatDist: 1.8f,
-                                maxStepDeltaY: 0.55f))
-                        {
-                            __instance.MoveDirectlyToward(safeStep, 0.75f);
+                        Vector3 myPos = h.Tr.position;
+                        if (AiCore.TryGetActiveWaterLevel(out float waterY) && myPos.y <= waterY + 0.10f)
                             return;
+
+                        // CRITICAL: Immediately wipe vanilla's d.A(myPos, random10mGround) synthetic path AND +6s timers
+                        // BEFORE UpdateMoveDirection can translate the bot diagonally through an upper floor / foundation!
+                        __instance.moveDirectlyToward_end = 0f;
+                        __instance.pathRefreshTime = 0f;
+                        __instance.Stop(true);
+
+                        // Restore the bot's real combat/objective destination that vanilla overwrote at 0x18055C2EA..0x18055C2F9.
+                        if (!ReferenceEquals(__state.PrevTargetDest, null) && __state.PrevTargetDest.Pointer != IntPtr.Zero)
+                            s.CoverPosition(__state.PrevTargetDest);
+                        if (__state.PrevMoveDest.sqrMagnitude > 0.01f)
+                            __instance.MoveDestination = __state.PrevMoveDest;
+
+                        if (TryAntiClipValidatedSidestep(__instance, myPos, 1.8f, 0.55f, 1.6f, 0.75f))
+                            return;
+
+                        AiCore.ResetBotPathLockout(__instance);
+                        __instance.UpdatePath();
+                        return;
+                    }
+
+                    // Intercept vanilla's unanimated TeleportTo(hit.collider.bounds.center) snap onto/across barriers
+                    if (__state.HasPrevPos)
+                    {
+                        Vector3 curPos = h.Tr.position;
+                        if (ShouldRejectAntiClipVerticalPop(__state.PrevPos, curPos))
+                        {
+                            h.Tr.position = __state.PrevPos;
+                            s.currentVelocity = AiCore.VecZero;
+
+                            float now = AiCore.FastTime;
+                            if (!s.IsOnCover() && (AiCore.IsMovingFast(h, __instance, now) || AiCore.HasPathFast(__instance)))
+                            {
+                                if (!TryAntiClipValidatedSidestep(__instance, __state.PrevPos, 1.35f, 0.38f, 1.25f, 0.55f))
+                                {
+                                    AiCore.ResetBotPathLockout(__instance);
+                                    __instance.UpdatePath();
+                                }
+                            }
                         }
                     }
-
-                    AiCore.ResetBotPathLockout(__instance);
-                    __instance.UpdatePath();
                 }
                 catch { }
             }

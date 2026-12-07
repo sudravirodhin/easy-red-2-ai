@@ -1616,10 +1616,11 @@ namespace EasyRed2HumanAI
             Vector3 targetPos,
             Transform ignoreRoot,
             bool isLethal,
-            out Vector3 blockedPoint)
+            out Vector3 blockedPoint,
+            float releaseHeight = 1.45f)
         {
-            Vector3 start = new Vector3(throwerPos.x, throwerPos.y + 1.45f, throwerPos.z);
-            Vector3 end = new Vector3(targetPos.x, targetPos.y + 0.45f, targetPos.z);
+            Vector3 start = Vec3(throwerPos.x, throwerPos.y + releaseHeight, throwerPos.z);
+            Vector3 end = Vec3(targetPos.x, targetPos.y + 0.55f, targetPos.z);
             float dx = targetPos.x - throwerPos.x;
             float dz = targetPos.z - throwerPos.z;
             float flatDist = Sqrt(dx * dx + dz * dz);
@@ -1629,18 +1630,20 @@ namespace EasyRed2HumanAI
                 return false;
             }
 
-            float apexHeight = Clamp(flatDist * 0.22f, 1.35f, 6.5f);
-            int maxSegs = isLethal ? 3 : 2;
+            float dy = targetPos.y - start.y;
+            float apexHeight = isLethal
+                ? Max(dy > 0.5f ? dy * 0.65f + 1.4f : 0f, Clamp(flatDist * 0.24f, 1.50f, 7.0f))
+                : Clamp(flatDist * 0.22f, 1.35f, 6.5f);
             Vector3 prev = start;
             for (int seg = 0; seg < 4; seg++)
             {
-                float nextT = (seg + 1) * 0.25f;
+                float nextT = (seg == 3 && isLethal) ? 0.92f : ((seg + 1) * 0.25f);
                 Vector3 next = EvaluateParabolicArcPoint(start, end, apexHeight, nextT);
-                if (seg < maxSegs || (!isLethal && flatDist * nextT <= 4.5f))
+                if (isLethal || seg < 2 || flatDist * nextT <= 4.5f)
                 {
                     if (LinecastEnvironment(prev, next, ignoreRoot, out RaycastHit hit))
                     {
-                        blockedPoint = hit.point;
+                        blockedPoint = hit.m_Point;
                         return false;
                     }
                 }
@@ -1822,6 +1825,18 @@ namespace EasyRed2HumanAI
 
             octree.GetNearbyNonAlloc(pos, radius, _sharedOctreeCoverResults);
             return _sharedOctreeCoverResults;
+        }
+
+        internal static int GetCoverScanParams(int count, int maxScan, IntPtr actorPtr, out int startOffset)
+        {
+            if (count <= maxScan || maxScan <= 0)
+            {
+                startOffset = 0;
+                return 1;
+            }
+            int stride = (count + maxScan - 1) / maxScan;
+            startOffset = (int)((uint)GetDeterministicHash(actorPtr, FastFrameCount >> 3) % (uint)stride);
+            return stride;
         }
 
         /// <summary>
@@ -3077,16 +3092,17 @@ namespace EasyRed2HumanAI
         {
             float now = FastTime;
             int frame = FastFrameCount;
+            float effMaxAge = FastUnscaledDeltaTime > 0.025f ? Max(maxAge, 0.55f) : maxAge;
             if (now >= _lastWorldSnapshotTime && _lastWorldSnapshotTime > 0f)
             {
                 float age = now - _lastWorldSnapshotTime;
-                if (age < maxAge)
+                if (age < effMaxAge)
                     return;
 
                 // If heavy spatial/octree work already ran on this frame OR the previous frame just hitched (> 35ms),
                 // reuse the slightly older snapshot so the O(N) snapshot rebuild lands on a clean frame!
-                if ((IsHeavyWorkFrame() && age < maxAge + 0.30f) ||
-                    (FastUnscaledDeltaTime > 0.035f && age < maxAge + 0.55f))
+                if ((IsHeavyWorkFrame() && age < effMaxAge + 0.30f) ||
+                    (FastUnscaledDeltaTime > 0.035f && age < effMaxAge + 0.55f))
                 {
                     return;
                 }
@@ -3108,6 +3124,7 @@ namespace EasyRed2HumanAI
             CachedLocalPlayerSquadPtr = IntPtr.Zero;
             _worldSquadIndexByPtr.Clear();
             _seenWorldSoldierPtrs.Clear();
+            bool ranDetachedScanThisCall = false;
 
             try
             {
@@ -3376,6 +3393,7 @@ namespace EasyRed2HumanAI
                     // to eliminate 130+ Creature.allCreatures[i] wrapper allocations per snapshot!
                     if (now >= _nextDetachedCreatureScanTime)
                     {
+                        ranDetachedScanThisCall = true;
                         _nextDetachedCreatureScanTime = now + 1.05f;
                         _cachedDetachedSoldiers.Clear();
                         var allCreatures = Creature.allCreatures;
@@ -3472,7 +3490,8 @@ namespace EasyRed2HumanAI
                 EnqueueCloseProximityUrgentWakes(now, frame);
             }
             PruneAndRefreshCoverReservations(now);
-            AuditWorldSoldiersForAnomalies(now);
+            if (!ranDetachedScanThisCall && FastUnscaledDeltaTime <= 0.028f)
+                AuditWorldSoldiersForAnomalies(now);
             HitchProfiler.End(HitchBucket.WorldSnapshot, profSnapStart);
         }
 
@@ -3621,9 +3640,12 @@ namespace EasyRed2HumanAI
                 }
             }
 
+            bool slowWakeFrame = FastUnscaledDeltaTime > 0.028f;
+            int maxSampledBots = slowWakeFrame ? 24 : 48;
+            int maxBotWoken = slowWakeFrame ? 4 : 8;
             int botWoken = 0;
             int sampledBots = 0;
-            for (int step = 0; step < count && (sampledBots < 48 || botWoken < 8); step++)
+            for (int step = 0; step < count && (sampledBots < maxSampledBots || botWoken < maxBotWoken); step++)
             {
                 int i = start + step;
                 if (i >= count)
@@ -3637,8 +3659,8 @@ namespace EasyRed2HumanAI
                 if (botH == null || ReferenceEquals(botH.Ai, null) || !IsUnityNativePtrAlive(botH.AiPtr) || !IsLocallyOwnedBot(botH))
                     continue;
 
-                bool needSample = sampledBots < 48;
-                bool canWakeBot = botWoken < 8 &&
+                bool needSample = sampledBots < maxSampledBots;
+                bool canWakeBot = botWoken < maxBotWoken &&
                                   !(botH.Vision.UnderFireWakeAt > 0f && botH.Vision.UnderFireWakeAt <= now + 0.25f) &&
                                   (now >= botH.Vision.LastProximityWakeTime + 1.10f || now < botH.Vision.LastProximityWakeTime);
                 if (!needSample && !canWakeBot)

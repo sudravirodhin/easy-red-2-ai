@@ -212,27 +212,39 @@ namespace EasyRed2HumanAI
             if (stuckH != null)
                 stuckH.Goap.FootStuck = st;
 
-            // Player-style Step A ("Spacebar"): Try vaulting cleanly over an obstacle right in front
             if (!onVehicleHull &&
                 VisionConfig.EnableWallVaulting.Value &&
                 soldier.m_pose != SoldierPose.Prone &&
-                !soldier.IsJumping() &&
-                soldier.CanVault(out Vector3 vaultPos) &&
-                IsValidVaultObstacle(ai, soldier, ptr, soldier.transform, ref vaultPos, now, out string vaultReason) &&
-                AiCore.TryConsumeBotRpcBudget(0.35f))
+                !soldier.IsJumping())
             {
-                if (myPos.y - vaultPos.y >= 2.0f)
+                if (AiCore.FastUnscaledDeltaTime > 0.055f)
                 {
-                    st.RoomTrapSince = now;
-                    st.RoomTrapAnchorPos = vaultPos;
+                    st.NextUnstickTime = now + 0.25f;
+                    if (stuckH != null)
+                    {
+                        stuckH.Goap.FootStuck = st;
+                        stuckH.Combat.NextVaultCheckTime = now + 0.25f;
+                    }
+                    return false;
                 }
-                if (stuckH != null)
-                    stuckH.Goap.FootStuck = st;
-                soldier.Vault(vaultPos);
-                WallsVaulted++;
-                FootBotUnsticksCount++;
-                BotActionTrace.RecordEvent(soldier, BotTraceEventKind.Vault, vaultReason);
-                return true;
+
+                if (soldier.CanVault(out Vector3 vaultPos) &&
+                    IsValidVaultObstacle(ai, soldier, ptr, soldier.transform, ref vaultPos, now, out string vaultReason) &&
+                    AiCore.TryConsumeBotRpcBudget(0.35f))
+                {
+                    if (myPos.y - vaultPos.y >= 2.0f)
+                    {
+                        st.RoomTrapSince = now;
+                        st.RoomTrapAnchorPos = vaultPos;
+                    }
+                    if (stuckH != null)
+                        stuckH.Goap.FootStuck = st;
+                    soldier.Vault(vaultPos);
+                    WallsVaulted++;
+                    FootBotUnsticksCount++;
+                    BotActionTrace.RecordEvent(soldier, BotTraceEventKind.Vault, vaultReason);
+                    return true;
+                }
             }
 
             // Player-style Step B ("Go Around"): Drop unreachable cover, sidestep 2.2m clear, and refresh A* path
@@ -2666,7 +2678,9 @@ namespace EasyRed2HumanAI
                     try
                     {
                         int count = nearby.Count;
-                        for (int i = 0; i < count; i++)
+                        int advStride = AiCore.GetCoverScanParams(count, 40, soldier.Pointer, out int advStart);
+                        IntPtr coverCls = AiCore.CombatCoverClassPtr;
+                        for (int i = advStart; i < count; i += advStride)
                         {
                             AiDestination dest = nearby[i];
                             if (dest == null || dest.Pointer == IntPtr.Zero)
@@ -2674,11 +2688,33 @@ namespace EasyRed2HumanAI
                             if (unreachable != null && unreachable.Contains(dest))
                                 continue;
 
+                            IntPtr destPtr = dest.Pointer;
+                            if (TryGetCachedStaticCoverMeta(destPtr, out StaticCoverMeta preAdv))
+                            {
+                                float preFromMeSq = (preAdv.Pos - myPos).sqrMagnitude;
+                                if (preFromMeSq < 5.5f * 5.5f || preFromMeSq > 22.0f * 22.0f)
+                                    continue;
+                                float preMaxBoundDeltaY = isOnBridge ? 1.15f : Mathf.Max(2.8f, Mathf.Sqrt(preFromMeSq) * 0.48f);
+                                if (Mathf.Abs(preAdv.Pos.y - myPos.y) > preMaxBoundDeltaY)
+                                    continue;
+                                float preCovDistToThreatSq = (threatPos - preAdv.Pos).sqrMagnitude;
+                                if (preCovDistToThreatSq >= myDistToThreatSq - 25.0f || preCovDistToThreatSq < 8.0f * 8.0f)
+                                    continue;
+                                float preGain = Vector3.Dot(preAdv.Pos - myPos, threatDir);
+                                if (preGain < 4.5f || (preGain - Mathf.Sqrt(preFromMeSq) * 0.25f) <= bestScore)
+                                    continue;
+                            }
+                            else if (!AiCore.IsNativePtrAssignableTo(destPtr, coverCls))
+                            {
+                                continue;
+                            }
+
                             CombatCover cc = dest.TryCast<CombatCover>();
                             if (!AiCore.IsCombatCoverIntact(cc))
                                 continue;
 
-                            Vector3 covPos = cc.GetCoverPosition();
+                            StaticCoverMeta advMeta = GetOrCacheStaticCoverMeta(cc, destPtr);
+                            Vector3 covPos = advMeta.Pos;
                             float dFromMeSq = (covPos - myPos).sqrMagnitude;
                             if (dFromMeSq < 5.5f * 5.5f || dFromMeSq > 22.0f * 22.0f)
                                 continue;

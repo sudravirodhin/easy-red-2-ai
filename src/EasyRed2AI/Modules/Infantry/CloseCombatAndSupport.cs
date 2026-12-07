@@ -1829,14 +1829,185 @@ namespace EasyRed2HumanAI
         }
 
         // =====================================================================
-        // Tactical Smoke Aim & Ballistic Arc Intercept (Vanilla + Mod Unified)
+        // Tactical Smoke & Lethal Ballistic Arc Intercept (Vanilla + Mod Unified)
         // Native Soldier.Throw -> InstantiateAndThrowAfter (<>d__594) falls back to
-        // Soldier.LookRotation() whenever aimTarget == null OR CalculateBallisticThrow
-        // returns false (>max range). Guarantee every AI smoke throw targets between
-        // thrower and ground threat via CalculateBallisticThrow instead of backwards!
+        // Soldier.LookRotation() whenever aimTarget dies/nulls during wind-up OR fixed-angle
+        // CalculateBallisticThrow fails (elevated windows, blocked arcs, or max range).
         // =====================================================================
         private static bool _activeSmokeBallisticOverride;
         private static Vector3 _activeSmokeBallisticTarget;
+        private static bool _activeLethalBallisticOverride;
+        private static Vector3 _activeLethalBallisticTarget;
+        private static bool _activeLethalBallisticIsVehicle;
+        private static bool _activeLethalUseCallerTarget;
+        private static float _activeLethalBallisticVetScale;
+        private static Transform _activeBallisticIgnoreRoot;
+        private static bool _activeBallisticIgnoreVehicles;
+        private static Vector3 _activeBallisticPullbackPos;
+        private static bool _activeBallisticHasPullback;
+
+        private static readonly float[] _ballisticCandidateAngles = { 54f, 64f, 30f, 22f };
+        private static readonly Func<Vector3, Vector3, bool> _activeBallisticSegmentBlockedCheck = IsBallisticSegmentBlockedForActiveThrow;
+
+        private static bool IsBallisticSegmentBlockedForActiveThrow(Vector3 a, Vector3 b)
+        {
+            return AiCore.LinecastEnvironment(a, b, _activeBallisticIgnoreRoot, out _, ignoreVehicles: _activeBallisticIgnoreVehicles);
+        }
+
+        private static bool TrySolveFixedAngleBallistic(
+            Vector3 flatDir,
+            float flatDist,
+            float dy,
+            float maxSpeed,
+            float g,
+            float angleDeg,
+            out Vector3 velocity,
+            out float flightTime)
+        {
+            const float degToRad = 0.0174532925f;
+            float rad = AiCore.Clamp(angleDeg, 15.0f, 78.0f) * degToRad;
+            float cos = MathF.Cos(rad);
+            float sin = MathF.Sin(rad);
+            float tan = sin / cos;
+            float denom = (flatDist * tan - dy) * (2.0f * cos * cos);
+            if (denom <= 0.01f)
+            {
+                velocity = default;
+                flightTime = 0f;
+                return false;
+            }
+
+            float vSq = (g * flatDist * flatDist) / denom;
+            if (vSq <= 0f)
+            {
+                velocity = default;
+                flightTime = 0f;
+                return false;
+            }
+
+            float v = MathF.Sqrt(vSq);
+            if (v > maxSpeed)
+            {
+                velocity = default;
+                flightTime = 0f;
+                return false;
+            }
+
+            float horizSpeed = cos * v;
+            velocity = AiCore.Vec3(flatDir.x * horizSpeed, sin * v, flatDir.z * horizSpeed);
+            flightTime = flatDist / AiCore.Max(0.1f, horizSpeed);
+            return true;
+        }
+
+        internal static bool TrySolveAdaptiveBallisticThrow(
+            Vector3 startPos,
+            Vector3 targetPos,
+            float maxSpeed,
+            float gravityMagnitude,
+            Func<Vector3, Vector3, bool> isSegmentBlocked,
+            out Vector3 velocity,
+            out float solvedAngleDeg)
+        {
+            velocity = default;
+            solvedAngleDeg = 40.0f;
+            if (maxSpeed < 1.0f || gravityMagnitude < 0.5f)
+                return false;
+
+            float dx = targetPos.x - startPos.x;
+            float dz = targetPos.z - startPos.z;
+            float flatDistSq = dx * dx + dz * dz;
+            if (flatDistSq < 0.25f)
+                return false;
+
+            float flatDist = MathF.Sqrt(flatDistSq);
+            Vector3 flatDir = AiCore.Vec3(dx / flatDist, 0f, dz / flatDist);
+            float dy = targetPos.y - startPos.y;
+            float elevAngleDeg = MathF.Atan2(dy, flatDist) * 57.2957795f;
+            float optDeg = AiCore.Clamp(45.0f + 0.5f * elevAngleDeg, 28.0f, 70.0f);
+
+            float defaultAngle = 40.0f;
+            try
+            {
+                if (Soldier.aiThrowAngleDeg > 1.0f)
+                    defaultAngle = AiCore.Clamp(Soldier.aiThrowAngleDeg, 25.0f, 65.0f);
+            }
+            catch { }
+
+            bool hasAnyValid = false;
+            Vector3 fallbackVel = default;
+            float fallbackAngle = defaultAngle;
+
+            for (int c = 0; c < 6; c++)
+            {
+                float candAngle = c == 0
+                    ? defaultAngle
+                    : (c == 1 ? optDeg : _ballisticCandidateAngles[c - 2]);
+
+                if (!TrySolveFixedAngleBallistic(flatDir, flatDist, dy, maxSpeed, gravityMagnitude, candAngle, out Vector3 candVel, out float flightTime))
+                    continue;
+
+                if (!hasAnyValid)
+                {
+                    hasAnyValid = true;
+                    fallbackVel = candVel;
+                    fallbackAngle = candAngle;
+                }
+                else if (isSegmentBlocked != null && candAngle > fallbackAngle)
+                {
+                    fallbackVel = candVel;
+                    fallbackAngle = candAngle;
+                }
+
+                if (isSegmentBlocked == null)
+                {
+                    velocity = candVel;
+                    solvedAngleDeg = candAngle;
+                    return true;
+                }
+
+                bool arcBlocked = false;
+                Vector3 prev = startPos;
+                for (int seg = 0; seg < 4; seg++)
+                {
+                    float frac = seg == 3 ? 0.92f : ((seg + 1) * 0.25f);
+                    float t = flightTime * frac;
+                    Vector3 next = AiCore.Vec3(
+                        startPos.x + candVel.x * t,
+                        startPos.y + candVel.y * t - 0.5f * gravityMagnitude * t * t,
+                        startPos.z + candVel.z * t);
+                    if (isSegmentBlocked(prev, next))
+                    {
+                        arcBlocked = true;
+                        break;
+                    }
+                    prev = next;
+                }
+
+                if (!arcBlocked)
+                {
+                    velocity = candVel;
+                    solvedAngleDeg = candAngle;
+                    return true;
+                }
+            }
+
+            if (hasAnyValid)
+            {
+                velocity = fallbackVel;
+                solvedAngleDeg = fallbackAngle;
+                return true;
+            }
+
+            // Target stepped slightly past maximum physical throw range during wind-up:
+            // clamp cleanly along the exact target bearing at optimal elevation instead of falling back to LookRotation().
+            float optRad = optDeg * 0.0174532925f;
+            float clampSpeed = maxSpeed * 0.97f;
+            float cosOpt = MathF.Cos(optRad);
+            float sinOpt = MathF.Sin(optRad);
+            velocity = AiCore.Vec3(flatDir.x * cosOpt * clampSpeed, sinOpt * clampSpeed, flatDir.z * cosOpt * clampSpeed);
+            solvedAngleDeg = optDeg;
+            return true;
+        }
 
         internal static bool TryHandleBotSmokeThrowAim(Soldier soldier, VirtualItem item, ref Spottable aimTarget)
         {
@@ -1895,26 +2066,71 @@ namespace EasyRed2HumanAI
                         return;
                     }
 
-                    if (Time.time > h.Combat.PendingSmokeAimUntil)
-                        return;
-
-                    if (h.Combat.PendingSmokePrefabPtr != IntPtr.Zero &&
-                        __instance.objPrefab != null &&
-                        __instance.objPrefab.Pointer != h.Combat.PendingSmokePrefabPtr)
+                    float now = AiCore.FastTime;
+                    if (now <= h.Combat.PendingSmokeAimUntil &&
+                        (h.Combat.PendingSmokePrefabPtr == IntPtr.Zero ||
+                         (__instance.objPrefab != null && __instance.objPrefab.Pointer == h.Combat.PendingSmokePrefabPtr)))
                     {
+                        _activeSmokeBallisticOverride = true;
+                        _activeSmokeBallisticTarget = h.Combat.PendingSmokeAimPoint;
+                        _activeBallisticHasPullback = false;
+                        h.Combat.PendingSmokeAimUntil = 0f;
+                        h.Combat.PendingSmokePrefabPtr = IntPtr.Zero;
+
+                        if (__instance.aimTarget == null ||
+                            !AiCore.IsValidAliveSpottable(__instance.aimTarget) ||
+                            __instance.aimTarget.IsAirVehicle())
+                        {
+                            __instance.aimTarget = thrower.Cast<Spottable>();
+                        }
                         return;
                     }
 
-                    _activeSmokeBallisticOverride = true;
-                    _activeSmokeBallisticTarget = h.Combat.PendingSmokeAimPoint;
-                    h.Combat.PendingSmokeAimUntil = 0f;
-                    h.Combat.PendingSmokePrefabPtr = IntPtr.Zero;
-
-                    if (__instance.aimTarget == null ||
-                        !AiCore.IsValidAliveSpottable(__instance.aimTarget) ||
-                        __instance.aimTarget.IsAirVehicle())
+                    if (now <= h.Combat.PendingLethalAimUntil &&
+                        (h.Combat.PendingLethalPrefabPtr == IntPtr.Zero ||
+                         (__instance.objPrefab != null && __instance.objPrefab.Pointer == h.Combat.PendingLethalPrefabPtr)))
                     {
-                        __instance.aimTarget = thrower.Cast<Spottable>();
+                        Vector3 effectivePos = h.Combat.PendingLethalAimPoint;
+                        bool isVeh = h.Combat.PendingLethalIsVehicle;
+                        bool useCallerTarget = false;
+                        if (__instance.aimTarget != null && AiCore.IsValidAliveSpottable(__instance.aimTarget))
+                        {
+                            if (isVeh)
+                            {
+                                useCallerTarget = true;
+                            }
+                            else
+                            {
+                                Vector3 livePos = __instance.aimTarget.GetCenterOfUnit();
+                                Vector3 diff = AiCore.VecSub(in livePos, in effectivePos);
+                                float diffSq = AiCore.VecSqrMag(in diff);
+                                if (diffSq <= 6.5f * 6.5f)
+                                {
+                                    effectivePos = livePos;
+                                }
+                                else if (diffSq > 0.01f)
+                                {
+                                    float diffLen = MathF.Sqrt(diffSq);
+                                    effectivePos = AiCore.VecAddScaled(in effectivePos, AiCore.VecScale(in diff, 1f / diffLen), 6.5f);
+                                }
+                            }
+                        }
+                        else
+                        {
+                            __instance.aimTarget = thrower.Cast<Spottable>();
+                        }
+
+                        _activeLethalBallisticOverride = true;
+                        _activeLethalBallisticTarget = effectivePos;
+                        _activeLethalBallisticIsVehicle = isVeh;
+                        _activeLethalUseCallerTarget = useCallerTarget;
+                        _activeLethalBallisticVetScale = AiCore.Clamp(h.Combat.PendingLethalVetScale, 0.55f, 1.0f);
+                        _activeBallisticIgnoreRoot = h.Tr != null ? h.Tr.root : null;
+                        _activeBallisticIgnoreVehicles = isVeh;
+                        _activeBallisticHasPullback = false;
+
+                        h.Combat.PendingLethalAimUntil = 0f;
+                        h.Combat.PendingLethalPrefabPtr = IntPtr.Zero;
                     }
                 }
                 catch { }
@@ -1923,6 +2139,12 @@ namespace EasyRed2HumanAI
             public static Exception Finalizer(Exception __exception)
             {
                 _activeSmokeBallisticOverride = false;
+                _activeLethalBallisticOverride = false;
+                _activeLethalBallisticIsVehicle = false;
+                _activeLethalUseCallerTarget = false;
+                _activeBallisticIgnoreRoot = null;
+                _activeBallisticIgnoreVehicles = false;
+                _activeBallisticHasPullback = false;
                 return __exception;
             }
         }
@@ -1930,30 +2152,82 @@ namespace EasyRed2HumanAI
         [HarmonyPatch(typeof(Soldier), nameof(Soldier.CalculateBallisticThrow))]
         public static class Soldier_CalculateBallisticThrow_Patch
         {
-            public static bool Prefix(Vector3 __0, ref Vector3 __1, float __2)
+            public static bool Prefix(Vector3 __0, ref Vector3 __1, float __2, ref Vector3 __3, ref bool __result)
             {
-                if (!_activeSmokeBallisticOverride)
-                    return true;
-
-                try
+                if (_activeSmokeBallisticOverride)
                 {
-                    Vector3 target = _activeSmokeBallisticTarget;
-                    Vector3 flat = new Vector3(target.x - __0.x, 0f, target.z - __0.z);
-                    float flatDist = flat.magnitude;
-                    float g = Mathf.Max(1.0f, Mathf.Abs(Physics.gravity.y));
-                    float angleRad = Mathf.Clamp(Soldier.aiThrowAngleDeg, 15.0f, 75.0f) * Mathf.Deg2Rad;
-                    float safeMaxHoriz = Mathf.Max(4.0f, (__2 * __2 / g) * 0.68f * Mathf.Clamp(Mathf.Sin(2.0f * angleRad), 0.50f, 1.0f));
-                    float clampedDist = Mathf.Clamp(flatDist, 2.0f, safeMaxHoriz);
-                    Vector3 dir = flatDist > 0.001f ? (flat / flatDist) : Vector3.forward;
+                    try
+                    {
+                        Vector3 startSmoke = _activeBallisticHasPullback ? _activeBallisticPullbackPos : __0;
+                        Vector3 target = _activeSmokeBallisticTarget;
+                        Vector3 flat = AiCore.Vec3(target.x - startSmoke.x, 0f, target.z - startSmoke.z);
+                        float flatDist = AiCore.VecMag(in flat);
+                        float g = AiCore.Max(1.0f, AiCore.Abs(Physics.gravity.y));
+                        float angleRad = AiCore.Clamp(Soldier.aiThrowAngleDeg, 15.0f, 75.0f) * 0.0174532925f;
+                        float safeMaxHoriz = AiCore.Max(4.0f, (__2 * __2 / g) * 0.68f * AiCore.Clamp(MathF.Sin(2.0f * angleRad), 0.50f, 1.0f));
+                        float clampedDist = AiCore.Clamp(flatDist, 2.0f, safeMaxHoriz);
+                        Vector3 dir = flatDist > 0.001f ? AiCore.VecScale(in flat, 1f / flatDist) : AiCore.Vec3(0f, 0f, 1f);
 
-                    float targetY = Mathf.Clamp(target.y, __0.y - 6.0f, __0.y + 1.25f);
-                    float maxCeilingY = __0.y + clampedDist * Mathf.Tan(angleRad) - Mathf.Max(1.0f, clampedDist * 0.25f);
-                    if (targetY > maxCeilingY)
-                        targetY = maxCeilingY;
+                        float targetY = AiCore.Clamp(target.y, startSmoke.y - 6.0f, startSmoke.y + 1.25f);
+                        float maxCeilingY = startSmoke.y + clampedDist * MathF.Tan(angleRad) - AiCore.Max(1.0f, clampedDist * 0.25f);
+                        if (targetY > maxCeilingY)
+                            targetY = maxCeilingY;
 
-                    __1 = new Vector3(__0.x + dir.x * clampedDist, targetY, __0.z + dir.z * clampedDist);
+                        Vector3 clampedSmokeTarget = AiCore.Vec3(startSmoke.x + dir.x * clampedDist, targetY, startSmoke.z + dir.z * clampedDist);
+                        __1 = clampedSmokeTarget;
+                        if (TrySolveAdaptiveBallisticThrow(startSmoke, clampedSmokeTarget, __2, g, null, out Vector3 smokeVel, out _))
+                        {
+                            __3 = smokeVel;
+                            __result = true;
+                            return false;
+                        }
+                    }
+                    catch { }
+                    return true;
                 }
-                catch { }
+
+                if (_activeLethalBallisticOverride)
+                {
+                    try
+                    {
+                        Vector3 startPos = _activeBallisticHasPullback ? _activeBallisticPullbackPos : __0;
+                        Vector3 baseTarget = (_activeLethalBallisticIsVehicle && _activeLethalUseCallerTarget)
+                            ? __1
+                            : _activeLethalBallisticTarget;
+
+                        float dx = baseTarget.x - startPos.x;
+                        float dz = baseTarget.z - startPos.z;
+                        float flatDist = MathF.Sqrt(dx * dx + dz * dz);
+                        float aimY = baseTarget.y;
+                        if (!_activeLethalBallisticIsVehicle && (aimY - startPos.y) <= 1.8f)
+                            aimY -= 0.35f;
+
+                        Vector3 aimedTarget = AiCore.Vec3(baseTarget.x, aimY, baseTarget.z);
+                        if (!_activeLethalBallisticIsVehicle && flatDist > 8.5f)
+                        {
+                            Vector3 flatDir = AiCore.Vec3(dx / flatDist, 0f, dz / flatDist);
+                            Vector3 perp = AiCore.Vec3(flatDir.z, 0f, -flatDir.x);
+                            float spreadRadius = (0.35f + (flatDist - 8.5f) * 0.035f) * AiCore.Clamp(_activeLethalBallisticVetScale, 0.55f, 1.0f);
+                            float latOff = UnityEngine.Random.Range(-1f, 1f) * spreadRadius;
+                            float rngOff = UnityEngine.Random.Range(-1f, 1f) * spreadRadius;
+                            aimedTarget.x += perp.x * latOff + flatDir.x * rngOff;
+                            aimedTarget.z += perp.z * latOff + flatDir.z * rngOff;
+                        }
+
+                        float g = AiCore.Max(1.0f, AiCore.Abs(Physics.gravity.y));
+                        __result = TrySolveAdaptiveBallisticThrow(
+                            startPos,
+                            aimedTarget,
+                            __2,
+                            g,
+                            _activeBallisticSegmentBlockedCheck,
+                            out Vector3 solvedVel,
+                            out _);
+                        __3 = solvedVel;
+                        return false;
+                    }
+                    catch { }
+                }
                 return true;
             }
         }
@@ -2547,9 +2821,17 @@ namespace EasyRed2HumanAI
                             Vector3 safePos = wallHit.point + wallHit.normal * 0.14f;
                             if ((safePos - originPos).sqrMagnitude > distSq)
                                 safePos = Vector3.Lerp(originPos, wallHit.point, 0.72f);
+                            Vector3 liftPos = AiCore.Vec3(safePos.x, safePos.y + 0.18f, safePos.z);
+                            if (!AiCore.LinecastEnvironment(safePos, liftPos, __0.transform.root, out _, ignoreVehicles: false))
+                                safePos = liftPos;
                             __instance.transform.position = safePos;
                             if (grenRb != null && !grenRb.isKinematic)
                                 grenRb.position = safePos;
+                            if (_activeSmokeBallisticOverride || _activeLethalBallisticOverride)
+                            {
+                                _activeBallisticPullbackPos = safePos;
+                                _activeBallisticHasPullback = true;
+                            }
                         }
                     }
 

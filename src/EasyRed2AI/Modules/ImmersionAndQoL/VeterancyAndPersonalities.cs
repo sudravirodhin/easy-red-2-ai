@@ -1566,13 +1566,32 @@ namespace EasyRed2HumanAI
                         }
                     }
 
-                    Vector3 fragDir = __1.GetCenterOfUnit() - h.Tr.position;
+                    Vector3 lethalTargetPos = __1.GetCenterOfUnit();
+                    float nowThrow = Time.time;
+                    h.Combat.PendingLethalAimPoint = lethalTargetPos;
+                    h.Combat.PendingLethalAimUntil = nowThrow + 2.35f;
+                    ItemObject lethalPrefab = __0.GetItemPrefab();
+                    h.Combat.PendingLethalPrefabPtr = (lethalPrefab != null && lethalPrefab.gameObject != null)
+                        ? lethalPrefab.gameObject.Pointer
+                        : IntPtr.Zero;
+                    h.Combat.PendingLethalIsVehicle = __1.IsWheeledVehicleOrTank();
+                    h.Combat.PendingLethalVetScale = Mathf.Lerp(1.0f, 0.62f, GetVeterancy01(__instance));
+
+                    if (__instance.m_pose == SoldierPose.Crouch &&
+                        __instance.GetSuppressionValue() < 65.0f &&
+                        !AiCore.HasLowCeilingOverhead(h.Tr.position, 1.85f) &&
+                        !ReferenceEquals(h.Ai, null))
+                    {
+                        h.Ai.actualPose = SoldierPose.Idle;
+                    }
+
+                    Vector3 fragDir = lethalTargetPos - h.Tr.position;
                     fragDir.y = 0f;
                     if (fragDir.sqrMagnitude > 0.04f)
                     {
                         fragDir.Normalize();
                         h.Combat.PendingThrowFaceDir = fragDir;
-                        h.Combat.PendingThrowFaceUntil = Time.time + 1.85f;
+                        h.Combat.PendingThrowFaceUntil = nowThrow + 1.85f;
                         AiCore.RotateBodyWithoutRaisingGun(__instance, fragDir, Mathf.Min(Time.deltaTime * 2.5f, 0.06f));
                     }
                 }

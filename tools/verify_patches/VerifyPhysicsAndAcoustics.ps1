@@ -7,6 +7,7 @@ $goapFile = Join-Path $workspace "src\EasyRed2AI\Modules\Goap\GoapDefinitionsAnd
 $balFile  = Join-Path $workspace "src\EasyRed2AI\Modules\ImmersionAndQoL\BallisticsAndArmorRealism.cs"
 $turFile  = Join-Path $workspace "src\EasyRed2AI\Modules\MacroAndVehicles\TurretAmmoAndBailout.cs"
 $locFile  = Join-Path $workspace "src\EasyRed2AI\Modules\Infantry\LocomotionAndVaulting.cs"
+$ccFile   = Join-Path $workspace "src\EasyRed2AI\Modules\Infantry\CloseCombatAndSupport.cs"
 $ffFile   = Join-Path $workspace "src\EasyRed2AI\Modules\Infantry\FriendlyFireAndYield.cs"
 $stFile   = Join-Path $workspace "src\EasyRed2AI\Modules\Infantry\StanceAndCoverTactics.cs"
 $thmFile  = Join-Path $workspace "src\EasyRed2AI\Modules\Vision\ThreatMemoryAndWatchSectors.cs"
@@ -87,6 +88,11 @@ $caTurretFfPart = Slice-LinesBetween $caLines '^\s*private static bool IsFriendl
 $locLines = Get-Content $locFile
 $locVaultArcPart = Slice-LinesBetween $locLines '^\s*private static bool HasClearVaultArcAndLanding\(' '^\s*private static bool GuardDirectMoveSegment\(' -2
 $locCloseFlankPart = Slice-LinesBetween $locLines '^\s*internal static bool ShouldHaltMovingBotForCloseFlank\(' '^\s*// PATCH 1B: SoldierAI\.IsMoveTime' -3
+$locAntiClipPart = Slice-LinesBetween $locLines '^\s*internal static bool ShouldRejectAntiClipVerticalPop\(' '^\s*private static bool TryAntiClipValidatedSidestep\(' -2
+
+$ccLines = Get-Content $ccFile
+$ccAnglesPart = Slice-LinesBetween $ccLines '^\s*private static readonly float\[\] _ballisticCandidateAngles\b' '^\s*private static readonly float\[\] _ballisticCandidateAngles\b' 0
+$ccBallisticPart = Slice-LinesBetween $ccLines '^\s*private static bool TrySolveFixedAngleBallistic\(' '^\s*internal static bool TryHandleBotSmokeThrowAim\(' -2
 
 $ffLines = Get-Content $ffFile
 $ffWallPart = Slice-LinesBetween $ffLines '^\s*internal static bool IsBotGunClippedThroughWall\(' '^\s*private static bool IsFriendlyInLineOfFire\(' -2
@@ -774,6 +780,7 @@ public class CombatCover { }
 public class Squad { public bool isChargeSquad; }
 public class Soldier
 {
+    public const float aiThrowAngleDeg = 40f;
     private static long _nextSolPtr = 50000;
     public IntPtr Pointer { get; set; } = new IntPtr(System.Threading.Interlocked.Increment(ref _nextSolPtr));
     public bool IsAlive = true;
@@ -1113,6 +1120,9 @@ $stSettlePart
 $stReactDelayPart
 $locVaultArcPart
 $locCloseFlankPart
+$locAntiClipPart
+$ccAnglesPart
+$ccBallisticPart
 $hqStructPart
 $hqMacroStructPart
         private static readonly StringBuilder _hqNetSb = new StringBuilder(512);
@@ -3012,6 +3022,64 @@ $hqMacroFnPart
                            Mathf.Abs(arcMid.x - 10f) < 1e-4f &&
                            Mathf.Abs(arcP1.y - 1.5f) < 1e-4f,
                         $"11R EvaluateParabolicArcPoint geometry mismatch (p0={arcP0.y:F2}, mid=({arcMid.x:F2},{arcMid.y:F2}), p1={arcP1.y:F2})!");
+
+                    // 11S. v1.1.3 Adaptive Grenade Ballistics & Barrier Anti-Clip Pop Guards
+                    // 1) Level 15m throw lands within 0.15m of target
+                    Vector3 gStart = new Vector3(0f, 1.45f, 0f);
+                    Vector3 gLevel = new Vector3(15f, 1.45f, 0f);
+                    bool levelOk = VeteranAndTacticsPatches.TrySolveAdaptiveBallisticThrow(
+                        gStart, gLevel, 15f, 9.81f, null, out Vector3 levelVel, out float levelAngle);
+                    float levelVh = MathF.Sqrt(levelVel.x * levelVel.x + levelVel.z * levelVel.z);
+                    float levelT = levelVh > 0.1f ? 15f / levelVh : 0f;
+                    float levelY = gStart.y + levelVel.y * levelT - 0.5f * 9.81f * levelT * levelT;
+                    Assert(levelOk && levelT > 0.1f && Mathf.Abs(levelY - gLevel.y) < 0.15f && Mathf.Abs(levelVel.z) < 0.05f,
+                        $"11S level ballistic throw missed (ok={levelOk}, ang={levelAngle:F1}, landY={levelY:F2}, targetY={gLevel.y:F2})!");
+
+                    // 2) Shanghai 2nd/3rd story window (flat=9m, dy=+5.5m) where vanilla 40 deg fails -> solves at steeper angle within 0.15m
+                    Vector3 gWin = new Vector3(9f, 6.95f, 0f);
+                    bool winOk = VeteranAndTacticsPatches.TrySolveAdaptiveBallisticThrow(
+                        gStart, gWin, 15f, 9.81f, null, out Vector3 winVel, out float winAngle);
+                    float winVh = MathF.Sqrt(winVel.x * winVel.x + winVel.z * winVel.z);
+                    float winT = winVh > 0.1f ? 9f / winVh : 0f;
+                    float winY = gStart.y + winVel.y * winT - 0.5f * 9.81f * winT * winT;
+                    float winSpeed = MathF.Sqrt(winVel.x * winVel.x + winVel.y * winVel.y + winVel.z * winVel.z);
+                    Assert(winOk && winAngle > 45f && winSpeed <= 15.05f && Mathf.Abs(winY - gWin.y) < 0.15f,
+                        $"11S elevated Shanghai window throw failed (ok={winOk}, ang={winAngle:F1}, spd={winSpeed:F2}, landY={winY:F2}, tgtY={gWin.y:F2})!");
+
+                    // 3) Blocked medium 40 deg arc automatically lifts to high-lob angle (54/64 deg) to clear barrier
+                    Vector3 gBarTgt = new Vector3(14f, 1.45f, 0f);
+                    Func<Vector3, Vector3, bool> barBlock = (a, b) =>
+                    {
+                        float midX = 0.5f * (a.x + b.x);
+                        float segMinY = MathF.Min(a.y, b.y);
+                        return midX >= 4.0f && midX <= 10.0f && segMinY < 4.5f;
+                    };
+                    bool barOk = VeteranAndTacticsPatches.TrySolveAdaptiveBallisticThrow(
+                        gStart, gBarTgt, 15f, 9.81f, barBlock, out Vector3 barVel, out float barAngle);
+                    Assert(barOk && barAngle > 45f && barVel.y > levelVel.y,
+                        $"11S barrier-blocked arc did not lift angle cleanly (ok={barOk}, ang={barAngle:F1}, vy={barVel.y:F2}, levelVy={levelVel.y:F2})!");
+
+                    // 4) Out-of-range 32m target clamps gracefully on target bearing at 0.97 * maxSpeed
+                    Vector3 gFar = new Vector3(32f, 1.45f, 0f);
+                    bool farOk = VeteranAndTacticsPatches.TrySolveAdaptiveBallisticThrow(
+                        gStart, gFar, 15f, 9.81f, null, out Vector3 farVel, out _);
+                    float farSpeed = MathF.Sqrt(farVel.x * farVel.x + farVel.y * farVel.y + farVel.z * farVel.z);
+                    Assert(farOk && farVel.x > 6.0f && Mathf.Abs(farVel.z) < 0.05f && farSpeed <= 15.05f,
+                        $"11S out-of-range bearing clamp failed (ok={farOk}, vx={farVel.x:F2}, vz={farVel.z:F2}, spd={farSpeed:F2})!");
+
+                    // 5) Point-blank < 0.5m returns false safely
+                    bool pbOk = VeteranAndTacticsPatches.TrySolveAdaptiveBallisticThrow(
+                        gStart, new Vector3(0.3f, 1.45f, 0f), 15f, 9.81f, null, out _, out _);
+                    Assert(!pbOk, "11S point-blank <0.5m throw should return false!");
+
+                    // 6) ShouldRejectAntiClipVerticalPop: allow <=0.38m floor-sink, reject barrier pops (+0.65m Y or >0.28m horiz)
+                    Vector3 acPrev = new Vector3(10f, 5f, 10f);
+                    Assert(!VeteranAndTacticsPatches.ShouldRejectAntiClipVerticalPop(acPrev, new Vector3(10.03f, 5.25f, 10.04f)),
+                        "11S ShouldRejectAntiClipVerticalPop falsely rejected minor ground-sink recovery!");
+                    Assert(VeteranAndTacticsPatches.ShouldRejectAntiClipVerticalPop(acPrev, new Vector3(10.03f, 5.65f, 10.04f)),
+                        "11S ShouldRejectAntiClipVerticalPop failed to reject +0.65m upward barrier pop!");
+                    Assert(VeteranAndTacticsPatches.ShouldRejectAntiClipVerticalPop(acPrev, new Vector3(10.45f, 5.10f, 10.00f)),
+                        "11S ShouldRejectAntiClipVerticalPop failed to reject 0.45m sideways barrier pop!");
                 }
                 finally
                 {
