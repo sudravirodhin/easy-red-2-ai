@@ -429,6 +429,12 @@ namespace EasyRed2HumanAI
             if (sHandles == null || sHandles.Tr == null || s == null || !s.IsAI() || !AiCore.IsLocallyOwnedBot(sHandles) || AiCore.IsSoldierInVehicleOrTransition(s))
                 return false;
 
+            if (IsBotActivelyBoardingOrRepairingVehicle(s, veh))
+            {
+                s.DisableHitByVehicleFor(2.0f);
+                return false;
+            }
+
             s.DisableHitByVehicleFor(2.0f);
             if (ignoreHullCollision && veh != null)
             {
@@ -583,7 +589,7 @@ namespace EasyRed2HumanAI
             // Protect friendly soldier from accidental low-speed contact while clearing the corridor
             s.DisableHitByVehicleFor(2.0f);
 
-            if (s.IsAI())
+            if (s.IsAI() && !IsBotActivelyBoardingOrRepairingVehicle(s, veh))
             {
                 bool closeHull = fwdDist <= (minBrakeFwd + 3.6f) && latAbs <= (halfWidth + 0.90f);
                 TryEvadeFriendlyVehicleCorridor(s, sHandles.Ai, sHandles, veh, vehPos, travelDir, vehRight, halfWidth, now, closeHull);
@@ -1032,7 +1038,13 @@ namespace EasyRed2HumanAI
 
                 float now = AiCore.FastTime;
                 Transform vTr = wheeled.transform;
-                if (soldier.IsAI() && AiCore.IsUnityAlive(vTr))
+                bool isMovingFastEnoughToEvade =
+                    AiCore.GetEffectiveVehicleVelocity(wheeled).sqrMagnitude >= 0.75f * 0.75f ||
+                    Mathf.Abs(wheeled.GetCurrentSpeed()) >= 0.75f;
+                if (soldier.IsAI() &&
+                    AiCore.IsUnityAlive(vTr) &&
+                    isMovingFastEnoughToEvade &&
+                    !IsBotActivelyBoardingOrRepairingVehicle(soldier, wheeled))
                 {
                     Vector4 obb = GetCachedVehicleLocalHullObb(wheeled);
                     Vector3 rawFwd = AiCore.FastGetForward(vTr);

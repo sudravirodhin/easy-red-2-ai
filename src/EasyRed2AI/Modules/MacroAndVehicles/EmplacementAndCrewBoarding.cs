@@ -679,6 +679,41 @@ namespace EasyRed2HumanAI
             return $"({p.x:F0},{p.z:F0})";
         }
 
+        internal static bool IsBotActivelyBoardingOrRepairingVehicle(Soldier soldier, Vehicle veh)
+        {
+            if (soldier == null || soldier.Pointer == IntPtr.Zero || veh == null || veh.Pointer == IntPtr.Zero)
+                return false;
+
+            IntPtr vehPtr = veh.Pointer;
+            IntPtr sPtr = soldier.Pointer;
+            if (_assignedEmplacementVehicle.TryGetValue(sPtr, out IntPtr assignedVehPtr) && assignedVehPtr == vehPtr)
+                return true;
+
+            if (AiCore.GetRawTargetDestinationPtr(soldier) == vehPtr)
+                return true;
+
+            bool hasHandles = AiCore.TryGetSoldierHandles(sPtr, out var sh);
+            if (hasHandles &&
+                AiCore.ResolveTargetDestination(sh) == AiCore.CachedDestKind.VehicleRepair &&
+                sh.CachedRepairTask != null &&
+                sh.CachedRepairTask.vehToRepair != null &&
+                sh.CachedRepairTask.vehToRepair.Pointer == vehPtr)
+            {
+                return true;
+            }
+
+            Squad sq = hasHandles ? AiCore.GetCachedSquad(sh, Time.time) : soldier.joinedSquad;
+            if (sq != null &&
+                sq.Pointer != IntPtr.Zero &&
+                _squadOrderedToVehicle.TryGetValue(sq.Pointer, out IntPtr sqVehPtr) &&
+                sqVehPtr == vehPtr)
+            {
+                return true;
+            }
+
+            return false;
+        }
+
         internal static bool IsActivelyHeadingToEmplacement(Soldier soldier, float now)
         {
             if (soldier == null)
@@ -694,15 +729,22 @@ namespace EasyRed2HumanAI
                 return false;
             }
 
+            Squad sq = AiCore.TryGetSoldierHandles(ptr, out var empSh)
+                ? AiCore.GetCachedSquad(empSh, now)
+                : soldier.joinedSquad;
+            bool skipUnreachableBlacklist = sq != null &&
+                                            (_squadOrderedToVehicle.ContainsKey(sq.Pointer) ||
+                                             AiCore.HasAnyHumanPlayerInSquad(sq));
+
             if (now >= empUntil)
             {
-                ClearEmplacementAssignment(ptr, markUnreachable: true, 90.0f);
+                ClearEmplacementAssignment(ptr, markUnreachable: !skipUnreachableBlacklist, 90.0f);
                 return false;
             }
 
             if (!soldier.HasDestinationAssigned || soldier.targetDestination == null)
             {
-                ClearEmplacementAssignment(ptr, markUnreachable: true, 45.0f);
+                ClearEmplacementAssignment(ptr, markUnreachable: !skipUnreachableBlacklist, 45.0f);
                 return false;
             }
 
@@ -710,7 +752,7 @@ namespace EasyRed2HumanAI
                 expectedVehPtr != IntPtr.Zero &&
                 soldier.targetDestination.Pointer != expectedVehPtr)
             {
-                ClearEmplacementAssignment(ptr, markUnreachable: true, 45.0f);
+                ClearEmplacementAssignment(ptr, markUnreachable: !skipUnreachableBlacklist, 45.0f);
                 return false;
             }
 
@@ -2010,53 +2052,7 @@ namespace EasyRed2HumanAI
 
                 if (orderKind == 0)
                 {
-                    if (veh.IsDisabled() || !veh.HasSpace() || veh.seats == null)
-                        return;
-
-                    int freeSeats = 0;
-                    var seats = veh.seats;
-                    for (int i = 0; i < seats.Length; i++)
-                    {
-                        if (seats[i] != null && !seats[i].hasUnitSet)
-                            freeSeats++;
-                    }
-                    if (freeSeats <= 0)
-                        return;
-
-                    _squadOrderedToVehicle[sqPtr] = vehPtr;
-                    AiCore.VehicleFastHandles vehH = AiCore.GetOrCreateVehicleHandles(veh);
-                    if (vehH != null && vehH.BoardingWaitUntil < now + 10.0f)
-                        vehH.BoardingWaitUntil = now + 10.0f;
-
-                    int voiceIdx = 0;
-                    for (int i = 0; i < uCount && freeSeats > 0; i++)
-                    {
-                        Soldier u = units[i];
-                        if (u == null ||
-                            u.Pointer == IntPtr.Zero ||
-                            u.Pointer == leader.Pointer ||
-                            !u.IsAlive ||
-                            u.IsInjured ||
-                            u.HasSurrended() ||
-                            !u.IsAI() ||
-                            u.IsOnVehicle() ||
-                            !AiCore.IsLocallyOwnedBot(u))
-                        {
-                            continue;
-                        }
-
-                        u.CoverPosition(veh.Cast<AiDestination>());
-                        _assignedEmplacementUntil[u.Pointer] = now + 22.0f;
-                        _assignedEmplacementVehicle[u.Pointer] = vehPtr;
-                        if (AiCore.TryGetSoldierHandles(u.Pointer, out var uh))
-                            uh.Stance.CombatCrouchLockUntil = 0f;
-                        if (u.aiController != null)
-                            SetBotPose(u.aiController, u, SoldierPose.Idle, true);
-
-                        u.Say(VoiceManager.VoiceClip.yesSir, 1.0f + 0.5f * voiceIdx, -1, null);
-                        voiceIdx++;
-                        freeSeats--;
-                    }
+                    ExecuteHostSquadBoardVehicleOrder(sq, leader, veh, now);
                 }
                 else if (orderKind == 1)
                 {
@@ -2293,6 +2289,171 @@ namespace EasyRed2HumanAI
             }
         }
 
+        internal static void ExecuteHostSquadBoardVehicleOrder(Squad sq, Soldier leader, Vehicle veh, float now)
+        {
+            if (sq == null || sq.Pointer == IntPtr.Zero || sq.units == null ||
+                leader == null || leader.Pointer == IntPtr.Zero ||
+                veh == null || veh.Pointer == IntPtr.Zero ||
+                veh.IsLocked() || veh.IsCoverDestroyed() || veh.IsDisabled() || !veh.HasSpace() || veh.seats == null)
+            {
+                return;
+            }
+
+            int freeSeats = 0;
+            var seats = veh.seats;
+            for (int i = 0; i < seats.Length; i++)
+            {
+                if (seats[i] != null && !seats[i].hasUnitSet)
+                    freeSeats++;
+            }
+            if (freeSeats <= 0)
+                return;
+
+            IntPtr sqPtr = sq.Pointer;
+            IntPtr vehPtr = veh.Pointer;
+            var units = sq.units;
+            int uCount = units.Count;
+
+            _squadOrderedToVehicle[sqPtr] = vehPtr;
+            AiCore.VehicleFastHandles vehH = AiCore.GetOrCreateVehicleHandles(veh);
+            if (vehH != null && vehH.BoardingWaitUntil < now + 15.0f)
+                vehH.BoardingWaitUntil = now + 15.0f;
+
+            int voiceIdx = 0;
+            for (int i = 0; i < uCount && freeSeats > 0; i++)
+            {
+                Soldier u = units[i];
+                if (u == null ||
+                    u.Pointer == IntPtr.Zero ||
+                    u.Pointer == leader.Pointer ||
+                    !u.IsAlive ||
+                    u.IsInjured ||
+                    u.HasSurrended() ||
+                    !u.IsAI() ||
+                    u.IsOnVehicle() ||
+                    !AiCore.IsLocallyOwnedBot(u))
+                {
+                    continue;
+                }
+
+                _assignedEmplacementUntil[u.Pointer] = now + 40.0f;
+                _assignedEmplacementVehicle[u.Pointer] = vehPtr;
+                if (AiCore.TryGetSoldierHandles(u.Pointer, out var uh))
+                {
+                    uh.Stance.CombatCrouchLockUntil = 0f;
+                    AiCore.ClearBotMoveOverride(uh, AiCore.BotMoveOverrideKind.VehicleEvade);
+                }
+                u.CoverPosition(veh.Cast<AiDestination>());
+                if (u.aiController != null)
+                {
+                    SetBotPose(u.aiController, u, SoldierPose.Idle, true);
+                    u.aiController.moveDirectlyToward_end = 0f;
+                    try { u.aiController.UpdatePath(); } catch { }
+                }
+
+                u.Say(VoiceManager.VoiceClip.yesSir, 1.0f + 0.5f * voiceIdx, -1, null);
+                voiceIdx++;
+                freeSeats--;
+            }
+        }
+
+        [HarmonyPatch(typeof(SyncSoldier), nameof(SyncSoldier.SyncSay))]
+        public static class SyncSoldier_SyncSay_Patch
+        {
+            public static void Postfix(SyncSoldier __instance, VoiceManager.VoiceClip __0)
+            {
+                try
+                {
+                    if (__0 != VoiceManager.VoiceClip.getIn ||
+                        !VisionConfig.EnableMod.Value ||
+                        !Photon.Pun.PhotonNetwork.InRoom ||
+                        !Photon.Pun.PhotonNetwork.IsMasterClient ||
+                        __instance == null ||
+                        __instance.Pointer == IntPtr.Zero)
+                    {
+                        return;
+                    }
+
+                    Soldier leader = __instance.GetSoldier();
+                    if (leader == null ||
+                        leader.Pointer == IntPtr.Zero ||
+                        !leader.IsAlive ||
+                        leader.IsPlayer() ||
+                        !AiCore.IsAnyHumanPlayerSoldier(leader) ||
+                        leader.transform == null)
+                    {
+                        return;
+                    }
+
+                    Squad sq = leader.joinedSquad;
+                    if (sq == null || sq.Pointer == IntPtr.Zero || sq.units == null)
+                        return;
+
+                    float now = Time.time;
+                    AiCore.SoldierFastHandles leaderH = AiCore.GetOrCreateSoldierHandles(leader);
+                    if (leaderH != null)
+                    {
+                        if (now < leaderH.NextCoopOrderRelayTime - 2.0f)
+                            leaderH.NextCoopOrderRelayTime = 0f;
+                        if (now < leaderH.NextCoopOrderRelayTime)
+                            return;
+                        leaderH.NextCoopOrderRelayTime = now + 1.25f;
+                    }
+
+                    Vehicle targetVeh = leader.IsOnVehicle() ? leader.GetCurrentVehicle() : null;
+                    if (targetVeh == null || targetVeh.Pointer == IntPtr.Zero)
+                    {
+                        var allVehs = Vehicle.allVehicles;
+                        if (allVehs != null)
+                        {
+                            Vector3 lPos = leader.transform.position;
+                            Vector3 lFwd = leader.transform.forward;
+                            lFwd.y = 0f;
+                            float bestScore = float.MaxValue;
+                            int vCount = allVehs.Count;
+                            for (int i = 0; i < vCount; i++)
+                            {
+                                Vehicle v = allVehs[i];
+                                if (v == null || v.Pointer == IntPtr.Zero || v.transform == null ||
+                                    v.IsLocked() || v.IsCoverDestroyed() || v.IsDisabled() || !v.HasSpace())
+                                {
+                                    continue;
+                                }
+
+                                string vf = v.GetVehicleFaction();
+                                if (!string.IsNullOrEmpty(vf) && !AiCore.AreSameSideFactions(leader.faction, vf))
+                                    continue;
+
+                                Vector3 d = v.transform.position - lPos;
+                                float dSq = d.sqrMagnitude;
+                                if (dSq > 14.0f * 14.0f)
+                                    continue;
+
+                                float score = dSq;
+                                Vector3 dFlat = new Vector3(d.x, 0f, d.z);
+                                if (dFlat.sqrMagnitude > 0.25f && lFwd.sqrMagnitude > 0.01f &&
+                                    Vector3.Dot(dFlat.normalized, lFwd.normalized) > 0.45f)
+                                {
+                                    score *= 0.45f;
+                                }
+                                if (score < bestScore)
+                                {
+                                    bestScore = score;
+                                    targetVeh = v;
+                                }
+                            }
+                        }
+                    }
+
+                    if (targetVeh != null && targetVeh.Pointer != IntPtr.Zero)
+                    {
+                        ExecuteHostSquadBoardVehicleOrder(sq, leader, targetVeh, now);
+                    }
+                }
+                catch { }
+            }
+        }
+
         private static bool IsVehicleCoverUnavailableForBots(Vehicle veh)
         {
             AiCore.VehicleFastHandles vh = AiCore.GetOrCreateVehicleHandles(veh);
@@ -2303,8 +2464,7 @@ namespace EasyRed2HumanAI
 
             if (veh.TryCast<MovableVehicle>() != null)
             {
-                bool playerExplicitOrder = humanInsideVeh && explicitOrder;
-                if (playerExplicitOrder)
+                if (explicitOrder && veh.HasSpace())
                     return false;
 
                 if (AiCore.RequiresTrainedVehicleCrew(vh, veh))

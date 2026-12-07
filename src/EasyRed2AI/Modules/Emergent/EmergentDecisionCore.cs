@@ -766,6 +766,9 @@ namespace EasyRed2HumanAI
             public bool IsVantageOrOverwatchSpot;
             public bool OverextendedAheadOfSquad;
             public bool OutnumberedWithoutSupport;
+            public bool FriendlyArmorNearby;
+            public bool FriendlyPrepBarrageActive;
+            public byte NationSpecial;
 
             // Vehicle-specific
             public bool NeedsTrackOrEngineRepair;
@@ -1348,6 +1351,7 @@ namespace EasyRed2HumanAI
                 // 0. CloseBreach (hold melee/point-blank commitment seamlessly after entry reflex)
                 if (inp.PointBlankThreat && inp.CanHarmTarget > 0.10f)
                 {
+                    float ussrCqbBonus = (inp.NationSpecial == 7 && inp.ObjectiveDist <= 35f) ? 0.08f : 0f;
                     ConsiderCandidate(
                         EmergentActionId.CloseBreach,
                         EmergentActionId.None,
@@ -1355,7 +1359,7 @@ namespace EasyRed2HumanAI
                         (0.55f + inp.ObjectiveUrgency * 0.15f) * inp.CanHarmTarget * w.BiasBayonet,
                         0f,
                         0f,
-                        1.20f,
+                        1.20f + ussrCqbBonus,
                         "cqb_melee_breach");
                 }
 
@@ -1596,8 +1600,10 @@ namespace EasyRed2HumanAI
                             : 0f;
                         float aidFight = inp.HasAidOverwatchNeed ? (inp.AidOverwatchSameSquad ? 0.16f * sqAff : 0.16f) : 0f;
                         float cohesionFight = (safeInCover && inp.SquadCohesionBonus > 0f)
-                            ? (0.03f * inp.SquadCohesionBonus * (1.15f - w.Individualism))
+                            ? (0.03f * inp.SquadCohesionBonus * (1.15f - w.Individualism) * (inp.NationSpecial == 3 ? 2.0f : 1.0f))
                             : 0f;
+                        float franceCoverGrit = (inp.NationSpecial == 6 && safeInCover && inp.IsHomeGroundDefender) ? 0.08f : 0f;
+                        float usBarrageHold = (inp.NationSpecial == 2 && inp.FriendlyPrepBarrageActive && inp.ObjectiveDist <= 85f && !inp.InsideObjectiveZone) ? 0.14f : 0f;
                         ConsiderCandidate(
                             EmergentActionId.HoldAndFight,
                             EmergentActionId.None,
@@ -1605,7 +1611,7 @@ namespace EasyRed2HumanAI
                             offWin,
                             aidFight,
                             afterFightHarm,
-                            (safeInCover ? 0.12f : 0.02f) + cqbBonus + cohesionFight,
+                            (safeInCover ? 0.12f : 0.02f) + cqbBonus + cohesionFight + franceCoverGrit + usBarrageHold,
                             cqbImmediate ? "cqb_snap_engage" : "direct_engage");
                     }
                 }
@@ -1628,9 +1634,9 @@ namespace EasyRed2HumanAI
                             overwatchBonus += 0.08f;
                         }
                         if (inp.PostKillOrContactHold)
-                            overwatchBonus += 0.28f;
+                            overwatchBonus += 0.34f;
                         else if (inp.CoverSettledHold)
-                            overwatchBonus += (inp.IsVantageOrOverwatchSpot || inp.IsMachineGunnerOrBipod) ? 0.24f : 0.16f;
+                            overwatchBonus += (inp.IsVantageOrOverwatchSpot || inp.IsMachineGunnerOrBipod) ? 0.28f : 0.22f;
                         if (inp.OverextendedAheadOfSquad)
                             overwatchBonus += 0.22f;
                         if (inp.OutnumberedWithoutSupport)
@@ -1773,6 +1779,7 @@ namespace EasyRed2HumanAI
                         float flankWin = hammerOrdered
                             ? (0.40f + inp.ObjectiveUrgency * 0.14f + effFlankRelief * 0.20f) * w.BiasFlank
                             : (0.34f + effFlankRelief * 0.20f) * w.BiasFlank;
+                        float gerBlitzFlank = (inp.NationSpecial == 1 && inp.FriendlyArmorNearby) ? 0.08f : 0f;
                         ConsiderCandidate(
                             EmergentActionId.FlankManeuver,
                             EmergentActionId.None,
@@ -1780,7 +1787,7 @@ namespace EasyRed2HumanAI
                             flankWin,
                             0.08f,
                             flankHarm,
-                            hammerOrdered ? 0.20f : 0.08f,
+                            (hammerOrdered ? 0.20f : 0.08f) + gerBlitzFlank,
                             "flank_maneuver");
                     }
                 }
@@ -1955,9 +1962,9 @@ namespace EasyRed2HumanAI
                             float timeFactor = 1.0f / (1.0f + inp.ObjectiveDist * 0.006f);
                             float winGain = (0.42f + effObjUrgency * 0.50f) * timeFactor + effRelief * 0.25f + (inp.ObjectiveTickingAgainstUs ? 0.14f : 0f);
                             if (safeInCover && inp.PostKillOrContactHold && !inp.ObjectiveTickingAgainstUs && inp.SectorDesperationBias < 0.25f)
-                                winGain *= 0.65f;
+                                winGain *= 0.52f;
                             else if (safeInCover && inp.CoverSettledHold && !inp.ObjectiveTickingAgainstUs && !inp.SmokeActive && !inp.AllyPinningThreat && inp.SectorDesperationBias < 0.20f)
-                                winGain *= (inp.IsVantageOrOverwatchSpot || inp.IsMachineGunnerOrBipod || inp.IsHomeGroundDefender) ? 0.62f : 0.80f;
+                                winGain *= (inp.IsVantageOrOverwatchSpot || inp.IsMachineGunnerOrBipod || inp.IsHomeGroundDefender) ? 0.50f : 0.64f;
                             if (inp.OverextendedAheadOfSquad && !inp.ObjectiveTickingAgainstUs && inp.SectorDesperationBias < 0.25f)
                                 winGain *= 0.42f;
                             if (inp.SquadDirective == Tier2SquadDirective.HammerFlank &&
@@ -1967,7 +1974,12 @@ namespace EasyRed2HumanAI
                             {
                                 winGain *= 0.90f;
                             }
-                            float advCohesion = inp.SquadCohesionBonus > 0f ? 0.03f * inp.SquadCohesionBonus * (1.15f - w.Individualism) : 0f;
+                            float advCohesion = inp.SquadCohesionBonus > 0f
+                                ? (0.03f * inp.SquadCohesionBonus * (1.15f - w.Individualism) * (inp.NationSpecial == 3 ? 2.0f : 1.0f))
+                                : 0f;
+                            float nationAdvMod = (inp.NationSpecial == 1 && inp.FriendlyArmorNearby ? 0.08f : 0f)
+                                               + (inp.NationSpecial == 2 && inp.FriendlyPrepBarrageActive && inp.ObjectiveDist <= 85f && !inp.InsideObjectiveZone ? -0.12f : 0f)
+                                               + (inp.NationSpecial == 7 && inp.ObjectiveDist <= 35f ? 0.08f : 0f);
                             ConsiderCandidate(
                                 EmergentActionId.AdvanceObjective,
                                 EmergentActionId.None,
@@ -1975,7 +1987,7 @@ namespace EasyRed2HumanAI
                                 winGain,
                                 0f,
                                 advHarm,
-                                ((effRelief > 0.20f || inp.SmokeActive || inp.AllyPinningThreat || inp.ObjectiveTickingAgainstUs) ? 0.14f : 0.06f) + advCohesion,
+                                ((effRelief > 0.20f || inp.SmokeActive || inp.AllyPinningThreat || inp.ObjectiveTickingAgainstUs) ? 0.14f : 0.06f) + advCohesion + nationAdvMod,
                                 effRelief > 0.20f ? "surge_enemy_relief" : "advance_objective");
                         }
                     }
@@ -2250,10 +2262,17 @@ namespace EasyRed2HumanAI
 
             if (netHarm >= 0.38f || inp.BalkingSquads > 0 || inp.MiaSilentTimeouts > 0)
             {
-                if (inp.SmokeAvailable)
-                    ConsiderLever(Tier3NetLever.SmokeBarrage, 0.74f + netHarm * 0.52f, "t3_smoke_barrage");
                 if (inp.ArtilleryAvailable)
-                    ConsiderLever(Tier3NetLever.ArtilleryHE, 0.72f + netHarm * 0.50f, "t3_arty_he");
+                {
+                    float heScore = 0.73f + netHarm * 0.50f
+                                  + (prof.NationSpecial == VeteranAndTacticsPatches.NationSpecialKind.UsFireSupportPrep ? 0.06f : 0f);
+                    ConsiderLever(Tier3NetLever.ArtilleryHE, heScore, "t3_arty_he");
+                }
+                if (inp.SmokeAvailable && (netHarm >= 0.44f || inp.BalkingSquads > 0))
+                {
+                    float smokeLeverScore = 0.66f + netHarm * 0.46f + (prof.SmokeCostMult <= 0.78f ? 0.08f : 0f);
+                    ConsiderLever(Tier3NetLever.SmokeBarrage, smokeLeverScore, "t3_smoke_barrage");
+                }
                 if (inp.AlternativeFlankOpen)
                     ConsiderLever(Tier3NetLever.ShiftAxisFlank, 0.70f + netHarm * 0.48f + (inp.MiaSilentTimeouts > 0 ? 0.22f : 0f), inp.MiaSilentTimeouts > 0 ? "t3_shift_axis_mia" : "t3_shift_axis");
             }

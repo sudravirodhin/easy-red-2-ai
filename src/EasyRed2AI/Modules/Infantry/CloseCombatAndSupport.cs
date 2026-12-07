@@ -1189,6 +1189,7 @@ namespace EasyRed2HumanAI
             int enemyCloseCount = 0;
             int friendlyCloseCount = 0;
             float closestEnemyDistSq = 9999f;
+            Vector3 closestEnemyPos = myPos;
             var squads = AiCore.WorldSquads;
             var soldiers = AiCore.WorldSoldiers;
 
@@ -1235,7 +1236,10 @@ namespace EasyRed2HumanAI
                     {
                         enemyCloseCount++;
                         if (dSq < closestEnemyDistSq)
+                        {
                             closestEnemyDistSq = dSq;
+                            closestEnemyPos = uSnap.Pos;
+                        }
                     }
                 }
             }
@@ -1253,7 +1257,10 @@ namespace EasyRed2HumanAI
                 {
                     enemyCloseCount++;
                     if (pDistSq < closestEnemyDistSq)
+                    {
                         closestEnemyDistSq = pDistSq;
+                        closestEnemyPos = player.transform.position;
+                    }
                 }
             }
 
@@ -1273,6 +1280,27 @@ namespace EasyRed2HumanAI
             if (!isOverrun)
             {
                 return false;
+            }
+
+            // Japan Last-Stand Banzai Swap (non-Kuribayashi only): surrounded IJA fighters turn shell-shock surrender
+            // at close range into a desperate bayonet/knife charge rather than capitulating.
+            if (doc.NationSpecial == NationSpecialKind.JapanLastStandBanzai &&
+                doc.AllowGyokusaiDesperation &&
+                !soldier.isBleeding &&
+                suppression >= 74f &&
+                closestEnemyDistSq <= 18.0f * 18.0f &&
+                closestEnemyPos != myPos)
+            {
+                SoldierAI banzaiAi = soldier.aiController;
+                if (banzaiAi != null)
+                {
+                    banzaiAi.knifeCharge = soldier.HoldsMeleeWeapon || soldier.HasBayonetReady;
+                    banzaiAi.moveLookingTarget = true;
+                    AiCore.SetBotMoveOverride(surH, AiCore.BotMoveOverrideKind.GoapAction, closestEnemyPos, now + 4.0f);
+                    SetBotPose(banzaiAi, soldier, SoldierPose.Idle, true);
+                    soldier.SetAlertedFor(5.0f);
+                    return true;
+                }
             }
 
             // Before surrendering at mid-close range (> 11m), able-bodied isolated soldiers first attempt

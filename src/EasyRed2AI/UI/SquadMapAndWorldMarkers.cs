@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Text;
 using HarmonyLib;
 using Il2CppInterop.Runtime;
 using UnityEngine;
@@ -1056,6 +1058,637 @@ namespace EasyRed2HumanAI
                 }
                 catch { }
             }
+        }
+
+        // =====================================================================
+        // PILLAR 2 (#8): RADIO-GATED M-MAP HQ COMMAND NET OVERLAY
+        // =====================================================================
+        internal const int HqMapNetMaxSquads = 12;
+
+        internal enum HqMapNetRoleCode : byte
+        {
+            Advance = 0,
+            Anvil = 1,
+            Flank = 2,
+            Garrison = 3,
+            Building = 4,
+            Withdraw = 5
+        }
+
+        internal struct HqMapNetSquadEntry
+        {
+            public string Callsign;
+            public HqMapNetRoleCode Role;
+            public float X;
+            public float Z;
+            public float TargetX;
+            public float TargetZ;
+        }
+
+        internal struct HqMapNetSnapshot
+        {
+            public bool HasData;
+            public int SideIdx;
+            public EmergentEngine.Tier3NetLever ActiveLever;
+            public float UpdatedAt;
+            public int SquadCount;
+            public HqMapNetSquadEntry[] Squads;
+        }
+
+        private static HqMapNetSnapshot _hqNetSide0;
+        private static HqMapNetSnapshot _hqNetSide1;
+        private static readonly StringBuilder _hqNetSb = new StringBuilder(512);
+        private static readonly string[] _hqCardCache = new string[3];
+        private static string _hqNetLastPublished0 = string.Empty;
+        private static string _hqNetLastPublished1 = string.Empty;
+        private static string _hqNetLastReceived0 = string.Empty;
+        private static string _hqNetLastReceived1 = string.Empty;
+        private static float _nextHqNetUpdateTime;
+        private static float _nextHqNetPhotonPublishTime;
+        private static Il2CppSystem.Object _propKeyHq0Obj;
+        private static Il2CppSystem.Object _propKeyHq1Obj;
+        private static IntPtr _hqMapCanvasCheckedPtr;
+        private static Camera _hqMapCanvasCam;
+        private static IntPtr _hqMapUnitsRectPtr;
+        private static RectTransform _hqMapUnitsRect;
+        private static Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<Vector3> _hqMapCorners;
+        private static float _hqCardLastBuildTime = -99f;
+        private static int _hqCardLastSide = -1;
+        private static EmergentEngine.Tier3NetLever _hqCardLastLever = EmergentEngine.Tier3NetLever.None;
+        private static int _hqCardLastSquadCount = -1;
+        private static bool _hqCardLastSpectator;
+        private static string _hqCardLastCallsign = string.Empty;
+        private static AiCore.BattleAtmosphereArchetype _hqCardLastAtmo = AiCore.BattleAtmosphereArchetype.None;
+
+        private static readonly Color HqColAdvance = new Color(0.24f, 0.90f, 1.00f, 0.90f);
+        private static readonly Color HqColAnvil = new Color(1.00f, 0.72f, 0.18f, 0.92f);
+        private static readonly Color HqColFlank = new Color(0.98f, 0.34f, 0.90f, 0.92f);
+        private static readonly Color HqColGarrison = new Color(0.45f, 0.72f, 1.00f, 0.90f);
+        private static readonly Color HqColBuilding = new Color(0.32f, 0.95f, 0.68f, 0.92f);
+        private static readonly Color HqColWithdraw = new Color(0.98f, 0.42f, 0.40f, 0.92f);
+
+        internal static void ClearHqMapNetCache()
+        {
+            _hqNetSide0.HasData = false;
+            _hqNetSide0.SquadCount = 0;
+            _hqNetSide1.HasData = false;
+            _hqNetSide1.SquadCount = 0;
+            _hqNetLastPublished0 = string.Empty;
+            _hqNetLastPublished1 = string.Empty;
+            _hqNetLastReceived0 = string.Empty;
+            _hqNetLastReceived1 = string.Empty;
+            _nextHqNetUpdateTime = 0f;
+            _nextHqNetPhotonPublishTime = 0f;
+            _hqMapCanvasCheckedPtr = IntPtr.Zero;
+            _hqMapCanvasCam = null;
+            _hqMapUnitsRectPtr = IntPtr.Zero;
+            _hqMapUnitsRect = null;
+            _hqCardLastBuildTime = -99f;
+            _hqCardLastSide = -1;
+            _hqCardLastSquadCount = -1;
+            _hqCardCache[0] = null;
+            _hqCardCache[1] = null;
+            _hqCardCache[2] = null;
+        }
+
+        private static void EnsureHqSnapshotBuffer(ref HqMapNetSnapshot snap, int sideIdx)
+        {
+            snap.SideIdx = sideIdx;
+            if (snap.Squads == null || snap.Squads.Length < HqMapNetMaxSquads)
+                snap.Squads = new HqMapNetSquadEntry[HqMapNetMaxSquads];
+        }
+
+        internal static string SerializeHqSnapshotPayload(in HqMapNetSnapshot snap)
+        {
+            _hqNetSb.Length = 0;
+            int count = snap.Squads != null ? Math.Min(snap.SquadCount, Math.Min(snap.Squads.Length, HqMapNetMaxSquads)) : 0;
+            _hqNetSb.Append("v1|")
+                    .Append(snap.SideIdx)
+                    .Append('|')
+                    .Append((int)snap.ActiveLever)
+                    .Append('|')
+                    .Append(count)
+                    .Append('|');
+
+            for (int i = 0; i < count; i++)
+            {
+                ref readonly HqMapNetSquadEntry e = ref snap.Squads[i];
+                if (i > 0)
+                    _hqNetSb.Append(';');
+
+                string cs = string.IsNullOrEmpty(e.Callsign) ? "?" : e.Callsign;
+                for (int c = 0; c < cs.Length; c++)
+                {
+                    char ch = cs[c];
+                    _hqNetSb.Append((ch == '|' || ch == ',' || ch == ';') ? ' ' : ch);
+                }
+
+                _hqNetSb.Append(',')
+                        .Append((int)e.Role)
+                        .Append(',')
+                        .Append(Mathf.RoundToInt(e.X).ToString(CultureInfo.InvariantCulture))
+                        .Append(',')
+                        .Append(Mathf.RoundToInt(e.Z).ToString(CultureInfo.InvariantCulture))
+                        .Append(',')
+                        .Append(Mathf.RoundToInt(e.TargetX).ToString(CultureInfo.InvariantCulture))
+                        .Append(',')
+                        .Append(Mathf.RoundToInt(e.TargetZ).ToString(CultureInfo.InvariantCulture));
+            }
+            return _hqNetSb.ToString();
+        }
+
+        internal static bool TryParseHqSnapshotPayload(string raw, out HqMapNetSnapshot snap)
+        {
+            snap = default;
+            if (string.IsNullOrEmpty(raw) || !raw.StartsWith("v1|", StringComparison.Ordinal))
+                return false;
+
+            string[] header = raw.Split('|');
+            if (header.Length < 5)
+                return false;
+
+            if (!int.TryParse(header[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int sideIdx) ||
+                !int.TryParse(header[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int leverInt) ||
+                !int.TryParse(header[3], NumberStyles.Integer, CultureInfo.InvariantCulture, out int declaredCount))
+            {
+                return false;
+            }
+
+            snap.SideIdx = sideIdx;
+            snap.ActiveLever = (leverInt >= 0 && leverInt <= (int)EmergentEngine.Tier3NetLever.AnvilAssign)
+                ? (EmergentEngine.Tier3NetLever)(byte)leverInt
+                : EmergentEngine.Tier3NetLever.None;
+            snap.Squads = new HqMapNetSquadEntry[HqMapNetMaxSquads];
+
+            int parsedCount = 0;
+            string body = header[4];
+            if (!string.IsNullOrEmpty(body) && declaredCount > 0)
+            {
+                string[] rows = body.Split(';');
+                int limit = Math.Min(rows.Length, Math.Min(declaredCount, HqMapNetMaxSquads));
+                for (int i = 0; i < limit; i++)
+                {
+                    string[] cols = rows[i].Split(',');
+                    if (cols.Length < 6)
+                        continue;
+                    if (!int.TryParse(cols[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int roleInt) ||
+                        !float.TryParse(cols[2], NumberStyles.Float, CultureInfo.InvariantCulture, out float x) ||
+                        !float.TryParse(cols[3], NumberStyles.Float, CultureInfo.InvariantCulture, out float z) ||
+                        !float.TryParse(cols[4], NumberStyles.Float, CultureInfo.InvariantCulture, out float tx) ||
+                        !float.TryParse(cols[5], NumberStyles.Float, CultureInfo.InvariantCulture, out float tz))
+                    {
+                        continue;
+                    }
+
+                    snap.Squads[parsedCount++] = new HqMapNetSquadEntry
+                    {
+                        Callsign = cols[0],
+                        Role = (roleInt >= 0 && roleInt <= (int)HqMapNetRoleCode.Withdraw)
+                            ? (HqMapNetRoleCode)(byte)roleInt
+                            : HqMapNetRoleCode.Advance,
+                        X = x,
+                        Z = z,
+                        TargetX = tx,
+                        TargetZ = tz
+                    };
+                }
+            }
+
+            snap.SquadCount = parsedCount;
+            snap.HasData = true;
+            return true;
+        }
+
+        private static bool TryParseIntoExistingHqSnapshot(string raw, ref HqMapNetSnapshot target, float now)
+        {
+            if (!TryParseHqSnapshotPayload(raw, out HqMapNetSnapshot parsed))
+                return false;
+
+            EnsureHqSnapshotBuffer(ref target, parsed.SideIdx);
+            target.HasData = true;
+            target.ActiveLever = parsed.ActiveLever;
+            target.UpdatedAt = now;
+            target.SquadCount = parsed.SquadCount;
+            if (parsed.Squads != null)
+            {
+                for (int i = 0; i < parsed.SquadCount; i++)
+                    target.Squads[i] = parsed.Squads[i];
+            }
+            return true;
+        }
+
+        private static void PopulateLocalSideHqSnapshot(ref HqMapNetSnapshot snap, int sideIdx, float now)
+        {
+            EnsureHqSnapshotBuffer(ref snap, sideIdx);
+            snap.HasData = true;
+            snap.ActiveLever = EmergentRuntimeBridge.GetActiveTier3LeverForSide(sideIdx);
+            snap.UpdatedAt = now;
+            snap.SquadCount = 0;
+
+            AiCore.EnsureWorldSnapshot();
+            int sqTotal = AiCore.WorldSquadCount;
+            var worldSquads = AiCore.WorldSquads;
+            for (int i = 0; i < sqTotal && snap.SquadCount < HqMapNetMaxSquads; i++)
+            {
+                ref AiCore.SquadSnapshot sqSnap = ref worldSquads[i];
+                if (sqSnap.UnitCount <= 0 || sqSnap.Ref == null || sqSnap.RefOnPlane)
+                    continue;
+                if (EmergentRuntimeBridge.ResolveSideIndex(sqSnap.Faction) != sideIdx)
+                    continue;
+
+                HqMapNetRoleCode role = HqMapNetRoleCode.Advance;
+                Vector3 tgt = sqSnap.RefPos;
+                bool hasBoard = _squadBlackboards.TryGetValue(sqSnap.Ptr, out SquadBlackboard b);
+
+                if (_garrisonAssignedObjectiveBySquad.ContainsKey(sqSnap.Ptr))
+                    role = HqMapNetRoleCode.Garrison;
+                else if (hasBoard && b.NetDirective != SquadNetDirective.Disconnected_Autonomous && now < b.NetDirectiveExpireTime)
+                {
+                    if (b.NetDirective == SquadNetDirective.Anvil_PinAndCallSupport)
+                        role = HqMapNetRoleCode.Anvil;
+                    else if (b.NetDirective == SquadNetDirective.Hammer_WideFlankEnvelopment)
+                        role = HqMapNetRoleCode.Flank;
+                    else if (b.NetDirective == SquadNetDirective.Regroup_SectorWithdrawal)
+                        role = HqMapNetRoleCode.Withdraw;
+                }
+                else if (hasBoard && b.HasBuildingStrongpoint && now < b.BuildingHoldUntil)
+                {
+                    role = HqMapNetRoleCode.Building;
+                }
+
+                if (hasBoard &&
+                    b.NetDirective != SquadNetDirective.Disconnected_Autonomous &&
+                    b.NetDirective != SquadNetDirective.Connected_StandardObjective &&
+                    now < b.NetDirectiveExpireTime &&
+                    b.NetDirectiveTargetPos.sqrMagnitude > 1f)
+                {
+                    tgt = b.NetDirectiveTargetPos;
+                }
+                else if (hasBoard && b.HasBuildingStrongpoint && now < b.BuildingHoldUntil)
+                {
+                    tgt = b.BuildingAnchorPos;
+                }
+                else if (sqSnap.Ref.currentTask != null && sqSnap.Ref.currentTask.Pointer != IntPtr.Zero)
+                {
+                    tgt = sqSnap.Ref.currentTask.GetTaskDestination();
+                }
+
+                string cs = AiCore.FormatSquadPhoneticCallsign(sqSnap.Ref);
+                if (string.IsNullOrEmpty(cs))
+                    cs = "SQ";
+                else if (cs.Length > 10)
+                    cs = cs.Substring(0, 10);
+
+                snap.Squads[snap.SquadCount++] = new HqMapNetSquadEntry
+                {
+                    Callsign = cs,
+                    Role = role,
+                    X = sqSnap.RefPos.x,
+                    Z = sqSnap.RefPos.z,
+                    TargetX = tgt.x,
+                    TargetZ = tgt.z
+                };
+            }
+        }
+
+        private static string TryReadRoomStringProp(ExitGames.Client.Photon.Hashtable props, Il2CppSystem.Object key)
+        {
+            if (props == null || key == null || !props.ContainsKey(key))
+                return null;
+            Il2CppSystem.Object valObj = props[key];
+            if (valObj == null)
+                return null;
+            var strObj = valObj.TryCast<Il2CppSystem.String>();
+            if (strObj != null)
+                return (string)strObj;
+            return valObj.ToString();
+        }
+
+        internal static void UpdateRadioMapHqNetIfDue()
+        {
+            try
+            {
+                if (!VisionConfig.EnableMod.Value ||
+                    !VisionConfig.EnableRadioMapHqOverlay.Value ||
+                    !AiCore.IsUnityAlive(BattleManager.instance))
+                {
+                    return;
+                }
+
+                float uNow = AiCore.FastUnscaledTime;
+                if (uNow < _nextHqNetUpdateTime)
+                    return;
+
+                bool mapOpen = MiniMapGUI.MiniMapOpened;
+                _nextHqNetUpdateTime = uNow + (mapOpen ? 0.85f : 1.50f);
+
+                bool inOnlineRoom = Photon.Pun.PhotonNetwork.InRoom &&
+                                    !Photon.Pun.PhotonNetwork.OfflineMode &&
+                                    Photon.Pun.PhotonNetwork.CurrentRoom != null;
+                bool isClientOnly = inOnlineRoom && !Photon.Pun.PhotonNetwork.IsMasterClient;
+
+                if (_propKeyHq0Obj == null)
+                    _propKeyHq0Obj = ((Il2CppSystem.String)"bh_hq0").Cast<Il2CppSystem.Object>();
+                if (_propKeyHq1Obj == null)
+                    _propKeyHq1Obj = ((Il2CppSystem.String)"bh_hq1").Cast<Il2CppSystem.Object>();
+
+                float now = Time.time;
+                if (isClientOnly)
+                {
+                    ExitGames.Client.Photon.Hashtable props = Photon.Pun.PhotonNetwork.CurrentRoom.CustomProperties;
+                    string r0 = TryReadRoomStringProp(props, _propKeyHq0Obj);
+                    if (!string.IsNullOrEmpty(r0) && !string.Equals(r0, _hqNetLastReceived0, StringComparison.Ordinal))
+                    {
+                        _hqNetLastReceived0 = r0;
+                        TryParseIntoExistingHqSnapshot(r0, ref _hqNetSide0, now);
+                    }
+                    string r1 = TryReadRoomStringProp(props, _propKeyHq1Obj);
+                    if (!string.IsNullOrEmpty(r1) && !string.Equals(r1, _hqNetLastReceived1, StringComparison.Ordinal))
+                    {
+                        _hqNetLastReceived1 = r1;
+                        TryParseIntoExistingHqSnapshot(r1, ref _hqNetSide1, now);
+                    }
+                    return;
+                }
+
+                PopulateLocalSideHqSnapshot(ref _hqNetSide0, 0, now);
+                PopulateLocalSideHqSnapshot(ref _hqNetSide1, 1, now);
+
+                if (inOnlineRoom && Photon.Pun.PhotonNetwork.IsMasterClient && uNow >= _nextHqNetPhotonPublishTime)
+                {
+                    string p0 = SerializeHqSnapshotPayload(in _hqNetSide0);
+                    string p1 = SerializeHqSnapshotPayload(in _hqNetSide1);
+                    bool ch0 = !string.Equals(p0, _hqNetLastPublished0, StringComparison.Ordinal);
+                    bool ch1 = !string.Equals(p1, _hqNetLastPublished1, StringComparison.Ordinal);
+                    if (ch0 || ch1)
+                    {
+                        var roomProps = new ExitGames.Client.Photon.Hashtable();
+                        if (ch0)
+                        {
+                            roomProps[_propKeyHq0Obj] = (Il2CppSystem.String)p0;
+                            _hqNetLastPublished0 = p0;
+                        }
+                        if (ch1)
+                        {
+                            roomProps[_propKeyHq1Obj] = (Il2CppSystem.String)p1;
+                            _hqNetLastPublished1 = p1;
+                        }
+                        Photon.Pun.PhotonNetwork.CurrentRoom.SetCustomProperties(roomProps);
+                        _nextHqNetPhotonPublishTime = uNow + 2.0f;
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private static string GetHqAtmosphereShortName(AiCore.BattleAtmosphereArchetype atmo)
+        {
+            switch (atmo)
+            {
+                case AiCore.BattleAtmosphereArchetype.Order227NotOneStepBack: return "Order No. 227";
+                case AiCore.BattleAtmosphereArchetype.KesselEncircledPocket: return "Kessel Pocket";
+                case AiCore.BattleAtmosphereArchetype.UrbanFortress: return "Urban Fortress";
+                case AiCore.BattleAtmosphereArchetype.AmphibiousBeachhead: return "Beachhead Assault";
+                case AiCore.BattleAtmosphereArchetype.SiegeOfBastogne: return "Siege of Bastogne";
+                case AiCore.BattleAtmosphereArchetype.PacificBunkerAndNightGyokusai: return "Pacific Defense";
+                case AiCore.BattleAtmosphereArchetype.MountainRidgeGrind: return "Mountain Grind";
+                case AiCore.BattleAtmosphereArchetype.BlitzkriegSchwerpunkt: return "Schwerpunkt";
+                case AiCore.BattleAtmosphereArchetype.NightAirborneCoupDeMain: return "Night Airborne";
+                default: return "Standard Theater";
+            }
+        }
+
+        private static Color GetHqRoleColor(HqMapNetRoleCode role)
+        {
+            switch (role)
+            {
+                case HqMapNetRoleCode.Anvil: return HqColAnvil;
+                case HqMapNetRoleCode.Flank: return HqColFlank;
+                case HqMapNetRoleCode.Garrison: return HqColGarrison;
+                case HqMapNetRoleCode.Building: return HqColBuilding;
+                case HqMapNetRoleCode.Withdraw: return HqColWithdraw;
+                default: return HqColAdvance;
+            }
+        }
+
+        private static string GetHqRoleBadge(HqMapNetRoleCode role)
+        {
+            switch (role)
+            {
+                case HqMapNetRoleCode.Anvil: return "ANVIL";
+                case HqMapNetRoleCode.Flank: return "FLANK";
+                case HqMapNetRoleCode.Garrison: return "GARR";
+                case HqMapNetRoleCode.Building: return "BLDG";
+                case HqMapNetRoleCode.Withdraw: return "WDRW";
+                default: return "PUSH";
+            }
+        }
+
+        private static bool TryProjectWorldPosToMinimapGui(
+            MiniMapGUI mm,
+            Vector3 worldPos,
+            float uiScale,
+            out Vector2 guiPos)
+        {
+            guiPos = default;
+            if (mm == null || !AiCore.IsUnityAlive(mm.unitsContainer))
+                return false;
+
+            if (mm.unitsContainer.Pointer != _hqMapUnitsRectPtr)
+            {
+                _hqMapUnitsRectPtr = mm.unitsContainer.Pointer;
+                _hqMapUnitsRect = mm.unitsContainer.TryCast<RectTransform>();
+            }
+
+            Vector2 local2d = mm.GetPositionInContainer(worldPos, false);
+            Vector3 local3d = _hqMapUnitsRect != null
+                ? new Vector3(_hqMapUnitsRect.rect.center.x + local2d.x, _hqMapUnitsRect.rect.center.y + local2d.y, 0f)
+                : new Vector3(local2d.x, local2d.y, 0f);
+
+            Vector3 worldUiPt = mm.unitsContainer.TransformPoint(local3d);
+            Vector2 screenPt = RectTransformUtility.WorldToScreenPoint(_hqMapCanvasCam, worldUiPt);
+            float invScale = uiScale > 0.001f ? (1f / uiScale) : 1f;
+            guiPos = new Vector2(screenPt.x * invScale, (Screen.height - screenPt.y) * invScale);
+            return !float.IsNaN(guiPos.x) && !float.IsNaN(guiPos.y);
+        }
+
+        internal static void DrawRadioMapHqOverlay(float virtualW, float virtualH)
+        {
+            try
+            {
+                if (!VisionConfig.EnableMod.Value ||
+                    !VisionConfig.EnableRadioMapHqOverlay.Value ||
+                    !MiniMapGUI.MiniMapOpened)
+                {
+                    return;
+                }
+
+                MiniMapGUI mm = MiniMapGUI.Instance;
+                if (!AiCore.IsUnityAlive(mm) || MiniMapGUI.ShowingPlayerList())
+                    return;
+
+                Soldier lpSol = Soldier.CurrentControlledSoldierOrNull();
+                Squad lpSq = (lpSol != null && lpSol.IsAlive) ? lpSol.joinedSquad : null;
+                bool isSpectator = lpSq == null || lpSq.Pointer == IntPtr.Zero;
+
+                if (!isSpectator && !HasLiveRadioOrRelayLink(lpSq))
+                {
+                    float noSigW = Mathf.Min(virtualW - 36f, 470f);
+                    Rect noSigRect = new Rect(18f, 18f, noSigW, 36f);
+                    GUI.color = new Color(0.03f, 0.04f, 0.055f, 0.90f);
+                    GUI.DrawTexture(noSigRect, Texture2D.whiteTexture);
+                    GUI.color = new Color(0.05f, 0.05f, 0.06f, 0.92f);
+                    GUI.Box(noSigRect, "");
+                    GUI.color = new Color(1.0f, 0.45f, 0.40f, 1.0f);
+                    GUI.Label(new Rect(28f, 25f, noSigW - 20f, 22f), "HQ RADIO NET: NO SIGNAL — Radioman down / out of range");
+                    GUI.color = Color.white;
+                    return;
+                }
+
+                int sideIdx = 0;
+                if (!isSpectator)
+                {
+                    string lpFac = (AiCore.TryGetSquadSnapshot(lpSq.Pointer, out AiCore.SquadSnapshot lpSqSnap) && !string.IsNullOrEmpty(lpSqSnap.Faction))
+                        ? lpSqSnap.Faction
+                        : AiCore.GetCachedFaction(AiCore.GetOrCreateSoldierHandles(lpSol), Time.time);
+                    if (!string.IsNullOrEmpty(lpFac))
+                        sideIdx = EmergentRuntimeBridge.ResolveSideIndex(lpFac);
+                }
+                else if (!_hqNetSide0.HasData && _hqNetSide1.HasData)
+                {
+                    sideIdx = 1;
+                }
+
+                ref HqMapNetSnapshot snap = ref (sideIdx == 0 ? ref _hqNetSide0 : ref _hqNetSide1);
+                if (!snap.HasData && sideIdx == 0 && _hqNetSide1.HasData)
+                    snap = ref _hqNetSide1;
+
+                float uiScale = virtualW > 1f ? (Screen.width / virtualW) : 1f;
+                float uNow = AiCore.FastUnscaledTime;
+                string callsign = !isSpectator ? (AiCore.FormatSquadPhoneticCallsign(lpSq) ?? "Squad") : "Spectator";
+                AiCore.BattleTheaterSnapshot theater = AiCore.GetBattleTheaterSnapshot();
+
+                if (uNow >= _hqCardLastBuildTime + 0.5f ||
+                    _hqCardLastSide != sideIdx ||
+                    _hqCardLastLever != snap.ActiveLever ||
+                    _hqCardLastSquadCount != snap.SquadCount ||
+                    _hqCardLastSpectator != isSpectator ||
+                    _hqCardLastAtmo != theater.Atmosphere ||
+                    !string.Equals(_hqCardLastCallsign, callsign, StringComparison.Ordinal))
+                {
+                    _hqCardLastBuildTime = uNow;
+                    _hqCardLastSide = sideIdx;
+                    _hqCardLastLever = snap.ActiveLever;
+                    _hqCardLastSquadCount = snap.SquadCount;
+                    _hqCardLastSpectator = isSpectator;
+                    _hqCardLastAtmo = theater.Atmosphere;
+                    _hqCardLastCallsign = callsign;
+
+                    string signalTag = isSpectator ? "SPECTATOR NET" : $"LINKED ({callsign})";
+                    _hqCardCache[0] = $"HQ RADIO NET  •  {signalTag}  •  {GetHqAtmosphereShortName(theater.Atmosphere)}";
+                    _hqCardCache[1] = $"Tier-3 Directive: {DescribeTier3LeverForRadio(snap.ActiveLever)}";
+                    _hqCardCache[2] = $"Plotted Squads: {snap.SquadCount}  |  Cyan=Push  Amber=Anvil  Magenta=Flank  Blue=Garr  Teal=Bldg";
+                }
+
+                float cardW = Mathf.Min(virtualW - 36f, 610f);
+                Rect cardRect = new Rect(18f, 18f, cardW, 74f);
+                GUI.color = new Color(0.03f, 0.04f, 0.06f, 0.90f);
+                GUI.DrawTexture(cardRect, Texture2D.whiteTexture);
+                GUI.color = new Color(0.03f, 0.05f, 0.07f, 0.92f);
+                GUI.Box(cardRect, "");
+                GUI.color = new Color(0.98f, 0.88f, 0.42f, 1.0f);
+                GUI.Label(new Rect(28f, 23f, cardW - 20f, 20f), _hqCardCache[0]);
+                GUI.color = new Color(0.55f, 0.94f, 1.0f, 1.0f);
+                GUI.Label(new Rect(28f, 43f, cardW - 20f, 20f), _hqCardCache[1]);
+                GUI.color = new Color(0.84f, 0.88f, 0.92f, 1.0f);
+                GUI.Label(new Rect(28f, 63f, cardW - 20f, 20f), _hqCardCache[2]);
+
+                if (!snap.HasData || snap.SquadCount <= 0 || snap.Squads == null || !AiCore.IsUnityAlive(mm.unitsContainer))
+                {
+                    GUI.color = Color.white;
+                    return;
+                }
+
+                if (mm.Pointer != _hqMapCanvasCheckedPtr)
+                {
+                    _hqMapCanvasCheckedPtr = mm.Pointer;
+                    Canvas c = mm.GetComponentInParent(Il2CppType.Of<Canvas>())?.TryCast<Canvas>();
+                    _hqMapCanvasCam = (c != null && c.renderMode != RenderMode.ScreenSpaceOverlay) ? c.worldCamera : null;
+                }
+
+                Rect clipRect = new Rect(0f, 0f, virtualW, virtualH);
+                if (AiCore.IsUnityAlive(mm.miniMap))
+                {
+                    if (_hqMapCorners == null || _hqMapCorners.Length < 4)
+                        _hqMapCorners = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<Vector3>(4);
+                    mm.miniMap.GetWorldCorners(_hqMapCorners);
+                    float invS = uiScale > 0.001f ? (1f / uiScale) : 1f;
+                    Vector2 s0 = RectTransformUtility.WorldToScreenPoint(_hqMapCanvasCam, _hqMapCorners[0]);
+                    Vector2 s2 = RectTransformUtility.WorldToScreenPoint(_hqMapCanvasCam, _hqMapCorners[2]);
+                    float gx0 = s0.x * invS;
+                    float gy0 = (Screen.height - s2.y) * invS;
+                    float gx1 = s2.x * invS;
+                    float gy1 = (Screen.height - s0.y) * invS;
+                    float minX = Mathf.Min(gx0, gx1);
+                    float maxX = Mathf.Max(gx0, gx1);
+                    float minY = Mathf.Min(gy0, gy1);
+                    float maxY = Mathf.Max(gy0, gy1);
+                    if ((maxX - minX) >= 40f && (maxY - minY) >= 40f)
+                        clipRect = Rect.MinMaxRect(minX, minY, maxX, maxY);
+                }
+
+                GUIStyle lbl = GUI.skin != null ? GUI.skin.label : null;
+                int oldSize = 0;
+                TextAnchor oldAlign = TextAnchor.UpperLeft;
+                FontStyle oldStyle = FontStyle.Normal;
+                if (lbl != null)
+                {
+                    oldSize = lbl.fontSize;
+                    oldAlign = lbl.alignment;
+                    oldStyle = lbl.fontStyle;
+                    lbl.fontSize = 10;
+                    lbl.alignment = TextAnchor.MiddleCenter;
+                    lbl.fontStyle = FontStyle.Bold;
+                }
+
+                int drawCount = Math.Min(snap.SquadCount, snap.Squads.Length);
+                for (int i = 0; i < drawCount; i++)
+                {
+                    ref readonly HqMapNetSquadEntry e = ref snap.Squads[i];
+                    if (!TryProjectWorldPosToMinimapGui(mm, new Vector3(e.X, 0f, e.Z), uiScale, out Vector2 fromGui))
+                        continue;
+                    if (!clipRect.Contains(fromGui))
+                        continue;
+
+                    Color roleCol = GetHqRoleColor(e.Role);
+                    float dx = e.TargetX - e.X;
+                    float dz = e.TargetZ - e.Z;
+                    if ((dx * dx + dz * dz) >= 100f &&
+                        TryProjectWorldPosToMinimapGui(mm, new Vector3(e.TargetX, 0f, e.TargetZ), uiScale, out Vector2 toGui))
+                    {
+                        toGui.x = Mathf.Clamp(toGui.x, clipRect.xMin + 4f, clipRect.xMax - 4f);
+                        toGui.y = Mathf.Clamp(toGui.y, clipRect.yMin + 4f, clipRect.yMax - 4f);
+                        if ((toGui - fromGui).sqrMagnitude >= 36f)
+                            DrawScreenArrow(fromGui, toGui, 2.0f, roleCol);
+                    }
+
+                    string badge = GetHqRoleBadge(e.Role);
+                    Rect pill = new Rect(fromGui.x - 24f, fromGui.y + 8f, 48f, 14f);
+                    GUI.color = new Color(0.02f, 0.03f, 0.05f, 0.78f);
+                    GUI.Box(pill, "");
+                    GUI.color = roleCol;
+                    GUI.Label(pill, badge);
+                }
+
+                if (lbl != null)
+                {
+                    lbl.fontSize = oldSize;
+                    lbl.alignment = oldAlign;
+                    lbl.fontStyle = oldStyle;
+                }
+                GUI.color = Color.white;
+            }
+            catch { }
         }
     }
 }

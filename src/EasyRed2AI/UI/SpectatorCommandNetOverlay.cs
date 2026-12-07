@@ -836,10 +836,10 @@ namespace EasyRed2HumanAI
             if (len < 1.5f)
                 return;
 
-            float sw = Screen.width;
-            float sh = Screen.height;
-            if ((a.x < -90f && b.x < -90f) || (a.x > sw + 90f && b.x > sw + 90f) ||
-                (a.y < -90f && b.y < -90f) || (a.y > sh + 90f && b.y > sh + 90f))
+            float sw = Mathf.Max(Screen.width, 2560f);
+            float sh = Mathf.Max(Screen.height, 1440f);
+            if ((a.x < -120f && b.x < -120f) || (a.x > sw + 120f && b.x > sw + 120f) ||
+                (a.y < -120f && b.y < -120f) || (a.y > sh + 120f && b.y > sh + 120f))
             {
                 return;
             }
@@ -854,7 +854,7 @@ namespace EasyRed2HumanAI
             GUI.color = prevColor;
         }
 
-        private static void DrawScreenArrow(Vector2 from, Vector2 to, float width, Color color)
+        internal static void DrawScreenArrow(Vector2 from, Vector2 to, float width, Color color)
         {
             Vector2 d = to - from;
             float len = d.magnitude;

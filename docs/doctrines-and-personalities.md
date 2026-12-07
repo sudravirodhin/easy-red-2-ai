@@ -76,13 +76,29 @@ Implemented in [`GetFactionCommandProfile`](../src/EasyRed2AI/Modules/Goap/GoapD
 * **1943–45 Italian Co-Belligerents (`_allies`) & Elite Battalions (`Folgore`, `Alpini`, `Bersaglieri`, `San Marco`, `Arditi`, `Partig`)**: Sets `Radio 44m`, `Decentralized = On`, `Supp Base 21.5`, `Flank 0.78x`, `Frag/Scavenge/Aid 0.80x`.
 * **Stalingrad Urban Storm Groups & Late-War (1943+) Soviet `Guards` / `Shock` / `Storm`**: Upgrades `Ussr` to `Radio 44m`, `Decentralized = On`, `Smoke 0.82x`, `Aid 0.94x`, `Pivot 8.5`.
 * **USMC Pacific (Jungle/Atoll maps or `Marine`/`USMC`) & US Airborne/Rangers (`Airborne`, `Parachut`, `Ranger`, `101`, `82`)**: Boosts US grit to `Supp Base 21.0`, `Frag 0.76x`, `Flank 0.78x`, `Bayonet 0.80x`, `Aid 0.72x`.
+* **Late-War Pacific / Gen. Kuribayashi Defense-in-Depth (`Iwo Jima`, `Peleliu`, `Okinawa`, `1945+` Japan Defenders)** *(historic guidance credited to **`vros`**)*: Overrides `Japan` defenders (`IsLateWarPacificAttritionBattle`) AFTER battle-atmosphere rules so `PacificBunkerAndNightGyokusai` never re-enables wasteful mass banzai charges — sets `AllowGyokusaiDesperation = false`, boosts `Garrison` (`+14%`, cap `40%`), `Empl.` (`1.25x`, cap `1.55x`), `Overwatch` (`0.80x`), sets `Ambush = On`, and raises `SurrenderSuppDelta (+14)`.
+* **Historical Morale & Formation Calibration**: Tunes **France (`1940`)** (`Overwatch 0.80x`, `SurrenderSuppDelta +5`, fortified grit), **Poland** (`SurrenderSuppDelta +6`, `LeaderAuraMult 1.12x`), **Manchukuo** (`SurrenderSuppDelta -4`), and **Early-War Italy (`Year <= 1942` non-elite)** (`SurrenderSuppDelta -3` while retaining strong `1.30x` emplacement staffing).
+
+### Nation Specials (`NationSpecialKind`) & Squad Building Occupation
+
+* **Germany (`GermanyBlitzkrieg`)**: Infantry near friendly combat armor (`<= 55m`) gain `+0.08` advance & flank momentum alongside combined-arms pincers.
+* **USA / US 92nd (`UsFireSupportPrep`)**: Team Net prioritizes `ArtilleryHE` preparation slightly higher (`+0.06` score); attacking infantry hold position (`+0.14` Hold / `-0.12` Advance within `<= 85m` outside objective) while friendly HE prep fires instead of walking into friendly shells.
+* **England / UK (`UkWholeSquadPush`)**: Doubles squad-cohesion scaling (`2.0x`) on `HoldAndFight` & `AdvanceObjective` so rifle sections move and fight anchored to their SL.
+* **Japan (`JapanLastStandBanzai`, pre-1945 non-Kuribayashi only)**: Armed, unbleeding defenders encircled `<= 18m` under heavy suppression (`>= 74`) swap shell-shock surrender for a close last-stand bayonet/knife charge.
+* **Italy (`ItalySpecialistEmplacement`)**: `+14` HVT targeting bonus vs enemy MG gunners and AT operators in `ComputeInfantryHvtScore` alongside top `1.30x` static-gun staffing.
+* **France (`FranceFortifiedDefense`)**: `+0.08` defensive cover-grit hold bonus when entrenched inside cover on home ground (zero accuracy/aimbot changes).
+* **USSR (`UssrRelentlessSmg`)**: `+0.08` close-quarters assault momentum (`<= 35m`) on breach and final objective push.
+* **Gurkha & New Zealand (`EliteCqbGurkhaNz`)**: Bounded `-12%` CQB sight-reaction edge inside `<= 18m` (strictly floored `>= 0.12s`, zero instant-snap aimbots).
+* **Squad-Level Building Occupation (`BldgGarr` / `BunkDn`)** *(inspired by **`2ndarium`**)*: Defending and nearby objective squads claim clustered multi-cover roofed buildings (`>= 3` indoor covers within `12m`), routing MGs/Marksmen/Riflemen to window seats and SMGs/Assaulters to ground-floor interior door/stair covers, and dynamically triggering an `8s` **Bunker-Down** shift off exposed windows under enemy tank (`<= 45m`) or shelling (`<= 35m`) threat.
+
+> **Community Thanks**: Special thanks to **`2ndarium`** (*AI Rescue System* author & playtest reports/suggestions on building strongpoints, halftrack boarding, smoke, helmet FF, and nation doctrines), **`vros`** (stack compatibility stress testing & late-war Pacific/Kuribayashi historical research), and **`MeguminAura`** (AI behavior tuning feedback).
 
 ### Terrain Modifiers & Charge Mass Gating
 
 * **Amphibious Beach Invaders**: `Smoke 0.60x` multiplier (push off the sand under heavy smoke).
 * **Open Desert / Steppe Maps**: `Flank Bias +0.08` (cap `0.93`), `Smoke 0.82x`.
 * **Dense Urban Maps**: `Flank Bias -0.06` (floor `0.72`), `Garrison +6%` (cap `36%`), `Frag 0.88x`.
-* **Japan Gyokusai & Charge Gating** ([`IsTrueGyokusaiOrBanzaiCondition`](../src/EasyRed2AI/Modules/Goap/GoapDefinitionsAndPlanner.cs) / [`HasCoordinatedChargeWaveMass`](../src/EasyRed2AI/Modules/Goap/GoapDefinitionsAndPlanner.cs)):
+* **Japan Gyokusai & Charge Gating** ([`IsTrueGyokusaiOrBanzaiCondition`](../src/EasyRed2AI/Modules/Goap/GoapDefinitionsAndPlanner.cs) / [`HasCoordinatedChargeWaveMass`](../src/EasyRed2AI/Modules/Goap/GoapDefinitionsAndPlanner.cs)): Disabled automatically for Late-War Pacific defenders (`1945+`, Iwo Jima, Peleliu, Okinawa — General Kuribayashi defense-in-depth). Earlier-war IJA/SNLF squads unlock desperation banzai only at night or desperate last-stand (`>=60%` lost / `<=20%` tickets) when armed, unbleeding, and massed (`>= 5` in squad or `>= 3` + `>= 5` nearby friendlies within `25m`).
   * Routine daytime IJA squads fight with stealth, bush camo, smoke, and cover. Gyokusai desperation charges unlock **only** if `sq.isChargeSquad`, OR at night (`NightDarkness01 >= 0.55`), OR on final-stand defense (`ObjectiveCaptureProgress >= 60%`), OR low attacker tickets (`TicketRatio01 <= 20%`).
   * Normal charges require a living Squad Leader and coordinated mass (`>= 5` squad members, or `>= 3` with `>= 5` friendlies within `25m`).
 

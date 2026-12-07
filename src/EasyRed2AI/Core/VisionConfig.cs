@@ -6,6 +6,7 @@ namespace EasyRed2HumanAI
     public static class VisionConfig
     {
         public static ConfigEntry<bool> EnableMod;
+        public static ConfigEntry<bool> ShowStartupFieldGuide;
         public static ConfigEntry<bool> DebugLogging;
         public static ConfigEntry<bool> EnableHitchFlightRecorder;
         public static ConfigEntry<bool> EnablePerformanceOverlay;
@@ -144,6 +145,8 @@ namespace EasyRed2HumanAI
         public static ConfigEntry<bool> EnableAlwaysShowSquadNames;
         public static ConfigEntry<bool> EnableInWorldSquadMemberNames;
         public static ConfigEntry<bool> EnableMapSquadLabels;
+        public static ConfigEntry<bool> EnableRadioMapHqOverlay;
+        public static ConfigEntry<bool> EnableCoopVanillaHqRadioChat;
         public static ConfigEntry<bool> EnableVanillaPvpMode;
         private static bool[] _prePvpSnapshot;
 
@@ -154,6 +157,12 @@ namespace EasyRed2HumanAI
                 "EnableMod",
                 true,
                 "Master toggle for the Easy Red 2 Humanized AI Vision & Awareness mod.");
+
+            ShowStartupFieldGuide = config.Bind(
+                "0. General",
+                "ShowStartupFieldGuide",
+                true,
+                "Show the one-time Battle Hardened Field Guide card on the Main Menu at startup (auto-turns OFF once dismissed; re-open anytime from F6).");
 
             EnableVanillaPvpMode = config.Bind(
                 "0. General",
@@ -900,6 +909,18 @@ namespace EasyRed2HumanAI
                 "EnableMapSquadLabels",
                 true,
                 "Player QoL: Label friendly squads on the tactical map (M) with their single-letter phonetic squad code (A, B, C, etc., matching Able, Baker, Charlie...).");
+
+            EnableRadioMapHqOverlay = config.Bind(
+                "8. Ballistics & Immersion",
+                "EnableRadioMapHqOverlay",
+                true,
+                "Radio-Gated M-Map HQ Net: When opening the tactical map (M) with a live Radioman/relay link, displays HQ's active Tier 3 plan, friendly squad roles/maneuver arrows, and synced Co-op status (freezes stale if your radio link is cut).");
+
+            EnableCoopVanillaHqRadioChat = config.Bind(
+                "8. Ballistics & Immersion",
+                "EnableCoopVanillaHqRadioChat",
+                true,
+                "Co-op Host: Send brief rate-limited [HQ Radio] plan updates to unmodded vanilla Co-op teammates whose squad has an active radio link.");
             if (EnableVanillaPvpMode != null && EnableVanillaPvpMode.Value)
                 ApplyVanillaPvpMode(true);
         }
@@ -919,7 +940,8 @@ namespace EasyRed2HumanAI
                 EnableBloodSmokeWaterOcclusion,
                 EnableAlwaysShowSquadNames,
                 EnableInWorldSquadMemberNames,
-                EnableMapSquadLabels
+                EnableMapSquadLabels,
+                EnableRadioMapHqOverlay
             };
         }
 

@@ -175,6 +175,9 @@ namespace EasyRed2HumanAI
         private static float _nextNetTickTime;
         private static EmergentEngine.Tier3NetLever _lastSide0Lever;
         private static EmergentEngine.Tier3NetLever _lastSide1Lever;
+
+        internal static EmergentEngine.Tier3NetLever GetActiveTier3LeverForSide(int sideIdx)
+            => sideIdx == 0 ? _lastSide0Lever : (sideIdx == 1 ? _lastSide1Lever : EmergentEngine.Tier3NetLever.None);
         private static float _side0Desperation;
         private static float _side1Desperation;
         private static float _nextMatchPulseTime;
@@ -608,7 +611,8 @@ namespace EasyRed2HumanAI
 
             if (ModCompat.IsEnabled(VisionConfig.EnableFriendlyVehicleRightOfWay, CompatYieldFlags.FriendlyVehicleRightOfWay) &&
                 !AiCore.IsSoldierInVehicleOrTransition(soldier) &&
-                AiCore.TryGetBlockingFriendlyVehicleDangerCorridor(myPos, fac, 0f, out AiCore.VehicleDangerCorridor vehCorr, out float vehFwd, out float vehLat, out _))
+                AiCore.TryGetBlockingFriendlyVehicleDangerCorridor(myPos, fac, 0f, out AiCore.VehicleDangerCorridor vehCorr, out float vehFwd, out float vehLat, out _) &&
+                !VeteranAndTacticsPatches.IsBotActivelyBoardingOrRepairingVehicle(soldier, vehCorr.Ref))
             {
                 if (VeteranAndTacticsPatches.TryEvadeFriendlyVehicleCorridor(
                         soldier,
@@ -1449,6 +1453,11 @@ namespace EasyRed2HumanAI
                 IsVantageOrOverwatchSpot = isVantageOrOverwatchSpot,
                 OverextendedAheadOfSquad = overextendedAheadOfSquad,
                 OutnumberedWithoutSupport = outnumberedWithoutSupport,
+                FriendlyArmorNearby = facProfile.NationSpecial == VeteranAndTacticsPatches.NationSpecialKind.GermanyBlitzkrieg &&
+                                      VeteranAndTacticsPatches.HasFriendlyCombatArmorWithin(fac, myPos, 55f),
+                FriendlyPrepBarrageActive = facProfile.NationSpecial == VeteranAndTacticsPatches.NationSpecialKind.UsFireSupportPrep &&
+                                            GetActiveTier3LeverForSide(sideIdx) == EmergentEngine.Tier3NetLever.ArtilleryHE,
+                NationSpecial = (byte)facProfile.NationSpecial,
                 PrereqBlockedUntil = h.Emergent.PrereqBlockedUntil,
                 PrereqBlockedAction = (byte)h.Emergent.PrereqBlockedAction,
                 SquadDirective = sqDir,

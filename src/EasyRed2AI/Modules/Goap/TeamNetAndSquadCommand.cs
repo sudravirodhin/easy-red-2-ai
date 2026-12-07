@@ -1177,6 +1177,11 @@ namespace EasyRed2HumanAI
             Vector3 landingPos = myPos + dirToThreat * throwDist;
             landingPos.y = myPos.y + Mathf.Clamp((threatPos.y - myPos.y) * (throwDist / distToThreat), -2.5f, 1.2f);
 
+            int sideIdx = EmergentRuntimeBridge.ResolveSideIndex(soldier.faction);
+            bool emergencyBleedingBypass = !soldier.IsOnCover() && soldier.isBleeding && !AiCore.IsPointInsideSmoke(myPos);
+            if (!emergencyBleedingBypass && AiCore.HasActiveOrPendingSmokeNear(myPos, landingPos, sideIdx, now, 17.5f))
+                return false;
+
             h.Combat.PendingSmokeAimPoint = landingPos;
             h.Combat.PendingSmokeAimUntil = now + 2.6f;
             ItemObject prefabItem = smokeItem.GetItemPrefab();
@@ -1207,6 +1212,7 @@ namespace EasyRed2HumanAI
                 ? preferredTarget
                 : soldier.Cast<Spottable>();
             soldier.Throw(smokeItem, safeTarget);
+            AiCore.RecordRecentSmokeThrow(h.Combat.PendingSmokeAimPoint, EmergentRuntimeBridge.ResolveSideIndex(soldier.faction), now);
             AiCore.InvalidateSoldierInventoryCache(h);
             return true;
         }
@@ -1503,12 +1509,16 @@ namespace EasyRed2HumanAI
             if (!TryComputeTacticalFallbackPosition(soldier, sq, myPos, threatPos, 20.0f, 34.0f, out Vector3 fbDest))
                 return false;
 
-            // Pop personal smoke grenade toward the genuine threat before sprinting back!
+            // Pop personal smoke grenade toward the genuine threat before sprinting back — obeying cooldown & nearby active smoke!
+            SquadBlackboard fbBoard = default;
+            bool hasFbBoard = sq != null && sq.Pointer != IntPtr.Zero && _squadBlackboards.TryGetValue(sq.Pointer, out fbBoard);
             if (hasGenuineThreat &&
                 soldier.inventory != null &&
                 !soldier.isInHandsAnimation &&
                 !soldier.isInBodyAnimation &&
-                now > soldier.throw_end_time + 4.0f)
+                now > soldier.throw_end_time + 4.0f &&
+                (fbHandles == null || now >= fbHandles.Goap.NextSmokeGrenadeTime) &&
+                (!hasFbBoard || now >= fbBoard.SmokeActiveUntil))
             {
                 VirtualItem smoke = soldier.inventory.FindItemOfType<VirtualSmokeGrenade>();
                 if (smoke != null &&
@@ -1516,6 +1526,12 @@ namespace EasyRed2HumanAI
                 {
                     if (fbHandles != null)
                         fbHandles.Goap.NextSmokeGrenadeTime = now + 32.0f;
+                    if (hasFbBoard)
+                    {
+                        fbBoard.SmokeActiveUntil = now + 22.0f;
+                        fbBoard.LastSmokeTargetPos = threatPos;
+                        _squadBlackboards[sq.Pointer] = fbBoard;
+                    }
                     GoapSmokeScreensCount++;
                 }
             }
@@ -2348,6 +2364,8 @@ namespace EasyRed2HumanAI
                 board.DragRescuerPtr = IntPtr.Zero;
                 board.DragPatientPtr = IntPtr.Zero;
             }
+
+            TryUpdateSquadBuildingStrongpoint(sq, ref board, board.SquadCenter, AiCore.GetCachedFaction(leader), now);
 
             _squadBlackboards[sqPtr] = board;
             return board;
@@ -3476,6 +3494,97 @@ namespace EasyRed2HumanAI
 
         private static float _nextPlayerTier3RadioTime;
 
+        internal static string DescribeTier3LeverForRadio(EmergentEngine.Tier3NetLever lever)
+        {
+            switch (lever)
+            {
+                case EmergentEngine.Tier3NetLever.FireBrigade:
+                    return "Defense buckling \u2014 reinforce threatened sector";
+                case EmergentEngine.Tier3NetLever.ArtilleryHE:
+                    return "Heavy enemy resistance \u2014 artillery HE prep requested";
+                case EmergentEngine.Tier3NetLever.SmokeBarrage:
+                    return "Heavy fire across line \u2014 smoke & maneuver";
+                case EmergentEngine.Tier3NetLever.MassAssault:
+                    return "Enemy line softening \u2014 press the assault";
+                case EmergentEngine.Tier3NetLever.ShiftAxisFlank:
+                    return "Flank stalled \u2014 shifting attack axis";
+                case EmergentEngine.Tier3NetLever.TankDispatch:
+                case EmergentEngine.Tier3NetLever.ArmorInfantryPair:
+                    return "Combined arms push \u2014 armor-infantry linkup";
+                case EmergentEngine.Tier3NetLever.CasVector:
+                    return "Strongpoint spotted \u2014 CAS airstrike vectoring";
+                case EmergentEngine.Tier3NetLever.AtCounterRoute:
+                    return "Enemy armor active \u2014 AT teams rotating to intercept";
+                case EmergentEngine.Tier3NetLever.AuthorizeWithdraw:
+                    return "Forward element pinned \u2014 authorized fighting withdrawal";
+                case EmergentEngine.Tier3NetLever.AnvilAssign:
+                    return "Fixing enemy front \u2014 Anvil pin & Hammer flank";
+                case EmergentEngine.Tier3NetLever.HoldAndFormUp:
+                    return "Consolidating line before next push";
+                case EmergentEngine.Tier3NetLever.SectorDesperationBias:
+                    return "Critical sector pressure \u2014 all squads push cap";
+                default:
+                    return "Standard objective push";
+            }
+        }
+
+        private static void TryBroadcastTier3ShiftToVanillaCoopClients(
+            string faction,
+            EmergentEngine.Tier3NetLever newLever)
+        {
+            if (VisionConfig.EnableCoopVanillaHqRadioChat == null ||
+                !VisionConfig.EnableCoopVanillaHqRadioChat.Value ||
+                !VisionConfig.EnableRadiomanIntelNet.Value ||
+                !AiCore.IsInMultiplayerRoom() ||
+                !AiCore.IsMasterClient())
+            {
+                return;
+            }
+
+            if (newLever == EmergentEngine.Tier3NetLever.None ||
+                newLever == EmergentEngine.Tier3NetLever.HoldAndFormUp)
+            {
+                return;
+            }
+
+            AiCore.EnsureWorldSnapshot();
+            int sqCount = AiCore.WorldSquadCount;
+            if (sqCount <= 0)
+                return;
+
+            string msg = $"[HQ Radio] {DescribeTier3LeverForRadio(newLever)}";
+            var squads = AiCore.WorldSquads;
+            for (int i = 0; i < sqCount; i++)
+            {
+                ref AiCore.SquadSnapshot snap = ref squads[i];
+                if (snap.Ptr == IntPtr.Zero || snap.Ref == null || !snap.IsPlayerInSquad || !snap.LeaderIsAlive)
+                    continue;
+                if (!AiCore.AreSameSideFactions(faction, snap.Faction))
+                    continue;
+                if (!HasLiveRadioOrRelayLink(snap.Ref))
+                    continue;
+
+                var units = snap.Ref.units;
+                int uCount = units != null ? units.Count : 0;
+                for (int u = 0; u < uCount; u++)
+                {
+                    Soldier s = units[u];
+                    if (s == null || !s.IsAlive || s.IsPlayer() || !AiCore.IsAnyHumanPlayerSoldier(s))
+                        continue;
+
+                    SyncSoldier syn = s.soldierSyncher;
+                    if (syn == null || syn.OwnSyncher)
+                        continue;
+
+                    Photon.Realtime.Player remPlayer = syn.Controller ?? syn.Owner;
+                    if (remPlayer == null || remPlayer.IsLocal || AiCore.IsPhotonPlayerConfirmedModded(remPlayer))
+                        continue;
+
+                    AiCore.SendTargetedVanillaChatMessage(remPlayer, msg, minPlayerInterval: 45.0f);
+                }
+            }
+        }
+
         internal static void NotifyPlayerSquadLeaderOfTier3Shift(
             string faction,
             EmergentEngine.Tier3NetLever newLever,
@@ -3485,6 +3594,8 @@ namespace EasyRed2HumanAI
         {
             if (!VisionConfig.EnableMod.Value || !VisionConfig.EnableRadiomanIntelNet.Value || string.IsNullOrEmpty(faction))
                 return;
+
+            TryBroadcastTier3ShiftToVanillaCoopClients(faction, newLever);
 
             if (now < _nextPlayerTier3RadioTime - 60.0f)
                 _nextPlayerTier3RadioTime = 0f;
@@ -3878,22 +3989,31 @@ namespace EasyRed2HumanAI
         [HarmonyPatch(typeof(Squad), nameof(Squad.Leader_OrderAttackCurrentTask))]
         public static class Squad_Leader_OrderAttackCurrentTask_Patch
         {
-            public static void Prefix(Squad __instance, Soldier __0, out bool __state)
+            public static bool Prefix(Squad __instance, Soldier __0, out bool __state)
             {
                 __state = false;
+                if (__instance == null ||
+                    __instance.Pointer == IntPtr.Zero ||
+                    __0 == null ||
+                    __0.Pointer == IntPtr.Zero ||
+                    __instance.currentTask == null ||
+                    __instance.currentTask.Pointer == IntPtr.Zero ||
+                    __0.transform == null)
+                {
+                    return false;
+                }
+
                 if (!VisionConfig.EnableMod.Value ||
                     !ModCompat.IsEnabled(VisionConfig.EnableCoordinatedChargeDiscipline, CompatYieldFlags.TacticalRetreatsAndRegroup))
                 {
-                    return;
+                    return true;
                 }
 
-                if (__instance == null ||
-                    !__instance.isChargeSquad ||
-                    __0 == null ||
+                if (!__instance.isChargeSquad ||
                     !AiCore.IsLocallyOwnedBot(__0) ||
                     AiCore.HasAnyHumanPlayerInSquad(__instance))
                 {
-                    return;
+                    return true;
                 }
 
                 int aliveMembers = 0;
@@ -3909,10 +4029,8 @@ namespace EasyRed2HumanAI
                     }
                 }
 
-                Vector3 leaderPos = __0.transform != null ? __0.transform.position : Vector3.zero;
-                float distToObj = __instance.currentTask != null
-                    ? Vector3.Distance(leaderPos, __instance.currentTask.GetTaskDestination())
-                    : 999f;
+                Vector3 leaderPos = __0.transform.position;
+                float distToObj = Vector3.Distance(leaderPos, __instance.currentTask.GetTaskDestination());
                 int nearby25m = aliveMembers;
                 if (_squadBlackboards.TryGetValue(__instance.Pointer, out SquadBlackboard b) && b.NearbyFriendlyCount25m > aliveMembers)
                     nearby25m = b.NearbyFriendlyCount25m;
@@ -3927,6 +4045,8 @@ namespace EasyRed2HumanAI
                     __state = true;
                     SoloBanzaisPreventedCount++;
                 }
+
+                return true;
             }
 
             public static void Postfix(Squad __instance, bool __state)

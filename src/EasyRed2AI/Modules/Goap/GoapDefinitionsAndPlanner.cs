@@ -140,6 +140,14 @@ namespace EasyRed2HumanAI
             public IntPtr AcousticInvestigatorPtr;
             public float AcousticInvestigateUntil;
 
+            // Pillar 3 (#11) Squad-Level Building Strongpoint & Bunker-Down State
+            public bool HasBuildingStrongpoint;
+            public Vector3 BuildingAnchorPos;
+            public float BuildingHoldUntil;
+            public float NextBuildingScanTime;
+            public bool BuildingBunkerDown;
+            public float BuildingBunkerDownUntil;
+
             public bool IsThreatBeingPinned(float now)
             {
                 return now < SuppressHoldUntil && (Suppressor0Ptr != IntPtr.Zero || Suppressor1Ptr != IntPtr.Zero);
@@ -202,8 +210,22 @@ namespace EasyRed2HumanAI
         internal static readonly Dictionary<string, FactionCommandProfile> _factionProfileCache = new Dictionary<string, FactionCommandProfile>(32);
         private static int _lastFactionProfileTheaterGen = -1;
 
+        internal enum NationSpecialKind : byte
+        {
+            None = 0,
+            GermanyBlitzkrieg = 1,
+            UsFireSupportPrep = 2,
+            UkWholeSquadPush = 3,
+            JapanLastStandBanzai = 4,
+            ItalySpecialistEmplacement = 5,
+            FranceFortifiedDefense = 6,
+            UssrRelentlessSmg = 7,
+            EliteCqbGurkhaNz = 8
+        }
+
         internal struct FactionCommandProfile
         {
+            public NationSpecialKind NationSpecial;
             public float RadioRelayRadius;            // Default 45m (USA: 55m, UK/Canada: 50m, USSR/France: 38m, Mongolia/China: 42m)
             public bool AllowDisconnectedLocalFlank;  // True for decentralized doctrines (Germany, Finland, USA, Mongolia, Australia, NZ, Gurkha, Poland, Greece, China, Japan)
             public bool PreferAmbushWhenAlone;        // True for Japan, Finland, Gurkha, China (hold local ambush cover when alone vs retreating to merge)
@@ -291,6 +313,31 @@ namespace EasyRed2HumanAI
             return false;
         }
 
+        internal static bool IsLateWarPacificAttritionBattle(in AiCore.BattleTheaterSnapshot theater)
+        {
+            string loc = theater.LocationLower;
+            if (!string.IsNullOrEmpty(loc) &&
+                (loc.Contains("iwo") ||
+                 loc.Contains("suribachi") ||
+                 loc.Contains("peleliu") ||
+                 loc.Contains("okinawa") ||
+                 loc.Contains("shuri") ||
+                 loc.Contains("hacksaw") ||
+                 loc.Contains("maeda") ||
+                 loc.Contains("angaur") ||
+                 loc.Contains("corregidor") ||
+                 loc.Contains("manila") ||
+                 loc.Contains("kuribayashi")))
+            {
+                return true;
+            }
+
+            return theater.Year >= 1945 &&
+                   (theater.IsJungleOrAtollMap ||
+                    (!string.IsNullOrEmpty(theater.DefendersFactionId) &&
+                     theater.DefendersFactionId.StartsWith("Japan", StringComparison.OrdinalIgnoreCase)));
+        }
+
         internal static FactionCommandProfile GetFactionCommandProfile(string faction)
         {
             if ((VisionConfig.EnableFactionNetDoctrines != null && !VisionConfig.EnableFactionNetDoctrines.Value) ||
@@ -337,6 +384,7 @@ namespace EasyRed2HumanAI
             {
                 case "Germany":
                     // Wehrmacht / Fallschirmjager: Auftragstaktik (local initiative when cut off) + MG34/42 Base-of-Fire + Beutewaffen scavenging
+                    p.NationSpecial = NationSpecialKind.GermanyBlitzkrieg;
                     p.RadioRelayRadius = 48f;
                     p.AllowDisconnectedLocalFlank = true;
                     p.FlankLateralBias = 0.82f;
@@ -366,6 +414,7 @@ namespace EasyRed2HumanAI
 
                 case "UnitedStates_Afrikan":
                     // US 92nd Infantry (Italy): strong radio net + close-range flanking, grenade grit, and high buddy aid
+                    p.NationSpecial = NationSpecialKind.UsFireSupportPrep;
                     p.RadioRelayRadius = 52f;
                     p.AllowDisconnectedLocalFlank = true;
                     p.SuppressionThresholdBase = 20f;
@@ -380,6 +429,7 @@ namespace EasyRed2HumanAI
 
                 case "UnitedStates":
                     // US Army / Marines: Superior radio net, NCO initiative, smoke screens, buddy resupply & casualty care
+                    p.NationSpecial = NationSpecialKind.UsFireSupportPrep;
                     p.RadioRelayRadius = 55f;
                     p.AllowDisconnectedLocalFlank = true;
                     p.SuppressionThresholdBase = 15.5f;
@@ -394,6 +444,7 @@ namespace EasyRed2HumanAI
 
                 case "England":
                     // British Army: Methodical "Bite & Hold" set-piece overwatch, smoke, strong garrisoning, and disciplined casualty aid
+                    p.NationSpecial = NationSpecialKind.UkWholeSquadPush;
                     p.RadioRelayRadius = 50f;
                     p.FlankLateralBias = 0.80f;
                     p.GarrisonSquadRatio = 0.28f;
@@ -434,6 +485,7 @@ namespace EasyRed2HumanAI
 
                 case "NewZealand":
                     // 2nd NZ Division / Maori Battalion (Crete / Cassino): Fierce close-assault, counter-attack shock & strong mate recovery
+                    p.NationSpecial = NationSpecialKind.EliteCqbGurkhaNz;
                     p.RadioRelayRadius = 46f;
                     p.AllowDisconnectedLocalFlank = true;
                     p.FlankLateralBias = 0.85f;
@@ -460,6 +512,7 @@ namespace EasyRed2HumanAI
 
                 case "Gurkha":
                     // Gurkhas: Fearless close-quarters Kukri/melee shock, wide infiltration, field scavenging & fierce unit brotherhood
+                    p.NationSpecial = NationSpecialKind.EliteCqbGurkhaNz;
                     p.RadioRelayRadius = 44f;
                     p.AllowDisconnectedLocalFlank = true;
                     p.PreferAmbushWhenAlone = true;
@@ -474,15 +527,17 @@ namespace EasyRed2HumanAI
 
                 case "France":
                     // 1940 French Army: Bataille Conduite (Methodical top-down battle, strong emplacements, urgent radio recovery if cut)
+                    p.NationSpecial = NationSpecialKind.FranceFortifiedDefense;
                     p.RadioRelayRadius = 38f;
                     p.AllowDisconnectedLocalFlank = false;
                     p.FlankLateralBias = 0.78f;
                     p.GarrisonSquadRatio = 0.28f;
                     p.EmplacementSearchMult = 1.25f;
                     p.SuppressCostMult = 0.82f;
-                    p.OverwatchHoldCostMult = 0.84f;
+                    p.OverwatchHoldCostMult = 0.80f;
                     p.ScavengeAndResupplyMult = 0.94f;
                     p.ComradeAidAndDragMult = 0.88f;
+                    p.SurrenderSuppDelta = 5f;
                     break;
 
                 case "Poland":
@@ -496,6 +551,8 @@ namespace EasyRed2HumanAI
                     p.ScavengeAndResupplyMult = 0.76f;
                     p.ComradeAidAndDragMult = 0.78f;
                     p.AttritionPivotThreshold = 7.0f;
+                    p.LeaderAuraMult = 1.12f;
+                    p.SurrenderSuppDelta = 6f;
                     break;
 
                 case "Greece":
@@ -512,6 +569,7 @@ namespace EasyRed2HumanAI
 
                 case "Ussr":
                     // Red Army: Deep Battle tank-infantry pincers & close SMG/grenade shock, active battlefield re-arming, relentless assault wave
+                    p.NationSpecial = NationSpecialKind.UssrRelentlessSmg;
                     p.RadioRelayRadius = 38f;
                     p.AllowDisconnectedLocalFlank = false;
                     p.FlankLateralBias = 0.86f;
@@ -556,6 +614,7 @@ namespace EasyRed2HumanAI
 
                 case "Japan":
                     // Imperial Japanese Army / SNLF: Daytime bush-camo infiltration, smoke + tactical shock, and night/final-stand Gyokusai
+                    p.NationSpecial = NationSpecialKind.JapanLastStandBanzai;
                     p.RadioRelayRadius = 42f;
                     p.AllowDisconnectedLocalFlank = true;
                     p.PreferAmbushWhenAlone = true;
@@ -583,10 +642,12 @@ namespace EasyRed2HumanAI
                     p.ScavengeAndResupplyMult = 0.95f;
                     p.ComradeAidAndDragMult = 1.18f;
                     p.AttritionPivotThreshold = 6.5f;
+                    p.SurrenderSuppDelta = -4f;
                     break;
 
                 case "Italy":
                     // Regio Esercito: Strongest emplacement/artillery staffing & prepared defense, officer-dependent when isolated
+                    p.NationSpecial = NationSpecialKind.ItalySpecialistEmplacement;
                     p.RadioRelayRadius = 40f;
                     p.AllowDisconnectedLocalFlank = false;
                     p.GarrisonSquadRatio = 0.28f;
@@ -663,6 +724,10 @@ namespace EasyRed2HumanAI
                 p.FragFlushCostMult = 0.80f;
                 p.ScavengeAndResupplyMult = 0.80f;
                 p.ComradeAidAndDragMult = 0.80f;
+            }
+            else if (f == "Italy" && theater.Year > 0 && theater.Year <= 1942)
+            {
+                p.SurrenderSuppDelta -= 3f;
             }
             else if (f == "Ussr" &&
                      (theater.Map == Gamemap.Stalingrad ||
@@ -861,6 +926,21 @@ namespace EasyRed2HumanAI
                 p.LeaderAuraMult = Mathf.Clamp(p.LeaderAuraMult, 0.75f, 1.45f);
             }
 
+            // Late-War Pacific / Gen. Kuribayashi Defense-in-Depth (Iwo Jima, Peleliu, Okinawa, 1945):
+            // Must run AFTER Atmosphere switch so PacificBunkerAndNightGyokusai never re-enables banzai charges.
+            bool isJapanDef = f == "Japan" &&
+                              !string.IsNullOrEmpty(theater.DefendersFactionId) &&
+                              AiCore.AreSameSideFactions(faction, theater.DefendersFactionId);
+            if (isJapanDef && IsLateWarPacificAttritionBattle(in theater))
+            {
+                p.AllowGyokusaiDesperation = false;
+                p.GarrisonSquadRatio = Mathf.Min(0.40f, p.GarrisonSquadRatio + 0.14f);
+                p.EmplacementSearchMult = Mathf.Min(1.55f, p.EmplacementSearchMult * 1.25f);
+                p.OverwatchHoldCostMult = Mathf.Max(0.60f, p.OverwatchHoldCostMult * 0.80f);
+                p.PreferAmbushWhenAlone = true;
+                p.SurrenderSuppDelta += 14f;
+            }
+
             _factionProfileCache[faction] = p;
             return p;
         }
@@ -880,6 +960,8 @@ namespace EasyRed2HumanAI
         public static int SoloBanzaisPreventedCount { get; private set; }
         public static int FootBotUnsticksCount { get; private set; }
         public static int StuckSurrendersCount { get; private set; }
+        public static int BuildingStrongpointsClaimedCount { get; private set; }
+        public static int BuildingBunkerDownsCount { get; private set; }
 
         internal static readonly Dictionary<IntPtr, float> _nextSquadRadioScavengeTime = new Dictionary<IntPtr, float>(64);
 
@@ -927,8 +1009,11 @@ namespace EasyRed2HumanAI
             _nextSquadVoiceTime.Clear();
             _nextSquadRadioScavengeTime.Clear();
             ClearBarrageCoordinationCaches();
+            ClearHqMapNetCache();
             FootBotUnsticksCount = 0;
             StuckSurrendersCount = 0;
+            BuildingStrongpointsClaimedCount = 0;
+            BuildingBunkerDownsCount = 0;
             _nextGlobalBotWeaponPickupTime = 0f;
         }
 

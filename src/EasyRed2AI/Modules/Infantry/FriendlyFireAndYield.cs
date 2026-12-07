@@ -377,6 +377,33 @@ namespace EasyRed2HumanAI
             return false;
         }
 
+        private static bool IsPointBlockingFireLine(
+            Vector3 pt,
+            Vector3 gunPos,
+            Vector3 fireDir,
+            float maxCheckDist,
+            float allowedConeDeg,
+            float corridorRange,
+            float lateralRadius,
+            bool allowBarrelOverlap)
+        {
+            Vector3 toGun = pt - gunPos;
+            float forwardDist = Vector3.Dot(toGun, fireDir);
+            float lateralDist = Vector3.Cross(fireDir, toGun).magnitude;
+
+            if (allowBarrelOverlap && forwardDist >= -0.18f && forwardDist <= 0.10f && lateralDist <= 0.28f)
+                return true;
+
+            if (forwardDist <= 0.10f || forwardDist >= maxCheckDist)
+                return false;
+
+            if (forwardDist <= corridorRange && lateralDist <= lateralRadius)
+                return true;
+
+            float angle = Vector3.Angle(toGun, fireDir);
+            return angle <= allowedConeDeg;
+        }
+
         private static bool CheckSingleFriendlyInCone(
             Vector3 gunPos,
             Vector3 fireDir,
@@ -391,18 +418,12 @@ namespace EasyRed2HumanAI
             Vector3 friendPos = friend.GetCenterOfUnit();
             Vector3 toFriend = friendPos - gunPos;
             float distSq = toFriend.sqrMagnitude;
-            if (distSq > maxCheckDist * maxCheckDist || distSq < 0.04f)
+            if (distSq > (maxCheckDist + 1.0f) * (maxCheckDist + 1.0f))
                 return false;
-
-            float forwardDist = Vector3.Dot(toFriend, fireDir);
-            if (forwardDist <= 0.1f || forwardDist >= maxCheckDist)
-                return false;
-
-            float angle = Vector3.Angle(toFriend, fireDir);
-            float lateralDist = Vector3.Cross(fireDir, toFriend).magnitude;
 
             float effCorridor = corridorWidth;
             float corridorRange = 8.0f;
+            bool inGroundVehicle = false;
             if (friend.IsOnVehicle())
             {
                 Vehicle fv = friend.GetCurrentVehicle();
@@ -413,16 +434,52 @@ namespace EasyRed2HumanAI
                         : IntPtr.Zero;
                     if (shooterVehPtr != fv.Pointer)
                     {
+                        inGroundVehicle = true;
                         effCorridor = Mathf.Max(corridorWidth, 1.65f);
                         corridorRange = 14.0f;
                     }
                 }
             }
 
-            if (angle <= allowedConeDeg || (forwardDist <= corridorRange && lateralDist <= effCorridor))
+            if (!inGroundVehicle && distSq < 0.02f)
+                return false;
+
+            // Check BOTH torso and helmet/headGearPos (with tight point-blank barrel overlap)
+            // so a crouched teammate pressed next to the barrel cannot take point-blank fire to the helmet.
+            bool torsoHit = IsPointBlockingFireLine(
+                friendPos,
+                gunPos,
+                fireDir,
+                maxCheckDist,
+                allowedConeDeg,
+                corridorRange,
+                effCorridor,
+                allowBarrelOverlap: false);
+
+            bool headHit = false;
+            Vector3 headPos = friendPos;
+            if (!torsoHit)
+            {
+                Transform hg = friend.headGearPos;
+                bool hasExplicitHeadBone = hg != null && hg.Pointer != IntPtr.Zero;
+                headPos = hasExplicitHeadBone ? hg.position : (friendPos + Vector3.up * 0.42f);
+                float headLateralRadius = Mathf.Max(0.42f, effCorridor * 0.72f);
+                headHit = IsPointBlockingFireLine(
+                    headPos,
+                    gunPos,
+                    fireDir,
+                    maxCheckDist,
+                    allowedConeDeg,
+                    corridorRange,
+                    headLateralRadius,
+                    allowBarrelOverlap: hasExplicitHeadBone);
+            }
+
+            if (torsoHit || headHit)
             {
                 Vector3 right = shooter.transform.right;
-                float side = Vector3.Dot(toFriend, right);
+                Vector3 refVec = (torsoHit ? friendPos : headPos) - (gunPos - fireDir * 0.35f);
+                float side = Vector3.Dot(refVec, right);
                 sidestepDir = side >= 0f ? -right : right;
                 return true;
             }

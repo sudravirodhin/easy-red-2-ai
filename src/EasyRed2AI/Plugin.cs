@@ -37,7 +37,7 @@ namespace EasyRed2HumanAI
     {
         public const string PluginGuid = "com.antigravity.easyred2.humanai";
         public const string PluginName = "Easy Red 2 - Battle Hardened";
-        public const string PluginVersion = "1.0.6";
+        public const string PluginVersion = "1.1.0";
 
         internal static Plugin Instance;
         internal static new ManualLogSource Log;
@@ -173,6 +173,7 @@ namespace EasyRed2HumanAI
             SafePatch(typeof(VeteranAndTacticsPatches.Squad_TaskCanStillAttract_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Squad_UnitCanChangeCover_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Squad_SendUnitsToVehicle_Patch));
+            SafePatch(typeof(VeteranAndTacticsPatches.SyncSoldier_SyncSay_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Squad_OrderLeaveVehicle_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Squad_OrderRepairVehicle_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Squad_GetMechanic_Patch));
@@ -294,6 +295,7 @@ namespace EasyRed2HumanAI
             SafePatch(typeof(VeteranAndTacticsPatches.SyncSoldier_SetControlledByPlayer_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.PlayerController_SetPlayer_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.MiniMapGUI_ShowPlayerList_Patch));
+            SafePatch(typeof(VeteranAndTacticsPatches.PlayerGUI_RefreshSendAllOrSquadText_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Soldier_UseSyryngeCR_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.GameStatistics_OnAlliedRevived_Patch));
 

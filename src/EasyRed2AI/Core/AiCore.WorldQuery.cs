@@ -1335,6 +1335,56 @@ namespace EasyRed2HumanAI
             return false;
         }
 
+        private struct RecentSmokeThrowEntry
+        {
+            public Vector3 Pos;
+            public float ExpireTime;
+            public int SideIdx;
+        }
+
+        private static readonly RecentSmokeThrowEntry[] _recentSmokeThrows = new RecentSmokeThrowEntry[16];
+        private static int _recentSmokeThrowCursor;
+
+        public static void ClearRecentSmokeThrows()
+        {
+            Array.Clear(_recentSmokeThrows, 0, _recentSmokeThrows.Length);
+            _recentSmokeThrowCursor = 0;
+        }
+
+        public static void RecordRecentSmokeThrow(Vector3 landingPos, int sideIdx, float now)
+        {
+            int idx = _recentSmokeThrowCursor;
+            _recentSmokeThrowCursor = (idx + 1) & 15;
+            _recentSmokeThrows[idx] = new RecentSmokeThrowEntry
+            {
+                Pos = landingPos,
+                ExpireTime = now + 22.0f,
+                SideIdx = sideIdx
+            };
+        }
+
+        public static bool HasActiveOrPendingSmokeNear(Vector3 myPos, Vector3 landingPos, int sideIdx, float now, float radius = 17.5f)
+        {
+            if (IsPointInsideSmoke(landingPos) || IsSegmentCrossingSmoke(myPos, landingPos))
+                return true;
+
+            float radiusSq = radius * radius;
+            for (int i = 0; i < _recentSmokeThrows.Length; i++)
+            {
+                ref RecentSmokeThrowEntry e = ref _recentSmokeThrows[i];
+                if (e.ExpireTime <= now)
+                    continue;
+                if (e.SideIdx >= 0 && sideIdx >= 0 && e.SideIdx != sideIdx)
+                    continue;
+
+                float dx = e.Pos.x - landingPos.x;
+                float dz = e.Pos.z - landingPos.z;
+                if (dx * dx + dz * dz <= radiusSq && Abs(e.Pos.y - landingPos.y) <= 5.0f)
+                    return true;
+            }
+            return false;
+        }
+
         public static bool IsPointInsideSmoke(Vector3 pos)
         {
             int smokeMask = GetSmokeOcclusionMask();
@@ -2865,6 +2915,7 @@ namespace EasyRed2HumanAI
             public Vector3 Pos;
             public string Faction;
             public bool IsPlayer;
+            public int OwnerActorNr;
             public bool IsOnVehicle;
             public bool IsSquadLeader;
             public bool IsRadioman;
@@ -3086,8 +3137,13 @@ namespace EasyRed2HumanAI
 
                             Vector3 uPos = GetCachedPosition(uHandles, frame);
                             bool isHuman = IsAnyHumanPlayerSoldier(uHandles);
+                            int ownerActorNr = 0;
                             if (isHuman)
+                            {
                                 isPlayerInSq = true;
+                                SyncSoldier synForActor = GetCachedSoldierSyncher(uHandles);
+                                ownerActorNr = synForActor != null ? synForActor.OwnerActorNr : 0;
+                            }
                             bool isOnVeh = IsOnVehicleFast(u);
                             Vehicle uVeh = isOnVeh ? u.GetCurrentVehicle() : null;
                             VehicleFastHandles uVh = IsUnityAlive(uVeh) ? GetOrCreateVehicleHandles(uVeh) : null;
@@ -3146,6 +3202,7 @@ namespace EasyRed2HumanAI
                                 Pos = uPos,
                                 Faction = GetCachedFaction(uHandles, now),
                                 IsPlayer = isHuman,
+                                OwnerActorNr = ownerActorNr,
                                 IsOnVehicle = isOnVeh,
                                 IsSquadLeader = leaderAlive && uHandles.Ptr == leaderHandles.Ptr,
                                 IsRadioman = uIsRadioman,
@@ -4378,6 +4435,7 @@ namespace EasyRed2HumanAI
             _watchObjectiveSnapshotCount = 0;
             _nextVehicleAnomalyScanTime = 0f;
             ClearCoverReservations();
+            ClearRecentSmokeThrows();
             VeteranAndTacticsPatches.ClearActiveLiveGrenades();
             ResetMatchTelemetryAndExceptions();
         }

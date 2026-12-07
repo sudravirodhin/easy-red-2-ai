@@ -1056,17 +1056,56 @@ namespace EasyRed2HumanAI
 
                 if (_activeRpcSender != null && !_activeRpcSender.IsLocal)
                 {
-                    string senderLabel = _activeRpcSender.IsMasterClient
-                        ? "Enemy Fire (Host/AI)"
-                        : (!string.IsNullOrWhiteSpace(_activeRpcSender.NickName) ? _activeRpcSender.NickName : "Remote Player");
+                    bool isHostSender = _activeRpcSender.IsMasterClient;
+                    bool isFriendlyFire = false;
+                    bool inVehicle = false;
+                    int distMeters = 0;
+                    string nick = !string.IsNullOrWhiteSpace(_activeRpcSender.NickName) ? _activeRpcSender.NickName : "Remote Player";
+                    string remoteWep = null;
+
+                    AiCore.EnsureWorldSnapshot();
+                    int senderActorNr = _activeRpcSender.ActorNumber;
+                    Soldier victimPtrCheck = victim;
+                    Vector3 victimPos = (victimPtrCheck.transform != null) ? victimPtrCheck.transform.position : Vector3.zero;
+                    int solCount = AiCore.WorldSoldierCount;
+                    var soldiers = AiCore.WorldSoldiers;
+                    for (int i = 0; i < solCount; i++)
+                    {
+                        ref AiCore.SoldierSnapshot ss = ref soldiers[i];
+                        if (!ss.IsPlayer || ss.OwnerActorNr != senderActorNr || ss.Ref == null || ss.Ref.Pointer == IntPtr.Zero)
+                            continue;
+
+                        if (!string.IsNullOrEmpty(ss.Faction) && !string.IsNullOrEmpty(victim.faction))
+                            isFriendlyFire = AiCore.AreSameSideFactions(ss.Faction, victim.faction);
+
+                        if (victim.transform != null)
+                            distMeters = Mathf.Max(0, Mathf.RoundToInt(Vector3.Distance(ss.Pos, victimPos)));
+
+                        inVehicle = ss.IsOnVehicle;
+                        remoteWep = GetShooterWeaponOrVehicleName(ss.Ref);
+                        break;
+                    }
+
+                    string weaponSource;
+                    string hitDetail;
+                    if (isHostSender && string.IsNullOrEmpty(remoteWep))
+                    {
+                        weaponSource = "Enemy Fire";
+                        hitDetail = string.Empty;
+                    }
+                    else
+                    {
+                        weaponSource = !string.IsNullOrEmpty(remoteWep) ? $"{nick} ({remoteWep})" : nick;
+                        hitDetail = isFriendlyFire ? "Friendly Fire" : (inVehicle ? "Vehicle Fire" : "Enemy Player Fire");
+                    }
 
                     DamageAttribution rpcAttr = new DamageAttribution
                     {
                         IsSelfInflicted = false,
-                        IsFriendlyFire = false,
-                        WeaponOrSource = senderLabel,
-                        HitDetail = isFatalRpc ? "Fatal Remote Hit" : "Remote Hit",
-                        DistanceMeters = 0,
+                        IsFriendlyFire = isFriendlyFire,
+                        WeaponOrSource = weaponSource,
+                        HitDetail = hitDetail,
+                        DistanceMeters = distMeters,
                         Timestamp = now,
                         CausedBleeding = victim.isBleeding,
                         WasIncapacitated = victim.IsInjured,

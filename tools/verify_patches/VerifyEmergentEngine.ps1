@@ -1159,6 +1159,107 @@ $partB
                     $"{decUrgent.Step0} ({decUrgent.Reason})");
             }
 
+            // 12. Kuribayashi Late-War Pacific Doctrine & Nation Specials
+            Console.WriteLine("[Group 12] Kuribayashi Late-War Pacific & Nation Specials");
+            var savedTheater = AiCore.CurrentTheater;
+            int savedGen = AiCore.BattleTheaterGeneration;
+            try
+            {
+                AiCore.CurrentTheater = new AiCore.BattleTheaterSnapshot
+                {
+                    Year = 1945,
+                    InvadersFactionId = "UnitedStates_allies",
+                    DefendersFactionId = "Japan_axis",
+                    LocationLower = "iwo jima suribachi",
+                    IsJungleOrAtollMap = true,
+                    Atmosphere = AiCore.BattleAtmosphereArchetype.PacificBunkerAndNightGyokusai
+                };
+                AiCore.BattleTheaterGeneration++;
+                var kuriIwo = VeteranAndTacticsPatches.GetFactionCommandProfile("Japan_axis");
+                Check("Kuribayashi 1945 Iwo Jima disables Japan Gyokusai & boosts garrison/emplacement/ambush",
+                    kuriIwo.NationSpecial == VeteranAndTacticsPatches.NationSpecialKind.JapanLastStandBanzai &&
+                    !kuriIwo.AllowGyokusaiDesperation &&
+                    kuriIwo.PreferAmbushWhenAlone &&
+                    kuriIwo.GarrisonSquadRatio >= 0.30f &&
+                    kuriIwo.EmplacementSearchMult >= 1.25f &&
+                    kuriIwo.SurrenderSuppDelta >= 20f,
+                    $"gyok={kuriIwo.AllowGyokusaiDesperation} gar={kuriIwo.GarrisonSquadRatio:F2} emp={kuriIwo.EmplacementSearchMult:F2} surfD={kuriIwo.SurrenderSuppDelta:F0}");
+
+                AiCore.CurrentTheater = new AiCore.BattleTheaterSnapshot
+                {
+                    Year = 1944,
+                    InvadersFactionId = "UnitedStates_allies",
+                    DefendersFactionId = "Japan_axis",
+                    LocationLower = "peleliu ridge",
+                    IsJungleOrAtollMap = true,
+                    Atmosphere = AiCore.BattleAtmosphereArchetype.PacificBunkerAndNightGyokusai
+                };
+                AiCore.BattleTheaterGeneration++;
+                var pelJpn = VeteranAndTacticsPatches.GetFactionCommandProfile("Japan_axis");
+                Check("Late-war 1944 Peleliu disables banzai charges on Japan defenders", !pelJpn.AllowGyokusaiDesperation);
+
+                AiCore.CurrentTheater = new AiCore.BattleTheaterSnapshot
+                {
+                    Year = 1944,
+                    InvadersFactionId = "UnitedStates_allies",
+                    DefendersFactionId = "Japan_axis",
+                    LocationLower = "kwajalein atoll",
+                    IsJungleOrAtollMap = true,
+                    Atmosphere = AiCore.BattleAtmosphereArchetype.PacificBunkerAndNightGyokusai
+                };
+                AiCore.BattleTheaterGeneration++;
+                var kwajJpn = VeteranAndTacticsPatches.GetFactionCommandProfile("Japan_axis");
+                Check("Early/Mid 1944 Kwajalein preserves Japan AllowGyokusaiDesperation", kwajJpn.AllowGyokusaiDesperation);
+
+                AiCore.CurrentTheater = new AiCore.BattleTheaterSnapshot { Year = 1941, InvadersFactionId = "England_allies", DefendersFactionId = "Italy_axis" };
+                AiCore.BattleTheaterGeneration++;
+                var earlyIta = VeteranAndTacticsPatches.GetFactionCommandProfile("Italy_axis");
+                var earlyFr = VeteranAndTacticsPatches.GetFactionCommandProfile("France_allies");
+                var earlyPl = VeteranAndTacticsPatches.GetFactionCommandProfile("Poland_allies");
+                var manch = VeteranAndTacticsPatches.GetFactionCommandProfile("Manchukuo_axis");
+                var gerSpec = VeteranAndTacticsPatches.GetFactionCommandProfile("Germany_axis");
+                var ukSpec = VeteranAndTacticsPatches.GetFactionCommandProfile("England_allies");
+                var usSpec = VeteranAndTacticsPatches.GetFactionCommandProfile("UnitedStates_allies");
+                var ussrSpec = VeteranAndTacticsPatches.GetFactionCommandProfile("Ussr_allies");
+                var gurkSpec = VeteranAndTacticsPatches.GetFactionCommandProfile("Gurkha_allies");
+                Check("NationSpecial assignments & morale deltas match v1.1.0 doctrine",
+                    gerSpec.NationSpecial == VeteranAndTacticsPatches.NationSpecialKind.GermanyBlitzkrieg &&
+                    usSpec.NationSpecial == VeteranAndTacticsPatches.NationSpecialKind.UsFireSupportPrep &&
+                    ukSpec.NationSpecial == VeteranAndTacticsPatches.NationSpecialKind.UkWholeSquadPush &&
+                    earlyIta.NationSpecial == VeteranAndTacticsPatches.NationSpecialKind.ItalySpecialistEmplacement &&
+                    earlyIta.SurrenderSuppDelta < 0f &&
+                    earlyFr.NationSpecial == VeteranAndTacticsPatches.NationSpecialKind.FranceFortifiedDefense &&
+                    earlyFr.SurrenderSuppDelta == 5f &&
+                    ussrSpec.NationSpecial == VeteranAndTacticsPatches.NationSpecialKind.UssrRelentlessSmg &&
+                    gurkSpec.NationSpecial == VeteranAndTacticsPatches.NationSpecialKind.EliteCqbGurkhaNz &&
+                    earlyPl.SurrenderSuppDelta == 6f && earlyPl.LeaderAuraMult >= 1.12f &&
+                    manch.SurrenderSuppDelta == -4f);
+
+                // US Fire Support Prep: hold behind active friendly prep barrage outside objective + HE boost in Tier 3
+                var usHoldInp = new EmergentEngine.EmergentInput
+                {
+                    Now = 160f, InCover = true, HasObjectiveTask = true, ObjectiveDist = 55f, InsideObjectiveZone = false,
+                    ObjectiveUrgency = 0.55f, HasLastKnownThreat = true, LastKnownThreatDist = 60f, SmoothedHarmNow = 0.12f,
+                    NationSpecial = (byte)VeteranAndTacticsPatches.NationSpecialKind.UsFireSupportPrep,
+                    FriendlyPrepBarrageActive = true
+                };
+                var wUs = EmergentEngine.ComputeWeights(in usSpec, VeteranAndTacticsPatches.SoldierPersonality.Rifleman_Regular, 0.5f, 777u);
+                var decUsHold = EmergentEngine.EvaluateDeliberative(in usHoldInp, in wUs, default, 160f);
+                Check("UsFireSupportPrep holds in cover while friendly HE barrage hits target zone",
+                    decUsHold.Step0 == EmergentEngine.EmergentActionId.HoldAndFight,
+                    $"{decUsHold.Step0} ({decUsHold.Reason})");
+
+                var t3Us = EmergentEngine.EvaluateTier3Net(new EmergentEngine.Tier3NetInput { ActiveSquads = 4, LaneHarmHeat = 0.72f, ArtilleryAvailable = true, SmokeAvailable = true }, in usSpec);
+                Check("UsFireSupportPrep Tier3 selects ArtilleryHE with US prep priority",
+                    t3Us.PrimaryLever == EmergentEngine.Tier3NetLever.ArtilleryHE,
+                    $"{t3Us.PrimaryLever} ({t3Us.Reason})");
+            }
+            finally
+            {
+                AiCore.CurrentTheater = savedTheater;
+                AiCore.BattleTheaterGeneration = savedGen + 1;
+            }
+
             Console.WriteLine("============================================================");
             Console.WriteLine($"VerifyEmergentEngine: {_passed} passed, {_failed} failed");
             return _failed == 0 ? 0 : 1;

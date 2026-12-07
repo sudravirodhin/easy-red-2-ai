@@ -19,6 +19,7 @@ $tbFile   = Join-Path $workspace "src\EasyRed2AI\Modules\MacroAndVehicles\Turret
 $cfgHudFile = Join-Path $workspace "src\EasyRed2AI\UI\ConfigMenuAndHud.cs"
 $tnFile   = Join-Path $workspace "src\EasyRed2AI\Modules\Goap\TeamNetAndSquadCommand.cs"
 $emFile   = Join-Path $workspace "src\EasyRed2AI\Modules\Emergent\EmergentRuntimeBridge.cs"
+$sqMapFile = Join-Path $workspace "src\EasyRed2AI\UI\SquadMapAndWorldMarkers.cs"
 $pluginFile = Join-Path $workspace "src\EasyRed2AI\Plugin.cs"
 $buildDir = Join-Path $workspace "build"
 New-Item -ItemType Directory -Force -Path $buildDir | Out-Null
@@ -56,6 +57,11 @@ $wqBarrelPart = Slice-LinesBetween $wqLines '^\s*public static float GetBarrelHe
 $wqSmokeRiskPart = Slice-LinesBetween $wqLines '^\s*public static bool EvaluateBlindSmokeTraversalRisk\(' '^\s*public static bool IsBlindSmokePathHighRisk\(' -2
 $wqProxWakePart = Slice-LinesBetween $wqLines '^\s*internal static bool ShouldTriggerCloseProximityWake\(' '^\s*private static void EnqueueCloseProximityUrgentWakes\(' -2
 $wqCoverResvPart = Slice-LinesBetween $wqLines '^\s*internal struct CoverReservationEntry\b' '^\s*// Cover Reservation Unity / IL2CPP Integration Helpers' -2
+$wqSmokeDedupPart = Slice-LinesBetween $wqLines '^\s*private struct RecentSmokeThrowEntry\b' '^\s*public static bool IsPointInsideSmoke\(' -2
+
+$sqMapLines = Get-Content $sqMapFile
+$hqStructPart = Slice-LinesBetween $sqMapLines '^\s*internal const int HqMapNetMaxSquads\b' '^\s*private static HqMapNetSnapshot _hqNetSide0;' -2
+$hqPayloadPart = Slice-LinesBetween $sqMapLines '^\s*internal static string SerializeHqSnapshotPayload\(' '^\s*private static bool TryParseIntoExistingHqSnapshot\(' -2
 
 $goapLines = Get-Content $goapFile
 $goapPartA = Slice-LinesBetween $goapLines '^\s*internal enum SquadNetDirective' 'public Vector3 MoveOverrideDest;' 1
@@ -81,13 +87,13 @@ $locCloseFlankPart = Slice-LinesBetween $locLines '^\s*internal static bool Shou
 
 $ffLines = Get-Content $ffFile
 $ffWallPart = Slice-LinesBetween $ffLines '^\s*internal static bool IsBotGunClippedThroughWall\(' '^\s*private static bool IsFriendlyInLineOfFire\(' -2
-$ffConePart = Slice-LinesBetween $ffLines '^\s*private static bool CheckSingleFriendlyInCone\(' '^\s*private static void TryNudgeFriendlyOutOfFireCone\(' -2
+$ffConePart = Slice-LinesBetween $ffLines '^\s*private static bool IsPointBlockingFireLine\(' '^\s*private static void TryNudgeFriendlyOutOfFireCone\(' -2
 
 $stLines = Get-Content $stFile
 $stStealthPart = Slice-LinesBetween $stLines '^\s*internal static bool EvaluateTacticalStealthCrouch\(' '^\s*internal static bool ShouldBotStealthCrouch\(' -2
 $stProneSafetyPart = Slice-LinesBetween $stLines '^\s*internal static bool EvaluateProneSafetyVsWin\(' '^\s*internal static bool ShouldBotChooseOrStayProneForSafety\(' -2
 $stLofPart = Slice-LinesBetween $stLines '^\s*private static bool HasClearLineOfFireAtHeight\(' '^\s*private static bool TrySidestepWallObstruction\(' -2
-$stHvtPart = Slice-LinesBetween $stLines '^\s*internal static bool DoesFactionTargetUnarmedMedics\(' '^\s*private static bool HasFriendlyCombatArmorWithin\(' -2
+$stHvtPart = Slice-LinesBetween $stLines '^\s*internal static bool DoesFactionTargetUnarmedMedics\(' '^\s*internal static void TryUpdateSquadBuildingStrongpoint\(' -2
 $stSettlePart = Slice-LinesBetween $stLines '^\s*internal static float ComputeCoverSettleDuration\(' '^\s*internal static bool IsCoverSpotVantageOrWindow\(' -2
 $stReactDelayPart = Slice-LinesBetween $stLines '^\s*internal static float EvaluateInfantrySightReactionDelay\(' '^\s*\[HarmonyPatch\(typeof\(SoldierAI\), nameof\(SoldierAI\.RotateAndFireToward\)\)\]' -4
 
@@ -290,6 +296,8 @@ $harnessCs = @"
 #pragma warning disable 0649, 0414
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.Text;
 using UnityEngine;
 
 namespace Il2CppInterop.Runtime.InteropTypes.Arrays
@@ -361,6 +369,7 @@ namespace UnityEngine
         public static float Clamp(float v, float mn, float mx) => v < mn ? mn : (v > mx ? mx : v);
         public static float Clamp01(float v) => Clamp(v, 0f, 1f);
         public static float Lerp(float a, float b, float t) => a + (b - a) * Clamp01(t);
+        public static int RoundToInt(float v) => (int)MathF.Round(v);
     }
 
     public enum QueryTriggerInteraction { UseGlobal = 0, Ignore = 1, Collide = 2 }
@@ -716,6 +725,7 @@ public class Soldier
     public bool IsAlive = true;
     public bool IsHumanPlayer;
     public Transform transform = new Transform();
+    public Transform headGearPos;
     public SoldierPose m_pose = SoldierPose.Idle;
     public float LeanAngle;
     public bool isInBodyAnimation;
@@ -972,6 +982,9 @@ namespace EasyRed2HumanAI
             return MathF.Acos(Mathf.Clamp(Vector3.Dot(f, d), -1f, 1f)) * (180f / MathF.PI);
         }
 
+        public static bool IsPointInsideSmoke(Vector3 pos) => false;
+        public static bool IsSegmentCrossingSmoke(Vector3 a, Vector3 b) => false;
+
 $wqEnvPart
 $wqIgnoreColPart
 
@@ -979,8 +992,27 @@ $aiFovPart
 $wqBarrelPart
 $wqSnapProbe
 $wqSmokeRiskPart
+$wqSmokeDedupPart
 $wqProxWakePart
 $wqCoverResvPart
+    }
+
+    internal static class EmergentEngine
+    {
+        public enum Tier3NetLever : byte
+        {
+            None = 0,
+            SmokeBarrage = 1,
+            ArtilleryHE = 2,
+            TankDispatch = 3,
+            ArmorInfantryPair = 4,
+            CasVector = 5,
+            AtCounterRoute = 6,
+            MassAssault = 7,
+            HoldAndFormUp = 8,
+            ShiftAxisFlank = 9,
+            AnvilAssign = 10
+        }
     }
 
     public static partial class VisionPatches
@@ -1027,6 +1059,9 @@ $stSettlePart
 $stReactDelayPart
 $locVaultArcPart
 $locCloseFlankPart
+$hqStructPart
+        private static readonly StringBuilder _hqNetSb = new StringBuilder(512);
+$hqPayloadPart
 
         public static bool TestIsMuzzleBlockedByWall(Soldier shooter, Vector3 targetPos, float dist, bool targetIsVehicle = false) =>
             IsMuzzleBlockedByWall(shooter, targetPos, dist, targetIsVehicle);
@@ -2741,6 +2776,111 @@ $locCloseFlankPart
                     AiCore.ClearCoverReservations();
                     Assert(AiCore.ActiveCoverReservationCount == 0 && !AiCore.IsCombatCoverReservedByOther(cov1, botB, 121f),
                         "11P ClearCoverReservations must reset count and dictionary cleanly!");
+
+                    // 11Q. v1.1.0 Playtest Fixes, HQ Map Net Round-Trip & Nation Special Edge Checks
+                    // 1) Helmet-inclusive FF cone: crouched friendly tucked at (0.08, 1.20, 0.20) in front/beside barrel while torso is 0.90m off-axis
+                    Soldier shooterSol = new Soldier();
+                    Soldier friendSol = new Soldier
+                    {
+                        CenterPos = new Vector3(0.90f, 0.55f, -0.10f),
+                        headGearPos = new Transform { position = new Vector3(0.08f, 1.20f, 0.25f) }
+                    };
+                    bool helmetBlocked = VeteranAndTacticsPatches.TestCheckSingleFriendlyInCone(
+                        new Vector3(0f, 1.20f, 0f),
+                        new Vector3(0f, 0f, 1f),
+                        25f,
+                        10f,
+                        0.45f,
+                        shooterSol,
+                        friendSol,
+                        out _);
+                    friendSol.headGearPos.position = new Vector3(0.05f, 1.20f, 0.02f);
+                    bool barrelHelmetBlocked = VeteranAndTacticsPatches.TestCheckSingleFriendlyInCone(
+                        new Vector3(0f, 1.20f, 0f),
+                        new Vector3(0f, 0f, 1f),
+                        25f,
+                        10f,
+                        0.45f,
+                        shooterSol,
+                        friendSol,
+                        out _);
+                    friendSol.headGearPos.position = new Vector3(2.20f, 1.20f, 0.25f);
+                    bool helmetClear = VeteranAndTacticsPatches.TestCheckSingleFriendlyInCone(
+                        new Vector3(0f, 1.20f, 0f),
+                        new Vector3(0f, 0f, 1f),
+                        25f,
+                        10f,
+                        0.45f,
+                        shooterSol,
+                        friendSol,
+                        out _);
+                    Assert(helmetBlocked && barrelHelmetBlocked && !helmetClear,
+                        $"11Q Helmet-inclusive FF check must trigger on friendly headGearPos in cone or barrel overlap and clear once stepped aside (blocked={helmetBlocked}, barrel={barrelHelmetBlocked}, clear={helmetClear})!");
+
+                    // 2) Spatial smoke throw deduplication
+                    AiCore.ClearRecentSmokeThrows();
+                    AiCore.RecordRecentSmokeThrow(new Vector3(50f, 0f, 50f), 0, 100f);
+                    Assert(AiCore.HasActiveOrPendingSmokeNear(Vector3.zero, new Vector3(56f, 0f, 52f), 0, 105f) &&
+                           !AiCore.HasActiveOrPendingSmokeNear(Vector3.zero, new Vector3(56f, 0f, 52f), 1, 105f) &&
+                           !AiCore.HasActiveOrPendingSmokeNear(Vector3.zero, new Vector3(95f, 0f, 52f), 0, 105f) &&
+                           !AiCore.HasActiveOrPendingSmokeNear(Vector3.zero, new Vector3(56f, 0f, 52f), 0, 125f),
+                        "11Q Smoke spatial dedup must dedupe same-side nearby pending throws and expire/isolate across sides & distances!");
+
+                    // 3) Radio-Gated M-Map HQ Net payload round-trip
+                    var hqSnap = new VeteranAndTacticsPatches.HqMapNetSnapshot
+                    {
+                        HasData = true,
+                        SideIdx = 1,
+                        ActiveLever = EmergentEngine.Tier3NetLever.ArtilleryHE,
+                        SquadCount = 2,
+                        Squads = new[]
+                        {
+                            new VeteranAndTacticsPatches.HqMapNetSquadEntry
+                            {
+                                Callsign = "Alpha,1|A",
+                                Role = VeteranAndTacticsPatches.HqMapNetRoleCode.Building,
+                                X = 123.4f,
+                                Z = -456.6f,
+                                TargetX = 210f,
+                                TargetZ = -300f
+                            },
+                            new VeteranAndTacticsPatches.HqMapNetSquadEntry
+                            {
+                                Callsign = "Bravo",
+                                Role = VeteranAndTacticsPatches.HqMapNetRoleCode.Flank,
+                                X = 10f,
+                                Z = 20f,
+                                TargetX = 95f,
+                                TargetZ = 140f
+                            }
+                        }
+                    };
+                    string hqPayload = VeteranAndTacticsPatches.SerializeHqSnapshotPayload(in hqSnap);
+                    bool hqParsedOk = VeteranAndTacticsPatches.TryParseHqSnapshotPayload(hqPayload, out var hqParsed);
+                    Assert(hqParsedOk &&
+                           hqParsed.HasData &&
+                           hqParsed.SideIdx == 1 &&
+                           hqParsed.ActiveLever == EmergentEngine.Tier3NetLever.ArtilleryHE &&
+                           hqParsed.SquadCount == 2 &&
+                           hqParsed.Squads[0].Callsign == "Alpha 1 A" &&
+                           hqParsed.Squads[0].Role == VeteranAndTacticsPatches.HqMapNetRoleCode.Building &&
+                           Mathf.Abs(hqParsed.Squads[0].X - 123f) <= 1f &&
+                           Mathf.Abs(hqParsed.Squads[0].TargetZ - (-300f)) <= 1f &&
+                           hqParsed.Squads[1].Role == VeteranAndTacticsPatches.HqMapNetRoleCode.Flank,
+                        $"11Q HQ Map Net payload round-trip failed (payload='{hqPayload}')!");
+
+                    // 4) Nation Specials physics hooks: Gurkha/NZ -12% CQB reaction edge & Italy +14 MG/AT HVT priority
+                    float stdCqb12 = VeteranAndTacticsPatches.EvaluateInfantrySightReactionDelay(
+                        12f, 45f, 0.5f, false, false, false, true, false, false, false, false, 0f, 0.5f, false);
+                    float gurkhaCqb12 = VeteranAndTacticsPatches.EvaluateInfantrySightReactionDelay(
+                        12f, 45f, 0.5f, false, false, false, true, false, false, false, false, 0f, 0.5f, true);
+                    float baseMgHvt = VeteranAndTacticsPatches.ComputeInfantryHvtScore(
+                        50f, true, false, false, false, false, false, false, true, false, false, 0.5f, false, false);
+                    float italyMgHvt = VeteranAndTacticsPatches.ComputeInfantryHvtScore(
+                        50f, true, false, false, false, false, false, false, true, false, false, 0.5f, false, true);
+                    Assert(gurkhaCqb12 >= 0.12f && gurkhaCqb12 < stdCqb12 &&
+                           Mathf.Abs((italyMgHvt - baseMgHvt) - 14.0f) < 0.01f,
+                        $"11Q Nation Specials physics checks failed (std12={stdCqb12:F3}, gurk12={gurkhaCqb12:F3}, baseMg={baseMgHvt:F1}, itaMg={italyMgHvt:F1})!");
                 }
                 finally
                 {

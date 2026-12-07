@@ -5,6 +5,46 @@ For pre-compiled downloads, see **[GitHub Releases](https://github.com/sudraviro
 
 ---
 
+## `v1.1.0` — Playtest Polish, Welcome Field Guide, Radio-Gated `M`-Map HQ Net, Kuribayashi Late-War Doctrine, Nation Specials & Building Strongpoints
+
+### Pillar 1 — Playtest Fixes (`2ndarium` Co-op Session & 92-Min Live Audit)
+* **Cover-Settling & Anti-Restlessness (`StanceAndCoverTactics.cs`, `EmergentDecisionCore.cs`)**:
+  * Fixed out-of-combat cover churn by moving intact-cover integrity checks + `CoverSettledUntil` / `LastCoverEngageTime` tracking ABOVE the stance `if / else if` chain and verifying physical cover shelter via a 3-ray fan + downward berm/foxhole rim probe. Strengthened `CoverSettledHold` & `PostKillOrContactHold` margins in `HoldAndFight` vs `AdvanceObjective`.
+* **Halftrack / APC `"Get In"` Boarding & Vanilla Co-op Relay (`EmplacementAndCrewBoarding.cs`, `VehicleRoadkillAndRightOfWay.cs`, `EmergentRuntimeBridge.cs`, `Plugin.cs`)**:
+  * Exempted bots actively boarding or repairing a vehicle—plus parked vehicles moving `< 0.75 m/s`—from `FriendlyRightOfWay` corridor evasion shoves so full squads can board friend-driven halftracks instead of forming a perimeter outside.
+  * Fixed explicit player `"Get In"` boarding eligibility when `veh.HasSpace()` is true (`IsVehicleCoverUnavailableForBots`), skipped 90s unreachable blacklisting on player/explicitly ordered vehicles, added `ExecuteHostSquadBoardVehicleOrder` (`40s` timeout + path refresh), and patched `SyncSoldier.SyncSay` (`SyncSoldier_SyncSay_Patch`) to translate `"getIn"` voice commands from vanilla Co-op clients into host squad boarding orders.
+* **Helmet-Inclusive Friendly Fire Safety (`FriendlyFireAndYield.cs`)**:
+  * Added `IsPointBlockingFireLine` and updated `CheckSingleFriendlyInCone` to test BOTH torso (`GetCenterOfUnit`) and helmet (`headGearPos`) starting `0.35m` behind the muzzle tip so crouched teammates tucked beside a rifle barrel never take point-blank fire to the helmet.
+* **Smoke Stacking Deduplication & `SmokeBarrage` Rebalance (`AiCore.WorldQuery.cs`, `TeamNetAndSquadCommand.cs`, `EmergentDecisionCore.cs`)**:
+  * Added 16-slot ring buffer (`RecordRecentSmokeThrow` / `HasActiveOrPendingSmokeNear`) preventing multiple squadmates from throwing overlapping smoke grenades at the same `17.5m` sector, synchronized `SmokeActiveUntil` cooldowns on immediate tactical fallbacks, and rebalanced Tier-3 `ArtilleryHE` vs `SmokeBarrage` thresholds.
+* **Vanilla NRE Fix, English `[team]` Chat Label & Remote Kill Attribution (`TeamNetAndSquadCommand.cs`, `CoopSessionAndScoreboard.cs`, `DeathScreenAndAttribution.cs`, `AiCore.WorldQuery.cs`)**:
+  * Guarded `Squad.Leader_OrderAttackCurrentTask` against vanilla IL2CPP NullReferenceExceptions (`Squad_Leader_OrderAttackCurrentTask_Patch`), replaced empty English `"chat_faction"` `"[]"` team-chat brackets with `"[team]"` (`PlayerGUI_RefreshSendAllOrSquadText_Patch`), and resolved remote Co-op/PvP attackers via cached `SoldierSnapshot.OwnerActorNr` + `GetShooterWeaponOrVehicleName` for accurate weapon, FF flag, and distance instead of `"Fatal Remote Hit"`.
+
+### Pillar 2 — Onboarding & HQ Radio Net Visibility (`ConfigMenuAndHud.cs`, `SquadMapAndWorldMarkers.cs`, `TeamNetAndSquadCommand.cs`, `SpectatorCommandNetOverlay.cs`, `VisionConfig.cs`)
+* **One-Time Main Menu Welcome & Field Guide (`ShowStartupFieldGuide`)**:
+  * Displays once on Main Menu launch (automatically suppressed during live benchmarks or headless/dedicated hosts), includes a personal thank-you note signed **`— Sudra`**, summarizes core systems and hotkeys (`F6`, `M`, `F5`, `F7`, `F8`, `F10`), auto-persists `false` on dismiss (`Esc`/`X`/buttons), and remains reopenable or toggleable anytime via `F6 -> Field Guide` or Tab 5 (`5. Optimizations & QoL`).
+* **Radio-Gated `M` Tactical Map HQ Net (`EnableRadioMapHqOverlay` & `EnableCoopVanillaHqRadioChat`)**:
+  * While the player squad has a live Radioman or vehicle radio (or when spectating), opening `M` projects an **HQ Situation Card** (Atmosphere, Tier-3 directive, connected callsign) and color-coded squad route arrows/role pills (`PUSH`, `ANVIL`, `FLANK`, `GARR`, `BLDG`, `WDRW`) cleanly across map zoom/pan, synced in Co-op via Photon Room properties (`bh_hq0`/`bh_hq1`). When radio links are lost, the map displays `"NO SIGNAL"`; Host Co-op also relays major Tier-3 HQ shifts as `[HQ Radio]` text chat to unmodded vanilla clients.
+
+### Pillar 3 — Tactical Depth & Historical Authenticity (`GoapDefinitionsAndPlanner.cs`, `StanceAndCoverTactics.cs`, `CloseCombatAndSupport.cs`, `EmergentDecisionCore.cs`, `EmergentRuntimeBridge.cs`)
+* **Late-War Pacific / Gen. Kuribayashi Defense-in-Depth (`vros`)**:
+  * Iwo Jima, Peleliu, Okinawa, and `1945+` Japan defenders now forbid wasteful banzai charges (`AllowGyokusaiDesperation = false` applied after Atmosphere rules), increasing garrison ratio, static emplacement staffing, overwatch grit, and ambush discipline.
+* **Asymmetric Nation Specials & Morale Calibration (`2ndarium`)**:
+  * Wired `NationSpecialKind` across `Germany` (`GermanyBlitzkrieg` armor-paired advance/flank momentum), `USA` (`UsFireSupportPrep` HE prep boost & hold-behind-barrage), `UK` (`UkWholeSquadPush` `2x` section cohesion), `Japan` (early-war close encircled last-stand Banzai swap), `Italy` (`ItalySpecialistEmplacement` `+14` HVT priority vs enemy MG/AT + early-war `<=1942` morale shift), `France` (`FranceFortifiedDefense` cover grit, `0` accuracy cheats), `USSR` (`UssrRelentlessSmg` CQB push), `Gurkha` & `NewZealand` (`EliteCqbGurkhaNz` `-12%` CQB reaction edge floored `>= 0.12s`), plus `Poland` and `Manchukuo` morale tuning.
+* **Squad-Level Building Occupation & Bunker-Down (`BldgGarr` / `BunkDn`, `2ndarium`)**:
+  * Objective/defending squads claim clustered `>= 3`-node indoor buildings (`HasLowCeilingOverhead(5.5f)`), seating MGs/Marksmen/Riflemen at windows and SMGs/Assaulters at interior doors/stairs, and triggering `8s` **Bunker-Down** cover shifts off exposed windows when threatened by enemy armor (`<= 45m`) or shelling (`<= 35m`). Surfacing `BldgGarr` / `BunkDn` in Heartbeat & `F10` HUD.
+
+### Community Credits
+* Special thanks to **`2ndarium`** (creator of *AI Rescue System* and generous Co-op playtest reports on halftracks, smoke, helmet FF, buildings, and nation doctrines), **`vros`** (stack compatibility stress testing and late-war Pacific/Kuribayashi historical guidance), and **`MeguminAura`** (AI behavior tuning feedback).
+
+### Release Status & Verification Receipts
+* **Release Status:** Passes all automated QA, static IL2CPP/leak audits, 687-battle deterministic loss simulations, and live `1920x1080` benchmarks (`PatchErrs: 0`); **pending live human & Co-op playtest feedback**.
+* **Static & IL2CPP Safety (`.\build.ps1`):** `216` HarmonyPatch signatures (`0` mismatches), `20` NativeDetours (`0` mismatches), `9` Animator literals (`0` mismatches), `68` static `IntPtr` dicts & `25` sets (`0` leaks), `12` Co-op bot-RPC sites (`0` unthrottled), `0` IL2CPP footguns, and `--review-map --section dead` (`0` unread config keys, `0` low-ref state fields).
+* **Offline Suites (`.\build.ps1 -Test`):** `80/80` `VerifyEmergentEngine.ps1`, `725` assertions in `VerifyPhysicsAndAcoustics.ps1` (`0` failures), `687` simulated battles (`8,302,579` plans, `0/8` loss counters, `8/8` determinism, `229/229` divergence, `9.5%` stalemates `65/687`, `99.2%` plausible deaths), and `Run-EmergentPathAudit.ps1` (`CRITICAL:0 HIGH:0 MEDIUM:0`).
+* **Live Uncapped `1920x1080` Bench (`PatchErrs: 0`, `0` mod exceptions):** **Bastogne** `156.6 FPS` (`ModCPU: 0.53ms/f`, `0` `.NET 6` GCs), **Kwajalein** `270.4 FPS` (`ModCPU: 0.46ms/f`, `0` `.NET 6` GCs), **Stalingrad** `258.8 FPS` (`ModCPU: 0.43ms/f`), plus **Stalingrad `UiShowcase`** (`259.8 FPS`, `ModCPU: 0.59ms/f`, visually verifying Welcome Field Guide, `F6` Tab 5, `F10` `BldgGarr:2`, and `M`-Map HQ Command Net overlay).
+
+---
+
 ## `v1.0.6` — Two-Tier Cover Reservation & Anti-Stacking System, 1 Hz Cover-Stack Audit & Doctrines/Personalities Guide
 * **Two-Tier Cover Reservation & Spatial Anti-Stacking (`AiCore.WorldQuery.cs`, `StanceAndCoverTactics.cs`, `Plugin.cs`)**:
   * Added zero-alloc cover reservation registry (`CoverHardOverlapRadius = 1.15m`, `CoverPreferredSpacingRadius = 2.15m`, `CoverHumanPlayerSpacingRadius = 1.05m`, `CoverReservationVerticalTolerance = 1.65m`, single `_coverReservationSlotByCoverPtr` dictionary cleared on scene/cache clear with swap-with-last removal and live refresh inside `EnsureWorldSnapshot`).

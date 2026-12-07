@@ -3016,5 +3016,29 @@ namespace EasyRed2HumanAI
                 catch { }
             }
         }
+
+        [HarmonyPatch(typeof(PlayerGUI), nameof(PlayerGUI.RefreshSendAllOrSquadText))]
+        public static class PlayerGUI_RefreshSendAllOrSquadText_Patch
+        {
+            public static void Postfix()
+            {
+                try
+                {
+                    if (!VisionConfig.EnableMod.Value)
+                        return;
+
+                    PlayerGUI pg = PlayerGUI.instance;
+                    if (pg == null || pg.sendAllOrFaction == null)
+                        return;
+
+                    string cur = pg.sendAllOrFaction.text;
+                    if (string.Equals(cur, "[]", StringComparison.Ordinal))
+                    {
+                        pg.sendAllOrFaction.text = "[team]";
+                    }
+                }
+                catch { }
+            }
+        }
     }
 }
