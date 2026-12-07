@@ -727,7 +727,7 @@ namespace EasyRed2HumanAI
             public float UnderFireUntil;
             public float UnderFireStartedAt;
             public float UnderFireWakeAt;
-            public float LastAlertStartSeen;
+            public float LastProximityWakeTime;
             public float NextNearMissAlertTime;
             public float NextIncomingFireSuppressTime;
             public float NextBlastMaskCheckTime;
@@ -834,6 +834,8 @@ namespace EasyRed2HumanAI
             public float PendingThrowFaceUntil;
             public float PointBlankFaceUntil;
             public Vector3 PointBlankFaceDir;
+            public float MovingFireSpeedMult;
+            public Vector3 MovingFireTargetPos;
         }
 
         internal struct SoldierGoapState
@@ -7269,7 +7271,7 @@ namespace EasyRed2HumanAI
 
                     int targetBgFootTicks = _extraSeqTickCredit >= 1.0f ? 2 : 1;
 
-                    bool hasUrgentWake = _urgentUnderFireWakeCount > 0 && players < 4 && dt < 0.020f;
+                    bool hasUrgentWake = _urgentUnderFireWakeCount > 0 && ((players < 4 && dt < 0.020f) || (players >= 4 && dt < 0.0175f));
                     if (!hasUrgentWake && targetBgFootTicks <= 1)
                         return;
 

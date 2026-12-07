@@ -5,6 +5,23 @@ For pre-compiled downloads, see **[GitHub Releases](https://github.com/sudraviro
 
 ---
 
+## `v1.0.5` — Responsive Human Reaction Pipeline, Live Aim-Lock, Close/Acoustic Urgent Wakes & Moving-CQB Fixes
+* **Live `aimingEnemy` Refresh & Single-Authority Human Reaction (`StanceAndCoverTactics.cs`, `FriendlyFireAndYield.cs`, `Plugin.cs`)**:
+  * Fixed vanilla's #1 close-range stare deadlock where `SoldierAI.RotateAndFireToward` (`0x18055E6F7`) rotates a bot straight onto a player/target yet refuses to fire for a full extra `SequentialUpdate` queue cycle (`+1.0s–2.0s`) waiting for `SequentialUpdate` (`0x18055FD6E`) to flip `aimingEnemy = true`; `TryRefreshLiveAimingEnemy` now refreshes `aimingEnemy` (and keeps `pointGunEndTime` armed) live once muzzle alignment reaches `<= 20°` (`<= 10m`) / `<= 16°` (`> 10m`).
+  * Added `Soldier_SetAlertedFor_Patch` (`Plugin.cs` -> `213` Harmony patches) to unlock vanilla's `2.5s` `alertStartTime` statue gate on Tick 1 in a single pass instead of stalling `> 30m` first contacts across 2–3 queue cycles, removed redundant Stage 1 pre-delays in `SoldierAI_SequentialUpdate_Patch.Prefix`, unconditionally neutralized vanilla's `0.8s–3.0s` `nextAvailableShotFires` injection in `Postfix`, and anchored `SightReaction` via `FirstSpotTargetPtr` / `FirstSpotTime` so latency starts on first sight rather than stacking after turn/movement delays.
+  * Added `EvaluateInfantrySightReactionDelay` removing the `0.00s` `<= 6m` blind spot in favor of a genuine human reflex floor (`0.12s–0.28s` within `<= 6m`, `0.10s` rapid CQB switch, `<= 0.18s` under-fire attacker, `0.22s–0.35s` CQB cap `6–14m`, and `0.12s–0.65s` mid/long watching vs. caught-out).
+* **Close-Proximity & Acoustic Urgent Brain Wakes (`AiCore.WorldQuery.cs`, `AiCore.cs`, `ThreatMemoryAndWatchSectors.cs`)**:
+  * Added zero-alloc `EnqueueCloseProximityUrgentWakes` (`ShouldTriggerCloseProximityWake`) piggybacked on the `0.32s` `WorldSnapshot`: wakes unengaged bots when an enemy enters their frontal vision cone (`<= 25m`, `<= 85°` half-angle) or moves loudly at point-blank (`<= 6m` standing or crouch-sprinting), while preserving rear crouch-walk and prone stealth flanking (`unwoken`).
+  * Wired `TryEnqueueAcousticUrgentWake` when turning toward close audible footsteps/gunfire (`<= 18m`) and allowed up to 1 urgent wake per smooth frame in `4+` player Co-op lobbies under the `0.45ms` frame ceiling.
+* **Moving-Bot Close-Contact Deadzone & 2s Parity Bypass (`LocomotionAndVaulting.cs`, `ThreatMemoryAndWatchSectors.cs`, `AiCore.cs`)**:
+  * Added `ShouldHaltMovingBotForCloseFlank` in `SoldierAI.IsMoveTime` so moving bots immediately halt to face off-axis (`> 52°`) close enemies within `<= 10m` (unless diving `<= 5m` into cover under fire or busy with priority medical/repair/evasion actions), tightened non-cover waypoint cover-dive overrides, and enabled standing hipfire LOF fallback at `targetDist <= 18.0f` instead of locking into a `2.4s` blind sprint when low rubble blocks a crouched shot.
+  * Extended forward (`<= 52°`) moving CQB fire in `SoldierAI.MovementRoutine` from `8.5m` to `14.0m` (`16.0m` charging) via `MoveFPSOptimized` + `RotateAndFireToward` (catch-up mode `5` on `SoldierCombatState`), bypassing vanilla's hidden 2s ON / 2s OFF firing parity flip (`0x18055D552–0x18055D5DE`).
+* **Verification & Live Bench Receipts (`VerifyEmergentEngine.ps1`, `VerifyPhysicsAndAcoustics.ps1`, `Run-LiveBench.ps1`)**:
+  * Expanded `VerifyPhysicsAndAcoustics.ps1` to **`712`** assertions (new source guards + Suite `11O` reaction floor, wake stealth preservation & close flank halt tests), alongside **`74/74`** `VerifyEmergentEngine.ps1`, **`687`** simulated battles (`8,359,489` plans, `0/8` loss counters, `9.3%` stalemates, `99.2%` plausible deaths), `CRITICAL:0 HIGH:0 MEDIUM:0` in `Run-EmergentPathAudit.ps1`, and `0` unread config/dead state fields in `--review-map`.
+  * Confirmed live in `1920x1080` uncapped bench runs on **Kwajalein** (`8,796` frames, `195.6 FPS` summary / `203.1` table avg, `ModCPU: 0.55ms/f`, `0` `.NET 6` GCs, `PatchErrs: 0`) and **Bastogne** (`8,297` frames, `184.5 FPS` summary / `188.8` table avg, `ModCPU: 0.48ms/f`, `PatchErrs: 0`).
+
+---
+
 ## `v1.0.4` — Settled Cover & Quiet Overwatch Holds, Post-Kill Consolidation & Invader Anti-Solo-Charge Discipline
 * **Settled Cover & Quiet Overwatch Hold Timers (`AiCore.cs`, `StanceAndCoverTactics.cs`, `VehicleRoadkillAndRightOfWay.cs`)**:
   * Fixed the dead-setter bug where `SoldierStanceState.CoverSettledUntil` was checked across `Squad.UnitCanChangeCover`, calm scavenging, and acoustic peeking without ever being assigned; added `SettledCoverPtr` and `LastCoverEngageTime` directly on `SoldierStanceState` (`0` new static dictionaries).

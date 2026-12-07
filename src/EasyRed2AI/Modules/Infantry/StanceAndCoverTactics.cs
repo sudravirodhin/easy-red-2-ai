@@ -2705,6 +2705,34 @@ namespace EasyRed2HumanAI
             }
         }
 
+        private static IntPtr _activeSequentialUpdateSoldierPtr;
+
+        // =====================================================================
+        // PATCH 1A: Soldier.SetAlertedFor (Single-Pass Cold-Alert Unlock)
+        // Eliminates the 2-cycle queue stall (> 30m) where vanilla calls
+        // SetAlertedFor() mid-GetBestVisibleEnemy and rejects the target for 2.5s
+        // before SequentialUpdate.Prefix ever sees now < alertEndTime.
+        // =====================================================================
+        [HarmonyPatch(typeof(Soldier), nameof(Soldier.SetAlertedFor))]
+        public static class Soldier_SetAlertedFor_Patch
+        {
+            public static void Postfix(Soldier __instance)
+            {
+                if (_activeSequentialUpdateSoldierPtr == IntPtr.Zero ||
+                    ReferenceEquals(__instance, null) ||
+                    __instance.Pointer != _activeSequentialUpdateSoldierPtr ||
+                    !VisionConfig.EnableMod.Value ||
+                    !VisionConfig.EnableDynamicHumanReactionTime.Value)
+                {
+                    return;
+                }
+
+                float unlockedStart = AiCore.FastTime - 2.55f;
+                if (__instance.alertStartTime > unlockedStart)
+                    __instance.alertStartTime = unlockedStart;
+            }
+        }
+
         // =====================================================================
         // PATCH 1: SoldierAI.SequentialUpdate
         // =====================================================================
@@ -2727,6 +2755,7 @@ namespace EasyRed2HumanAI
             public static bool Prefix(SoldierAI __instance, out SequentialUpdateState __state)
             {
                 __state = default;
+                _activeSequentialUpdateSoldierPtr = IntPtr.Zero;
                 long modPreStart = HitchProfiler.BeginModScope();
                 bool runVanilla = true;
                 try
@@ -2794,52 +2823,21 @@ namespace EasyRed2HumanAI
                     }
 
                     // Eliminate vanilla's 2.5s SetAlertedFor statue freeze (Soldier.GetBestVisibleEnemy @ 0x18074B4A8)
-                    // while preserving a realistic human Stage 1 visual recognition window:
-                    //   - Under active fire: 0.14s - 0.24s (never force a second 1.5s cycle once elapsed)
-                    //   - Watching (in cover / bipod / squad aware): 0.18s - 0.32s
-                    //   - Caught Out (moving / patrolling out of contact): 0.30s - 0.56s
+                    // in a single pass so SightReaction in RotateAndFireToward is the single authoritative reaction clock.
+                    _activeSequentialUpdateSoldierPtr = h.Ptr;
                     AiCore.SoldierFastHandles preH = h;
-                    float nowSeq = Time.time;
-                    if (VisionConfig.EnableDynamicHumanReactionTime.Value && nowSeq < soldier.alertEndTime)
+                    float nowSeq = AiCore.FastTime;
+                    if (VisionConfig.EnableDynamicHumanReactionTime.Value)
                     {
-                        float vet01 = GetVeterancy01(soldier);
-                        float microJitter = (AiCore.GetDeterministicHash(soldier.Pointer, 173) & 15) * 0.011f;
-                        bool isWatching = !__instance.IsMoving() &&
-                                          (hasActiveContact || isSquadAware || soldier.IsOnCover() || soldier.UsingBipod() || preH.Vision.StationaryWatch.HasWatchDir);
-                        bool underActiveFire = nowSeq < preH.Vision.UnderFireUntil;
-
-                        if (preH.Vision.LastAlertStartSeen <= 0f || soldier.alertStartTime > preH.Vision.LastAlertStartSeen + 0.25f)
-                            preH.Vision.LastAlertStartSeen = soldier.alertStartTime;
-
-                        float stage1Delay = underActiveFire
-                            ? (Mathf.Lerp(0.24f, 0.14f, vet01) + microJitter * 0.45f)
-                            : (isWatching
-                                ? (Mathf.Lerp(0.21f, 0.13f, vet01) + microJitter * 0.45f)
-                                : (Mathf.Lerp(0.46f, 0.30f, vet01) + microJitter));
-                        if (isWatching)
-                            stage1Delay *= 0.88f;
-                        if (AiCore.IsAsymmetricDefender(soldier))
-                            stage1Delay *= 0.85f;
-                        float trueElapsed = nowSeq - preH.Vision.LastAlertStartSeen;
-                        if (underActiveFire && preH.Vision.UnderFireStartedAt > 0f)
-                            trueElapsed = Mathf.Max(trueElapsed, nowSeq - preH.Vision.UnderFireStartedAt);
-
-                        if (trueElapsed >= stage1Delay)
+                        if (nowSeq < soldier.alertEndTime)
                         {
                             float unlockedStart = nowSeq - 2.55f;
                             if (soldier.alertStartTime > unlockedStart)
                                 soldier.alertStartTime = unlockedStart;
                         }
-                        else
-                        {
-                            float maxStartTime = nowSeq - (2.50f - (stage1Delay - trueElapsed));
-                            if (soldier.alertStartTime > maxStartTime)
-                                soldier.alertStartTime = maxStartTime;
-                        }
                     }
                     else
                     {
-                        preH.Vision.LastAlertStartSeen = 0f;
                         if (VisionConfig.EnableThreatSectorConcentration.Value &&
                             (hasActiveContact || isSquadAware || soldier.GetSuppressionValue() >= 3f))
                         {
@@ -2864,7 +2862,10 @@ namespace EasyRed2HumanAI
                         __state.WasBleeding = true;
                     }
                 }
-                catch { }
+                catch
+                {
+                    _activeSequentialUpdateSoldierPtr = IntPtr.Zero;
+                }
                 finally
                 {
                     HitchProfiler.EndModScope(HitchBucket.ModSeqUpdate, modPreStart);
@@ -2876,6 +2877,7 @@ namespace EasyRed2HumanAI
 
             public static void Postfix(SoldierAI __instance, SequentialUpdateState __state)
             {
+                _activeSequentialUpdateSoldierPtr = IntPtr.Zero;
                 if (__state.VanillaStartStamp > 0L)
                     HitchProfiler.End(HitchBucket.VanSoldierSeq, __state.VanillaStartStamp);
 
@@ -3049,16 +3051,26 @@ namespace EasyRed2HumanAI
                     }
 
                     // Neutralize vanilla SoldierAI.SequentialUpdate's 0.8s-3.0s nextAvailableShotFires freeze (0x18055F225)
-                    // on brief 1-tick LOS flickers or wide target changes so RotateAndFireToward's SightReaction is the single
-                    // authority for human reaction timing (while preserving grenade-throw and stance-drop fire holds).
-                    if (VisionConfig.EnableDynamicHumanReactionTime.Value &&
-                        curVisPtr != IntPtr.Zero &&
-                        nowTgtHold >= h.Combat.ThrowFireHoldUntil &&
-                        nowTgtHold >= h.Stance.StanceDropHoldFireUntil &&
-                        __instance.nextAvailableShotFires > __state.PrevNextAvailableShotFires + 0.05f &&
-                        __instance.nextAvailableShotFires > nowTgtHold + 0.55f)
+                    // unconditionally when EnableDynamicHumanReactionTime is enabled so SightReaction is the single
+                    // authority for human reaction timing (while preserving grenade-throw and stance-drop fire holds),
+                    // and stamp FirstSpotTime so reaction latency begins when the bot actually spots the target.
+                    if (VisionConfig.EnableDynamicHumanReactionTime.Value && curVisPtr != IntPtr.Zero)
                     {
-                        __instance.nextAvailableShotFires = Mathf.Max(__state.PrevNextAvailableShotFires, nowTgtHold + 0.12f);
+                        if (nowTgtHold >= h.Combat.ThrowFireHoldUntil &&
+                            nowTgtHold >= h.Stance.StanceDropHoldFireUntil &&
+                            __instance.nextAvailableShotFires > __state.PrevNextAvailableShotFires + 0.05f)
+                        {
+                            __instance.nextAvailableShotFires = __state.PrevNextAvailableShotFires;
+                        }
+
+                        InfantrySightReactionState rSnap = h.Combat.SightReaction;
+                        if ((rSnap.FirstSpotTargetPtr != curVisPtr || rSnap.FirstSpotTime <= 0f || (nowTgtHold - rSnap.FirstSpotTime) > 2.2f) &&
+                            (curVisPtr != rSnap.LastTargetPtr || rSnap.LastSeenTime <= 0f || (nowTgtHold - rSnap.LastSeenTime) > 2.2f))
+                        {
+                            rSnap.FirstSpotTargetPtr = curVisPtr;
+                            rSnap.FirstSpotTime = nowTgtHold;
+                            h.Combat.SightReaction = rSnap;
+                        }
                     }
 
                     // Record visual contact for 15m Local Contact Callouts & Last-Known Suppression
@@ -4407,12 +4419,111 @@ namespace EasyRed2HumanAI
             }
         }
 
+        internal static float EvaluateInfantrySightReactionDelay(
+            float dist,
+            float turnDeg,
+            float vet01,
+            bool isMoving,
+            bool isWatchingSector,
+            bool inActiveFirefight,
+            bool isNewTarget,
+            bool isGunner,
+            bool usingBipod,
+            bool rapidCqbSwitch,
+            bool acquiringUnderFireShooter,
+            float suppression,
+            float jitter01)
+        {
+            if (dist <= 6.0f)
+            {
+                if (rapidCqbSwitch)
+                    return 0.10f;
+                if (acquiringUnderFireShooter)
+                    return AiCore.Lerp(0.16f, 0.10f, vet01);
+
+                float closeBase = isWatchingSector
+                    ? AiCore.Lerp(0.16f, 0.11f, vet01)
+                    : (AiCore.Lerp(0.20f, 0.13f, vet01) + AiCore.Clamp01(turnDeg / 135.0f) * 0.09f + (isMoving ? 0.03f : 0f));
+                return AiCore.Clamp(closeBase + AiCore.Clamp01(jitter01) * 0.03f, 0.12f, 0.28f);
+            }
+
+            float baseDelay;
+            if (inActiveFirefight && isNewTarget)
+            {
+                if (turnDeg <= 26.0f)
+                    baseDelay = AiCore.Lerp(0.18f, 0.10f, vet01) + (turnDeg / 26.0f) * 0.06f;
+                else
+                    baseDelay = AiCore.Lerp(0.24f, 0.15f, vet01) + AiCore.Clamp01((turnDeg - 26.0f) / 110.0f) * 0.18f;
+            }
+            else if (isWatchingSector)
+            {
+                baseDelay = AiCore.Lerp(0.20f, 0.12f, vet01) + (dist > 95.0f ? 0.06f : 0f);
+            }
+            else
+            {
+                baseDelay = AiCore.Lerp(0.38f, 0.24f, vet01) +
+                            AiCore.Clamp01(turnDeg / 135.0f) * 0.20f +
+                            (isMoving ? 0.08f : 0f) +
+                            ((isGunner && !usingBipod) ? 0.08f : 0f) -
+                            ((dist <= 12.0f && !isGunner) ? 0.06f : 0f);
+            }
+
+            if (!acquiringUnderFireShooter && suppression >= 18.0f)
+            {
+                baseDelay += AiCore.Clamp01((suppression - 18.0f) / 60.0f) * 0.10f;
+            }
+
+            float minFloor = (inActiveFirefight || acquiringUnderFireShooter || rapidCqbSwitch) ? 0.10f : 0.12f;
+            float totalDelay = AiCore.Clamp(baseDelay + AiCore.Clamp01(jitter01) * 0.09f, minFloor, 0.65f);
+
+            if (dist <= 14.0f)
+            {
+                if (rapidCqbSwitch)
+                    totalDelay = AiCore.Min(totalDelay, 0.10f);
+                else if (acquiringUnderFireShooter)
+                    totalDelay = AiCore.Min(totalDelay, 0.18f);
+                else
+                    totalDelay = AiCore.Min(totalDelay, AiCore.Lerp(0.35f, 0.22f, vet01));
+            }
+            else if (acquiringUnderFireShooter)
+            {
+                totalDelay = AiCore.Min(totalDelay, dist <= 18.0f ? 0.18f : AiCore.Lerp(0.28f, 0.14f, vet01));
+            }
+
+            return totalDelay;
+        }
+
         // =====================================================================
         // PATCH 5: SoldierAI.RotateAndFireToward
         // =====================================================================
         [HarmonyPatch(typeof(SoldierAI), nameof(SoldierAI.RotateAndFireToward))]
         public static class SoldierAI_RotateAndFireToward_Patch
         {
+            private static void TryRefreshLiveAimingEnemy(
+                SoldierAI ai,
+                Soldier soldier,
+                IntPtr curVisPtr,
+                Vector3 myPos,
+                Vector3 aimPos,
+                float dist,
+                float now)
+            {
+                if (curVisPtr == IntPtr.Zero || !ai.allowFireAtEnemy || AiCore.HasMovementsSlowedFast(soldier, now))
+                    return;
+
+                float aimThreshDeg = dist <= 10.0f ? 20.0f : 16.0f;
+                if (AiCore.HorizontalAngleToDirection(soldier, AiCore.VecSub(in aimPos, in myPos)) <= aimThreshDeg)
+                {
+                    if (!ai.aimingEnemy)
+                    {
+                        ai.aimingEnemy = true;
+                        if (!soldier.HoldsMeleeWeapon && !soldier.IsAiming)
+                            soldier.SetAiming(true);
+                    }
+                    if (!soldier.isSprinting && soldier.pointGunEndTime < now + 0.5f)
+                        soldier.pointGunEndTime = now + 2.5f;
+                }
+            }
             public static bool Prefix(SoldierAI __instance, ref Vector3 __0, float __1, out long __state)
             {
                 __state = HitchProfiler.Begin();
@@ -4490,6 +4601,11 @@ namespace EasyRed2HumanAI
                         {
                             if (prevFrameState.ClampDistForEmplacementShoot && __instance.distFromTarget < 1.62f)
                                 __instance.distFromTarget = 1.65f;
+                            if (!prevFrameState.InPointBlankMelee && curVisPtr != IntPtr.Zero && !__instance.aimingEnemy)
+                            {
+                                Vector3 myCatchPos = AiCore.GetCachedPosition(h, curFrame);
+                                TryRefreshLiveAimingEnemy(__instance, soldier, curVisPtr, myCatchPos, __0, AiCore.VecDist(in myCatchPos, in __0), now);
+                            }
                             return true;
                         }
 
@@ -4690,16 +4806,16 @@ namespace EasyRed2HumanAI
                     }
 
                     // Dynamic Human Reaction Time ("Watching vs. Caught Out"):
-                    // Uses native SoldierAI.nextAvailableShotFires (+0x6C) & shotFiresEnd (+0x70) so the bot physically
-                    // rotates its body, shoulders its weapon, and acquires a sight picture BEFORE pulling the trigger!
+                    // Single authoritative timer across all ranges anchored to FirstSpotTime; physically rotates
+                    // body, shoulders weapon, and acquires a sight picture before pulling the trigger.
                     if (VisionConfig.EnableDynamicHumanReactionTime.Value &&
-                        dist > 6.0f &&
                         curVisPtr != IntPtr.Zero)
                     {
                         IntPtr curTgtPtr = curVisPtr;
                         InfantrySightReactionState rState = h.Combat.SightReaction;
                         bool isNewTarget = curTgtPtr != rState.LastTargetPtr;
                         bool isColdReacquire = rState.LastSeenTime <= 0f || (now - rState.LastSeenTime) > 2.2f;
+                        float spotAnchor = rState.FirstSpotTime;
                         if (isNewTarget || isColdReacquire)
                         {
                             bool inActiveFirefight = !isColdReacquire && rState.LastSeenTime > 0f && (now - rState.LastSeenTime) <= 1.8f;
@@ -4708,59 +4824,50 @@ namespace EasyRed2HumanAI
                             bool isWatchingSector = !isMoving &&
                                                     turnDeg <= 32.0f &&
                                                     (AiCore.IsOnCoverFast(h) || AiCore.UsingBipodFast(soldier) || now < soldier.pointGunEndTime || h.Vision.StationaryWatch.HasWatchDir);
-                            float baseDelay;
-                            if (inActiveFirefight && isNewTarget)
-                            {
-                                if (turnDeg <= 26.0f)
-                                {
-                                    baseDelay = AiCore.Lerp(0.18f, 0.10f, vet01) + (turnDeg / 26.0f) * 0.06f;
-                                }
-                                else
-                                {
-                                    baseDelay = AiCore.Lerp(0.26f, 0.16f, vet01) + AiCore.Clamp01((turnDeg - 26.0f) / 110.0f) * 0.24f;
-                                }
-                            }
-                            else if (isWatchingSector)
-                            {
-                                baseDelay = AiCore.Lerp(0.21f, 0.12f, vet01) + (dist > 95.0f ? 0.07f : 0f);
-                            }
-                            else
-                            {
-                                baseDelay = AiCore.Lerp(0.42f, 0.27f, vet01) +
-                                            AiCore.Clamp01(turnDeg / 135.0f) * 0.24f +
-                                            (isMoving ? 0.12f : 0f);
-                                if (isGunner && !AiCore.UsingBipodFast(soldier))
-                                    baseDelay += 0.10f;
-                                else if (dist <= 12.0f && !isGunner)
-                                    baseDelay -= 0.08f;
-                            }
-
                             bool acquiringUnderFireShooter = now < h.Vision.UnderFireUntil &&
                                                              h.Vision.UnderFireAttackerPtr != IntPtr.Zero &&
                                                              curTgtPtr == h.Vision.UnderFireAttackerPtr;
                             float curSuppForReact = AiCore.GetSuppressionFast(soldier);
-                            if (!acquiringUnderFireShooter && curSuppForReact >= 18.0f)
-                            {
-                                baseDelay += AiCore.Clamp01((curSuppForReact - 18.0f) / 60.0f) * 0.14f;
-                            }
+                            float jitter01 = (AiCore.GetDeterministicHash(ptr, curTgtPtr.GetHashCode()) & 31) / 31.0f;
+                            float totalDelay = EvaluateInfantrySightReactionDelay(
+                                dist,
+                                turnDeg,
+                                vet01,
+                                isMoving,
+                                isWatchingSector,
+                                inActiveFirefight,
+                                isNewTarget,
+                                isGunner,
+                                AiCore.UsingBipodFast(soldier),
+                                rapidCqbSwitch,
+                                acquiringUnderFireShooter,
+                                curSuppForReact,
+                                jitter01);
 
-                            float jitter = (AiCore.GetDeterministicHash(ptr, curTgtPtr.GetHashCode()) & 31) * 0.0045f;
-                            float totalDelay = AiCore.Clamp(baseDelay + jitter, 0.10f, 0.92f);
-                            if (rapidCqbSwitch)
-                                totalDelay = AiCore.Min(totalDelay, 0.10f);
-                            else if (acquiringUnderFireShooter)
-                                totalDelay = AiCore.Min(totalDelay, dist <= 18.0f ? 0.18f : AiCore.Lerp(0.28f, 0.14f, vet01));
-                            else if (dist <= 14.0f)
-                                totalDelay = AiCore.Min(totalDelay, 0.26f);
+                            spotAnchor = (rState.FirstSpotTargetPtr == curTgtPtr &&
+                                          rState.FirstSpotTime > 0f &&
+                                          now >= rState.FirstSpotTime &&
+                                          (now - rState.FirstSpotTime) <= 2.2f)
+                                ? rState.FirstSpotTime
+                                : now;
+                            float targetFireAt = spotAnchor + totalDelay;
+                            if (!__instance.aimingEnemy && targetFireAt < now + 0.04f)
+                                targetFireAt = now + 0.04f;
 
-                            if (__instance.nextAvailableShotFires < now + totalDelay)
+                            if (__instance.nextAvailableShotFires < targetFireAt)
                             {
-                                __instance.nextAvailableShotFires = now + totalDelay;
+                                __instance.nextAvailableShotFires = targetFireAt;
                                 if (!inActiveFirefight || turnDeg > 12.0f)
                                 {
                                     __instance.shotFiresEnd = 0f;
                                     soldier.SetGunTriggerPressed(false);
                                 }
+                            }
+
+                            if (rState.FirstSpotTargetPtr != curTgtPtr || rState.FirstSpotTime <= 0f || (now - rState.FirstSpotTime) > 2.2f)
+                            {
+                                rState.FirstSpotTargetPtr = curTgtPtr;
+                                rState.FirstSpotTime = spotAnchor;
                             }
 
                             float commitJitter = (AiCore.GetDeterministicHash(ptr, curTgtPtr.GetHashCode() ^ 73) & 15) * 0.06f;
@@ -5178,6 +5285,11 @@ namespace EasyRed2HumanAI
                     if (soldier.isTowardWallTps)
                     {
                         soldier.isTowardWallTps = false;
+                    }
+
+                    if (!inPointBlankMelee)
+                    {
+                        TryRefreshLiveAimingEnemy(__instance, soldier, curVisPtr, myPos, __0, dist, now);
                     }
                 }
                 catch { }

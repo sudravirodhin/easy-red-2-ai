@@ -12,6 +12,19 @@ namespace EasyRed2HumanAI
 {
     public static partial class VeteranAndTacticsPatches
     {
+        internal static bool ShouldHaltMovingBotForCloseFlank(
+            float targetDist,
+            float angleDegToTarget,
+            bool isCharging,
+            bool isInCoverDiveUnderFire)
+        {
+            return targetDist > 0.1f &&
+                   targetDist <= 10.0f &&
+                   angleDegToTarget > 52.0f &&
+                   !isCharging &&
+                   !isInCoverDiveUnderFire;
+        }
+
         // =====================================================================
         // PATCH 1B: SoldierAI.IsMoveTime (Committed Bounds vs. Firing Halts)
         // Replaces vanilla's 7.0s modulo duty cycle (0x180562080: 2.5s move / 4.5s stop),
@@ -163,6 +176,43 @@ namespace EasyRed2HumanAI
 
                     bool hasPersonalCoverLock = now < h.Stance.LocalCoverProtectedUntil;
                     bool hasEnemyFire = AiCore.HasEnemyAndCanFireAtHimFast(__instance);
+                    bool isChargingNow = AiCore.IsChargingFast(h, now);
+                    bool isInCoverDiveUnderFire = destKind == AiCore.CachedDestKind.CombatCover &&
+                                                  remDistSq <= 5.0f * 5.0f &&
+                                                  (now < h.Vision.UnderFireUntil || supp >= 18f);
+                    bool exemptFromFlankHalt = AiCore.IsCarryingBodyFast(soldier) ||
+                                               soldier.isBleeding ||
+                                               destKind == AiCore.CachedDestKind.VehicleRepair ||
+                                               destKind == AiCore.CachedDestKind.MedicHeal ||
+                                               IsActivelyHeadingToEmplacement(soldier, now) ||
+                                               IsInIndividualOrGoapFallback(ptr, now) ||
+                                               (h.MoveOverride.Kind == AiCore.BotMoveOverrideKind.VehicleEvade && now < h.MoveOverride.ExpireTime) ||
+                                               (h.MoveOverride.Kind == AiCore.BotMoveOverrideKind.GrenadeReflex && now < h.MoveOverride.ExpireTime);
+
+                    if (hasEnemyFire &&
+                        !exemptFromFlankHalt &&
+                        __instance.distFromTarget > 0.1f &&
+                        __instance.distFromTarget <= 10.0f &&
+                        !IsTargetUnengageableOnFoot(__instance, soldier, ptr, now) &&
+                        AiCore.TryGetVisibleTargetCenterFast(__instance, out Vector3 closeVisPos))
+                    {
+                        Vector3 fwdRef = __instance.dir;
+                        fwdRef.y = 0f;
+                        if (AiCore.VecSqrMag(in fwdRef) < 0.01f)
+                            fwdRef = AiCore.GetCachedForward(h, frame);
+                        Vector3 toClose = AiCore.Vec3(closeVisPos.x - myPos.x, 0f, closeVisPos.z - myPos.z);
+                        float flankAngle = AiCore.VecSqrMag(in fwdRef) > 0.01f && AiCore.VecSqrMag(in toClose) > 0.01f
+                            ? AiCore.VecHorizAngle(in fwdRef, in toClose)
+                            : 0f;
+                        if (ShouldHaltMovingBotForCloseFlank(__instance.distFromTarget, flankAngle, isChargingNow, isInCoverDiveUnderFire))
+                        {
+                            h.LastMoveTimeFrame = frame;
+                            h.CachedIsMoveTimeResult = false;
+                            __result = false;
+                            return false;
+                        }
+                    }
+
                     bool hasCloseEngageableEnemy = hasEnemyFire &&
                                                    __instance.distFromTarget >= 8.5f &&
                                                    __instance.distFromTarget <= 28.0f &&
@@ -170,19 +220,12 @@ namespace EasyRed2HumanAI
                     bool inCoverNow = AiCore.IsOnCoverFast(h);
 
                     bool mustFinishMoveNow =
-                        (remDistSq <= 10.5f * 10.5f && (!hasCloseEngageableEnemy || (destKind == AiCore.CachedDestKind.CombatCover && remDistSq <= 6.5f * 6.5f))) ||
-                        (!hasPersonalCoverLock && (AiCore.IsChargingFast(h, now) || AiCore.IsSquadInChargeTimeFast(sq, now))) ||
-                        AiCore.IsCarryingBodyFast(soldier) ||
-                        soldier.isBleeding ||
-                        destKind == AiCore.CachedDestKind.VehicleRepair ||
-                        destKind == AiCore.CachedDestKind.MedicHeal ||
-                        IsActivelyHeadingToEmplacement(soldier, now) ||
-                        IsInIndividualOrGoapFallback(ptr, now) ||
+                        (remDistSq <= 10.5f * 10.5f && (!hasCloseEngageableEnemy || isInCoverDiveUnderFire)) ||
+                        (!hasPersonalCoverLock && (isChargingNow || AiCore.IsSquadInChargeTimeFast(sq, now))) ||
+                        exemptFromFlankHalt ||
                         (hasEnemyFire && __instance.distFromTarget > 0.1f && __instance.distFromTarget <= 8.5f) ||
                         (supp >= 18f && !inCoverNow && destKind == AiCore.CachedDestKind.CombatCover && remDistSq <= 9.5f * 9.5f) ||
-                        (VisionConfig.EnableBridgeCrossingDiscipline.Value && !inCoverNow && AiCore.IsOnBridgeOrNarrowCrossing(myPos)) ||
-                        (h.MoveOverride.Kind == AiCore.BotMoveOverrideKind.VehicleEvade && now < h.MoveOverride.ExpireTime) ||
-                        (h.MoveOverride.Kind == AiCore.BotMoveOverrideKind.GrenadeReflex && now < h.MoveOverride.ExpireTime);
+                        (VisionConfig.EnableBridgeCrossingDiscipline.Value && !inCoverNow && AiCore.IsOnBridgeOrNarrowCrossing(myPos));
 
                     if (mustFinishMoveNow)
                     {
@@ -357,7 +400,7 @@ namespace EasyRed2HumanAI
                                                : (moveSolH == null && moveNonUnit &&
                                                   (AiCore.GetCachedSpottableByPtr(moveVisPtr)?.IsWheeledVehicleOrTank() ?? false)));
                         clearToKneelAndFire = HasClearLineOfFireFromCrouch(soldier, tPos, targetDist, targetIsVeh) ||
-                                              (!VisionConfig.NeverShootStandingInOpen.Value && HasClearLineOfFireFromStanding(soldier, tPos, targetDist, targetIsVeh));
+                                              ((targetDist <= 18.0f || !VisionConfig.NeverShootStandingInOpen.Value) && HasClearLineOfFireFromStanding(soldier, tPos, targetDist, targetIsVeh));
                     }
 
                     if (!clearToKneelAndFire)

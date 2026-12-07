@@ -54,6 +54,7 @@ $wqIgnoreColPart = Slice-LinesBetween $wqLines '^\s*private static ColliderEnvMe
 $wqSnapProbe  = Slice-LinesBetween $wqLines '^\s*public static bool TrySnapWalkableGroundProbe\(' 'snappedGroundPos = gPt;\s*$' 2
 $wqBarrelPart = Slice-LinesBetween $wqLines '^\s*public static float GetBarrelHeightForPose\(' '^\s*return 1\.24f;' 2
 $wqSmokeRiskPart = Slice-LinesBetween $wqLines '^\s*public static bool EvaluateBlindSmokeTraversalRisk\(' '^\s*public static bool IsBlindSmokePathHighRisk\(' -2
+$wqProxWakePart = Slice-LinesBetween $wqLines '^\s*internal static bool ShouldTriggerCloseProximityWake\(' '^\s*private static void EnqueueCloseProximityUrgentWakes\(' -2
 
 $goapLines = Get-Content $goapFile
 $goapPartA = Slice-LinesBetween $goapLines '^\s*internal enum SquadNetDirective' 'public Vector3 MoveOverrideDest;' 1
@@ -75,6 +76,7 @@ $caTurretFfPart = Slice-LinesBetween $caLines '^\s*private static bool IsFriendl
 
 $locLines = Get-Content $locFile
 $locVaultArcPart = Slice-LinesBetween $locLines '^\s*private static bool HasClearVaultArcAndLanding\(' '^\s*private static bool GuardDirectMoveSegment\(' -2
+$locCloseFlankPart = Slice-LinesBetween $locLines '^\s*internal static bool ShouldHaltMovingBotForCloseFlank\(' '^\s*// PATCH 1B: SoldierAI\.IsMoveTime' -3
 
 $ffLines = Get-Content $ffFile
 $ffWallPart = Slice-LinesBetween $ffLines '^\s*internal static bool IsBotGunClippedThroughWall\(' '^\s*private static bool IsFriendlyInLineOfFire\(' -2
@@ -86,6 +88,7 @@ $stProneSafetyPart = Slice-LinesBetween $stLines '^\s*internal static bool Evalu
 $stLofPart = Slice-LinesBetween $stLines '^\s*private static bool HasClearLineOfFireAtHeight\(' '^\s*private static bool TrySidestepWallObstruction\(' -2
 $stHvtPart = Slice-LinesBetween $stLines '^\s*internal static bool DoesFactionTargetUnarmedMedics\(' '^\s*private static bool HasFriendlyCombatArmorWithin\(' -2
 $stSettlePart = Slice-LinesBetween $stLines '^\s*internal static float ComputeCoverSettleDuration\(' '^\s*internal static bool IsCoverSpotVantageOrWindow\(' -2
+$stReactDelayPart = Slice-LinesBetween $stLines '^\s*internal static float EvaluateInfantrySightReactionDelay\(' '^\s*\[HarmonyPatch\(typeof\(SoldierAI\), nameof\(SoldierAI\.RotateAndFireToward\)\)\]' -4
 
 $tnLines = Get-Content $tnFile
 $tnEnemyHealSafetyPart = Slice-LinesBetween $tnLines '^\s*internal static bool EvaluateMedicConfidentlySafeForEnemyHeal\(' '^\s*internal static bool IsMedicConfidentlySafeToHealEnemy\(' -2
@@ -237,6 +240,26 @@ if ($thmRaw -notmatch 'TryGetNearestAudibleEnemyVehicle\(' -or
     $thmRaw -notmatch 'TryGetNearestEnemyGunfirePosition\(' -or
     $thmRaw -notmatch 'NotifyProjectileImpactReaction[\s\S]*?ComputeGunfireRainMaskMultiplier\(') {
     throw "Regression: ThreatMemoryAndWatchSectors.cs must wire vehicle/gunfire hearing into watch orientation and apply rain masking to near-miss cracks!"
+}
+if ($stRaw -notmatch 'Soldier_SetAlertedFor_Patch' -or
+    $pluginRaw -notmatch 'SafePatch\(typeof\(VeteranAndTacticsPatches\.Soldier_SetAlertedFor_Patch\)\)') {
+    throw "Regression: StanceAndCoverTactics.cs must define Soldier_SetAlertedFor_Patch and Plugin.cs must register it via SafePatch!"
+}
+if ($stRaw -notmatch 'TryRefreshLiveAimingEnemy[\s\S]*?aimingEnemy\s*=\s*true' -or
+    $stRaw -notmatch 'SoldierAI_RotateAndFireToward_Patch[\s\S]*?EvaluateInfantrySightReactionDelay\(') {
+    throw "Regression: SoldierAI_RotateAndFireToward_Patch must refresh aimingEnemy live and evaluate delays via EvaluateInfantrySightReactionDelay!"
+}
+if ($wqRaw -notmatch 'ShouldTriggerCloseProximityWake\(' -or
+    $wqRaw -notmatch 'EnsureWorldSnapshot[\s\S]*?EnqueueCloseProximityUrgentWakes\(') {
+    throw "Regression: AiCore.WorldQuery.cs must define ShouldTriggerCloseProximityWake and invoke EnqueueCloseProximityUrgentWakes inside EnsureWorldSnapshot!"
+}
+if ($thmRaw -notmatch 'TryEnqueueAcousticUrgentWake\(' -or
+    $thmRaw -notmatch 'case 5:[\s\S]*?MoveFPSOptimized\(h\.Combat\.MovingFireSpeedMult') {
+    throw "Regression: ThreatMemoryAndWatchSectors.cs must invoke TryEnqueueAcousticUrgentWake and handle catch-up mode 5 for forward moving CQB fire!"
+}
+if ($locRaw -notmatch 'ShouldHaltMovingBotForCloseFlank\(' -or
+    $locRaw -notmatch 'targetDist <= 18\.0f[\s\S]*?HasClearLineOfFireFromStanding\(') {
+    throw "Regression: LocomotionAndVaulting.cs must enforce ShouldHaltMovingBotForCloseFlank and standing LOF fallback inside 18m!"
 }
 function Extract-CqbFloat {
     param([string]$Text, [string]$Pattern, [string]$Label)
@@ -946,6 +969,7 @@ $aiFovPart
 $wqBarrelPart
 $wqSnapProbe
 $wqSmokeRiskPart
+$wqProxWakePart
     }
 
     public static partial class VisionPatches
@@ -989,7 +1013,9 @@ $thmGrenadeClearancePart
 $stLofPart
 $stHvtPart
 $stSettlePart
+$stReactDelayPart
 $locVaultArcPart
+$locCloseFlankPart
 
         public static bool TestIsMuzzleBlockedByWall(Soldier shooter, Vector3 targetPos, float dist, bool targetIsVehicle = false) =>
             IsMuzzleBlockedByWall(shooter, targetPos, dist, targetIsVehicle);
@@ -2582,6 +2608,48 @@ $locVaultArcPart
                            quietReg >= 24.9f && quietDef > quietReg && quietVan > quietDef &&
                            quietAggr < quietDef && quietCaut > quietDef,
                         $"11N Cover settle durations must scale by role, state & F6 CoverDiscipline (act={actReg:F1}/{actDef:F1}/{actVan:F1}, quiet={quietReg:F1}/{quietDef:F1}/{quietVan:F1}, disc={quietAggr:F1}/{quietDef:F1}/{quietCaut:F1})!");
+
+                    // 11O. Human Sight Reaction Floor/Caps, Close-Proximity Wake (With Flank Stealth) & Close Flank Halt
+                    float pbRecruitSurprised = VeteranAndTacticsPatches.EvaluateInfantrySightReactionDelay(
+                        4.0f, 95f, 0.0f, true, false, false, true, false, false, false, false, 0f, 1.0f);
+                    float pbVetWatching = VeteranAndTacticsPatches.EvaluateInfantrySightReactionDelay(
+                        4.0f, 5f, 1.0f, false, true, false, true, false, false, false, false, 0f, 0.0f);
+                    float pbRapidSwitch = VeteranAndTacticsPatches.EvaluateInfantrySightReactionDelay(
+                        4.0f, 15f, 0.2f, false, false, true, true, false, false, true, false, 0f, 0.5f);
+                    float cqbRecruit = VeteranAndTacticsPatches.EvaluateInfantrySightReactionDelay(
+                        11.0f, 80f, 0.0f, true, false, false, true, false, false, false, false, 0f, 1.0f);
+                    float cqbVet = VeteranAndTacticsPatches.EvaluateInfantrySightReactionDelay(
+                        11.0f, 80f, 1.0f, true, false, false, true, false, false, false, false, 0f, 1.0f);
+                    float cqbUnderFire = VeteranAndTacticsPatches.EvaluateInfantrySightReactionDelay(
+                        12.0f, 110f, 0.0f, false, false, false, true, false, false, false, true, 40f, 1.0f);
+                    float longWatching = VeteranAndTacticsPatches.EvaluateInfantrySightReactionDelay(
+                        65.0f, 10f, 0.5f, false, true, false, true, false, false, false, false, 0f, 0.2f);
+                    float longCaughtOut = VeteranAndTacticsPatches.EvaluateInfantrySightReactionDelay(
+                        65.0f, 120f, 0.0f, true, false, false, true, false, false, false, false, 45f, 1.0f);
+                    Assert(pbVetWatching >= 0.119f && pbRecruitSurprised <= 0.281f && pbVetWatching < pbRecruitSurprised &&
+                           Mathf.Abs(pbRapidSwitch - 0.10f) < 1e-4f &&
+                           cqbVet <= 0.221f && cqbRecruit <= 0.351f && cqbUnderFire <= 0.181f &&
+                           longWatching >= 0.12f && longCaughtOut <= 0.651f && longWatching < longCaughtOut,
+                        $"11O SightReaction timing bounds violated (pb={pbVetWatching:F2}/{pbRecruitSurprised:F2}/{pbRapidSwitch:F2}, cqb={cqbVet:F2}/{cqbRecruit:F2}/{cqbUnderFire:F2}, long={longWatching:F2}/{longCaughtOut:F2})!");
+
+                    Vector3 bPos = new Vector3(0f, 0f, 0f);
+                    Vector3 bFwd = new Vector3(0f, 0f, 1f);
+                    Assert(AiCore.ShouldTriggerCloseProximityWake(bPos, bFwd, new Vector3(0f, 0f, 20f), SoldierPose.Prone, false) &&
+                           AiCore.ShouldTriggerCloseProximityWake(bPos, bFwd, new Vector3(4f, 0f, 2f), SoldierPose.Idle, false) &&
+                           AiCore.ShouldTriggerCloseProximityWake(bPos, bFwd, new Vector3(0f, 0f, -5f), SoldierPose.Idle, false) &&
+                           AiCore.ShouldTriggerCloseProximityWake(bPos, bFwd, new Vector3(0f, 0f, -5f), SoldierPose.Crouch, true) &&
+                           !AiCore.ShouldTriggerCloseProximityWake(bPos, bFwd, new Vector3(0f, 0f, -5f), SoldierPose.Crouch, false) &&
+                           !AiCore.ShouldTriggerCloseProximityWake(bPos, bFwd, new Vector3(0f, 0f, -5f), SoldierPose.Prone, false) &&
+                           !AiCore.ShouldTriggerCloseProximityWake(bPos, bFwd, new Vector3(0f, 0f, 28f), SoldierPose.Idle, true) &&
+                           !AiCore.ShouldTriggerCloseProximityWake(bPos, bFwd, new Vector3(0f, 8.0f, 8f), SoldierPose.Idle, false),
+                        "11O Close-proximity wake must wake frontal <=25m and loud point-blank <=6m while leaving rear crouch-walk & prone stealth flankers unwoken!");
+
+                    Assert(VeteranAndTacticsPatches.ShouldHaltMovingBotForCloseFlank(8.0f, 70f, false, false) &&
+                           !VeteranAndTacticsPatches.ShouldHaltMovingBotForCloseFlank(8.0f, 35f, false, false) &&
+                           !VeteranAndTacticsPatches.ShouldHaltMovingBotForCloseFlank(12.0f, 70f, false, false) &&
+                           !VeteranAndTacticsPatches.ShouldHaltMovingBotForCloseFlank(8.0f, 70f, true, false) &&
+                           !VeteranAndTacticsPatches.ShouldHaltMovingBotForCloseFlank(8.0f, 70f, false, true),
+                        "11O Close-flank halt must fire strictly for >52 deg <=10m non-charging non-cover-dive encounters!");
                 }
                 finally
                 {

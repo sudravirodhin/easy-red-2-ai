@@ -1989,6 +1989,18 @@ namespace EasyRed2HumanAI
                 }
             }
 
+            private static void TryEnqueueAcousticUrgentWake(AiCore.SoldierFastHandles h, SoldierAI ai, float now)
+            {
+                if (h == null || AiCore.GetRawVisibleTargetPtr(ai) != IntPtr.Zero)
+                    return;
+
+                if (now >= h.Vision.LastProximityWakeTime + 0.65f || now < h.Vision.LastProximityWakeTime)
+                {
+                    AiCore.EnqueueUrgentUnderFireWake(h, now + 0.10f);
+                    h.Vision.LastProximityWakeTime = now;
+                }
+            }
+
             public static bool Prefix(SoldierAI __instance, float __0, out MovementRoutineState __state)
             {
                 _inMovementRoutine = true;
@@ -2045,6 +2057,12 @@ namespace EasyRed2HumanAI
                                 __instance.MoveFPSOptimized(1.0f, __0);
                                 if (AiCore.VecSqrMag(in h.Combat.PointBlankFaceDir) > 0.01f)
                                     soldier.RotateToward(h.Combat.PointBlankFaceDir, __0 * 2.5f);
+                                return false;
+                            case 5:
+                                __state.PieHandled = true;
+                                __instance.MoveFPSOptimized(h.Combat.MovingFireSpeedMult, __0);
+                                if (AiCore.HasEnemyAndCanFireAtHimFast(__instance) && AiCore.GetRawVisibleTargetPtr(__instance) != IntPtr.Zero)
+                                    __instance.RotateAndFireToward(h.Combat.MovingFireTargetPos, __0);
                                 return false;
                             default:
                                 return true;
@@ -2227,12 +2245,15 @@ namespace EasyRed2HumanAI
                         return true;
                     }
 
-                    // Only permit firing on the move in genuine point-blank CQB (<= 8.5m) or final charge assault (<= 16m)
-                    // when the target lies within a natural forward 52-degree arc of travel (never sideways FPS strafing!).
+                    // Permit moving CQB fire (<= 14m, or <= 16m when charging) inside a natural 52-degree forward arc,
+                    // driving MoveFPSOptimized + RotateAndFireToward directly so vanilla's 2s OFF parity gate is bypassed.
                     float dist = __instance.distFromTarget;
+                    bool isChargingMoveFire = AiCore.IsChargingFast(h, now);
                     if (AiCore.HasEnemyAndCanFireAtHimFast(__instance) &&
                         dist > 0.1f &&
-                        (dist <= 8.5f || (AiCore.IsChargingFast(h, now) && dist <= 16.0f)) &&
+                        (dist <= 14.0f || (isChargingMoveFire && dist <= 16.0f)) &&
+                        soldier.m_pose != SoldierPose.Prone &&
+                        !AiCore.HasMovementsSlowedFast(soldier, now) &&
                         AiCore.IsUnityAlive(h.Tr) &&
                         AiCore.TryGetVisibleTargetCenterFast(__instance, out Vector3 cqbPos))
                     {
@@ -2247,8 +2268,15 @@ namespace EasyRed2HumanAI
                         Vector3 toCqb = AiCore.Vec3(cqbPos.x - myPos.x, 0f, cqbPos.z - myPos.z);
                         if (AiCore.VecSqrMag(in fwdRef) > 0.01f && AiCore.VecSqrMag(in toCqb) > 0.01f && AiCore.VecAngle(in fwdRef, in toCqb) <= 52f)
                         {
+                            float spdMult = isChargingMoveFire ? 1.0f : 0.72f;
                             __instance.moveLookingTarget = true;
-                            return true;
+                            h.Combat.MovingFireSpeedMult = spdMult;
+                            h.Combat.MovingFireTargetPos = cqbPos;
+                            h.Vision.LastMovementRoutineCatchUpMode = 5;
+                            __state.PieHandled = true;
+                            __instance.MoveFPSOptimized(spdMult, __0);
+                            __instance.RotateAndFireToward(cqbPos, __0);
+                            return false;
                         }
                     }
 
@@ -2446,6 +2474,7 @@ namespace EasyRed2HumanAI
                                 __instance.moveLookingTarget = true;
                                 if (now >= soldier.alertEndTime - 1.0f)
                                     soldier.SetAlertedFor(4.0f);
+                                TryEnqueueAcousticUrgentWake(h, __instance, now);
                             }
                         }
                     }
@@ -2561,6 +2590,7 @@ namespace EasyRed2HumanAI
                                     hasActiveWatchContact = true;
                                     if (now >= soldier.alertEndTime - 1.0f)
                                         soldier.SetAlertedFor(4.0f);
+                                    TryEnqueueAcousticUrgentWake(h, __instance, now);
                                 }
                             }
                         }

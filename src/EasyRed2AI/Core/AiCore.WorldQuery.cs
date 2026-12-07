@@ -2914,6 +2914,7 @@ namespace EasyRed2HumanAI
 
         private static readonly Dictionary<IntPtr, int> _worldSquadIndexByPtr = new Dictionary<IntPtr, int>(96);
         private static readonly HashSet<IntPtr> _seenWorldSoldierPtrs = new HashSet<IntPtr>(384);
+        private static readonly int[] _proxWakePlayerIndices = new int[16];
         private static float _lastWorldSnapshotTime = -999f;
         private static float _nextAnomalyWatchdogScanTime;
 
@@ -3359,8 +3360,148 @@ namespace EasyRed2HumanAI
                 Array.Clear(WorldSoldiers, WorldSoldierCount, prevSolCount - WorldSoldierCount);
             if (prevInjCount > WorldInjuredSoldierCount)
                 Array.Clear(WorldInjuredSoldiers, WorldInjuredSoldierCount, prevInjCount - WorldInjuredSoldierCount);
+            if (VisionConfig.EnableMod.Value &&
+                ModCompat.IsEnabled(VisionConfig.EnableAdaptiveAiTickScaling, CompatYieldFlags.AdaptiveAiTickScaling))
+            {
+                EnqueueCloseProximityUrgentWakes(now, frame);
+            }
             AuditWorldSoldiersForAnomalies(now);
             HitchProfiler.End(HitchBucket.WorldSnapshot, profSnapStart);
+        }
+
+        internal static bool ShouldTriggerCloseProximityWake(
+            Vector3 botPos,
+            Vector3 botFwd,
+            Vector3 enemyPos,
+            SoldierPose enemyPose,
+            bool enemyIsSprinting,
+            float maxFrontalDist = 25.0f,
+            float maxPointBlankDist = 6.0f,
+            float frontalHalfAngleDeg = 85.0f)
+        {
+            if (Abs(enemyPos.y - botPos.y) > 6.5f)
+                return false;
+
+            float dx = enemyPos.x - botPos.x;
+            float dz = enemyPos.z - botPos.z;
+            float distSq = dx * dx + dz * dz;
+            if (distSq > maxFrontalDist * maxFrontalDist)
+                return false;
+
+            if (distSq < 0.04f)
+                return true;
+
+            Vector3 toEnemy = new Vector3(dx, 0f, dz);
+            if (VecHorizAngle(in botFwd, in toEnemy) <= frontalHalfAngleDeg)
+                return true;
+
+            if (distSq <= maxPointBlankDist * maxPointBlankDist)
+                return enemyPose != SoldierPose.Prone && !(enemyPose == SoldierPose.Crouch && !enemyIsSprinting);
+
+            return false;
+        }
+
+        private static void EnqueueCloseProximityUrgentWakes(float now, int frame)
+        {
+            int count = WorldSoldierCount;
+            if (count <= 1)
+                return;
+
+            int playerCount = 0;
+            for (int i = 0; i < count && playerCount < _proxWakePlayerIndices.Length; i++)
+            {
+                ref SoldierSnapshot s = ref WorldSoldiers[i];
+                if (s.IsPlayer && !s.IsOnVehicle && !s.HasSurrendered && !s.IsInjured && !string.IsNullOrEmpty(s.Faction))
+                    _proxWakePlayerIndices[playerCount++] = i;
+            }
+
+            int wokenCount = 0;
+            for (int i = 0; i < count && wokenCount < 10; i++)
+            {
+                ref SoldierSnapshot botSnap = ref WorldSoldiers[i];
+                if (botSnap.IsPlayer || botSnap.IsOnVehicle || botSnap.HasSurrendered || botSnap.IsInjured || string.IsNullOrEmpty(botSnap.Faction))
+                    continue;
+
+                SoldierFastHandles botH = botSnap.Handles;
+                if (botH == null || ReferenceEquals(botH.Ai, null) || !IsUnityNativePtrAlive(botH.AiPtr) || !IsLocallyOwnedBot(botH))
+                    continue;
+
+                if (GetRawVisibleTargetPtr(botH.Ai) != IntPtr.Zero)
+                    continue;
+
+                if (botH.Vision.UnderFireWakeAt > 0f && botH.Vision.UnderFireWakeAt <= now + 0.25f)
+                    continue;
+
+                bool hasFwd = false;
+                Vector3 botFwd = VecZero;
+                bool woke = false;
+
+                if (playerCount > 0 && (now >= botH.Vision.LastProximityWakeTime + 0.75f || now < botH.Vision.LastProximityWakeTime))
+                {
+                    for (int pi = 0; pi < playerCount; pi++)
+                    {
+                        ref SoldierSnapshot pSnap = ref WorldSoldiers[_proxWakePlayerIndices[pi]];
+                        if (!AreEnemyFactions(botSnap.Faction, pSnap.Faction))
+                            continue;
+                        if (Abs(pSnap.Pos.y - botSnap.Pos.y) > 6.5f)
+                            continue;
+                        float dx = pSnap.Pos.x - botSnap.Pos.x;
+                        float dz = pSnap.Pos.z - botSnap.Pos.z;
+                        if (dx * dx + dz * dz > 625.0f)
+                            continue;
+
+                        if (!hasFwd)
+                        {
+                            botFwd = GetCachedForward(botH, frame);
+                            hasFwd = true;
+                        }
+                        SoldierPose pPose = !ReferenceEquals(pSnap.Ref, null) ? pSnap.Ref.m_pose : SoldierPose.Idle;
+                        bool pSprint = !ReferenceEquals(pSnap.Ref, null) && pSnap.Ref.isSprinting;
+                        if (ShouldTriggerCloseProximityWake(botSnap.Pos, botFwd, pSnap.Pos, pPose, pSprint))
+                        {
+                            EnqueueUrgentUnderFireWake(botH, now + 0.04f);
+                            botH.Vision.LastProximityWakeTime = now;
+                            wokenCount++;
+                            woke = true;
+                            break;
+                        }
+                    }
+                }
+
+                if (!woke && wokenCount < 6 && (now >= botH.Vision.LastProximityWakeTime + 1.35f || now < botH.Vision.LastProximityWakeTime))
+                {
+                    for (int j = 0; j < count; j++)
+                    {
+                        if (i == j)
+                            continue;
+
+                        ref SoldierSnapshot eSnap = ref WorldSoldiers[j];
+                        if (eSnap.IsPlayer || eSnap.IsOnVehicle || eSnap.HasSurrendered || eSnap.IsInjured || !AreEnemyFactions(botSnap.Faction, eSnap.Faction))
+                            continue;
+                        if (Abs(eSnap.Pos.y - botSnap.Pos.y) > 6.5f)
+                            continue;
+                        float dx = eSnap.Pos.x - botSnap.Pos.x;
+                        float dz = eSnap.Pos.z - botSnap.Pos.z;
+                        if (dx * dx + dz * dz > 625.0f)
+                            continue;
+
+                        if (!hasFwd)
+                        {
+                            botFwd = GetCachedForward(botH, frame);
+                            hasFwd = true;
+                        }
+                        SoldierPose ePose = !ReferenceEquals(eSnap.Ref, null) ? eSnap.Ref.m_pose : SoldierPose.Idle;
+                        bool eSprint = !ReferenceEquals(eSnap.Ref, null) && eSnap.Ref.isSprinting;
+                        if (ShouldTriggerCloseProximityWake(botSnap.Pos, botFwd, eSnap.Pos, ePose, eSprint))
+                        {
+                            EnqueueUrgentUnderFireWake(botH, now + 0.04f);
+                            botH.Vision.LastProximityWakeTime = now;
+                            wokenCount++;
+                            break;
+                        }
+                    }
+                }
+            }
         }
 
         private static float _nextVehicleAnomalyScanTime;

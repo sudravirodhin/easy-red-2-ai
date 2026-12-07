@@ -50,6 +50,8 @@ namespace EasyRed2HumanAI
             public IntPtr LastTargetPtr;
             public float LastSeenTime;
             public float LockedUntil;
+            public IntPtr FirstSpotTargetPtr;
+            public float FirstSpotTime;
         }
 
         // RotateAndFireFrameState / InfantrySightReactionState / LastBayonetCheckedGunPtr live in AiCore.SoldierFastHandles.Combat.

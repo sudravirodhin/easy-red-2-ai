@@ -37,7 +37,7 @@ namespace EasyRed2HumanAI
     {
         public const string PluginGuid = "com.antigravity.easyred2.humanai";
         public const string PluginName = "Easy Red 2 - Battle Hardened";
-        public const string PluginVersion = "1.0.4";
+        public const string PluginVersion = "1.0.5";
 
         internal static Plugin Instance;
         internal static new ManualLogSource Log;
@@ -101,6 +101,7 @@ namespace EasyRed2HumanAI
             try { AddComponent<VisionPatches.MpTransitionBannerBehaviour>(); } catch (Exception ex) { Log.LogWarning($"MpTransitionBannerBehaviour init skipped: {ex.Message}"); }
 
             // Bundle 2-5: Infantry Combat, Cover, Macro & Vehicles, Veterancy & Personalities, UI & QoL
+            SafePatch(typeof(VeteranAndTacticsPatches.Soldier_SetAlertedFor_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.SoldierAI_SequentialUpdate_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.SoldierAI_TryStopBleeding_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Soldier_UseBandages_Patch));
