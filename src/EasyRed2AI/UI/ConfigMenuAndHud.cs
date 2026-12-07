@@ -20,6 +20,8 @@ namespace EasyRed2HumanAI
         private static bool _revealMapPickerSpoilers;
         private static int _activeConfigTab;
         private static Texture2D _cachedWhiteTex;
+        private static int _lastHotkeyPollFrame = -1;
+        private static int _lastBattleOnGuiFrame = -1;
 
         public static bool IsAnyModOverlayOpen =>
             _showConfigMenu || _showMapPicker || _showDogTagArchive || Time.frameCount == _lastModOverlayClosedFrame;
@@ -68,8 +70,156 @@ namespace EasyRed2HumanAI
         }
 
         // =====================================================================
-        // In-Game Hotkeys (F5 Map Picker, F6 Menu, F8 Toggle, F9 Reload, F10 Stats)
+        // In-Game & Main-Menu Hotkeys (F5 Map Picker, F6 Menu, F7 Dogtags, F8 Toggle, F9 Reload, F10 Stats)
         // =====================================================================
+        private static bool IsHotkeyDown(KeyCode key)
+        {
+            if (key == KeyCode.None)
+                return false;
+            try
+            {
+                var input = UnityInput.Current;
+                if (input != null && input.GetKeyDown(key))
+                    return true;
+            }
+            catch { }
+            try
+            {
+                if (UnityEngine.Input.GetKeyDown(key))
+                    return true;
+            }
+            catch { }
+            return false;
+        }
+
+        internal static void PollModHotkeys(bool inBattle)
+        {
+            int frame = Time.frameCount;
+            if (frame == _lastHotkeyPollFrame)
+                return;
+            _lastHotkeyPollFrame = frame;
+
+            if (!inBattle && _showMapPicker)
+            {
+                _showMapPicker = false;
+                _lastModOverlayClosedFrame = frame;
+            }
+
+            KeyCode mapPickerKey = VisionConfig.MapPickerHotkey != null ? VisionConfig.MapPickerHotkey.Value : KeyCode.F5;
+            KeyCode configMenuKey = VisionConfig.ConfigMenuHotkey != null ? VisionConfig.ConfigMenuHotkey.Value : KeyCode.F6;
+            KeyCode dogTagKey = VisionConfig.DogTagArchiveHotkey != null ? VisionConfig.DogTagArchiveHotkey.Value : KeyCode.F7;
+
+            if (IsHotkeyDown(KeyCode.Escape) && (_showConfigMenu || _showMapPicker || _showDogTagArchive))
+            {
+                _showConfigMenu = false;
+                _showMapPicker = false;
+                _showDogTagArchive = false;
+                _lastModOverlayClosedFrame = frame;
+            }
+            else if (mapPickerKey != KeyCode.None && IsHotkeyDown(mapPickerKey))
+            {
+                if (!inBattle)
+                {
+                    ShowToast($"[Battle Hardened v{Plugin.PluginVersion}] Map Picker ({mapPickerKey}) is available once loaded into a battle.", 3.5f);
+                }
+                else
+                {
+                    _showMapPicker = !_showMapPicker;
+                    if (_showMapPicker)
+                    {
+                        _showConfigMenu = false;
+                        _showDogTagArchive = false;
+                        BattleManager_OnGUI_Patch.EnsureMapPickerCatalog();
+                        BattleManager_OnGUI_Patch.TryAutoSelectActiveMissionInPicker();
+                        EnsureOverlayCursorUnlocked();
+                    }
+                    else
+                    {
+                        _lastModOverlayClosedFrame = frame;
+                    }
+                }
+            }
+            else if (dogTagKey != KeyCode.None && IsHotkeyDown(dogTagKey))
+            {
+                _showDogTagArchive = !_showDogTagArchive;
+                if (_showDogTagArchive)
+                {
+                    _showConfigMenu = false;
+                    _showMapPicker = false;
+                    EnsureOverlayCursorUnlocked();
+                }
+                else
+                {
+                    _lastModOverlayClosedFrame = frame;
+                }
+            }
+            else if (configMenuKey != KeyCode.None && IsHotkeyDown(configMenuKey))
+            {
+                _showConfigMenu = !_showConfigMenu;
+                if (_showConfigMenu)
+                {
+                    _showMapPicker = false;
+                    _showDogTagArchive = false;
+                    EnsureOverlayCursorUnlocked();
+                }
+                else
+                {
+                    _lastModOverlayClosedFrame = frame;
+                }
+            }
+            else if (IsHotkeyDown(KeyCode.F8))
+            {
+                VisionConfig.EnableMod.Value = !VisionConfig.EnableMod.Value;
+                HitchProfiler.NotifyModToggled();
+                Plugin.Instance.Config.Save();
+                if (inBattle)
+                    VeteranAndTacticsPatches.RefreshBottomLeftSquadRosterVisuals();
+                string state = VisionConfig.EnableMod.Value
+                    ? $"ENABLED (Stand:{VisionConfig.StandingSightRange.Value}m, Crouch:{VisionConfig.CrouchingSightRange.Value}m, Prone:{VisionConfig.ProneSightRange.Value}m)"
+                    : "DISABLED (Vanilla AI — Spectator F-View stays active for A/B)";
+                ShowToast($"[Battle Hardened v{Plugin.PluginVersion}] Mod {state}");
+            }
+            else if (IsHotkeyDown(KeyCode.F9))
+            {
+                Plugin.Instance.Config.Reload();
+                HitchProfiler.RefreshConfigState();
+                BotActionTrace.RefreshConfigState();
+                if (inBattle)
+                {
+                    VeteranAndTacticsPatches.SyncPtfoRoomPropertyIfMaster();
+                    VeteranAndTacticsPatches.RefreshBottomLeftSquadRosterVisuals();
+                }
+                ShowToast($"[Battle Hardened v{Plugin.PluginVersion}] Reloaded Config! Stand:{VisionConfig.StandingSightRange.Value}m | Crouch:{VisionConfig.CrouchingSightRange.Value}m | Prone:{VisionConfig.ProneSightRange.Value}m | Personalities:{VisionConfig.EnableRolePersonalities.Value}");
+            }
+            else if (inBattle && IsHotkeyDown(KeyCode.F10))
+            {
+                VeteranAndTacticsPatches.CleanupDictionaries();
+                string mpSbSummary = VeteranAndTacticsPatches.TryGetLiveScoreboardSnapshot(
+                    out short sbScore, out short sbKills, out short sbDeaths, out bool ptfoOn)
+                    ? $" | MPScore:{sbScore} (K:{sbKills} D:{sbDeaths} PTFO:{(ptfoOn ? "ON" : "OFF")} +{VeteranAndTacticsPatches.PtfoTotalPointsEarned}[ObjK:{VeteranAndTacticsPatches.PtfoObjKillBonusesCount} Tick:{VeteranAndTacticsPatches.PtfoActiveTicksCount} Cap:{VeteranAndTacticsPatches.PtfoCapturesCount} Rev:{VeteranAndTacticsPatches.PtfoRevivesCount} Veh:{VeteranAndTacticsPatches.PtfoVehicleDisablesCount}])"
+                    : "";
+                ShowToast(
+                    $"[Battle Hardened v{Plugin.PluginVersion} Telemetry] MaxFrame:{AiCore.RollingMaxFrameMs:F1}ms (Hitches:{AiCore.TotalHitchesOver28ms}) | Vets:{VeteranAndTacticsPatches.ActiveVeteransCount} (Prom:{VeteranAndTacticsPatches.FieldPromotionsCount}) | ExtraTicks:{AiCore.TotalAdaptiveAiExtraTicks} (PingSkip:{AiCore.TotalPingGovernorSkippedCycles}) | FFSaved:{VeteranAndTacticsPatches.FriendlyFirePrevented} (Yield:{VeteranAndTacticsPatches.PlayerCrosshairYieldsCount}) | MedRedirect:{VeteranAndTacticsPatches.MedicTriageRedirectsCount}\n" +
+                    $"HARM:{EmergentRuntimeBridge.TotalT1DecisionsCount} (Flank:{VeteranAndTacticsPatches.GoapPinAndFlankCount} Balk:{VeteranAndTacticsPatches.SquadLeaderBalksCount} Retreat:{VeteranAndTacticsPatches.TacticalRetreatsCount} Smoke:{VeteranAndTacticsPatches.GoapSmokeScreensCount} RadioCut:{VeteranAndTacticsPatches.RadioNetCutoffsCount}) | WepUp:{VeteranAndTacticsPatches.RoleWeaponUpgradesCount} | BuddyResup:{VeteranAndTacticsPatches.BuddyResuppliesCount} | RadioLoot:{VeteranAndTacticsPatches.FieldRadiosInheritedCount} | Helmets:{VeteranAndTacticsPatches.HelmetsRecoveredCount} | Dragged:{VeteranAndTacticsPatches.CasualtiesDraggedCount} | Sap:{AiCore.SpecialMunitionsUsedCount}\n" +
+                    $"Drops:{VeteranAndTacticsPatches.SelfPreservationDrops} | Peeks:{VeteranAndTacticsPatches.AutoPeeksTriggered} | BndBlk:{VeteranAndTacticsPatches.UnsafeBandagesBlockedCount} | IndoorCrouch:{VeteranAndTacticsPatches.IndoorPronePreventedCount} | Pies:{VeteranAndTacticsPatches.CornerPiesExecutedCount} | TankCov:{VeteranAndTacticsPatches.TankHullCoverUsesCount} | Bounds:{VeteranAndTacticsPatches.BoundingOverwatchHoldsCount} | Doors:{VeteranAndTacticsPatches.DoorsStrategicallyClosedCount} | Bipods:{VeteranAndTacticsPatches.BipodsDeployed} | WallBlk:{VeteranAndTacticsPatches.WallsBlocked} | FragBlk:{VeteranAndTacticsPatches.UselessTankFragsBlockedCount} | Melee:{VeteranAndTacticsPatches.MeleeAttacksTriggered} (Sup:{VeteranAndTacticsPatches.CloseGunfireMeleeSuppressedCount}) | Vault:{VeteranAndTacticsPatches.WallsVaulted} (Rej:{VeteranAndTacticsPatches.SlopedVaultsRejectedCount}) | Surr:{VeteranAndTacticsPatches.ShellShockSurrendersCount}/Lib:{VeteranAndTacticsPatches.ComradesLiberated}\n" +
+                    $"Garrisons:{VeteranAndTacticsPatches.MacroGarrisonsAssignedCount} (Pivots:{VeteranAndTacticsPatches.MacroObjectivePivotsCount}) | SpawnSaved:{VeteranAndTacticsPatches.UnderwaterSpawnsRescuedCount} | Emplace:{VeteranAndTacticsPatches.StaticGunsStaffedCount} | APC:{VeteranAndTacticsPatches.SmartApcDismountsCount} | SmartAmmo:{VeteranAndTacticsPatches.SmartAmmoSwitchesCount} | Unsticks:{VeteranAndTacticsPatches.TankRockUnsticksCount} (Unstk:{VeteranAndTacticsPatches.FootBotUnsticksCount}) | Repairs:{VeteranAndTacticsPatches.ShelteredRepairsCount} | RoadkillSaved:{VeteranAndTacticsPatches.FriendlyRoadkillsPreventedCount}\n" +
+                    $"CombArms:{VeteranAndTacticsPatches.CombinedArmsPriorityAssistsCount} (Intercom:{VeteranAndTacticsPatches.TankIntercomHandoffsCount} Kamikaze:{VeteranAndTacticsPatches.KamikazeDivesTriggeredCount}) | Callouts:{VeteranAndTacticsPatches.LocalCalloutsSharedCount} | Supp:{VeteranAndTacticsPatches.SuppressiveEventsCount} | WoodPen:{VeteranAndTacticsPatches.ThinCoverPenetrationsCount} | BodyPen:{VeteranAndTacticsPatches.HumanOverPenetrationsCount} | TopAP:{VeteranAndTacticsPatches.AircraftTopAttackPenetrationsAssistedCount} (HostAssist:{VeteranAndTacticsPatches.HostVanillaClientApAssistsCount}) | CrewBlastBlk:{VeteranAndTacticsPatches.EnclosedCrewExplosionHitsBlockedCount} | CrewClipBlk:{VeteranAndTacticsPatches.EnclosedCrewBulletClipsBlockedCount} | AirMgBlk:{VeteranAndTacticsPatches.AirplanePilotMgHitsBlockedCount} | Chutes:{VeteranAndTacticsPatches.ParachutesDriftedCount} | BloodOcc:{VeteranAndTacticsPatches.BloodSmokeWaterOccludedCount}\n" +
+                    $"Handles:{AiCore.ActiveSoldierHandlesCount}/{AiCore.ActiveVehicleHandlesCount} | MoveOvr:{AiCore.MoveOverridePreemptionsCount} | BotRPC:{AiCore.BotRpcBudgetGrantedCount}/{AiCore.BotRpcBudgetThrottledCount}{AiCore.GetCoopRpcTelemetrySuffix()} | NetFlush:{VeteranAndTacticsPatches.ScoreboardCoalescedFlushesCount} (Sup:{VeteranAndTacticsPatches.ScoreboardVanillaPacketsSuppressedCount}) | PatchErrs:{AiCore.TotalCaughtPatchExceptions} | Anoms[Z:{AiCore.AnomalyZombieCount} V:{AiCore.AnomalyVehicleStuckCount} P:{AiCore.AnomalyPrisonerCount} M:{AiCore.AnomalyMeleeCount}]{mpSbSummary}",
+                    9.5f);
+            }
+            else if (inBattle &&
+                     !_showConfigMenu &&
+                     !_showMapPicker &&
+                     !_showDogTagArchive &&
+                     GUIUtility.keyboardControl == 0 &&
+                     IsHotkeyDown(KeyCode.F) &&
+                     VeteranAndTacticsPatches.IsSpectatorCameraModeActive(out _, out bool canCycleSpec) &&
+                     canCycleSpec)
+            {
+                ShowToast(VeteranAndTacticsPatches.CycleSpectatorTacticalHudMode(), 2.4f);
+            }
+        }
+
         [HarmonyPatch(typeof(BattleManager), nameof(BattleManager.Update))]
         public static class BattleManager_Update_Patch
         {
@@ -84,6 +234,7 @@ namespace EasyRed2HumanAI
                 try
                 {
                     AiCore.RecordFrameTiming();
+                    try { PollModHotkeys(true); } catch (Exception hkEx) { AiCore.ReportPatchException("BM.Hotkeys", hkEx); }
                     AiCore.UpdateNightVisionSnapshotIfDue();
                     AiCore.WarmWorldSnapshotIfDue();
                     EmergentRuntimeBridge.TickPeriodicTelemetry(AiCore.FastTime);
@@ -107,111 +258,6 @@ namespace EasyRed2HumanAI
                     VeteranAndTacticsPatches.UpdateSquadRosterHeaderAndFastSync();
                     VeteranAndTacticsPatches.UpdateQuickTapSpot(_showConfigMenu || _showMapPicker || _showDogTagArchive);
                     BattleManager_OnGUI_Patch.StepBackgroundPreloadCatalog();
-
-                    var input = UnityInput.Current;
-                    if (input != null)
-                    {
-                        KeyCode mapPickerKey = VisionConfig.MapPickerHotkey != null ? VisionConfig.MapPickerHotkey.Value : KeyCode.F5;
-                        KeyCode configMenuKey = VisionConfig.ConfigMenuHotkey != null ? VisionConfig.ConfigMenuHotkey.Value : KeyCode.F6;
-                        KeyCode dogTagKey = VisionConfig.DogTagArchiveHotkey != null ? VisionConfig.DogTagArchiveHotkey.Value : KeyCode.F7;
-                        if (input.GetKeyDown(KeyCode.Escape) && (_showConfigMenu || _showMapPicker || _showDogTagArchive))
-                        {
-                            _showConfigMenu = false;
-                            _showMapPicker = false;
-                            _showDogTagArchive = false;
-                            _lastModOverlayClosedFrame = Time.frameCount;
-                        }
-                        else if (mapPickerKey != KeyCode.None && input.GetKeyDown(mapPickerKey))
-                        {
-                            _showMapPicker = !_showMapPicker;
-                            if (_showMapPicker)
-                            {
-                                _showConfigMenu = false;
-                                _showDogTagArchive = false;
-                                BattleManager_OnGUI_Patch.EnsureMapPickerCatalog();
-                                BattleManager_OnGUI_Patch.TryAutoSelectActiveMissionInPicker();
-                                EnsureOverlayCursorUnlocked();
-                            }
-                            else
-                            {
-                                _lastModOverlayClosedFrame = Time.frameCount;
-                            }
-                        }
-                        else if (dogTagKey != KeyCode.None && input.GetKeyDown(dogTagKey))
-                        {
-                            _showDogTagArchive = !_showDogTagArchive;
-                            if (_showDogTagArchive)
-                            {
-                                _showConfigMenu = false;
-                                _showMapPicker = false;
-                                EnsureOverlayCursorUnlocked();
-                            }
-                            else
-                            {
-                                _lastModOverlayClosedFrame = Time.frameCount;
-                            }
-                        }
-                        else if (configMenuKey != KeyCode.None && input.GetKeyDown(configMenuKey))
-                        {
-                            _showConfigMenu = !_showConfigMenu;
-                            if (_showConfigMenu)
-                            {
-                                _showMapPicker = false;
-                                _showDogTagArchive = false;
-                                EnsureOverlayCursorUnlocked();
-                            }
-                            else
-                            {
-                                _lastModOverlayClosedFrame = Time.frameCount;
-                            }
-                        }
-                        else if (input.GetKeyDown(KeyCode.F8))
-                        {
-                            VisionConfig.EnableMod.Value = !VisionConfig.EnableMod.Value;
-                            HitchProfiler.NotifyModToggled();
-                            Plugin.Instance.Config.Save();
-                            VeteranAndTacticsPatches.RefreshBottomLeftSquadRosterVisuals();
-                            string state = VisionConfig.EnableMod.Value
-                                ? $"ENABLED (Stand:{VisionConfig.StandingSightRange.Value}m, Crouch:{VisionConfig.CrouchingSightRange.Value}m, Prone:{VisionConfig.ProneSightRange.Value}m)"
-                                : "DISABLED (Vanilla AI — Spectator F-View stays active for A/B)";
-                            ShowToast($"[Battle Hardened v{Plugin.PluginVersion}] Mod {state}");
-                        }
-                        else if (input.GetKeyDown(KeyCode.F9))
-                        {
-                            Plugin.Instance.Config.Reload();
-                            HitchProfiler.RefreshConfigState();
-                            BotActionTrace.RefreshConfigState();
-                            VeteranAndTacticsPatches.SyncPtfoRoomPropertyIfMaster();
-                            VeteranAndTacticsPatches.RefreshBottomLeftSquadRosterVisuals();
-                            ShowToast($"[Battle Hardened v{Plugin.PluginVersion}] Reloaded Config! Stand:{VisionConfig.StandingSightRange.Value}m | Crouch:{VisionConfig.CrouchingSightRange.Value}m | Prone:{VisionConfig.ProneSightRange.Value}m | Personalities:{VisionConfig.EnableRolePersonalities.Value}");
-                        }
-                        else if (input.GetKeyDown(KeyCode.F10))
-                        {
-                            VeteranAndTacticsPatches.CleanupDictionaries();
-                            string mpSbSummary = VeteranAndTacticsPatches.TryGetLiveScoreboardSnapshot(
-                                out short sbScore, out short sbKills, out short sbDeaths, out bool ptfoOn)
-                                ? $" | MPScore:{sbScore} (K:{sbKills} D:{sbDeaths} PTFO:{(ptfoOn ? "ON" : "OFF")} +{VeteranAndTacticsPatches.PtfoTotalPointsEarned}[ObjK:{VeteranAndTacticsPatches.PtfoObjKillBonusesCount} Tick:{VeteranAndTacticsPatches.PtfoActiveTicksCount} Cap:{VeteranAndTacticsPatches.PtfoCapturesCount} Rev:{VeteranAndTacticsPatches.PtfoRevivesCount} Veh:{VeteranAndTacticsPatches.PtfoVehicleDisablesCount}])"
-                                : "";
-                            ShowToast(
-                                $"[Battle Hardened v{Plugin.PluginVersion} Telemetry] MaxFrame:{AiCore.RollingMaxFrameMs:F1}ms (Hitches:{AiCore.TotalHitchesOver28ms}) | Vets:{VeteranAndTacticsPatches.ActiveVeteransCount} (Prom:{VeteranAndTacticsPatches.FieldPromotionsCount}) | ExtraTicks:{AiCore.TotalAdaptiveAiExtraTicks} (PingSkip:{AiCore.TotalPingGovernorSkippedCycles}) | FFSaved:{VeteranAndTacticsPatches.FriendlyFirePrevented} (Yield:{VeteranAndTacticsPatches.PlayerCrosshairYieldsCount}) | MedRedirect:{VeteranAndTacticsPatches.MedicTriageRedirectsCount}\n" +
-                                $"HARM:{EmergentRuntimeBridge.TotalT1DecisionsCount} (Flank:{VeteranAndTacticsPatches.GoapPinAndFlankCount} Balk:{VeteranAndTacticsPatches.SquadLeaderBalksCount} Retreat:{VeteranAndTacticsPatches.TacticalRetreatsCount} Smoke:{VeteranAndTacticsPatches.GoapSmokeScreensCount} RadioCut:{VeteranAndTacticsPatches.RadioNetCutoffsCount}) | WepUp:{VeteranAndTacticsPatches.RoleWeaponUpgradesCount} | BuddyResup:{VeteranAndTacticsPatches.BuddyResuppliesCount} | RadioLoot:{VeteranAndTacticsPatches.FieldRadiosInheritedCount} | Helmets:{VeteranAndTacticsPatches.HelmetsRecoveredCount} | Dragged:{VeteranAndTacticsPatches.CasualtiesDraggedCount} | Sap:{AiCore.SpecialMunitionsUsedCount}\n" +
-                                $"Drops:{VeteranAndTacticsPatches.SelfPreservationDrops} | Peeks:{VeteranAndTacticsPatches.AutoPeeksTriggered} | BndBlk:{VeteranAndTacticsPatches.UnsafeBandagesBlockedCount} | IndoorCrouch:{VeteranAndTacticsPatches.IndoorPronePreventedCount} | Pies:{VeteranAndTacticsPatches.CornerPiesExecutedCount} | TankCov:{VeteranAndTacticsPatches.TankHullCoverUsesCount} | Bounds:{VeteranAndTacticsPatches.BoundingOverwatchHoldsCount} | Doors:{VeteranAndTacticsPatches.DoorsStrategicallyClosedCount} | Bipods:{VeteranAndTacticsPatches.BipodsDeployed} | WallBlk:{VeteranAndTacticsPatches.WallsBlocked} | FragBlk:{VeteranAndTacticsPatches.UselessTankFragsBlockedCount} | Melee:{VeteranAndTacticsPatches.MeleeAttacksTriggered} (Sup:{VeteranAndTacticsPatches.CloseGunfireMeleeSuppressedCount}) | Vault:{VeteranAndTacticsPatches.WallsVaulted} (Rej:{VeteranAndTacticsPatches.SlopedVaultsRejectedCount}) | Surr:{VeteranAndTacticsPatches.ShellShockSurrendersCount}/Lib:{VeteranAndTacticsPatches.ComradesLiberated}\n" +
-                                $"Garrisons:{VeteranAndTacticsPatches.MacroGarrisonsAssignedCount} (Pivots:{VeteranAndTacticsPatches.MacroObjectivePivotsCount}) | SpawnSaved:{VeteranAndTacticsPatches.UnderwaterSpawnsRescuedCount} | Emplace:{VeteranAndTacticsPatches.StaticGunsStaffedCount} | APC:{VeteranAndTacticsPatches.SmartApcDismountsCount} | SmartAmmo:{VeteranAndTacticsPatches.SmartAmmoSwitchesCount} | Unsticks:{VeteranAndTacticsPatches.TankRockUnsticksCount} (Unstk:{VeteranAndTacticsPatches.FootBotUnsticksCount}) | Repairs:{VeteranAndTacticsPatches.ShelteredRepairsCount} | RoadkillSaved:{VeteranAndTacticsPatches.FriendlyRoadkillsPreventedCount}\n" +
-                                $"CombArms:{VeteranAndTacticsPatches.CombinedArmsPriorityAssistsCount} (Intercom:{VeteranAndTacticsPatches.TankIntercomHandoffsCount} Kamikaze:{VeteranAndTacticsPatches.KamikazeDivesTriggeredCount}) | Callouts:{VeteranAndTacticsPatches.LocalCalloutsSharedCount} | Supp:{VeteranAndTacticsPatches.SuppressiveEventsCount} | WoodPen:{VeteranAndTacticsPatches.ThinCoverPenetrationsCount} | BodyPen:{VeteranAndTacticsPatches.HumanOverPenetrationsCount} | TopAP:{VeteranAndTacticsPatches.AircraftTopAttackPenetrationsAssistedCount} (HostAssist:{VeteranAndTacticsPatches.HostVanillaClientApAssistsCount}) | CrewBlastBlk:{VeteranAndTacticsPatches.EnclosedCrewExplosionHitsBlockedCount} | CrewClipBlk:{VeteranAndTacticsPatches.EnclosedCrewBulletClipsBlockedCount} | AirMgBlk:{VeteranAndTacticsPatches.AirplanePilotMgHitsBlockedCount} | Chutes:{VeteranAndTacticsPatches.ParachutesDriftedCount} | BloodOcc:{VeteranAndTacticsPatches.BloodSmokeWaterOccludedCount}\n" +
-                                $"Handles:{AiCore.ActiveSoldierHandlesCount}/{AiCore.ActiveVehicleHandlesCount} | MoveOvr:{AiCore.MoveOverridePreemptionsCount} | BotRPC:{AiCore.BotRpcBudgetGrantedCount}/{AiCore.BotRpcBudgetThrottledCount}{AiCore.GetCoopRpcTelemetrySuffix()} | NetFlush:{VeteranAndTacticsPatches.ScoreboardCoalescedFlushesCount} (Sup:{VeteranAndTacticsPatches.ScoreboardVanillaPacketsSuppressedCount}) | PatchErrs:{AiCore.TotalCaughtPatchExceptions} | Anoms[Z:{AiCore.AnomalyZombieCount} V:{AiCore.AnomalyVehicleStuckCount} P:{AiCore.AnomalyPrisonerCount} M:{AiCore.AnomalyMeleeCount}]{mpSbSummary}",
-                                9.5f);
-                        }
-                        else if (input.GetKeyDown(KeyCode.F) &&
-                                 !_showConfigMenu &&
-                                 !_showMapPicker &&
-                                 !_showDogTagArchive &&
-                                 GUIUtility.keyboardControl == 0 &&
-                                 VeteranAndTacticsPatches.IsSpectatorCameraModeActive(out _, out bool canCycleSpec) &&
-                                 canCycleSpec)
-                        {
-                            ShowToast(VeteranAndTacticsPatches.CycleSpectatorTacticalHudMode(), 2.4f);
-                        }
-                    }
 
                     // CRITICAL: Check CanEmitDebugLog("Heartbeat", 15.0f) BEFORE building the multi-line string so zero
                     // string concatenations or int.ToString() allocations occur on the 99.9% of frames while on cooldown!
@@ -277,8 +323,136 @@ namespace EasyRed2HumanAI
         [HarmonyPatch(typeof(BattleManager), nameof(BattleManager.OnGUI))]
         public static partial class BattleManager_OnGUI_Patch
         {
+            internal static void DrawStandaloneMenuAndToast()
+            {
+                long guiProfStart = HitchProfiler.BeginModScope(true);
+                bool stateSaved = false;
+                int oldDepth = 0;
+                Matrix4x4 oldGuiMatrix = default;
+                Color oldColor = default;
+                try
+                {
+                    if (_showMapPicker && !AiCore.IsUnityAlive(BattleManager.instance))
+                        _showMapPicker = false;
+
+                    bool menuOpen = _showConfigMenu || _showDogTagArchive || _showMapPicker;
+                    Event curEv = Event.current;
+                    bool isRepaint = curEv != null && curEv.type == EventType.Repaint;
+                    if (!menuOpen && !isRepaint)
+                        return;
+
+                    bool hasToast = Time.unscaledTime < _toastExpireTime && !string.IsNullOrEmpty(_toastMessage);
+                    if (!menuOpen && !hasToast)
+                        return;
+
+                    oldDepth = GUI.depth;
+                    oldGuiMatrix = GUI.matrix;
+                    oldColor = GUI.color;
+                    stateSaved = true;
+
+                    GUI.depth = -900;
+                    float uiScale = GetEffectiveImGuiScale(out float virtualW, out float virtualH);
+                    if (AiCore.Abs(uiScale - 1.0f) > 0.001f)
+                        GUI.matrix = Matrix4x4.TRS(AiCore.VecZero, AiCore.QuatIdentity, AiCore.Vec3(uiScale, uiScale, 1f));
+
+                    if (hasToast)
+                        DrawToastBox(virtualW);
+                    if (menuOpen)
+                        DrawActiveMenuOverlay(virtualW, virtualH);
+                }
+                catch (Exception ex)
+                {
+                    AiCore.ReportPatchException("Standalone.OnGUI", ex);
+                }
+                finally
+                {
+                    if (stateSaved)
+                    {
+                        GUI.color = oldColor;
+                        GUI.matrix = oldGuiMatrix;
+                        GUI.depth = oldDepth;
+                    }
+                    HitchProfiler.EndModScope(HitchBucket.OnGUI, guiProfStart);
+                }
+            }
+
+            private static float DrawToastBox(float virtualW)
+            {
+                int lineCount = 1;
+                for (int i = 0; i < _toastMessage.Length; i++)
+                {
+                    if (_toastMessage[i] == '\n')
+                        lineCount++;
+                }
+                bool isMultiLine = lineCount > 1 || _toastMessage.Length > 120;
+                float toastW = isMultiLine ? AiCore.Min(virtualW - 40f, 1240f) : AiCore.Min(virtualW - 40f, 980f);
+                float toastH = isMultiLine ? AiCore.Max(42f, 16f + lineCount * 21f) : 38f;
+                float toastBottomY = 20f + toastH;
+
+                GUI.color = new Color(0.03f, 0.04f, 0.05f, 0.88f);
+                GUI.Box(new Rect(20f, 20f, toastW, toastH), "");
+
+                GUIStyle lblStyle = GUI.skin != null ? GUI.skin.label : null;
+                bool oldWrap = false;
+                int oldSize = 0;
+                if (lblStyle != null)
+                {
+                    oldWrap = lblStyle.wordWrap;
+                    oldSize = lblStyle.fontSize;
+                    lblStyle.wordWrap = true;
+                    lblStyle.fontSize = isMultiLine ? 13 : 14;
+                }
+
+                GUI.color = new Color(1.0f, 0.949f, 0.360f, 1.0f);
+                GUI.Label(new Rect(30f, 26f, toastW - 20f, toastH - 10f), _toastMessage);
+
+                if (lblStyle != null)
+                {
+                    lblStyle.wordWrap = oldWrap;
+                    lblStyle.fontSize = oldSize;
+                }
+                GUI.color = Color.white;
+                return toastBottomY;
+            }
+
+            private static bool DrawActiveMenuOverlay(float virtualW, float virtualH)
+            {
+                if (_showConfigMenu)
+                {
+                    EnsureOverlayCursorUnlocked();
+                    DrawConfigMenu(virtualW, virtualH);
+                    return true;
+                }
+                if (_showDogTagArchive)
+                {
+                    EnsureOverlayCursorUnlocked();
+                    VeteranAndTacticsPatches.DrawDogTagArchiveWindow(
+                        virtualW,
+                        virtualH,
+                        onClose: () =>
+                        {
+                            _showDogTagArchive = false;
+                            _lastModOverlayClosedFrame = Time.frameCount;
+                        },
+                        onOpenConfigMenu: () =>
+                        {
+                            _showDogTagArchive = false;
+                            _showConfigMenu = true;
+                        });
+                    return true;
+                }
+                if (_showMapPicker && AiCore.IsUnityAlive(BattleManager.instance))
+                {
+                    EnsureOverlayCursorUnlocked();
+                    DrawMapPickerWindow(virtualW, virtualH);
+                    return true;
+                }
+                return false;
+            }
+
             public static void Postfix()
             {
+                _lastBattleOnGuiFrame = Time.frameCount;
                 long guiProfStart = HitchProfiler.BeginModScope(true);
                 bool matrixSaved = false;
                 Matrix4x4 oldGuiMatrix = default;
@@ -322,44 +496,7 @@ namespace EasyRed2HumanAI
                         GUI.matrix = Matrix4x4.TRS(AiCore.VecZero, AiCore.QuatIdentity, AiCore.Vec3(uiScale, uiScale, 1f));
                     }
 
-                    float toastBottomY = 0f;
-                    if (hasToast)
-                    {
-                        int lineCount = 1;
-                        for (int i = 0; i < _toastMessage.Length; i++)
-                        {
-                            if (_toastMessage[i] == '\n')
-                                lineCount++;
-                        }
-                        bool isMultiLine = lineCount > 1 || _toastMessage.Length > 120;
-                        float toastW = isMultiLine ? AiCore.Min(virtualW - 40f, 1240f) : AiCore.Min(virtualW - 40f, 980f);
-                        float toastH = isMultiLine ? AiCore.Max(42f, 16f + lineCount * 21f) : 38f;
-                        toastBottomY = 20f + toastH;
-
-                        GUI.color = new Color(0.03f, 0.04f, 0.05f, 0.88f);
-                        GUI.Box(new Rect(20f, 20f, toastW, toastH), "");
-
-                        GUIStyle lblStyle = GUI.skin != null ? GUI.skin.label : null;
-                        bool oldWrap = false;
-                        int oldSize = 0;
-                        if (lblStyle != null)
-                        {
-                            oldWrap = lblStyle.wordWrap;
-                            oldSize = lblStyle.fontSize;
-                            lblStyle.wordWrap = true;
-                            lblStyle.fontSize = isMultiLine ? 13 : 14;
-                        }
-
-                        GUI.color = new Color(1.0f, 0.949f, 0.360f, 1.0f);
-                        GUI.Label(new Rect(30f, 26f, toastW - 20f, toastH - 10f), _toastMessage);
-
-                        if (lblStyle != null)
-                        {
-                            lblStyle.wordWrap = oldWrap;
-                            lblStyle.fontSize = oldSize;
-                        }
-                        GUI.color = Color.white;
-                    }
+                    float toastBottomY = hasToast ? DrawToastBox(virtualW) : 0f;
 
                     // Render Death Screen Kill Attribution fallback banner (if native DeathPanel is hidden)
                     if (VisionConfig.EnableMod.Value &&
@@ -433,34 +570,7 @@ namespace EasyRed2HumanAI
                         }
                     }
 
-                    if (_showConfigMenu)
-                    {
-                        EnsureOverlayCursorUnlocked();
-                        DrawConfigMenu(virtualW, virtualH);
-                    }
-                    else if (_showDogTagArchive)
-                    {
-                        EnsureOverlayCursorUnlocked();
-                        VeteranAndTacticsPatches.DrawDogTagArchiveWindow(
-                            virtualW,
-                            virtualH,
-                            onClose: () =>
-                            {
-                                _showDogTagArchive = false;
-                                _lastModOverlayClosedFrame = Time.frameCount;
-                            },
-                            onOpenConfigMenu: () =>
-                            {
-                                _showDogTagArchive = false;
-                                _showConfigMenu = true;
-                            });
-                    }
-                    else if (_showMapPicker)
-                    {
-                        EnsureOverlayCursorUnlocked();
-                        DrawMapPickerWindow(virtualW, virtualH);
-                    }
-                    else
+                    if (!DrawActiveMenuOverlay(virtualW, virtualH))
                     {
                         VeteranAndTacticsPatches.DrawSpectatorBotInspectorGui(virtualW, virtualH, toastBottomY);
                     }
@@ -554,6 +664,7 @@ namespace EasyRed2HumanAI
             private static KeyCode _cachedCfgHeaderKey = (KeyCode)(-999);
             private static string _cachedConfigHeaderTitle =
                 $"Easy Red 2: Battle Hardened v{Plugin.PluginVersion}  |  Feature Menu (F6)";
+            private static string _cachedCloseBtnText = "Close Menu (F6)";
             private static KeyCode _cachedDtBtnKey = (KeyCode)(-999);
             private static string _cachedDtBtnText = "Dogtag Archive (F7)";
             private static KeyCode _cachedMpBtnKey = (KeyCode)(-999);
@@ -588,6 +699,7 @@ namespace EasyRed2HumanAI
                 {
                     _cachedCfgHeaderKey = cfgKey;
                     _cachedConfigHeaderTitle = $"Easy Red 2: Battle Hardened v{Plugin.PluginVersion}  |  Feature Menu ({cfgKey})";
+                    _cachedCloseBtnText = $"Close Menu ({cfgKey})";
                 }
                 GUI.color = new Color(1.0f, 0.88f, 0.35f, 1.0f);
                 GUI.Label(new Rect(panelX + 20f, panelY + 10f, panelW - 410f, 22f), _cachedConfigHeaderTitle);
@@ -615,11 +727,18 @@ namespace EasyRed2HumanAI
                 GUI.color = new Color(0.55f, 0.90f, 1.0f, 1.0f);
                 if (GUI.Button(new Rect(panelX + panelW - 202f, panelY + 8f, 182f, 24f), _cachedMpBtnText))
                 {
-                    _showConfigMenu = false;
-                    _showDogTagArchive = false;
-                    _showMapPicker = true;
-                    EnsureMapPickerCatalog();
-                    TryAutoSelectActiveMissionInPicker();
+                    if (!AiCore.IsUnityAlive(BattleManager.instance))
+                    {
+                        ShowToast($"[Battle Hardened v{Plugin.PluginVersion}] Map Picker ({mpKey}) is available once loaded into a battle.", 3.5f);
+                    }
+                    else
+                    {
+                        _showConfigMenu = false;
+                        _showDogTagArchive = false;
+                        _showMapPicker = true;
+                        EnsureMapPickerCatalog();
+                        TryAutoSelectActiveMissionInPicker();
+                    }
                 }
 
                 float tabY = panelY + 38f;
@@ -808,9 +927,14 @@ namespace EasyRed2HumanAI
                         break;
 
                     case 4: // 5. Optimizations & QoL
+                        bool prevNativeDetours = VisionConfig.EnableNativeDetours != null && VisionConfig.EnableNativeDetours.Value;
                         DrawSectionHeaderWithBundle(colLeftX, ref yL, colW, "CPU & Network Frame-Time Optimizations",
-                            VisionConfig.EnableAdaptiveAiTickScaling);
+                            VisionConfig.EnableAdaptiveAiTickScaling,
+                            VisionConfig.EnableNativeDetours);
                         DrawToggleButton(colLeftX, ref yL, colW, rowH, "Adaptive AI Brain Tick Scaling (SP & Co-op)", VisionConfig.EnableAdaptiveAiTickScaling);
+                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Win64 Native AI Detours (Restart; OFF = 100% Harmony)", VisionConfig.EnableNativeDetours);
+                        if (VisionConfig.EnableNativeDetours != null && VisionConfig.EnableNativeDetours.Value != prevNativeDetours)
+                            ShowToast("Win64 Native AI Detours updated — restart Easy Red 2 to apply.");
 
                         yL += 10f;
                         DrawSectionHeaderWithBundle(colLeftX, ref yL, colW, "Performance & Diagnostics (Default OFF)",
@@ -942,7 +1066,7 @@ namespace EasyRed2HumanAI
                 }
 
                 GUI.color = new Color(1.0f, 0.80f, 0.80f, 1.0f);
-                if (GUI.Button(new Rect(panelX + 560f, bottomY, 240f, 26f), "Close Menu (F6)"))
+                if (GUI.Button(new Rect(panelX + 560f, bottomY, 240f, 26f), _cachedCloseBtnText))
                 {
                     _showConfigMenu = false;
                     _lastModOverlayClosedFrame = Time.frameCount;

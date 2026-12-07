@@ -53,7 +53,7 @@ namespace EasyRed2HumanAI
                     if (methodInfoPtr == IntPtr.Zero)
                         return false;
                     IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
-                    if (fnPtr == IntPtr.Zero)
+                    if (!AiCore.IsNativeDetourSafeToInstall(fnPtr))
                         return false;
 
                     _nativeDetourDelegate = NativeGetIsMoveTimeDetour;
@@ -869,7 +869,7 @@ namespace EasyRed2HumanAI
                     if (methodInfoPtr == IntPtr.Zero)
                         return false;
                     IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
-                    if (fnPtr == IntPtr.Zero)
+                    if (!AiCore.IsNativeDetourSafeToInstall(fnPtr))
                         return false;
 
                     _nativeDetourDelegate = NativeUpdateMoveDirectionDetour;

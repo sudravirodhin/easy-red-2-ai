@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using BepInEx.Unity.IL2CPP.Hook;
 using HarmonyLib;
 using Il2CppInterop.Runtime;
 using UnityEngine;
@@ -1419,69 +1418,8 @@ namespace EasyRed2HumanAI
         }
 
         [HarmonyPatch(typeof(TurretGun), nameof(TurretGun.SelectBestAmmo), new Type[] { typeof(Spottable) })]
-        [NativeDetourTarget(typeof(TurretGun), nameof(TurretGun.SelectBestAmmo), typeof(Spottable))]
         public static class TurretGun_SelectBestAmmo_Patch
         {
-            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-            private delegate byte NativeSelectBestAmmoDelegate(IntPtr selfPtr, IntPtr targetPtr, IntPtr methodInfo);
-
-            private static INativeDetour _nativeDetour;
-            private static NativeSelectBestAmmoDelegate _nativeDetourDelegate;
-            private static NativeSelectBestAmmoDelegate _origSelectBestAmmo;
-
-            internal static bool InstallNativeDetour()
-            {
-                if (_nativeDetour != null && _origSelectBestAmmo != null)
-                    return true;
-                try
-                {
-                    if (!OperatingSystem.IsWindows() || IntPtr.Size != 8)
-                        return false;
-
-                    RuntimeHelpers.RunClassConstructor(typeof(TurretGun).TypeHandle);
-                    FieldInfo fi = typeof(TurretGun).GetField(
-                        "NativeMethodInfoPtr_SelectBestAmmo_Public_Virtual_Boolean_Spottable_0",
-                        BindingFlags.NonPublic | BindingFlags.Static);
-                    IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
-                    if (methodInfoPtr == IntPtr.Zero)
-                    {
-                        IntPtr cls = Il2CppClassPointerStore<TurretGun>.NativeClassPtr;
-                        if (cls != IntPtr.Zero)
-                            methodInfoPtr = IL2CPP.GetIl2CppMethod(cls, false, "SelectBestAmmo", "System.Boolean", "Spottable");
-                    }
-                    if (methodInfoPtr == IntPtr.Zero)
-                        return false;
-                    IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
-                    if (fnPtr == IntPtr.Zero)
-                        return false;
-
-                    _nativeDetourDelegate = NativeSelectBestAmmoDetour;
-                    _nativeDetour = INativeDetour.CreateAndApply(fnPtr, _nativeDetourDelegate, out _origSelectBestAmmo);
-                    return _nativeDetour != null && _origSelectBestAmmo != null;
-                }
-                catch
-                {
-                    return false;
-                }
-            }
-
-            private static byte NativeSelectBestAmmoDetour(IntPtr selfPtr, IntPtr targetPtr, IntPtr methodInfo)
-            {
-                byte orig = _origSelectBestAmmo != null ? _origSelectBestAmmo(selfPtr, targetPtr, methodInfo) : (byte)0;
-                if (!VisionConfig.EnableMod.Value ||
-                    !VisionConfig.EnableSmartVehicleAmmoSelection.Value ||
-                    selfPtr == IntPtr.Zero ||
-                    targetPtr == IntPtr.Zero)
-                {
-                    return orig;
-                }
-
-                bool res = orig != 0;
-                TurretGun tg = Il2CppInterop.Runtime.Runtime.Il2CppObjectPool.Get<TurretGun>(selfPtr);
-                EvaluateSelectBestAmmoPostfix(tg, targetPtr, null, ref res);
-                return res ? (byte)1 : (byte)0;
-            }
-
             public static void Postfix(TurretGun __instance, Spottable __0, ref bool __result)
             {
                 if (!VisionConfig.EnableMod.Value ||

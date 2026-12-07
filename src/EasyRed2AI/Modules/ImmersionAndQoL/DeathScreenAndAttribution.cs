@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using BepInEx.Unity.IL2CPP.Hook;
 using HarmonyLib;
 using Il2CppInterop.Runtime;
 using UnityEngine;
@@ -2111,7 +2110,7 @@ namespace EasyRed2HumanAI
                 }
 
                 Creature unit = bodyPart.unit;
-                if (!AiCore.IsUnityAlive(unit))
+                if (!AiCore.IsUnityAlive(unit) || !IsDeathAttributionTargetPtr(unit.Pointer))
                     return;
 
                 Soldier victim = unit.TryCast<Soldier>();
@@ -2319,92 +2318,8 @@ namespace EasyRed2HumanAI
         }
 
         [HarmonyPatch(typeof(BodyPart), nameof(BodyPart.HitPart))]
-        [NativeDetourTarget(typeof(BodyPart), nameof(BodyPart.HitPart), typeof(float), typeof(float), typeof(Vector3), typeof(string), typeof(HitType))]
         public static class BodyPart_HitPart_Patch
         {
-            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-            private delegate byte NativeHitPartDelegate(
-                IntPtr selfPtr, float damage, float penetration, IntPtr pointPtr, IntPtr fromFactionPtr, int hitType, IntPtr methodInfo);
-
-            private static INativeDetour _nativeDetour;
-            private static NativeHitPartDelegate _nativeDetourDelegate;
-            private static NativeHitPartDelegate _origHitPart;
-            private static int _bodyPartUnitOffset = -1;
-
-            internal static bool InstallNativeDetour()
-            {
-                if (_nativeDetour != null && _origHitPart != null)
-                    return true;
-                try
-                {
-                    if (!OperatingSystem.IsWindows() || IntPtr.Size != 8)
-                        return false;
-
-                    if (!AiCore.TryResolveFieldOffset(typeof(BodyPart), "NativeFieldInfoPtr_unit", out _bodyPartUnitOffset))
-                        return false;
-
-                    RuntimeHelpers.RunClassConstructor(typeof(BodyPart).TypeHandle);
-                    FieldInfo fi = typeof(BodyPart).GetField(
-                        "NativeMethodInfoPtr_HitPart_Public_Virtual_Final_New_Boolean_Single_Single_Vector3_String_HitType_0",
-                        BindingFlags.NonPublic | BindingFlags.Static);
-                    IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
-                    if (methodInfoPtr == IntPtr.Zero)
-                    {
-                        IntPtr cls = Il2CppClassPointerStore<BodyPart>.NativeClassPtr;
-                        if (cls != IntPtr.Zero)
-                        {
-                            methodInfoPtr = IL2CPP.GetIl2CppMethod(
-                                cls, false, "HitPart", "System.Boolean",
-                                "System.Single", "System.Single", "UnityEngine.Vector3", "System.String", "HitType");
-                        }
-                    }
-                    if (methodInfoPtr == IntPtr.Zero)
-                        return false;
-                    IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
-                    if (fnPtr == IntPtr.Zero)
-                        return false;
-
-                    _nativeDetourDelegate = NativeHitPartDetour;
-                    _nativeDetour = INativeDetour.CreateAndApply(fnPtr, _nativeDetourDelegate, out _origHitPart);
-                    return _nativeDetour != null && _origHitPart != null;
-                }
-                catch
-                {
-                    return false;
-                }
-            }
-
-            private static byte NativeHitPartDetour(
-                IntPtr selfPtr, float damage, float penetration, IntPtr pointPtr, IntPtr fromFactionPtr, int hitType, IntPtr methodInfo)
-            {
-                if (!VisionConfig.EnableMod.Value ||
-                    !VisionConfig.EnableDeathScreenAttribution.Value ||
-                    selfPtr == IntPtr.Zero ||
-                    damage <= 0f ||
-                    !AiCore.IsUnityNativePtrAlive(selfPtr))
-                {
-                    return _origHitPart != null ? _origHitPart(selfPtr, damage, penetration, pointPtr, fromFactionPtr, hitType, methodInfo) : (byte)0;
-                }
-
-                IntPtr unitPtr = Marshal.ReadIntPtr(selfPtr + _bodyPartUnitOffset);
-                if (!IsDeathAttributionTargetPtr(unitPtr))
-                    return _origHitPart != null ? _origHitPart(selfPtr, damage, penetration, pointPtr, fromFactionPtr, hitType, methodInfo) : (byte)0;
-
-                BodyPartHitPatchState state = default;
-                try
-                {
-                    BodyPart bp = Il2CppInterop.Runtime.Runtime.Il2CppObjectPool.Get<BodyPart>(selfPtr);
-                    Vector3 point = AiCore.ReadVector3Native(pointPtr, 0);
-                    string fromFaction = fromFactionPtr != IntPtr.Zero ? IL2CPP.Il2CppStringToManaged(fromFactionPtr) : null;
-                    RunHitPartPrefix(bp, damage, point, fromFaction, (HitType)hitType, out state);
-                }
-                catch { }
-
-                byte res = _origHitPart != null ? _origHitPart(selfPtr, damage, penetration, pointPtr, fromFactionPtr, hitType, methodInfo) : (byte)0;
-                RunHitPartPostfix(ref state);
-                return res;
-            }
-
             public static void Prefix(BodyPart __instance, float __0, float __1, Vector3 __2, string __3, HitType __4, out BodyPartHitPatchState __state)
             {
                 RunHitPartPrefix(__instance, __0, __2, __3, __4, out __state);

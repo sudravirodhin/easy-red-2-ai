@@ -18,6 +18,7 @@ namespace EasyRed2HumanAI
         public static ConfigEntry<bool> EnableMultiplayerBattleStatSyncFix;
         public static ConfigEntry<bool> EnableObjectiveTeamplayScoring;
         public static ConfigEntry<bool> EnableAdaptiveAiTickScaling;
+        public static ConfigEntry<bool> EnableNativeDetours;
         public static ConfigEntry<float> UiScaleMultiplier;
         public static ConfigEntry<KeyCode> MapPickerHotkey;
         public static ConfigEntry<KeyCode> ConfigMenuHotkey;
@@ -224,6 +225,12 @@ namespace EasyRed2HumanAI
                 "EnableAdaptiveAiTickScaling",
                 true,
                 "Performance & Responsiveness (SP & Co-op): Dynamically scales Creature.ProcessSequentialUpdates from vanilla's hardcoded 1 slot/frame up to 2-3 active on-foot SoldierAI brain ticks/frame in large battles (while skipping non-soldier vehicle/dead slots without wasting a frame tick, and backing off automatically if frame time exceeds 25ms).");
+
+            EnableNativeDetours = config.Bind(
+                "0. General",
+                "EnableNativeDetours",
+                true,
+                "Performance & Mod Compatibility (Win64, Restart Required): Use Win64 native INativeDetour trampolines on the 20 hottest AI/pathing/vehicle-AI hooks for minimal CPU and zero GC overhead. Shared FX, ballistics, audio, and HUD hooks always use Harmony chaining. Set to false if stacking other AI or vehicle overhaul mods for 100% HarmonyX chaining across all hooks.");
 
             UiScaleMultiplier = config.Bind(
                 "0. General",

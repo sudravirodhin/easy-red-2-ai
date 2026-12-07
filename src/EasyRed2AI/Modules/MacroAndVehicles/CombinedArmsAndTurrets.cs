@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using BepInEx.Unity.IL2CPP.Hook;
 using HarmonyLib;
 using Il2CppInterop.Runtime;
 using UnityEngine;
@@ -1905,73 +1904,8 @@ namespace EasyRed2HumanAI
         }
 
         [HarmonyPatch(typeof(ResourcesManager), nameof(ResourcesManager.TrySpotSquad))]
-        [NativeDetourTarget(typeof(ResourcesManager), nameof(ResourcesManager.TrySpotSquad), typeof(Spottable), typeof(Soldier))]
         public static class ResourcesManager_TrySpotSquad_Patch
         {
-            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-            private delegate byte NativeTrySpotSquadDelegate(IntPtr bestEnemyPtr, IntPtr spotterPtr, IntPtr methodInfo);
-
-            private static INativeDetour _nativeDetour;
-            private static NativeTrySpotSquadDelegate _nativeDetourDelegate;
-            private static NativeTrySpotSquadDelegate _origTrySpotSquad;
-
-            internal static bool InstallNativeDetour()
-            {
-                if (_nativeDetour != null && _origTrySpotSquad != null)
-                    return true;
-                try
-                {
-                    if (!OperatingSystem.IsWindows() || IntPtr.Size != 8)
-                        return false;
-
-                    RuntimeHelpers.RunClassConstructor(typeof(ResourcesManager).TypeHandle);
-                    FieldInfo fi = typeof(ResourcesManager).GetField(
-                        "NativeMethodInfoPtr_TrySpotSquad_Public_Static_Boolean_Spottable_Soldier_0",
-                        BindingFlags.NonPublic | BindingFlags.Static);
-                    IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
-                    if (methodInfoPtr == IntPtr.Zero)
-                    {
-                        IntPtr cls = Il2CppClassPointerStore<ResourcesManager>.NativeClassPtr;
-                        if (cls != IntPtr.Zero)
-                            methodInfoPtr = IL2CPP.GetIl2CppMethod(cls, false, "TrySpotSquad", "System.Boolean", "Spottable", "Soldier");
-                    }
-                    if (methodInfoPtr == IntPtr.Zero)
-                        return false;
-                    IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
-                    if (fnPtr == IntPtr.Zero)
-                        return false;
-
-                    _nativeDetourDelegate = NativeTrySpotSquadDetour;
-                    _nativeDetour = INativeDetour.CreateAndApply(fnPtr, _nativeDetourDelegate, out _origTrySpotSquad);
-                    return _nativeDetour != null && _origTrySpotSquad != null;
-                }
-                catch
-                {
-                    return false;
-                }
-            }
-
-            private static byte NativeTrySpotSquadDetour(IntPtr bestEnemyPtr, IntPtr spotterPtr, IntPtr methodInfo)
-            {
-                try
-                {
-                    if (bestEnemyPtr == IntPtr.Zero || spotterPtr == IntPtr.Zero)
-                        return 0;
-
-                    Soldier spotter = AiCore.TryGetSoldierHandles(spotterPtr, out AiCore.SoldierFastHandles spotterH) && spotterH != null
-                        ? spotterH.Ref
-                        : Il2CppInterop.Runtime.Runtime.Il2CppObjectPool.Get<Soldier>(spotterPtr);
-                    if (!EvaluateTrySpotSquadPrefix(bestEnemyPtr, null, spotter, out bool forcedResult))
-                        return forcedResult ? (byte)1 : (byte)0;
-
-                    return _origTrySpotSquad != null ? _origTrySpotSquad(bestEnemyPtr, spotterPtr, methodInfo) : (byte)0;
-                }
-                catch
-                {
-                    try { return _origTrySpotSquad != null ? _origTrySpotSquad(bestEnemyPtr, spotterPtr, methodInfo) : (byte)0; } catch { return 0; }
-                }
-            }
-
             public static bool Prefix(Spottable __0, Soldier __1, ref bool __result)
             {
                 if (ReferenceEquals(__0, null) || __0.Pointer == IntPtr.Zero)

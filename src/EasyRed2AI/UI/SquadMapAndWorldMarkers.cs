@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using BepInEx.Unity.IL2CPP.Hook;
 using HarmonyLib;
 using Il2CppInterop.Runtime;
 using UnityEngine;
@@ -769,67 +768,8 @@ namespace EasyRed2HumanAI
         }
 
         [HarmonyPatch(typeof(Marker3DGUI), nameof(Marker3DGUI.DrawOccluded))]
-        [NativeDetourTarget(typeof(Marker3DGUI), nameof(Marker3DGUI.DrawOccluded), typeof(Il2CppSystem.Object), typeof(int), typeof(Texture), typeof(Vector3), typeof(float), typeof(float))]
         public static class Marker3DGUI_DrawOccluded_Patch
         {
-            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-            private delegate void NativeDrawOccludedDelegate(
-                IntPtr keyPtr, int slot, IntPtr texPtr, IntPtr worldPosPtr, float size, float alpha, IntPtr methodInfo);
-
-            private static INativeDetour _nativeDetour;
-            private static NativeDrawOccludedDelegate _nativeDetourDelegate;
-            private static NativeDrawOccludedDelegate _origDrawOccluded;
-
-            internal static bool InstallNativeDetour()
-            {
-                if (_nativeDetour != null && _origDrawOccluded != null)
-                    return true;
-                try
-                {
-                    if (!OperatingSystem.IsWindows() || IntPtr.Size != 8)
-                        return false;
-
-                    RuntimeHelpers.RunClassConstructor(typeof(Marker3DGUI).TypeHandle);
-                    FieldInfo fi = typeof(Marker3DGUI).GetField(
-                        "NativeMethodInfoPtr_DrawOccluded_Public_Static_Void_Object_Int32_Texture_Vector3_Single_Single_0",
-                        BindingFlags.NonPublic | BindingFlags.Static);
-                    IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
-                    if (methodInfoPtr == IntPtr.Zero)
-                    {
-                        IntPtr cls = Il2CppClassPointerStore<Marker3DGUI>.NativeClassPtr;
-                        if (cls != IntPtr.Zero)
-                        {
-                            methodInfoPtr = IL2CPP.GetIl2CppMethod(
-                                cls, false, "DrawOccluded", "System.Void",
-                                "System.Object", "System.Int32", "UnityEngine.Texture", "UnityEngine.Vector3", "System.Single", "System.Single");
-                        }
-                    }
-                    if (methodInfoPtr == IntPtr.Zero)
-                        return false;
-                    IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
-                    if (fnPtr == IntPtr.Zero)
-                        return false;
-
-                    _nativeDetourDelegate = NativeDrawOccludedDetour;
-                    _nativeDetour = INativeDetour.CreateAndApply(fnPtr, _nativeDetourDelegate, out _origDrawOccluded);
-                    return _nativeDetour != null && _origDrawOccluded != null;
-                }
-                catch
-                {
-                    return false;
-                }
-            }
-
-            private static void NativeDrawOccludedDetour(
-                IntPtr keyPtr, int slot, IntPtr texPtr, IntPtr worldPosPtr, float size, float alpha, IntPtr methodInfo)
-            {
-                if (slot == 0)
-                    _lastPooledMarker3DEntry = null;
-                _origDrawOccluded?.Invoke(keyPtr, slot, texPtr, worldPosPtr, size, alpha, methodInfo);
-                if (slot == 0 && keyPtr != IntPtr.Zero)
-                    ProcessDrawOccludedSlot0(keyPtr, null);
-            }
-
             public static void Prefix(int __1)
             {
                 if (__1 == 0)

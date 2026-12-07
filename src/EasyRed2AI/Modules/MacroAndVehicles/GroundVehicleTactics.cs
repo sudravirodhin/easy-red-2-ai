@@ -1785,7 +1785,7 @@ namespace EasyRed2HumanAI
                     if (methodInfoPtr == IntPtr.Zero)
                         return false;
                     IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
-                    if (fnPtr == IntPtr.Zero)
+                    if (!AiCore.IsNativeDetourSafeToInstall(fnPtr))
                         return false;
 
                     _nativeDetourDelegate = NativeFixedUpdateDetour;
@@ -1897,7 +1897,7 @@ namespace EasyRed2HumanAI
                     if (methodInfoPtr == IntPtr.Zero)
                         return false;
                     IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
-                    if (fnPtr == IntPtr.Zero)
+                    if (!AiCore.IsNativeDetourSafeToInstall(fnPtr))
                         return false;
 
                     _nativeDetourDelegate = NativeMoveWheeledDetour;
@@ -1973,7 +1973,7 @@ namespace EasyRed2HumanAI
                     if (methodInfoPtr == IntPtr.Zero)
                         return false;
                     IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
-                    if (fnPtr == IntPtr.Zero)
+                    if (!AiCore.IsNativeDetourSafeToInstall(fnPtr))
                         return false;
 
                     _nativeDetourDelegate = NativeMoveTankDetour;
@@ -2737,7 +2737,7 @@ namespace EasyRed2HumanAI
                     if (methodInfoPtr == IntPtr.Zero)
                         return false;
                     IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
-                    if (fnPtr == IntPtr.Zero)
+                    if (!AiCore.IsNativeDetourSafeToInstall(fnPtr))
                         return false;
 
                     _nativeDetourDelegate = NativeEnqueueOpenNodeDetour;
@@ -2886,7 +2886,7 @@ namespace EasyRed2HumanAI
                     if (methodInfoPtr == IntPtr.Zero)
                         return false;
                     IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
-                    if (fnPtr == IntPtr.Zero)
+                    if (!AiCore.IsNativeDetourSafeToInstall(fnPtr))
                         return false;
 
                     _nativeDetourDelegate = NativeCanSkipStringPullDetour;

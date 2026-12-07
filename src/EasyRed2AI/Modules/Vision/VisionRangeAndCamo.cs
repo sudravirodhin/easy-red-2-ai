@@ -948,78 +948,8 @@ namespace EasyRed2HumanAI
         }
 
         [HarmonyPatch(typeof(Soldier), nameof(Soldier.TryPlayStepSound))]
-        [NativeDetourTarget(typeof(Soldier), nameof(Soldier.TryPlayStepSound))]
         public static class Soldier_TryPlayStepSound_Patch
         {
-            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-            private delegate byte NativeTryPlayStepSoundDelegate(IntPtr selfPtr, IntPtr methodInfo);
-
-            private static INativeDetour _nativeDetour;
-            private static NativeTryPlayStepSoundDelegate _nativeDetourDelegate;
-            private static NativeTryPlayStepSoundDelegate _origTryPlayStepSound;
-
-            internal static bool InstallNativeDetour()
-            {
-                if (_nativeDetour != null && _origTryPlayStepSound != null)
-                    return true;
-                try
-                {
-                    if (!OperatingSystem.IsWindows() || IntPtr.Size != 8)
-                        return false;
-
-                    RuntimeHelpers.RunClassConstructor(typeof(Soldier).TypeHandle);
-                    FieldInfo fi = typeof(Soldier).GetField(
-                        "NativeMethodInfoPtr_TryPlayStepSound_Public_Boolean_0",
-                        BindingFlags.NonPublic | BindingFlags.Static);
-                    IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
-                    if (methodInfoPtr == IntPtr.Zero)
-                    {
-                        IntPtr cls = Il2CppClassPointerStore<Soldier>.NativeClassPtr;
-                        if (cls != IntPtr.Zero)
-                            methodInfoPtr = IL2CPP.GetIl2CppMethod(cls, false, "TryPlayStepSound", "System.Boolean");
-                    }
-                    if (methodInfoPtr == IntPtr.Zero)
-                        return false;
-                    IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
-                    if (fnPtr == IntPtr.Zero)
-                        return false;
-
-                    _nativeDetourDelegate = NativeTryPlayStepSoundDetour;
-                    _nativeDetour = INativeDetour.CreateAndApply(fnPtr, _nativeDetourDelegate, out _origTryPlayStepSound);
-                    return _nativeDetour != null && _origTryPlayStepSound != null;
-                }
-                catch
-                {
-                    return false;
-                }
-            }
-
-            private static byte NativeTryPlayStepSoundDetour(IntPtr selfPtr, IntPtr methodInfo)
-            {
-                byte res = _origTryPlayStepSound != null ? _origTryPlayStepSound(selfPtr, methodInfo) : (byte)0;
-                if (res == 0 || !VisionConfig.EnableMod.Value || selfPtr == IntPtr.Zero)
-                    return res;
-
-                try
-                {
-                    AiCore.SoldierFastHandles stepH = AiCore.TryGetSoldierHandles(selfPtr, out AiCore.SoldierFastHandles existing)
-                        ? existing
-                        : (AiCore.IsUnityNativePtrAlive(selfPtr)
-                            ? AiCore.GetOrCreateSoldierHandles(Il2CppInterop.Runtime.Runtime.Il2CppObjectPool.Get<Soldier>(selfPtr))
-                            : null);
-                    if (stepH != null &&
-                        AiCore.IsUnityAlive(stepH.Tr) &&
-                        AiCore.IsAliveFast(stepH) &&
-                        !AiCore.IsSoldierInVehicleOrTransition(stepH.Ref) &&
-                        !AiCore.HasSurrendedFast(stepH.Ref))
-                    {
-                        RecordSoldierFootstep(stepH);
-                    }
-                }
-                catch { }
-                return res;
-            }
-
             public static void Postfix(Soldier __instance, bool __result)
             {
                 try
@@ -1141,7 +1071,7 @@ namespace EasyRed2HumanAI
                     if (methodInfoPtr == IntPtr.Zero)
                         return false;
                     IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
-                    if (fnPtr == IntPtr.Zero)
+                    if (!AiCore.IsNativeDetourSafeToInstall(fnPtr))
                         return false;
 
                     _nativeDetourDelegate = NativeCamoDistanceDetour;
@@ -1275,7 +1205,7 @@ namespace EasyRed2HumanAI
                     if (methodInfoPtr == IntPtr.Zero)
                         return false;
                     IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
-                    if (fnPtr == IntPtr.Zero)
+                    if (!AiCore.IsNativeDetourSafeToInstall(fnPtr))
                         return false;
 
                     _nativeDetourDelegate = NativeCanSeeDetour;
@@ -1719,7 +1649,7 @@ namespace EasyRed2HumanAI
                     if (methodInfoPtr == IntPtr.Zero)
                         return false;
                     IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
-                    if (fnPtr == IntPtr.Zero)
+                    if (!AiCore.IsNativeDetourSafeToInstall(fnPtr))
                         return false;
 
                     _nativeDetourDelegate = NativeTurretCanSeeDetour;
@@ -2136,7 +2066,7 @@ namespace EasyRed2HumanAI
                     if (methodInfoPtr == IntPtr.Zero)
                         return false;
                     IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
-                    if (fnPtr == IntPtr.Zero)
+                    if (!AiCore.IsNativeDetourSafeToInstall(fnPtr))
                         return false;
 
                     _nativeDetourDelegate = NativeGetBestAirEnemyDetour;

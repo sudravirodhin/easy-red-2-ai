@@ -346,6 +346,27 @@ namespace EasyRed2HumanAI
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool IsNativeDetourSafeToInstall(IntPtr fnPtr)
+        {
+            if (VisionConfig.EnableNativeDetours != null && !VisionConfig.EnableNativeDetours.Value)
+                return false;
+            if (!OperatingSystem.IsWindows() || IntPtr.Size != 8 || fnPtr == IntPtr.Zero)
+                return false;
+            try
+            {
+                byte b0 = Marshal.ReadByte(fnPtr);
+                // Avoid double-detouring a native prologue already patched by an earlier plugin's Funchook/HarmonyX jump.
+                if (b0 == 0xE9 || (b0 == 0xFF && Marshal.ReadByte(fnPtr + 1) == 0x25))
+                    return false;
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static Quaternion Quat(float x, float y, float z, float w)
         {
             Quaternion q = default;
@@ -2567,15 +2588,6 @@ namespace EasyRed2HumanAI
             if (!_nativeFieldOffsetsResolved)
                 EnsureNativeFieldOffsetsResolved();
             return Marshal.ReadInt32(strPtr + _offsetIl2CppStringLength) <= 0;
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void GetIl2CppStringLayoutOffsets(out int lengthOffset, out int firstCharOffset)
-        {
-            if (!_nativeFieldOffsetsResolved)
-                EnsureNativeFieldOffsetsResolved();
-            lengthOffset = _offsetIl2CppStringLength;
-            firstCharOffset = _offsetIl2CppStringFirstChar;
         }
 
         public static bool TryGetIl2CppStringCached(IntPtr strPtr, out string managed)

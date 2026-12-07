@@ -190,84 +190,104 @@ namespace EasyRed2HumanAI
         {
             public MpTransitionBannerBehaviour(IntPtr ptr) : base(ptr) { }
 
+            public void Update()
+            {
+                try
+                {
+                    bool inBattle = AiCore.IsUnityAlive(BattleManager.instance);
+                    if (!inBattle)
+                        AiCore.RecordFrameTiming();
+                    PollModHotkeys(inBattle);
+                }
+                catch { }
+            }
+
             public void OnGUI()
             {
-                if (!_mpTransitionBannerActive)
-                    return;
+                if (_mpTransitionBannerActive)
+                {
+                    try
+                    {
+                        float now = Time.unscaledTime;
+                        float elapsed = now - _mpTransitionBannerStartUnscaled;
+                        BattleManager bm = BattleManager.instance;
+                        IntPtr curBmPtr = bm != null ? bm.Pointer : IntPtr.Zero;
+                        bool newBattleStarted = curBmPtr != IntPtr.Zero &&
+                                                curBmPtr != _mpTransitionBannerOldBmPtr &&
+                                                bm.spawnsInitialized &&
+                                                elapsed > 2.0f;
+                        bool returnedToMenu = MainMenu.instance != null &&
+                                              !Photon.Pun.PhotonNetwork.InRoom &&
+                                              _mpSwitchStage == 0 &&
+                                              elapsed > 5.0f &&
+                                              BattleLoader.instance == null;
+
+                        if (newBattleStarted || returnedToMenu || elapsed > 75.0f)
+                        {
+                            _mpTransitionBannerActive = false;
+                        }
+                        else
+                        {
+                            int sec = Mathf.Max(0, Mathf.FloorToInt(elapsed));
+                            if (sec != _mpTransitionBannerLastSec || string.IsNullOrEmpty(_mpTransitionBannerCachedText))
+                            {
+                                _mpTransitionBannerLastSec = sec;
+                                string map = string.IsNullOrEmpty(_mpTransitionBannerMapName) ? "next mission" : _mpTransitionBannerMapName;
+                                _mpTransitionBannerCachedText = _mpTransitionBannerIsClient
+                                    ? $"Waiting for Host to load '{map}'... ({sec}s)"
+                                    : $"Switching Multiplayer Room to '{map}'... ({sec}s)";
+                            }
+
+                            int oldDepth = GUI.depth;
+                            Color oldColor = GUI.color;
+                            GUI.depth = -999;
+
+                            float boxW = Mathf.Min(Screen.width - 40f, 680f);
+                            float boxH = 44f;
+                            float boxX = (Screen.width - boxW) * 0.5f;
+                            float boxY = Screen.height - 86f;
+
+                            GUI.color = new Color(0.04f, 0.05f, 0.08f, 0.88f);
+                            GUI.Box(new Rect(boxX, boxY, boxW, boxH), "");
+
+                            GUIStyle lbl = GUI.skin != null ? GUI.skin.label : null;
+                            int oldSize = 0;
+                            TextAnchor oldAlign = TextAnchor.UpperLeft;
+                            FontStyle oldStyle = FontStyle.Normal;
+                            bool oldWrap = false;
+                            if (lbl != null)
+                            {
+                                oldSize = lbl.fontSize;
+                                oldAlign = lbl.alignment;
+                                oldStyle = lbl.fontStyle;
+                                oldWrap = lbl.wordWrap;
+                                lbl.fontSize = 18;
+                                lbl.alignment = TextAnchor.MiddleCenter;
+                                lbl.fontStyle = FontStyle.Bold;
+                                lbl.wordWrap = false;
+                            }
+
+                            GUI.color = new Color(0.95f, 0.90f, 0.65f, 1.0f);
+                            GUI.Label(new Rect(boxX + 10f, boxY + 2f, boxW - 20f, boxH - 4f), _mpTransitionBannerCachedText);
+
+                            if (lbl != null)
+                            {
+                                lbl.fontSize = oldSize;
+                                lbl.alignment = oldAlign;
+                                lbl.fontStyle = oldStyle;
+                                lbl.wordWrap = oldWrap;
+                            }
+                            GUI.color = oldColor;
+                            GUI.depth = oldDepth;
+                        }
+                    }
+                    catch { }
+                }
 
                 try
                 {
-                    float now = Time.unscaledTime;
-                    float elapsed = now - _mpTransitionBannerStartUnscaled;
-                    BattleManager bm = BattleManager.instance;
-                    IntPtr curBmPtr = bm != null ? bm.Pointer : IntPtr.Zero;
-                    bool newBattleStarted = curBmPtr != IntPtr.Zero &&
-                                            curBmPtr != _mpTransitionBannerOldBmPtr &&
-                                            bm.spawnsInitialized &&
-                                            elapsed > 2.0f;
-                    bool returnedToMenu = MainMenu.instance != null &&
-                                          !Photon.Pun.PhotonNetwork.InRoom &&
-                                          _mpSwitchStage == 0 &&
-                                          elapsed > 5.0f &&
-                                          BattleLoader.instance == null;
-
-                    if (newBattleStarted || returnedToMenu || elapsed > 75.0f)
-                    {
-                        _mpTransitionBannerActive = false;
-                        return;
-                    }
-
-                    int sec = Mathf.Max(0, Mathf.FloorToInt(elapsed));
-                    if (sec != _mpTransitionBannerLastSec || string.IsNullOrEmpty(_mpTransitionBannerCachedText))
-                    {
-                        _mpTransitionBannerLastSec = sec;
-                        string map = string.IsNullOrEmpty(_mpTransitionBannerMapName) ? "next mission" : _mpTransitionBannerMapName;
-                        _mpTransitionBannerCachedText = _mpTransitionBannerIsClient
-                            ? $"Waiting for Host to load '{map}'... ({sec}s)"
-                            : $"Switching Multiplayer Room to '{map}'... ({sec}s)";
-                    }
-
-                    int oldDepth = GUI.depth;
-                    Color oldColor = GUI.color;
-                    GUI.depth = -999;
-
-                    float boxW = Mathf.Min(Screen.width - 40f, 680f);
-                    float boxH = 44f;
-                    float boxX = (Screen.width - boxW) * 0.5f;
-                    float boxY = Screen.height - 86f;
-
-                    GUI.color = new Color(0.04f, 0.05f, 0.08f, 0.88f);
-                    GUI.Box(new Rect(boxX, boxY, boxW, boxH), "");
-
-                    GUIStyle lbl = GUI.skin != null ? GUI.skin.label : null;
-                    int oldSize = 0;
-                    TextAnchor oldAlign = TextAnchor.UpperLeft;
-                    FontStyle oldStyle = FontStyle.Normal;
-                    bool oldWrap = false;
-                    if (lbl != null)
-                    {
-                        oldSize = lbl.fontSize;
-                        oldAlign = lbl.alignment;
-                        oldStyle = lbl.fontStyle;
-                        oldWrap = lbl.wordWrap;
-                        lbl.fontSize = 18;
-                        lbl.alignment = TextAnchor.MiddleCenter;
-                        lbl.fontStyle = FontStyle.Bold;
-                        lbl.wordWrap = false;
-                    }
-
-                    GUI.color = new Color(0.95f, 0.90f, 0.65f, 1.0f);
-                    GUI.Label(new Rect(boxX + 10f, boxY + 2f, boxW - 20f, boxH - 4f), _mpTransitionBannerCachedText);
-
-                    if (lbl != null)
-                    {
-                        lbl.fontSize = oldSize;
-                        lbl.alignment = oldAlign;
-                        lbl.fontStyle = oldStyle;
-                        lbl.wordWrap = oldWrap;
-                    }
-                    GUI.color = oldColor;
-                    GUI.depth = oldDepth;
+                    if (!AiCore.IsUnityAlive(BattleManager.instance) || Time.frameCount - _lastBattleOnGuiFrame > 2)
+                        BattleManager_OnGUI_Patch.DrawStandaloneMenuAndToast();
                 }
                 catch { }
             }

@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using BepInEx.Unity.IL2CPP.Hook;
 using Corvostudio.CinematicCamera;
 using Corvostudio.Weapons;
 using HarmonyLib;
@@ -209,76 +208,8 @@ namespace EasyRed2HumanAI
         }
 
         [HarmonyPatch(typeof(VehiclePlane), nameof(VehiclePlane.UpdateMotorSound))]
-        [NativeDetourTarget(typeof(VehiclePlane), nameof(VehiclePlane.UpdateMotorSound))]
         public static class VehiclePlane_UpdateMotorSound_Patch
         {
-            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-            private delegate void NativeUpdateMotorSoundDelegate(IntPtr selfPtr, IntPtr methodInfo);
-
-            private static INativeDetour _nativeDetour;
-            private static NativeUpdateMotorSoundDelegate _nativeDetourDelegate;
-            private static NativeUpdateMotorSoundDelegate _origUpdateMotorSound;
-
-            internal static bool InstallNativeDetour()
-            {
-                if (_nativeDetour != null && _origUpdateMotorSound != null)
-                    return true;
-                try
-                {
-                    if (!OperatingSystem.IsWindows() || IntPtr.Size != 8)
-                        return false;
-
-                    RuntimeHelpers.RunClassConstructor(typeof(VehiclePlane).TypeHandle);
-                    FieldInfo fi = typeof(VehiclePlane).GetField(
-                        "NativeMethodInfoPtr_UpdateMotorSound_Protected_Virtual_Void_0",
-                        BindingFlags.NonPublic | BindingFlags.Static);
-                    IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
-                    if (methodInfoPtr == IntPtr.Zero)
-                    {
-                        IntPtr cls = Il2CppClassPointerStore<VehiclePlane>.NativeClassPtr;
-                        if (cls != IntPtr.Zero)
-                            methodInfoPtr = IL2CPP.GetIl2CppMethod(cls, false, "UpdateMotorSound", "System.Void");
-                    }
-                    if (methodInfoPtr == IntPtr.Zero)
-                        return false;
-                    IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
-                    if (fnPtr == IntPtr.Zero)
-                        return false;
-
-                    _nativeDetourDelegate = NativeUpdateMotorSoundDetour;
-                    _nativeDetour = INativeDetour.CreateAndApply(fnPtr, _nativeDetourDelegate, out _origUpdateMotorSound);
-                    return _nativeDetour != null && _origUpdateMotorSound != null;
-                }
-                catch
-                {
-                    return false;
-                }
-            }
-
-            private static void NativeUpdateMotorSoundDetour(IntPtr selfPtr, IntPtr methodInfo)
-            {
-                _origUpdateMotorSound?.Invoke(selfPtr, methodInfo);
-                try
-                {
-                    if (!VisionConfig.EnableMod.Value ||
-                        !VisionConfig.EnablePlaneAudioSmoothing.Value ||
-                        selfPtr == IntPtr.Zero ||
-                        !AiCore.IsUnityNativePtrAlive(selfPtr))
-                    {
-                        return;
-                    }
-
-                    if (!AiCore.TryGetVehicleHandles(selfPtr, out AiCore.VehicleFastHandles vh) || ReferenceEquals(vh.Plane, null))
-                    {
-                        VehiclePlane resolvedP = Il2CppInterop.Runtime.Runtime.Il2CppObjectPool.Get<VehiclePlane>(selfPtr);
-                        vh = AiCore.GetOrCreateVehicleHandles(resolvedP);
-                    }
-                    if (vh != null && !ReferenceEquals(vh.Plane, null))
-                        ApplyPlaneMotorSoundSmoothing(vh.Plane, vh);
-                }
-                catch { }
-            }
-
             public static void Postfix(VehiclePlane __instance)
             {
                 try
@@ -1740,61 +1671,8 @@ namespace EasyRed2HumanAI
         // Prevent vanilla NullReferenceException (and ~175ms exception hitch) in ResourcesManager.FactionCanDamageFaction
         // when unowned map/artillery shrapnel or projectiles from a despawned shooter hit a VehicleDamagablePart or Soldier.
         [HarmonyPatch(typeof(ResourcesManager), nameof(ResourcesManager.FactionCanDamageFaction))]
-        [NativeDetourTarget(typeof(ResourcesManager), nameof(ResourcesManager.FactionCanDamageFaction), typeof(Soldier), typeof(string))]
         public static class ResourcesManager_FactionCanDamageFaction_Patch
         {
-            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-            private delegate byte NativeFactionCanDamageDelegate(IntPtr shooterPtr, IntPtr hitFactionPtr, IntPtr methodInfo);
-
-            private static INativeDetour _nativeDetour;
-            private static NativeFactionCanDamageDelegate _nativeDetourDelegate;
-            private static NativeFactionCanDamageDelegate _origFactionCanDamage;
-
-            internal static bool InstallNativeDetour()
-            {
-                if (_nativeDetour != null && _origFactionCanDamage != null)
-                    return true;
-                try
-                {
-                    if (!OperatingSystem.IsWindows() || IntPtr.Size != 8)
-                        return false;
-
-                    RuntimeHelpers.RunClassConstructor(typeof(ResourcesManager).TypeHandle);
-                    FieldInfo fi = typeof(ResourcesManager).GetField(
-                        "NativeMethodInfoPtr_FactionCanDamageFaction_Public_Static_Boolean_Soldier_String_0",
-                        BindingFlags.NonPublic | BindingFlags.Static);
-                    IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
-                    if (methodInfoPtr == IntPtr.Zero)
-                    {
-                        IntPtr cls = Il2CppClassPointerStore<ResourcesManager>.NativeClassPtr;
-                        if (cls != IntPtr.Zero)
-                            methodInfoPtr = IL2CPP.GetIl2CppMethod(cls, true, "FactionCanDamageFaction", "System.Boolean", "Soldier", "System.String");
-                    }
-                    if (methodInfoPtr == IntPtr.Zero)
-                        return false;
-                    IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
-                    if (fnPtr == IntPtr.Zero)
-                        return false;
-
-                    _nativeDetourDelegate = NativeFactionCanDamageDetour;
-                    _nativeDetour = INativeDetour.CreateAndApply(fnPtr, _nativeDetourDelegate, out _origFactionCanDamage);
-                    return _nativeDetour != null && _origFactionCanDamage != null;
-                }
-                catch
-                {
-                    return false;
-                }
-            }
-
-            private static byte NativeFactionCanDamageDetour(IntPtr shooterPtr, IntPtr hitFactionPtr, IntPtr methodInfo)
-            {
-                if (shooterPtr == IntPtr.Zero || AiCore.IsIl2CppStringNullOrEmptyFast(hitFactionPtr))
-                    return 1;
-                return _origFactionCanDamage != null
-                    ? _origFactionCanDamage(shooterPtr, hitFactionPtr, methodInfo)
-                    : (byte)1;
-            }
-
             public static bool Prefix(Soldier __0, string __1, ref bool __result)
             {
                 if (__0 == null || __0.Pointer == IntPtr.Zero || string.IsNullOrEmpty(__1))
