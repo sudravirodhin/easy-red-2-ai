@@ -5,6 +5,22 @@ For pre-compiled downloads, see **[GitHub Releases](https://github.com/sudraviro
 
 ---
 
+## `v1.0.4` — Settled Cover & Quiet Overwatch Holds, Post-Kill Consolidation & Invader Anti-Solo-Charge Discipline
+* **Settled Cover & Quiet Overwatch Hold Timers (`AiCore.cs`, `StanceAndCoverTactics.cs`, `VehicleRoadkillAndRightOfWay.cs`)**:
+  * Fixed the dead-setter bug where `SoldierStanceState.CoverSettledUntil` was checked across `Squad.UnitCanChangeCover`, calm scavenging, and acoustic peeking without ever being assigned; added `SettledCoverPtr` and `LastCoverEngageTime` directly on `SoldierStanceState` (`0` new static dictionaries).
+  * Added role- and state-scaled `ComputeCoverSettleDuration`: **`10s / 12s / 14s`** active combat cover holds (refreshed whenever firing, engaging, or sighting from intact cover) and **`25s / 32s / 40s`** quiet/vantage overwatch holds across regular troops, defenders/garrisons, and elevated/window vantage/MG/marksman spots, scaled cleanly by `F6 -> Cover Discipline` (`Aggressive 0.70x` / `Balanced 1.0x` / `Cautious 1.35x`).
+* **Strict Cover-Preservation & Open-Field Bound Guard (`StanceAndCoverTactics.cs`, `CombinedArmsAndTurrets.cs`, `SoldierGoapExecution.cs`)**:
+  * Protected settled defenders and vantage/window cover from calm `formationDirection` drift clears (`Squad.UnitCanChangeCover`), shielded active/recently-engaged bots from premature `outsideOrderArea` releases, locked settled in-area cover in `SoldierAI.CalculateMoveOrderDestination`, and prevented `TryAdvanceBoundTowardThreat`'s bare-ground `DestinationWithoutCover` fallback from ditching intact cover for open ground unless supported by smoke/pinning/squad waves far from cap or desperation.
+* **Post-Kill Consolidation Hold & Role-Aware `EnemyRelief` (`EmergentDecisionCore.cs`, `EmergentRuntimeBridge.cs`)**:
+  * Added `CoverSettledHold`, `PostKillOrContactHold` (`5.5s` / `7.5s` × `Cover Discipline`), and `IsVantageOrOverwatchSpot` to H.A.R.M. `EmergentInput` so bots hold and scan their lane (`hold_angle_overwatch`, `3.0s` dwell) after a kill/burst instead of bolting on single-kill `EnemyRelief`, while Defenders, MGs, Marksmen, and vantage spots hold their lane on `EnemyRelief`.
+* **Invader Anti-Solo-Charge Brake & Stranded Remnant Link-Up (`EmergentDecisionCore.cs`, `EmergentRuntimeBridge.cs`, `ConfigMenuAndHud.cs`, `Plugin.cs`)**:
+  * Added `OverextendedAheadOfSquad` (`>= 24m` ahead of living SL/squad centroid with `<= 1` nearby friendly within `25m`) and `OutnumberedWithoutSupport` (`<= 1` nearby friendly within `25m` vs. `>= 4` enemies within `42m`) brakes in `EvaluateDeliberative`, plus routing stranded 1–2 man Invader remnants inside `AdvanceObjective` to link up/merge with nearby friendly squads via `EmergentRunBailedCrewOrLoneWolf` before advancing. Added `CovSettle` and `LoneBrk` to F10 telemetry and Heartbeat logs.
+* **Verification & Live Bench Receipts (`VerifyEmergentEngine.ps1`, `VerifyPhysicsAndAcoustics.ps1`, `tools\bench`)**:
+  * Expanded suites to **`74/74`** in `VerifyEmergentEngine.ps1` (new `[Group 23]` cover settling, post-kill consolidation & anti-solo-charge tests) and **`709`** assertions in `VerifyPhysicsAndAcoustics.ps1` (new Suite `11N` settle durations), alongside **`687`** simulated battles (`8,359,489` plans, `0/8` loss counters, `InvaderWins=416`, `ContestedStalemates=64` / **`9.3%`** — zero stalemate regression) and `CRITICAL:0 HIGH:0 MEDIUM:0` in `Run-EmergentPathAudit.ps1`.
+  * Confirmed live in uncapped `1920x1080` bench runs on **Kwajalein** (`14,791` frames, `197.3 FPS` summary / `202.7` table avg, `ModCPU: 0.60ms/f`, `CovSettle: 8`, `LoneBrk: 3`, `MicroCov: 3`, `SoloBanzaiBlk: 14`, `PatchErrs: 0`) and **Bastogne** (`170.5 FPS` summary / `205.2` table avg, `ModCPU: 0.54ms/f`, `0` `.NET 6` GCs, `TankStandoff: 3`, `CovSettle: 2`, `PatchErrs: 0`).
+
+---
+
 ## `v1.0.3` — Armor Objective Overwatch Standoff, Coordinated Banzai Discipline, Procedural Micro-Cover & Infantry HVT Targeting
 * **Armor Objective Overwatch Standoff (`GroundVehicleTactics.cs`, `AiCore.cs`, `VisionConfig.cs`, `ModCompat.cs`)**:
   * Added **`[6. Tactical Self-Preservation & Muzzle Discipline] EnableArmorObjectiveStandoff`** (`124` total config options, mapped cleanly to `CompatYieldFlags.CombinedArmsPrioritySupport` and visible in `F6 -> Tab 1`).

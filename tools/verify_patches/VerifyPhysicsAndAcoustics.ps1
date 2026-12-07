@@ -85,6 +85,7 @@ $stStealthPart = Slice-LinesBetween $stLines '^\s*internal static bool EvaluateT
 $stProneSafetyPart = Slice-LinesBetween $stLines '^\s*internal static bool EvaluateProneSafetyVsWin\(' '^\s*internal static bool ShouldBotChooseOrStayProneForSafety\(' -2
 $stLofPart = Slice-LinesBetween $stLines '^\s*private static bool HasClearLineOfFireAtHeight\(' '^\s*private static bool TrySidestepWallObstruction\(' -2
 $stHvtPart = Slice-LinesBetween $stLines '^\s*internal static bool DoesFactionTargetUnarmedMedics\(' '^\s*private static bool HasFriendlyCombatArmorWithin\(' -2
+$stSettlePart = Slice-LinesBetween $stLines '^\s*internal static float ComputeCoverSettleDuration\(' '^\s*internal static bool IsCoverSpotVantageOrWindow\(' -2
 
 $tnLines = Get-Content $tnFile
 $tnEnemyHealSafetyPart = Slice-LinesBetween $tnLines '^\s*internal static bool EvaluateMedicConfidentlySafeForEnemyHeal\(' '^\s*internal static bool IsMedicConfidentlySafeToHealEnemy\(' -2
@@ -987,6 +988,7 @@ $tnEnemyHealSafetyPart
 $thmGrenadeClearancePart
 $stLofPart
 $stHvtPart
+$stSettlePart
 $locVaultArcPart
 
         public static bool TestIsMuzzleBlockedByWall(Soldier shooter, Vector3 targetPos, float dist, bool targetIsVehicle = false) =>
@@ -2566,6 +2568,20 @@ $locVaultArcPart
                            westernFiringMed > rifle50 &&
                            pacificUnarmedMed > rifle50,
                         $"11M HVT scoring must prioritize MG/AT/SL and enforce theater medic rule (rifle={rifle50:F1}, mg={firingMg50:F1}, at={atNearArmor50:F1}, sl80={sniperVsSl80:F1}, wMed={westernUnarmedMed:F1}, wfMed={westernFiringMed:F1}, pMed={pacificUnarmedMed:F1})!");
+
+                    // 11N. Cover Settling & Quiet Idle Overwatch Hold Duration Matrix
+                    float actReg = VeteranAndTacticsPatches.ComputeCoverSettleDuration(false, false, false, true, 1.0f);
+                    float actDef = VeteranAndTacticsPatches.ComputeCoverSettleDuration(false, true, false, true, 1.0f);
+                    float actVan = VeteranAndTacticsPatches.ComputeCoverSettleDuration(true, false, false, true, 1.0f);
+                    float quietReg = VeteranAndTacticsPatches.ComputeCoverSettleDuration(false, false, false, false, 1.0f);
+                    float quietDef = VeteranAndTacticsPatches.ComputeCoverSettleDuration(false, true, false, false, 1.0f);
+                    float quietVan = VeteranAndTacticsPatches.ComputeCoverSettleDuration(true, false, false, false, 1.0f);
+                    float quietAggr = VeteranAndTacticsPatches.ComputeCoverSettleDuration(false, true, false, false, 0.70f);
+                    float quietCaut = VeteranAndTacticsPatches.ComputeCoverSettleDuration(false, true, false, false, 1.35f);
+                    Assert(actReg >= 9.9f && actDef > actReg && actVan > actDef &&
+                           quietReg >= 24.9f && quietDef > quietReg && quietVan > quietDef &&
+                           quietAggr < quietDef && quietCaut > quietDef,
+                        $"11N Cover settle durations must scale by role, state & F6 CoverDiscipline (act={actReg:F1}/{actDef:F1}/{actVan:F1}, quiet={quietReg:F1}/{quietDef:F1}/{quietVan:F1}, disc={quietAggr:F1}/{quietDef:F1}/{quietCaut:F1})!");
                 }
                 finally
                 {

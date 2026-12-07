@@ -2731,6 +2731,27 @@ namespace EasyRed2HumanAI
                 return;
             }
 
+            // Don't abandon intact, non-exposed cover for bare-ground open bounds unless supported by smoke/pinning/wave far from cap or desperate!
+            bool onIntactCover = soldier.IsOnCover() &&
+                                 !covH.Stance.LastWallSideExposed &&
+                                 AiCore.ResolveTargetDestination(covH) == AiCore.CachedDestKind.CombatCover &&
+                                 AiCore.IsCombatCoverIntact(covH.CachedCover);
+            if (onIntactCover)
+            {
+                SquadBlackboard bndBoard = default;
+                bool hasBoard = sq != null && sq.Pointer != IntPtr.Zero && _squadBlackboards.TryGetValue(sq.Pointer, out bndBoard);
+                bool smokeOrPin = hasBoard && (now < bndBoard.SmokeActiveUntil || bndBoard.IsThreatBeingPinned(now));
+                bool desperate = covH.Emergent.CachedDesperation >= 0.25f;
+                bool squadWaveFarFromCap = hasBoard && bndBoard.NearbyFriendlyCount25m >= 3 &&
+                                           (threatPos - myPos).sqrMagnitude > 42.0f * 42.0f &&
+                                           now >= covH.Stance.CoverSettledUntil;
+                if (!smokeOrPin && !desperate && !squadWaveFarFromCap)
+                {
+                    plan.PlanExpireTime = Mathf.Max(plan.PlanExpireTime, now + 2.0f);
+                    return;
+                }
+            }
+
             // Open-field / hillside forward bound fallback when CoverManager.staticCovers has no cover node 5.5-22m ahead:
             // bound 9.5-12.5m forward along a staggered diagonal lane instead of freezing in old rear cover!
             Vector3 flatFwd = new Vector3(threatDir.x, 0f, threatDir.z);
@@ -3484,6 +3505,7 @@ namespace EasyRed2HumanAI
             h.Emergent.NextPlanTime = 0f;
             h.Stance.LocalCoverProtectedUntil = 0f;
             h.Stance.CoverSettledUntil = 0f;
+            h.Stance.SettledCoverPtr = IntPtr.Zero;
             h.Stance.NextLocalCoverSeekTime = 0f;
             h.Stance.StealthCrouchUntil = 0f;
             if (h.MoveOverride.Kind != AiCore.BotMoveOverrideKind.GrenadeReflex &&

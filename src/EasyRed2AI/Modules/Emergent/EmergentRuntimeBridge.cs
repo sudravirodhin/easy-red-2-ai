@@ -159,6 +159,7 @@ namespace EasyRed2HumanAI
         private static readonly int[] _reflexCounts = new int[8];
         private static int _totalT1Decisions;
         public static int TotalT1DecisionsCount => _totalT1Decisions;
+        public static int LoneAdvanceBrakesCount;
         private static int _prereqChainsCount;
         private static int _unsafeChainsRejectedCount;
         private static int _troopInteractionsCount;
@@ -204,6 +205,7 @@ namespace EasyRed2HumanAI
             Array.Clear(_actionCounts, 0, _actionCounts.Length);
             Array.Clear(_reflexCounts, 0, _reflexCounts.Length);
             _totalT1Decisions = 0;
+            LoneAdvanceBrakesCount = 0;
             _prereqChainsCount = 0;
             _unsafeChainsRejectedCount = 0;
             _troopInteractionsCount = 0;
@@ -1285,6 +1287,94 @@ namespace EasyRed2HumanAI
             if (hasSmokeProbe && smokeCheckedHarm > projHarm)
                 projHarm = smokeCheckedHarm;
 
+            bool isOnCover = soldier.IsOnCover();
+            if (isOnCover && (hasVisible || VisionPatches.HasFiredRecently(soldier, 3.0f)))
+                h.Stance.LastCoverEngageTime = now;
+
+            bool isVantageOrOverwatchSpot = false;
+            if (isOnCover &&
+                AiCore.ResolveTargetDestination(h) == AiCore.CachedDestKind.CombatCover &&
+                h.CachedCover != null)
+            {
+                isVantageOrOverwatchSpot = VeteranAndTacticsPatches.IsCoverSpotVantageOrWindow(h.CachedCover, myPos);
+            }
+
+            float holdScale = VeteranAndTacticsPatches.GetCoverDisciplineHoldScale();
+            float postKillWindow = ((isVantageOrOverwatchSpot || isGunner || effIsHomeGroundDef) ? 7.5f : 5.5f) * holdScale;
+            bool postKillOrContactHold = isOnCover &&
+                                         !exposedWall &&
+                                         h.Stance.LastCoverEngageTime > 0f &&
+                                         (now - h.Stance.LastCoverEngageTime) <= postKillWindow;
+            bool inOrderArea = sq == null || sq.IsInsideMoveOrderArea(myPos);
+            bool coverSettledHold = isOnCover && !exposedWall && inOrderArea && now < h.Stance.CoverSettledUntil;
+
+            int otherFriendlies25m = 0;
+            int enemies42m = 0;
+            bool overextendedAheadOfSquad = false;
+            bool outnumberedWithoutSupport = false;
+            if (!effInsideObjZone && !isBailedCrew && !hasActiveHumanLeader && !string.IsNullOrEmpty(fac) && AiCore.WorldSoldierCount > 1)
+            {
+                Vector3 squadMateSum = Vector3.zero;
+                int squadMateCount = 0;
+                int wsCount = AiCore.WorldSoldierCount;
+                var wsArr = AiCore.WorldSoldiers;
+                for (int i = 0; i < wsCount; i++)
+                {
+                    ref var wsItem = ref wsArr[i];
+                    if (wsItem.Ptr == IntPtr.Zero || wsItem.Ptr == h.Ptr || wsItem.HasSurrendered || wsItem.IsInjured || string.IsNullOrEmpty(wsItem.Faction))
+                        continue;
+
+                    bool sameSide = AiCore.AreSameSideFactions(fac, wsItem.Faction);
+                    if (sameSide && mySqPtr != IntPtr.Zero && wsItem.SquadPtr == mySqPtr)
+                    {
+                        squadMateSum += wsItem.Pos;
+                        squadMateCount++;
+                    }
+
+                    Vector3 delta = wsItem.Pos - myPos;
+                    float horizSq = delta.x * delta.x + delta.z * delta.z;
+                    if (sameSide)
+                    {
+                        if (horizSq <= 25.0f * 25.0f && Mathf.Abs(delta.y) <= 12.0f)
+                            otherFriendlies25m++;
+                    }
+                    else
+                    {
+                        if (horizSq <= 42.0f * 42.0f && Mathf.Abs(delta.y) <= 14.0f)
+                            enemies42m++;
+                    }
+                }
+
+                if (!effIsHomeGroundDef &&
+                    effHasObjTask &&
+                    !effCapTickingAgainst &&
+                    desp < 0.25f &&
+                    board.AliveMemberCount >= 2 &&
+                    otherFriendlies25m <= 1)
+                {
+                    Vector3 anchorPos = (!isSlSelf && sqLeaderAlive)
+                        ? sqLeaderPos
+                        : (squadMateCount > 0 ? squadMateSum / squadMateCount : myPos);
+                    if (anchorPos != myPos)
+                    {
+                        float anchorObjDist = Vector3.Distance(anchorPos, effObjPos);
+                        overextendedAheadOfSquad = (anchorObjDist - effObjDist) >= 24.0f &&
+                                                   Vector3.Distance(myPos, anchorPos) >= 24.0f;
+                    }
+                }
+
+                outnumberedWithoutSupport = !effCapTickingAgainst &&
+                                            desp < 0.30f &&
+                                            otherFriendlies25m <= 1 &&
+                                            enemies42m >= 4;
+
+                if ((overextendedAheadOfSquad || outnumberedWithoutSupport) &&
+                    (!h.Emergent.HasDecision || now >= h.Emergent.NextPlanTime))
+                {
+                    LoneAdvanceBrakesCount++;
+                }
+            }
+
             var inp = new EmergentEngine.EmergentInput
             {
                 Now = now,
@@ -1354,6 +1444,11 @@ namespace EasyRed2HumanAI
                 CoverDisciplineMult = VisionConfig.CoverDisciplinePreset != null
                     ? (VisionConfig.CoverDisciplinePreset.Value <= 0 ? 0.78f : (VisionConfig.CoverDisciplinePreset.Value >= 2 ? 1.32f : 1.0f))
                     : 1.0f,
+                CoverSettledHold = coverSettledHold,
+                PostKillOrContactHold = postKillOrContactHold,
+                IsVantageOrOverwatchSpot = isVantageOrOverwatchSpot,
+                OverextendedAheadOfSquad = overextendedAheadOfSquad,
+                OutnumberedWithoutSupport = outnumberedWithoutSupport,
                 PrereqBlockedUntil = h.Emergent.PrereqBlockedUntil,
                 PrereqBlockedAction = (byte)h.Emergent.PrereqBlockedAction,
                 SquadDirective = sqDir,
@@ -1459,10 +1554,19 @@ namespace EasyRed2HumanAI
 
             // Execute Chosen Action / Prereq Step0 through Existing Verified Executors
             bool acousticBusy = isEvadingArmor || exposedWall || rawHarmNow >= 0.25f || inp.RadioLinkDrifting || hasVisible;
+            bool strandedInvaderRemnant = !effIsHomeGroundDef &&
+                                          !hasActiveHumanLeader &&
+                                          !effInsideObjZone &&
+                                          !effCapTickingAgainst &&
+                                          desp < 0.30f &&
+                                          !soldier.isBleeding &&
+                                          !inPointBlankMelee &&
+                                          rawHarmNow < 0.45f &&
+                                          (board.AliveMemberCount <= 1 || (board.AliveMemberCount <= 2 && otherFriendlies25m == 0 && enemies42m >= 3));
             ExecuteEmergentFootAction(
                 ai, soldier, h, sq, ref board, sideIdx, in dec,
                 injuredTargetKey, injuredTargetPos, injuredTargetSoldier, dragTargetSoldier, isMedicCoverDrag, prisonerTarget,
-                effHasObjTask, effObjPos, effInsideObjZone, hasActiveHumanLeader,
+                effHasObjTask, effObjPos, effInsideObjZone, hasActiveHumanLeader, strandedInvaderRemnant,
                 suppression, dist, myPos, isOnBridge, acousticBusy, rawHarmNow, exposedWall, wallThreatDir, wallRearPoint, now);
             if (sq != null && sq.Pointer != IntPtr.Zero)
                 VeteranAndTacticsPatches._squadBlackboards[sq.Pointer] = board;
@@ -1486,6 +1590,7 @@ namespace EasyRed2HumanAI
             Vector3 effObjPos,
             bool effInsideObjZone,
             bool hasActiveHumanLeader,
+            bool strandedInvaderRemnant,
             float suppression,
             float dist,
             Vector3 myPos,
@@ -1687,6 +1792,12 @@ namespace EasyRed2HumanAI
                 }
 
                 case EmergentEngine.EmergentActionId.AdvanceObjective:
+                    if (strandedInvaderRemnant)
+                    {
+                        VeteranAndTacticsPatches.EmergentRunBailedCrewOrLoneWolf(ai, soldier, sq, h.Ptr, h, ref board, ref plan, isOnBridge, suppression, dist, myPos, now);
+                        if (plan.HasMoveOverride || soldier.IsOnCover())
+                            break;
+                    }
                     if (effHasObjTask && !ai.IsMoving())
                     {
                         bool capTickingAgainst = !hasActiveHumanLeader && board.IsObjectiveTickingAgainstUs(now);

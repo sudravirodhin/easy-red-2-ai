@@ -754,6 +754,8 @@ namespace EasyRed2HumanAI
             public float NextLocalCoverSeekTime;
             public float NextMicroCoverProbeTime;
             public float CoverSettledUntil;
+            public IntPtr SettledCoverPtr;
+            public float LastCoverEngageTime;
             public float NextStandCrouchLofCheckTime;
             public float NextIndoorCeilingCountTime;
             public float BandageLowPoseUntil;

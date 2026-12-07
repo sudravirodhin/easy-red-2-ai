@@ -1095,6 +1095,70 @@ $partB
                     $"caut(0.22)={decCautious.Step0} bal(0.22)={decBalanced.Step0} bal(0.36)={decBalMid.Step0} aggr(0.36)={decAggr.Step0}");
             }
 
+            // 23. Cover Settling, Post-Kill Consolidation & Invader Anti-Solo-Charge Brakes
+            Console.WriteLine("[Group 23] Cover Settling, Post-Kill Hold & Anti-Solo-Charge");
+            {
+                var postKillInp = new EmergentEngine.EmergentInput
+                {
+                    Now = 150f, InCover = true, CoverAvailable = true,
+                    HasVisibleEnemy = false, HasLastKnownThreat = true, LastKnownThreatDist = 45f,
+                    HasObjectiveTask = true, ObjectiveDist = 35f, ObjectiveUrgency = 0.65f,
+                    SmoothedHarmNow = 0.14f, EnemyRelief = 0.55f,
+                    PostKillOrContactHold = true, CoverSettledHold = true
+                };
+                var decPostKill = EmergentEngine.EvaluateDeliberative(in postKillInp, in wDefault, default, 150f);
+                Check("Post-kill intact cover holds lane (HoldAndFight) instead of bolting on EnemyRelief",
+                    decPostKill.Step0 == EmergentEngine.EmergentActionId.HoldAndFight &&
+                    decPostKill.Reason == "hold_angle_overwatch",
+                    $"{decPostKill.Step0} ({decPostKill.Reason})");
+
+                var vantageInp = postKillInp;
+                vantageInp.PostKillOrContactHold = false;
+                vantageInp.IsVantageOrOverwatchSpot = true;
+                vantageInp.CoverSettledHold = true;
+                var decVantage = EmergentEngine.EvaluateDeliberative(in vantageInp, in wDefault, default, 150f);
+                Check("Settled vantage overwatch spot holds lane against calm EnemyRelief",
+                    decVantage.Step0 == EmergentEngine.EmergentActionId.HoldAndFight &&
+                    decVantage.Reason == "hold_angle_overwatch",
+                    $"{decVantage.Step0} ({decVantage.Reason})");
+
+                var overextInp = new EmergentEngine.EmergentInput
+                {
+                    Now = 152f, InCover = true, CoverAvailable = true,
+                    HasObjectiveTask = true, ObjectiveDist = 35f, ObjectiveUrgency = 0.55f,
+                    HasLastKnownThreat = true, LastKnownThreatDist = 35f,
+                    SmoothedHarmNow = 0.18f, OverextendedAheadOfSquad = true
+                };
+                var decOverext = EmergentEngine.EvaluateDeliberative(in overextInp, in wDefault, default, 152f);
+                Check("Overextended Invader ahead of squad holds cover instead of pushing solo",
+                    decOverext.Step0 == EmergentEngine.EmergentActionId.HoldAndFight,
+                    $"{decOverext.Step0} ({decOverext.Reason})");
+
+                var outnumInp = new EmergentEngine.EmergentInput
+                {
+                    Now = 154f, InCover = false, CoverAvailable = true, FlankCoverAvailable = true,
+                    HasObjectiveTask = true, ObjectiveDist = 45f, ObjectiveUrgency = 0.75f,
+                    HasLastKnownThreat = true, LastKnownThreatDist = 38f,
+                    SmoothedHarmNow = 0.25f, OutnumberedWithoutSupport = true
+                };
+                var decOutnum = EmergentEngine.EvaluateDeliberative(in outnumInp, in wDefault, default, 154f);
+                Check("Unsupported outnumbered Invader does not solo-charge AdvanceObjective or FlankManeuver",
+                    decOutnum.Step0 != EmergentEngine.EmergentActionId.AdvanceObjective &&
+                    decOutnum.Step0 != EmergentEngine.EmergentActionId.FlankManeuver,
+                    $"{decOutnum.Step0} ({decOutnum.Reason})");
+
+                var surgeUrgentInp = new EmergentEngine.EmergentInput
+                {
+                    Now = 156f, InCover = true, HasObjectiveTask = true, ObjectiveDist = 30f, ObjectiveUrgency = 0.85f,
+                    SmoothedHarmNow = 0.10f, EnemyRelief = 0.55f
+                };
+                var decUrgent = EmergentEngine.EvaluateDeliberative(in surgeUrgentInp, in wDefault, default, 156f);
+                Check("Non-settled assault unit at high urgency still exploits EnemyRelief surge",
+                    decUrgent.Step0 == EmergentEngine.EmergentActionId.AdvanceObjective &&
+                    decUrgent.Reason == "surge_enemy_relief",
+                    $"{decUrgent.Step0} ({decUrgent.Reason})");
+            }
+
             Console.WriteLine("============================================================");
             Console.WriteLine($"VerifyEmergentEngine: {_passed} passed, {_failed} failed");
             return _failed == 0 ? 0 : 1;

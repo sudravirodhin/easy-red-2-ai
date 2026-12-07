@@ -761,6 +761,11 @@ namespace EasyRed2HumanAI
             public bool AidOverwatchSameSquad;
             public float SquadCohesionBonus; // [0..1] soft attraction to staying near living squadmates
             public float CoverDisciplineMult;
+            public bool CoverSettledHold;
+            public bool PostKillOrContactHold;
+            public bool IsVantageOrOverwatchSpot;
+            public bool OverextendedAheadOfSquad;
+            public bool OutnumberedWithoutSupport;
 
             // Vehicle-specific
             public bool NeedsTrackOrEngineRepair;
@@ -1607,15 +1612,29 @@ namespace EasyRed2HumanAI
                 else
                 {
                     if (!inp.HasVisibleEnemy && safeInCover && !inp.AmmoEmpty && !inp.ObjectiveTickingAgainstUs &&
-                        (inp.InsideObjectiveZone || (inp.HasLastKnownThreat && inp.LastKnownThreatDist <= 65.0f)))
+                        (inp.InsideObjectiveZone ||
+                         inp.CoverSettledHold ||
+                         inp.PostKillOrContactHold ||
+                         inp.IsVantageOrOverwatchSpot ||
+                         inp.OverextendedAheadOfSquad ||
+                         inp.OutnumberedWithoutSupport ||
+                         (inp.HasLastKnownThreat && inp.LastKnownThreatDist <= 65.0f)))
                     {
-                        float overwatchWin = (inp.InsideObjectiveZone ? 0.42f : 0.24f) * w.BiasStandoff * (inp.IsMachineGunnerOrBipod ? 1.25f : 1.0f);
+                        float overwatchWin = (inp.InsideObjectiveZone ? 0.42f : (inp.IsVantageOrOverwatchSpot ? 0.38f : 0.24f)) * w.BiasStandoff * (inp.IsMachineGunnerOrBipod ? 1.25f : 1.0f);
                         float overwatchBonus = (inp.HasLastKnownThreat ? 0.14f : 0.06f) + 0.10f * Mathf.Clamp01(1.10f - w.Individualism);
-                        if (inp.IsHomeGroundDefender && inp.InsideObjectiveZone)
+                        if (inp.IsHomeGroundDefender && (inp.InsideObjectiveZone || inp.CoverSettledHold || inp.IsVantageOrOverwatchSpot))
                         {
                             overwatchWin *= 1.18f;
                             overwatchBonus += 0.08f;
                         }
+                        if (inp.PostKillOrContactHold)
+                            overwatchBonus += 0.28f;
+                        else if (inp.CoverSettledHold)
+                            overwatchBonus += (inp.IsVantageOrOverwatchSpot || inp.IsMachineGunnerOrBipod) ? 0.24f : 0.16f;
+                        if (inp.OverextendedAheadOfSquad)
+                            overwatchBonus += 0.22f;
+                        if (inp.OutnumberedWithoutSupport)
+                            overwatchBonus += 0.24f;
                         ConsiderCandidate(
                             EmergentActionId.HoldAndFight,
                             EmergentActionId.None,
@@ -1732,20 +1751,28 @@ namespace EasyRed2HumanAI
                 }
 
                 // 8. FlankManeuver (Low Harm approach when enemy pinned/smoked, HammerFlank ordered, or High Individualism)
-                if (!cqbImmediate && !inp.IsLeader && !inp.IsRadioman && !inp.IsMachineGunnerOrBipod && !inp.IsOnBridge && !inp.InsideObjectiveZone && inp.FlankCoverAvailable &&
+                bool blockFlankConsolidate =
+                    (inp.OutnumberedWithoutSupport ||
+                     inp.OverextendedAheadOfSquad ||
+                     (safeInCover && inp.PostKillOrContactHold)) &&
+                    inp.SectorDesperationBias < 0.30f;
+                if (!blockFlankConsolidate &&
+                    !cqbImmediate && !inp.IsLeader && !inp.IsRadioman && !inp.IsMachineGunnerOrBipod && !inp.IsOnBridge && !inp.InsideObjectiveZone && inp.FlankCoverAvailable &&
                     (!inp.UncounterableArmorClose || inp.IsAtCapable) &&
                     !(safeInCover && inp.HasVisibleEnemy && inp.CanHarmTarget >= 0.70f) &&
                     (inp.AllyPinningThreat || inp.SmokeActive || inp.SquadDirective == Tier2SquadDirective.HammerFlank || w.Individualism >= 0.55f))
                 {
                     bool hammerOrdered = inp.SquadDirective == Tier2SquadDirective.HammerFlank;
+                    bool suppressFlankRelief = safeInCover && (inp.PostKillOrContactHold || inp.IsHomeGroundDefender || inp.IsMachineGunnerOrBipod || inp.IsVantageOrOverwatchSpot);
+                    float effFlankRelief = suppressFlankRelief ? 0f : inp.EnemyRelief;
                     float flankHarm = safeInCover
                         ? Mathf.Max(curHarm * 0.72f, 0.16f)
                         : curHarm * ((inp.AllyPinningThreat || inp.SmokeActive) ? 0.46f : 0.66f);
                     if (flankHarm <= w.RiskThreshold + 0.12f)
                     {
                         float flankWin = hammerOrdered
-                            ? (0.40f + inp.ObjectiveUrgency * 0.14f + inp.EnemyRelief * 0.20f) * w.BiasFlank
-                            : (0.34f + inp.EnemyRelief * 0.20f) * w.BiasFlank;
+                            ? (0.40f + inp.ObjectiveUrgency * 0.14f + effFlankRelief * 0.20f) * w.BiasFlank
+                            : (0.34f + effFlankRelief * 0.20f) * w.BiasFlank;
                         ConsiderCandidate(
                             EmergentActionId.FlankManeuver,
                             EmergentActionId.None,
@@ -1897,8 +1924,15 @@ namespace EasyRed2HumanAI
                             }
                         }
                     }
-                    else if (!inp.UncounterableArmorClose || inp.IsAtCapable || inp.SectorDesperationBias >= 0.35f)
+                    else if ((!inp.UncounterableArmorClose || inp.IsAtCapable || inp.SectorDesperationBias >= 0.35f) &&
+                             !(inp.OutnumberedWithoutSupport && !inp.ObjectiveTickingAgainstUs && !inp.SmokeActive && !inp.AllyPinningThreat && inp.SectorDesperationBias < 0.30f))
                     {
+                        bool blockReliefSurge = safeInCover &&
+                                                (inp.PostKillOrContactHold ||
+                                                 inp.IsHomeGroundDefender ||
+                                                 inp.IsMachineGunnerOrBipod ||
+                                                 inp.IsVantageOrOverwatchSpot);
+                        float effRelief = blockReliefSurge ? 0f : inp.EnemyRelief;
                         float visPen = cqbImmediate
                             ? 0.36f
                             : ((inp.HasVisibleEnemy && !inp.SmokeActive && !inp.AllyPinningThreat)
@@ -1907,13 +1941,25 @@ namespace EasyRed2HumanAI
                         float openAdvHarmPen = (!safeInCover && curHarm >= 0.52f && !inp.SmokeActive && !inp.AllyPinningThreat && inp.SectorDesperationBias < 0.20f)
                             ? 0.10f
                             : 0f;
-                        float advHarm = Mathf.Clamp01(curHarm * coverFactor + visPen + openAdvHarmPen - inp.EnemyRelief * 0.25f);
+                        float postKillHarmPen = (safeInCover && inp.PostKillOrContactHold && !inp.ObjectiveTickingAgainstUs && inp.SectorDesperationBias < 0.25f)
+                            ? 0.12f
+                            : 0f;
+                        float overextHarmPen = (inp.OverextendedAheadOfSquad && !inp.ObjectiveTickingAgainstUs && inp.SectorDesperationBias < 0.25f)
+                            ? 0.16f
+                            : 0f;
+                        float advHarm = Mathf.Clamp01(curHarm * coverFactor + visPen + openAdvHarmPen + postKillHarmPen + overextHarmPen - effRelief * 0.25f);
                         bool underHeavyDirectFire = inp.SmoothedHarmNow >= (safeInCover ? 0.68f : 0.62f);
                         if ((!underHeavyDirectFire && (advHarm <= w.RiskThreshold + 0.14f || inp.SmokeActive || inp.AllyPinningThreat)) ||
                             inp.SectorDesperationBias >= (underHeavyDirectFire ? 0.30f : 0.20f))
                         {
                             float timeFactor = 1.0f / (1.0f + inp.ObjectiveDist * 0.006f);
-                            float winGain = (0.42f + effObjUrgency * 0.50f) * timeFactor + inp.EnemyRelief * 0.25f + (inp.ObjectiveTickingAgainstUs ? 0.14f : 0f);
+                            float winGain = (0.42f + effObjUrgency * 0.50f) * timeFactor + effRelief * 0.25f + (inp.ObjectiveTickingAgainstUs ? 0.14f : 0f);
+                            if (safeInCover && inp.PostKillOrContactHold && !inp.ObjectiveTickingAgainstUs && inp.SectorDesperationBias < 0.25f)
+                                winGain *= 0.65f;
+                            else if (safeInCover && inp.CoverSettledHold && !inp.ObjectiveTickingAgainstUs && !inp.SmokeActive && !inp.AllyPinningThreat && inp.SectorDesperationBias < 0.20f)
+                                winGain *= (inp.IsVantageOrOverwatchSpot || inp.IsMachineGunnerOrBipod || inp.IsHomeGroundDefender) ? 0.62f : 0.80f;
+                            if (inp.OverextendedAheadOfSquad && !inp.ObjectiveTickingAgainstUs && inp.SectorDesperationBias < 0.25f)
+                                winGain *= 0.42f;
                             if (inp.SquadDirective == Tier2SquadDirective.HammerFlank &&
                                 inp.AllyPinningThreat &&
                                 inp.FlankCoverAvailable &&
@@ -1929,14 +1975,15 @@ namespace EasyRed2HumanAI
                                 winGain,
                                 0f,
                                 advHarm,
-                                ((inp.EnemyRelief > 0.20f || inp.SmokeActive || inp.AllyPinningThreat || inp.ObjectiveTickingAgainstUs) ? 0.14f : 0.06f) + advCohesion,
-                                inp.EnemyRelief > 0.20f ? "surge_enemy_relief" : "advance_objective");
+                                ((effRelief > 0.20f || inp.SmokeActive || inp.AllyPinningThreat || inp.ObjectiveTickingAgainstUs) ? 0.14f : 0.06f) + advCohesion,
+                                effRelief > 0.20f ? "surge_enemy_relief" : "advance_objective");
                         }
                     }
                 }
 
                 // 13. FallbackRegroup (Impossible Harm / Uncounterable Armor)
                 if (inp.Overwhelmed ||
+                    (inp.OutnumberedWithoutSupport && !inp.InsideObjectiveZone && curHarm >= 0.22f) ||
                     (inp.UncounterableArmorClose && !inp.IsAtCapable && (curHarm >= 0.15f || !safeInCover)) ||
                     (inp.SquadDirective == Tier2SquadDirective.LocalFallback && curHarm >= 0.35f))
                 {
@@ -1998,7 +2045,11 @@ namespace EasyRed2HumanAI
                 ? 2.2f
                 : ((bestStep0 == EmergentActionId.AdvanceObjective || bestStep0 == EmergentActionId.SuppressPin)
                     ? 2.0f
-                    : (bestStep0 == EmergentActionId.SelfBandage || bestStep0 == EmergentActionId.VehicleFieldRepair ? 3.5f : 1.5f));
+                    : (bestStep0 == EmergentActionId.SelfBandage || bestStep0 == EmergentActionId.VehicleFieldRepair
+                        ? 3.5f
+                        : ((bestStep0 == EmergentActionId.HoldAndFight && inp.InCover && !inp.ExposedSideOfWall && (inp.PostKillOrContactHold || inp.CoverSettledHold))
+                            ? 3.0f
+                            : 1.5f)));
 
             return new EmergentDecision
             {

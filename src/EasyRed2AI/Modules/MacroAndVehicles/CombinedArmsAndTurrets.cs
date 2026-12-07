@@ -1781,7 +1781,7 @@ namespace EasyRed2HumanAI
                     AiCore.TryGetSoldierHandles(ptr, out var coverHandles);
 
                     // Release stale post-combat cover locks immediately when a calm, unengaged soldier's squad
-                    // moves away or re-orients its formationDirection (> 55 deg) against a new flank approach!
+                    // moves away or (for non-defender, non-vantage cover after settling) re-orients > 105 deg!
                     if (!__0.isBleeding &&
                         __0.GetSuppressionValue() < 5.0f &&
                         (coverHandles == null || coverHandles.Ai == null || AiCore.GetRawVisibleTargetPtr(coverHandles.Ai) == IntPtr.Zero))
@@ -1793,9 +1793,20 @@ namespace EasyRed2HumanAI
                                                     cb.HasActiveThreat;
                         if (sq != null && !hasActiveSquadThreat && coverHandles != null && coverHandles.Tr != null)
                         {
-                            bool outsideOrderArea = !sq.IsInsideMoveOrderArea(coverHandles.Tr.position);
+                            bool engagedOrUnderFire =
+                                now < coverHandles.Vision.UnderFireUntil ||
+                                (coverHandles.Stance.LastCoverEngageTime > 0f &&
+                                 now - coverHandles.Stance.LastCoverEngageTime <= 6.0f);
+                            bool outsideOrderArea = !engagedOrUnderFire && !sq.IsInsideMoveOrderArea(coverHandles.Tr.position);
+                            string fac = AiCore.GetCachedFaction(coverHandles, now);
+                            bool isDefOrVantage = AiCore.IsAsymmetricDefender(fac) ||
+                                                  sq.order == Order.defend ||
+                                                  (AiCore.ResolveTargetDestination(coverHandles) == AiCore.CachedDestKind.CombatCover &&
+                                                   VeteranAndTacticsPatches.IsCoverSpotVantageOrWindow(coverHandles.CachedCover, coverHandles.Tr.position));
                             bool staleCoverAngle = false;
                             if (!outsideOrderArea &&
+                                !engagedOrUnderFire &&
+                                !isDefOrVantage &&
                                 now >= coverHandles.Stance.CoverSettledUntil &&
                                 AiCore.ResolveTargetDestination(coverHandles) == AiCore.CachedDestKind.CombatCover &&
                                 coverHandles.CachedCover != null &&
@@ -1826,6 +1837,11 @@ namespace EasyRed2HumanAI
                                 if (!keepSpecialTask)
                                 {
                                     coverHandles.Stance.LocalCoverProtectedUntil = 0f;
+                                    if (outsideOrderArea)
+                                    {
+                                        coverHandles.Stance.CoverSettledUntil = 0f;
+                                        coverHandles.Stance.SettledCoverPtr = IntPtr.Zero;
+                                    }
                                     coverHandles.Goap.Plan.LockUnitCoverChange = false;
                                     return;
                                 }

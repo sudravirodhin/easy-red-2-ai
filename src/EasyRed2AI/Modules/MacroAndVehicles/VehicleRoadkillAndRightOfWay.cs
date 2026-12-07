@@ -450,6 +450,7 @@ namespace EasyRed2HumanAI
             {
                 sHandles.Stance.LocalCoverProtectedUntil = 0f;
                 sHandles.Stance.CoverSettledUntil = 0f;
+                sHandles.Stance.SettledCoverPtr = IntPtr.Zero;
                 sHandles.Goap.Plan.LockUnitCoverChange = false;
                 if (s.IsOnCover())
                     s.CoverPosition(null);

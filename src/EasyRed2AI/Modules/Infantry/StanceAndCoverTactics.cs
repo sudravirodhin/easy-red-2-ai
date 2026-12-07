@@ -14,6 +14,7 @@ namespace EasyRed2HumanAI
     {
         public static int ProceduralMicroCoversFoundCount;
         public static int InfantryHvtSwitchesCount;
+        public static int CoverSettledHoldsCount;
 
         // =====================================================================
         // Synchronized Bot Stance, Cover Seeking & Gunner Bipod Wall Mount
@@ -1172,6 +1173,44 @@ namespace EasyRed2HumanAI
             return false;
         }
 
+        internal static float GetCoverDisciplineHoldScale()
+        {
+            if (VisionConfig.CoverDisciplinePreset == null)
+                return 1.0f;
+            int preset = VisionConfig.CoverDisciplinePreset.Value;
+            return preset <= 0 ? 0.70f : (preset >= 2 ? 1.35f : 1.0f);
+        }
+
+        internal static float ComputeCoverSettleDuration(
+            bool isVantageOrWindow,
+            bool isDefenderOrGarrison,
+            bool isOverwatchRole,
+            bool inActiveCombat,
+            float disciplineScale)
+        {
+            float scale = Mathf.Clamp(disciplineScale, 0.50f, 2.00f);
+            if (inActiveCombat)
+            {
+                float activeBase = (isVantageOrWindow || isOverwatchRole) ? 14.0f : (isDefenderOrGarrison ? 12.0f : 10.0f);
+                return Mathf.Clamp(activeBase * scale, 6.0f, 24.0f);
+            }
+
+            float quietBase = (isVantageOrWindow || isOverwatchRole) ? 40.0f : (isDefenderOrGarrison ? 32.0f : 25.0f);
+            return Mathf.Clamp(quietBase * scale, 14.0f, 55.0f);
+        }
+
+        internal static bool IsCoverSpotVantageOrWindow(CombatCover cc, Vector3 soldierPos)
+        {
+            if (!AiCore.IsCombatCoverIntact(cc))
+                return false;
+
+            Vector3 pos = cc.GetCoverPosition();
+            if (pos.y >= soldierPos.y + 1.6f)
+                return true;
+
+            return cc.GetCoverPose() == SoldierPose.Idle && AiCore.HasLowCeilingOverhead(pos, 5.5f);
+        }
+
         private static bool CanBotPreferVantageOverwatch(
             Soldier soldier,
             AiCore.SoldierFastHandles h,
@@ -1345,9 +1384,13 @@ namespace EasyRed2HumanAI
             if (bestVantage == null)
                 return false;
 
+            float holdScale = GetCoverDisciplineHoldScale();
             AiCore.AssignBotCoverOrDestination(ai, soldier, bestVantage.Cast<AiDestination>());
-            h.Stance.LocalCoverProtectedUntil = now + 35.0f;
+            h.Stance.SettledCoverPtr = bestVantage.Pointer;
+            h.Stance.CoverSettledUntil = now + ComputeCoverSettleDuration(true, isDefenderOrGarrison, isOverwatchRole, false, holdScale);
+            h.Stance.LocalCoverProtectedUntil = now + 35.0f * holdScale;
             h.Stance.NextVantageSeekTime = now + 45.0f;
+            CoverSettledHoldsCount++;
             return true;
         }
 
@@ -1536,6 +1579,7 @@ namespace EasyRed2HumanAI
                 float coverHoldDelta = VisionConfig.CoverDisciplinePreset != null
                     ? (VisionConfig.CoverDisciplinePreset.Value <= 0 ? -1.5f : (VisionConfig.CoverDisciplinePreset.Value >= 2 ? 2.0f : 0f))
                     : 0f;
+                float holdScale = GetCoverDisciplineHoldScale();
                 float baseSeekRadius = VisionConfig.CoverSeekRadiusMeters != null
                     ? Mathf.Clamp(VisionConfig.CoverSeekRadiusMeters.Value, 10.0f, 32.0f)
                     : 14.0f;
@@ -1720,7 +1764,7 @@ namespace EasyRed2HumanAI
                 if (indoorsAlreadySheltered && bestCover == null)
                 {
                     h.Stance.NoLocalCoverUntil = 0f;
-                    h.Stance.LocalCoverProtectedUntil = Mathf.Max(h.Stance.LocalCoverProtectedUntil, now + Mathf.Max(3.5f, 3.5f + coverHoldDelta));
+                    h.Stance.LocalCoverProtectedUntil = Mathf.Max(h.Stance.LocalCoverProtectedUntil, now + Mathf.Clamp((5.0f + coverHoldDelta) * holdScale, 4.5f, 16.0f));
                     return true;
                 }
 
@@ -1736,7 +1780,7 @@ namespace EasyRed2HumanAI
                     {
                         DestinationWithoutCover tankDest = new DestinationWithoutCover(tankCoverPos, SoldierPose.Crouch);
                         h.Stance.NoLocalCoverUntil = 0f;
-                        h.Stance.LocalCoverProtectedUntil = now + Mathf.Max(3.5f, 6.5f + coverHoldDelta);
+                        h.Stance.LocalCoverProtectedUntil = now + Mathf.Clamp((6.5f + coverHoldDelta) * holdScale, 4.5f, 16.0f);
                         AiCore.AssignBotCoverOrDestination(ai, soldier, tankDest.Cast<AiDestination>());
                         TankHullCoverUsesCount++;
                         return true;
@@ -1746,7 +1790,15 @@ namespace EasyRed2HumanAI
                 if (bestCover != null)
                 {
                     h.Stance.NoLocalCoverUntil = 0f;
-                    h.Stance.LocalCoverProtectedUntil = now + Mathf.Max(3.5f, 7.5f + coverHoldDelta);
+                    float settleDur = ComputeCoverSettleDuration(
+                        IsCoverSpotVantageOrWindow(bestCover, myPos),
+                        isDefenderOrGarrison,
+                        isOverwatchRole,
+                        true,
+                        holdScale);
+                    h.Stance.SettledCoverPtr = bestCover.Pointer;
+                    h.Stance.CoverSettledUntil = Mathf.Max(h.Stance.CoverSettledUntil, now + settleDur);
+                    h.Stance.LocalCoverProtectedUntil = Mathf.Max(h.Stance.LocalCoverProtectedUntil, now + Mathf.Clamp((7.5f + coverHoldDelta) * holdScale, 5.5f, 16.0f));
                     AiCore.AssignBotCoverOrDestination(ai, soldier, bestCover.Cast<AiDestination>());
                     return true;
                 }
@@ -1771,7 +1823,7 @@ namespace EasyRed2HumanAI
                     {
                         DestinationWithoutCover microDest = new DestinationWithoutCover(microSpot, SoldierPose.Crouch);
                         h.Stance.NoLocalCoverUntil = 0f;
-                        h.Stance.LocalCoverProtectedUntil = now + Mathf.Max(3.5f, 6.0f + coverHoldDelta);
+                        h.Stance.LocalCoverProtectedUntil = now + Mathf.Clamp((6.0f + coverHoldDelta) * holdScale, 4.5f, 16.0f);
                         AiCore.AssignBotCoverOrDestination(ai, soldier, microDest.Cast<AiDestination>());
                         ProceduralMicroCoversFoundCount++;
                         return true;
@@ -1785,7 +1837,7 @@ namespace EasyRed2HumanAI
                 {
                     DestinationWithoutCover bridgeDest = new DestinationWithoutCover(parapetSpot, SoldierPose.Crouch);
                     h.Stance.NoLocalCoverUntil = 0f;
-                    h.Stance.LocalCoverProtectedUntil = now + Mathf.Max(3.5f, 6.5f + coverHoldDelta);
+                    h.Stance.LocalCoverProtectedUntil = now + Mathf.Clamp((6.5f + coverHoldDelta) * holdScale, 4.5f, 16.0f);
                     AiCore.AssignBotCoverOrDestination(ai, soldier, bridgeDest.Cast<AiDestination>());
                     return true;
                 }
@@ -3889,6 +3941,8 @@ namespace EasyRed2HumanAI
                                             soldier.targetDestination = null;
                                             AiCore.InvalidateTargetDestinationCache(soldier);
                                             h.Stance.LocalCoverProtectedUntil = 0f;
+                                            h.Stance.CoverSettledUntil = 0f;
+                                            h.Stance.SettledCoverPtr = IntPtr.Zero;
                                             h.Stance.NextLocalCoverSeekTime = 0f;
                                             if (suppression >= 15f || seqNow < h.Vision.UnderFireUntil || __instance.HasEnemyAndCanFireAtHim)
                                             {
@@ -3896,6 +3950,49 @@ namespace EasyRed2HumanAI
                                             }
                                         }
                                     }
+                                }
+
+                                if (soldier.IsOnCover())
+                                {
+                                    IntPtr curDestPtr = AiCore.GetRawTargetDestinationPtr(soldier);
+                                    AiCore.ResolveTargetDestination(h);
+                                    bool isVantage = h.DestKind == AiCore.CachedDestKind.CombatCover &&
+                                                     IsCoverSpotVantageOrWindow(h.CachedCover, h.Tr.position);
+                                    SoldierPersonality settlePers = GetPersonality(soldier);
+                                    bool isOverwatchRoleSettle = settlePers >= SoldierPersonality.Gunner_Anchor && settlePers <= SoldierPersonality.Marksman_Spotter;
+                                    Squad settleSq = AiCore.GetCachedSquad(h, seqNow);
+                                    string settleFac = AiCore.GetCachedFaction(h, seqNow);
+                                    SquadTask settleTask = settleSq != null ? settleSq.currentTask : null;
+                                    bool inSettleObj = settleTask != null && settleTask.IsInsideTaskArea(h.Tr.position, 1.15f);
+                                    bool isDefOrGarrisonSettle = AiCore.IsAsymmetricDefender(settleFac) ||
+                                                                 (settleSq != null && settleSq.order == Order.defend) ||
+                                                                 inSettleObj;
+                                    bool engagedNow = __instance.HasEnemyAndCanFireAtHim ||
+                                                      VisionPatches.HasFiredRecently(soldier, 2.5f) ||
+                                                      (h.Vision.LastKnownTarget.LastSeenTime > 0f && seqNow - h.Vision.LastKnownTarget.LastSeenTime <= 2.5f);
+                                    float settleScale = GetCoverDisciplineHoldScale();
+
+                                    if (curDestPtr != IntPtr.Zero &&
+                                        (h.Stance.SettledCoverPtr != curDestPtr || h.Stance.CoverSettledUntil <= 0f))
+                                    {
+                                        h.Stance.SettledCoverPtr = curDestPtr;
+                                        float dur = ComputeCoverSettleDuration(isVantage, isDefOrGarrisonSettle, isOverwatchRoleSettle, engagedNow, settleScale);
+                                        h.Stance.CoverSettledUntil = seqNow + dur;
+                                        h.Stance.LocalCoverProtectedUntil = Mathf.Max(h.Stance.LocalCoverProtectedUntil, seqNow + Mathf.Min(16.0f, dur * 0.65f));
+                                        CoverSettledHoldsCount++;
+                                    }
+
+                                    if (engagedNow)
+                                    {
+                                        h.Stance.LastCoverEngageTime = seqNow;
+                                        float activeDur = ComputeCoverSettleDuration(isVantage, isDefOrGarrisonSettle, isOverwatchRoleSettle, true, settleScale);
+                                        h.Stance.CoverSettledUntil = Mathf.Max(h.Stance.CoverSettledUntil, seqNow + activeDur);
+                                    }
+                                }
+                                else if (h.Stance.SettledCoverPtr != IntPtr.Zero &&
+                                         AiCore.GetRawTargetDestinationPtr(soldier) != h.Stance.SettledCoverPtr)
+                                {
+                                    h.Stance.SettledCoverPtr = IntPtr.Zero;
                                 }
 
                                 if (!__instance.IsMoving() &&
@@ -3914,8 +4011,9 @@ namespace EasyRed2HumanAI
                                                           AiCore.IsCombatCoverIntact(curCov) &&
                                                           curCov.GetCoverPose() == SoldierPose.Idle &&
                                                           AiCore.HasLowCeilingOverhead(h.Tr.position, 5.5f);
-                                    if (!alreadyVantage &&
-                                        (!settledInIntactCover || isOverwatchRole) &&
+                                    bool allowUpgrade = !alreadyVantage &&
+                                                        (!settledInIntactCover || (seqNow >= h.Stance.CoverSettledUntil && isOverwatchRole) || (!settledInIntactCover && isOverwatchRole));
+                                    if (allowUpgrade &&
                                         !TryUpgradeToVantageOrWindowCover(__instance, soldier, h, seqNow))
                                     {
                                         h.Stance.NextVantageSeekTime = seqNow + 35.0f;
@@ -5188,9 +5286,18 @@ namespace EasyRed2HumanAI
                         return true;
                     }
 
+                    bool settledCoverLocked = false;
+                    if (covH != null && now < covH.Stance.CoverSettledUntil)
+                    {
+                        Squad lockSq = AiCore.GetCachedSquad(covH, now);
+                        bool engagedRecently = covH.Stance.LastCoverEngageTime > 0f && (now - covH.Stance.LastCoverEngageTime) <= 6.0f;
+                        settledCoverLocked = engagedRecently || lockSq == null || covH.Tr == null || lockSq.IsInsideMoveOrderArea(covH.Tr.position);
+                    }
+
                     bool protectedCover =
                         (VisionConfig.EnableEmergentDecisionEngine.Value && HasActiveGoapCoverLock(ptr, now)) ||
                         (covH != null && now < covH.Stance.LocalCoverProtectedUntil) ||
+                        settledCoverLocked ||
                         IsActivelyHeadingToEmplacement(soldier, now);
 
                     if (protectedCover)
