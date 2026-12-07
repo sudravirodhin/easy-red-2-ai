@@ -1690,7 +1690,7 @@ namespace EasyRed2HumanAI
 
         private static bool TryCancelLocalPlayerReload(Soldier player, bool undeployBipodIfMounted, bool restoreHoldPose)
         {
-            if (!VisionConfig.EnableMod.Value || !VisionConfig.EnableTacticalReloadAndBipodCancel.Value)
+            if (!VisionConfig.EnableMod.Value || !ModCompat.IsEnabled(VisionConfig.EnableTacticalReloadAndBipodCancel, CompatYieldFlags.TacticalReloadAndBipodCancel))
                 return false;
 
             if (!IsLocalControlledHumanSoldier(player))
@@ -1954,7 +1954,7 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value || !VisionConfig.EnableTacticalReloadAndBipodCancel.Value)
+                    if (!VisionConfig.EnableMod.Value || !ModCompat.IsEnabled(VisionConfig.EnableTacticalReloadAndBipodCancel, CompatYieldFlags.TacticalReloadAndBipodCancel))
                     {
                         _localSprintCancelHoldSeconds = 0f;
                         return;

@@ -2013,7 +2013,7 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
-                    if (!AiCore.IsLocallyOwnedBot(h))
+                    if (!AiCore.IsLocallyOwnedBot(h) || ModCompat.IsExternalRescueBot(h.Ref))
                         return true;
 
                     __state.Handles = h;
@@ -2060,7 +2060,7 @@ namespace EasyRed2HumanAI
                     // Tank Crew Repair Priority: while assigned to a VehicleRepairTask, keep allowFireAtEnemy false
                     // (unless an enemy is point-blank <= 6.0m) so the crewman sprints to the sheltered hull side and
                     // repairs immediately without stopping to duel with a pistol/SMG!
-                    if (VisionConfig.EnableSmartTankCrewRepair.Value &&
+                    if (ModCompat.IsEnabled(VisionConfig.EnableSmartTankCrewRepair, CompatYieldFlags.SmartTankCrewRepair) &&
                         destKind == AiCore.CachedDestKind.VehicleRepair)
                     {
                         bool pointBlankSelfDefense = AiCore.HasEnemyAndCanFireAtHimFast(__instance) &&

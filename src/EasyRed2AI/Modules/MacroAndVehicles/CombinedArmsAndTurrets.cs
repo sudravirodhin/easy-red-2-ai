@@ -938,10 +938,11 @@ namespace EasyRed2HumanAI
                                           (now - vh.CommanderSpotTime) <= 4.2f &&
                                           AiCore.IsValidAliveSpottable(vh.CommanderSpottedTarget);
 
-            if (!VisionConfig.EnableCombinedArmsPrioritySupport.Value && !hasCommanderCupolaSpot && !hasActiveUnderFire)
+            bool combinedArms = ModCompat.IsEnabled(VisionConfig.EnableCombinedArmsPrioritySupport, CompatYieldFlags.CombinedArmsPrioritySupport);
+            if (!combinedArms && !hasCommanderCupolaSpot && !hasActiveUnderFire)
                 return;
 
-            if ((!playerInVeh || isAiSecondaryInPlayerVeh) && VisionConfig.EnableCombinedArmsPrioritySupport.Value)
+            if ((!playerInVeh || isAiSecondaryInPlayerVeh) && combinedArms)
                 RefreshCombinedArmsIntelIfNeeded();
 
             turret.CheckBullets(out bool hasHe, out bool hasAp, out bool hasFire, out _);
@@ -1093,7 +1094,7 @@ namespace EasyRed2HumanAI
                 }
             }
 
-            int clusterCount = VisionConfig.EnableCombinedArmsPrioritySupport.Value ? _knownEnemyClusters.Count : 0;
+            int clusterCount = ModCompat.IsEnabled(VisionConfig.EnableCombinedArmsPrioritySupport, CompatYieldFlags.CombinedArmsPrioritySupport) ? _knownEnemyClusters.Count : 0;
             for (int i = 0; i < clusterCount; i++)
             {
                 KnownEnemyCluster cluster = _knownEnemyClusters[i];
@@ -1994,7 +1995,7 @@ namespace EasyRed2HumanAI
                         return;
                     }
                     bool isGarrisonAssigned =
-                        VisionConfig.EnableMacroObjectiveDirector.Value &&
+                        ModCompat.IsEnabled(VisionConfig.EnableMacroObjectiveDirector, CompatYieldFlags.MacroObjectiveDirector) &&
                         _garrisonAssignedObjectiveBySquad.TryGetValue(__instance.Pointer, out IntPtr garrisonObjPtr) &&
                         taskPtr == garrisonObjPtr;
 

@@ -604,7 +604,7 @@ namespace EasyRed2HumanAI
                 return;
             }
 
-            if (VisionConfig.EnableFriendlyVehicleRightOfWay.Value &&
+            if (ModCompat.IsEnabled(VisionConfig.EnableFriendlyVehicleRightOfWay, CompatYieldFlags.FriendlyVehicleRightOfWay) &&
                 !AiCore.IsSoldierInVehicleOrTransition(soldier) &&
                 AiCore.TryGetBlockingFriendlyVehicleDangerCorridor(myPos, fac, 0f, out AiCore.VehicleDangerCorridor vehCorr, out float vehFwd, out float vehLat, out _))
             {
@@ -912,7 +912,7 @@ namespace EasyRed2HumanAI
 
             bool smokeActiveNow = now < board.SmokeActiveUntil;
             bool dragClaimBlocked = now < board.DragClaimUntil && board.DragRescuerPtr != IntPtr.Zero && board.DragRescuerPtr != h.Ptr;
-            if (VisionConfig.EnableBuddyCasualtyDragging.Value && soldier.IsCarryingBody())
+            if (ModCompat.IsEnabled(VisionConfig.EnableBuddyCasualtyDragging, CompatYieldFlags.BuddyCasualtyDragging) && soldier.IsCarryingBody())
             {
                 hasDownedDrag = true;
                 downedSameSq = true;

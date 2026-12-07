@@ -202,7 +202,7 @@ namespace EasyRed2HumanAI
         // =====================================================================
         public static void UpdateQuickTapSpot(bool menuOpen)
         {
-            if (!VisionConfig.EnableMod.Value || !VisionConfig.EnableQuickTapSpot.Value || menuOpen)
+            if (!VisionConfig.EnableMod.Value || !ModCompat.IsEnabled(VisionConfig.EnableQuickTapSpot, CompatYieldFlags.QuickTapSpot) || menuOpen)
                 return;
 
             VirtualGamepad gpad = GamepadsAPI.GetGamepad(0);
@@ -1726,7 +1726,7 @@ namespace EasyRed2HumanAI
                     // Stop small-arms bullets (<12mm / non-AP / non-HE / non-Fire) from killing buttoned-up crewmen
                     // (!seat.showUnitSet) inside intact armored hulls via BodyPart/Helmet collider clipping or
                     // point-blank friendly/enemy muzzles poking inside the outer hull collider.
-                    if (VisionConfig.EnableRealisticVehicleArmorAndTopAttack.Value &&
+                    if (ModCompat.IsEnabled(VisionConfig.EnableRealisticVehicleArmorAndTopAttack, CompatYieldFlags.RealisticVehicleArmor) &&
                         isDirectBodyOrHelmetHit &&
                         victim != null &&
                         victim.Pointer != IntPtr.Zero &&

@@ -12,11 +12,32 @@ using HarmonyLib;
 namespace EasyRed2HumanAI
 {
     [BepInPlugin(PluginGuid, PluginName, PluginVersion)]
+    [BepInDependency("2ndarium.Rescue.System", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("com.stixsworldhd.easyred2.ungodlyballistics", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("er2realismfixesnoverhaul", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("AdvancedCombatMovement", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("com.stixsworldhd.easyred2.ungodlyai", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("drax.ER2_GunplayOverhaul", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("ER2_ImpactFX", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("ER2_FleshWounds", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("ER2_Gore", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("ER2_DeathAnimations", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("ER2_ReactiveRagdoll", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("ER2_RemoveStains", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("ER2_RealisticEffects", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("er2.community.cinematicbleedout", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("ER2_BetterScopes", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("er2.turrettraversespeeds", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("com.stixsworldhd.easyred2.ungodlygfx", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("com.stixsworldhd.easyred2.killstreakannouncer", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("easyred2.customaudio", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("com.er2.modmanager", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("er2.modmanager", BepInDependency.DependencyFlags.SoftDependency)]
     public class Plugin : BasePlugin
     {
         public const string PluginGuid = "com.antigravity.easyred2.humanai";
         public const string PluginName = "Easy Red 2 - Battle Hardened";
-        public const string PluginVersion = "1.0.1";
+        public const string PluginVersion = "1.0.2";
 
         internal static Plugin Instance;
         internal static new ManualLogSource Log;
@@ -45,9 +66,10 @@ namespace EasyRed2HumanAI
             Log = base.Log;
 
             VisionConfig.Init(Config);
+            ModCompat.Initialize(Log);
 
             _harmony = new Harmony(PluginGuid);
-            bool allowNativeDetours = VisionConfig.EnableNativeDetours == null || VisionConfig.EnableNativeDetours.Value;
+            bool allowNativeDetours = ModCompat.IsEnabled(VisionConfig.EnableNativeDetours, CompatYieldFlags.NativeDetours);
 
             // Bundle 1: Vision, Camo, Threat Sectors & Adaptive AI Brain Tick Scheduler
             SafePatch(typeof(AiCore.Creature_ProcessSequentialUpdates_Patch));
@@ -343,7 +365,10 @@ namespace EasyRed2HumanAI
                 : OperatingSystem.IsMacOS() ? "macOS"
                 : OperatingSystem.IsLinux() ? "Linux"
                 : "OtherOS";
-            Log.LogInfo($"Platform: {osLabel} ({IntPtr.Size * 8}-bit) | Patches: {_patchesApplied}/{_patchesApplied + _patchesFailed} OK ({_patchesFailed} failed) | NativeDetours: {_nativeDetoursInstalled} (cfg:{(allowNativeDetours ? "ON" : "OFF")}) | Offsets: {AiCore.FormatNativeFieldOffsetsSummary()}");
+            string detourStatus = ModCompat.IsYielded(CompatYieldFlags.NativeDetours)
+                ? "auto-yielded"
+                : (allowNativeDetours ? "ON" : "OFF");
+            Log.LogInfo($"Platform: {osLabel} ({IntPtr.Size * 8}-bit) | Patches: {_patchesApplied}/{_patchesApplied + _patchesFailed} OK ({_patchesFailed} failed) | NativeDetours: {_nativeDetoursInstalled} (cfg:{detourStatus}) | Offsets: {AiCore.FormatNativeFieldOffsetsSummary()}");
 
             string cfgHotkeyLabel = VisionConfig.ConfigMenuHotkey != null ? VisionConfig.ConfigMenuHotkey.Value.ToString() : "F6";
             Log.LogInfo($"{PluginName} v{PluginVersion}{hitchTag}{traceTag} loaded! (Hotkeys: F5 Map Picker, {cfgHotkeyLabel} Config Menu (Main Menu & in-battle), F7 Dogtag Archive, F8 Toggle ON/OFF, F9 Reload Config, F10 Show Live Stats)");

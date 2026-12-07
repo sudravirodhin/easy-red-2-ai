@@ -934,6 +934,9 @@ namespace EasyRed2HumanAI
                         return;
                     h.Vision.LastUpdateMoveDirRenderFrame = frameCount;
 
+                    if (ModCompat.IsExternalRescueBot(h.Ref))
+                        return;
+
                     float now = AiCore.FastTime;
                     bool needDeadzone = now >= h.Combat.NextDeadzoneNodeCheckTime || now < h.Combat.NextDeadzoneNodeCheckTime - 2.0f;
                     bool needVault = now >= h.Combat.NextVaultCheckTime || now < h.Combat.NextVaultCheckTime - 3.0f;
@@ -1118,7 +1121,7 @@ namespace EasyRed2HumanAI
 
                     bool bridgeEnabled = VisionConfig.EnableBridgeCrossingDiscipline.Value;
                     bool ffEnabled = VisionConfig.EnableFriendlyFireAvoidance.Value;
-                    bool vehRowEnabled = VisionConfig.EnableFriendlyVehicleRightOfWay.Value;
+                    bool vehRowEnabled = ModCompat.IsEnabled(VisionConfig.EnableFriendlyVehicleRightOfWay, CompatYieldFlags.FriendlyVehicleRightOfWay);
                     if (!bridgeEnabled && !ffEnabled && !vehRowEnabled)
                         return;
 

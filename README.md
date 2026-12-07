@@ -1,4 +1,4 @@
-# Easy Red 2: Battle Hardened (`v1.0.1`)
+# Easy Red 2: Battle Hardened (`v1.0.2`)
 *H.A.R.M. 3-Tier Emergent Decision Engine, Humanized Vision & Footstep Hearing, 9 Battle Atmosphere Directives, Asymmetric Danger Stamps, Radioman Intel Nets, 15-Minute Veterancy, 30 Personalities & Combined-Arms Overhaul*
 
 **Also shared on:** **[Nexus Mods](https://www.nexusmods.com/easyred2/mods/180)** · **[Steam Community Guide](https://steamcommunity.com/sharedfiles/filedetails/?id=3852152723)** · **[Steam Discussions](https://steamcommunity.com/app/1324780/discussions/0/564801369037487413/)** · **[Official ER2 Discord (`||mod-sharing`)](https://discord.com/channels/778000642932211752/1579279784632918086)**
@@ -16,7 +16,7 @@
 
 * **Co-op Host-Only Friendly**: Host for **unmodded vanilla friends** (they experience the upgraded AI, resurrected vanilla voice lines, Host-Assist wood/top-attack penetration, and targeted radio/welcome briefings with zero install) or play **100% client-side** on vanilla servers.
 * **Built for `140+` Bot Battles (`60 FPS` Target + Live Self-Verification)**: Zero-allocation bit-packed stimulus & world structs, `20` Win64 pure-AI/pathing/vehicle-AI native `INativeDetour` hot-path hooks (`EnableNativeDetours` toggle; shared FX, ballistics, audio, and HUD hooks use 100% HarmonyX chaining for multi-mod safety), chunked world/inventory snapshots, `43`-bucket `Stopwatch` flight recording, `67` static `IntPtr` dictionaries & `25` sets verified leak-free, automatic `< 40 FPS` brain-tick backoff, and an opt-in **Live Performance & Mod CPU Overlay** (`F6 -> Tab 5`) so you can verify exact `ms/frame` cost (`0.41–0.56ms/f`, `0` `.NET 6` GCs) mid-battle against `F8` Vanilla.
-* **100% Live-Configurable (`F6`, Main Menu & In-Battle) & Toggleable (`F8`)**: Tune or disable **`117` options** across **5 tabs** from the Main Menu or mid-match via `F6` (`BepInEx\config\com.antigravity.easyred2.humanai.cfg`), or press **`F8`** at any moment to switch cleanly back to 100% vanilla behavior without restarting.
+* **100% Live-Configurable (`F6`, Main Menu & In-Battle) & Toggleable (`F8`)**: Tune or disable **`118` options** across **5 tabs** from the Main Menu or mid-match via `F6` (`BepInEx\config\com.antigravity.easyred2.humanai.cfg`), or press **`F8`** at any moment to switch cleanly back to 100% vanilla behavior without restarting. Includes **Automatic Multi-Mod Compatibility** with `[YIELDED: <Mod>]` indicators and session overrides.
 
 ---
 
@@ -27,7 +27,7 @@
 | ![Overhead Command Net A/B](docs/images/ab-beach-comparison.jpg) | ![Live F8 Perf Proof](docs/images/perf-ab-proof.jpg) |
 | **Ground H.A.R.M. Inspector (`AdvanceBound` + Smoke)** | **Command Net + Live `8/8` Cyan A\* Hedgerow Paths** |
 | ![Ground H.A.R.M. Inspector](docs/images/ground-harm-inspector.jpg) | ![Command Net A* Paths](docs/images/command-net-astar.jpg) |
-| **`F6` 5-Tab Live Feature Menu (`117` Options)** | **`F5` Playlist & Bot-Scale Picker + `F10` Telemetry** |
+| **`F6` 5-Tab Live Feature Menu (`118` Options)** | **`F5` Playlist & Bot-Scale Picker + `F10` Telemetry** |
 | ![F6 Config Menu](docs/images/ui-f6-config-menu.jpg) | ![F5 & F10 QoL Suite](docs/images/ui-f5-f10-qol.jpg) |
 
 ---
@@ -61,20 +61,20 @@ Download **[`Launch-BattleHardened.bat`](Launch-BattleHardened.bat)** (run it fr
 * Automatically locates your Steam `Easy Red 2` folder, checks GitHub Releases for the latest version (`SHA-256` & version verified in `< 1s`), updates `EasyRed2HumanAI.dll` only when a newer release is available (or installs the full `*-with-BepInEx.zip` bundle on a fresh vanilla install), and **launches *Easy Red 2* via Steam automatically**.
 * If you only want to update without launching the game, run **[`Update-BattleHardened.bat`](Update-BattleHardened.bat)** instead.
 
-### Option A: With BepInEx Included (`EasyRed2HumanAI-v1.0.1-with-BepInEx.zip`) — *For Manual Fresh Installs*
+### Option A: With BepInEx Included (`EasyRed2HumanAI-v1.0.2-with-BepInEx.zip`) — *For Manual Fresh Installs*
 Includes **[BepInEx 6.0.0-be.791 (Unity.IL2CPP-win-x64)](https://builds.bepinex.dev/projects/bepinex_be)**, the `.NET 6` runtime, Unity `2022.3.62` base libraries, pre-generated IL2CPP `interop` assemblies for Easy Red 2 Build `921`, `EasyRed2HumanAI.dll`, and `Launch-BattleHardened.bat` / `Update-BattleHardened.bat` (with no other third-party mods).
 1. Open your **Easy Red 2** installation folder (e.g. `Steam\steamapps\common\Easy Red 2`, where `Easy Red 2.exe` is located).
-2. Extract all contents of `EasyRed2HumanAI-v1.0.1-with-BepInEx.zip` directly into the `Easy Red 2` folder.
+2. Extract all contents of `EasyRed2HumanAI-v1.0.2-with-BepInEx.zip` directly into the `Easy Red 2` folder.
 3. Launch the game via Steam or `Launch-BattleHardened.bat`!
 
-### Option B: Without BepInEx / Plugin Only (`EasyRed2HumanAI-v1.0.1-Plugin-Only.zip` or `EasyRed2HumanAI.dll`)
+### Option B: Without BepInEx / Plugin Only (`EasyRed2HumanAI-v1.0.2-Plugin-Only.zip` or `EasyRed2HumanAI.dll`)
 For users who already have **[BepInEx 6 Bleeding Edge (`BepInEx-Unity.IL2CPP-win-x64`)](https://builds.bepinex.dev/projects/bepinex_be)** installed:
-1. Download `EasyRed2HumanAI-v1.0.1-Plugin-Only.zip` (or `EasyRed2HumanAI.dll` directly).
+1. Download `EasyRed2HumanAI-v1.0.2-Plugin-Only.zip` (or `EasyRed2HumanAI.dll` directly).
 2. Place `EasyRed2HumanAI.dll` into:
    ```text
    Easy Red 2\BepInEx\plugins\EasyRed2HumanAI.dll
    ```
-   *(Using **[Quartermaster - ER2 Mod Manager](https://www.nexusmods.com/easyred2/mods/107)**? Import `EasyRed2HumanAI-v1.0.1-Plugin-Only.zip` directly in Quartermaster's Mods tab—do not import `with-BepInEx.zip`.)*
+   *(Using **[Quartermaster - ER2 Mod Manager](https://www.nexusmods.com/easyred2/mods/107)**? Import `EasyRed2HumanAI-v1.0.2-Plugin-Only.zip` directly in Quartermaster's Mods tab—do not import `with-BepInEx.zip`.)*
 
 ### Linux & Steam Deck Setup (via Steam Proton)
 `EasyRed2HumanAI` works out of the box on **Linux Desktop** and **SteamOS / Steam Deck** with 100% Windows Co-op cross-play compatibility by running the Windows IL2CPP build under **Proton**:
@@ -83,24 +83,28 @@ For users who already have **[BepInEx 6 Bleeding Edge (`BepInEx-Unity.IL2CPP-win
    * Check **"Force the use of a specific Steam Play compatibility tool"** and select **Proton Experimental** or **Proton 9.0+**. Let Steam finish downloading `Easy Red 2.exe`.
 2. **Extract the Mod**:
    * Right-click **Easy Red 2** → **Manage** → **Browse local files** (`~/.steam/steam/steamapps/common/Easy Red 2/`).
-   * Extract **`EasyRed2HumanAI-v1.0.1-with-BepInEx.zip`** directly into that folder (`winhttp.dll`, `doorstop_config.ini`, `dotnet/`, and `BepInEx/` next to `Easy Red 2.exe`).
+   * Extract **`EasyRed2HumanAI-v1.0.2-with-BepInEx.zip`** directly into that folder (`winhttp.dll`, `doorstop_config.ini`, `dotnet/`, and `BepInEx/` next to `Easy Red 2.exe`).
 3. **Add the Wine DLL Override Launch Option** *(Required on Linux/Proton so Wine loads BepInEx's `winhttp.dll` proxy)*:
    * In Steam → **Easy Red 2** → **Properties** → **General** → **Launch Options**, paste:
      ```bash
      WINEDLLOVERRIDES="winhttp=n,b" %command%
      ```
-4. Launch the game! Verify `BepInEx/LogOutput.log` shows `Easy Red 2 - Battle Hardened v1.0.1 loaded!`. Both Windows and Linux/Proton players can Host or Join each other's Co-op lobbies. *(Also see [docs/MACOS_EXPERIMENTAL.md](docs/MACOS_EXPERIMENTAL.md) for Apple Silicon macOS testing.)*
+4. Launch the game! Verify `BepInEx/LogOutput.log` shows `Easy Red 2 - Battle Hardened v1.0.2 loaded!`. Both Windows and Linux/Proton players can Host or Join each other's Co-op lobbies. *(Also see [docs/MACOS_EXPERIMENTAL.md](docs/MACOS_EXPERIMENTAL.md) for Apple Silicon macOS testing.)*
 
 ### Switching to Vanilla or Uninstalling (`Uninstall-BepInEx-Mod.bat`)
-Included in `EasyRed2HumanAI-v1.0.1-with-BepInEx.zip` (and in the root of this repository) is **[`Uninstall-BepInEx-Mod.bat`](Uninstall-BepInEx-Mod.bat)**. Run it inside your `Easy Red 2` folder when the game is closed to:
+Included in `EasyRed2HumanAI-v1.0.2-with-BepInEx.zip` (and in the root of this repository) is **[`Uninstall-BepInEx-Mod.bat`](Uninstall-BepInEx-Mod.bat)**. Run it inside your `Easy Red 2` folder when the game is closed to:
 * **`[1] Play Vanilla Temporarily`**: Backs up `BepInEx`, `dotnet`, and `winhttp.dll` into `_BepInEx_Disabled_Backup\` so the game runs 100% vanilla without losing configs or plugins.
 * **`[2] Restore Modded Game`**: Restores everything from `_BepInEx_Disabled_Backup\` in one click.
 * **`[3] Uninstall Completely`**: Permanently deletes BepInEx and installed files.
 *(Tip: Press **`F8`** in-game to disable the AI mod mid-match without restarting!)*
 
-### Stacking With Other BepInEx Mods
-* **Do not stack other full AI, movement, or combined-arms overhauls** (e.g., *UngodlyAI*, *Advanced Combat Movement*, *Realism Overhaul*)—multiple mods patching `SoldierAI`, `Creature.CanSee`, `TurretAI`, and `Squad` simultaneously will fight over bot locomotion, targeting, and vehicle behavior.
-* **Pairing with ballistics, gunplay, blood/FX, or visual mods** (e.g., *Stix's Ballistics*, *Gunplay Overhaul*, *Immersive Effects*, *ER2 ImpactFX*, *Better Scopes*): Shared FX, ballistics, audio, and HUD hooks use 100% HarmonyX chaining for multi-mod safety, and every optional ballistics/armor/QoL hook ([`BallisticsAndArmorRealism.cs`](src/EasyRed2AI/Modules/ImmersionAndQoL/BallisticsAndArmorRealism.cs), `TurretGun.SelectBestAmmo`, `BodyPart.HitPart`, `PlayImpactEffect`) is toggleable from the **Main Menu or in-battle via `F6`** under **`3. Vision & Realism`** and **`5. Optimizations & QoL`**. You can also toggle **`Win64 Native AI Detours`** OFF in `F6 -> Tab 5` (`EnableNativeDetours = false` in `.cfg`) to use 100% HarmonyX chaining across all `211` patches.
+### Automatic Multi-Mod Compatibility (`ModCompat`)
+*Battle Hardened* automatically scans loaded BepInEx plugins at startup via [`ModCompat.cs`](src/EasyRed2AI/Core/ModCompat.cs) and **non-destructively yields** overlapping hooks without modifying your `.cfg` file:
+* **Gameplay Companions (Auto-Yield + Coexist Cleanly)**:
+  * **`AI Rescue System`** (`2ndarium.Rescue.System`): Auto-yields our *Buddy Casualty Dragging* & *Anti-Dogpile Medic Triage* toggles AND connects a zero-allocation live delegation bridge (`ByRescuer`, `ByEscort`, `MedicCalls`) so *Battle Hardened* hands full locomotion/stance control of active rescuers, escorts, and dispatched medics to *AI Rescue System*.
+  * ***Stix's UngodlyBallistics*** (`com.stixsworldhd.easyred2.ungodlyballistics`): Auto-yields our *Realistic Vehicle Armor & Top-Attack AP* hook so its penetration, armor, and spall math has full priority.
+* **Clean Companions (`0` yields needed)**: *Gunplay Overhaul*, *BloodWorks* (*ImpactFX*, *Flesh Wounds*, *Gore*, *Death Animations*, *Reactive Ragdoll*, *Remove Stains*), *Realistic Effects*, *Cinematic Bleedout*, *Better Scopes*, *Turret Traverse Speeds*, *UngodlyGFX*, *Killstreak Announcer*, *CustomAudio*, and *ER2 Mod Manager*.
+* **Heavy Overhauls** (*Realism Overhaul*, *UngodlyAI*, *Advanced Combat Movement*): Auto-Mod Compatibility detects these at startup, switches `Win64 Native AI Detours` to **100% HarmonyX chaining** (preventing native `Funchook` trampoline collisions), and yields overlapping AI/vehicle hooks automatically. *(You can still view/override yielded toggles or turn OFF `Auto-Mod Compatibility` in `F6`.)*
 
 ---
 
@@ -203,17 +207,17 @@ No two soldiers of the same nation fight identically: MurmurHash3 bit-mixing gen
 
 </details>
 
-For native `GameAssembly.dll` RVAs, architecture notes, and settled invariants across all **35 C# files**, see **[`docs/design-and-justifications.md`](docs/design-and-justifications.md)** and **[`CHANGELOG.md`](CHANGELOG.md)**.
+For native `GameAssembly.dll` RVAs, architecture notes, and settled invariants across all **36 C# files**, see **[`docs/design-and-justifications.md`](docs/design-and-justifications.md)** and **[`CHANGELOG.md`](CHANGELOG.md)**.
 
 ---
 
 ## In-Game Hotkeys and Menus
 
-Every feature is organized into **5 Tabs** (`1. H.A.R.M. & Bot Behaviors`, `2. Vanilla Fixes`, `3. Vision & Realism`, `4. Vets & Roles`, `5. Optimizations & QoL`) with one-click **`[ALL]` / `[OFF]`** section buttons in **`F6`** (`BepInEx\config\com.antigravity.easyred2.humanai.cfg`):
+Every feature is organized into **5 Tabs** (`1. H.A.R.M. & Tactics`, `2. Vanilla Fixes`, `3. Vision & Realism`, `4. Vets & Roles`, `5. Optimizations & QoL`) with an **Auto-Compat banner**, `[YIELDED: <Mod>]` click-to-override indicators, and one-click **`[ALL]` / `[OFF]`** section buttons in **`F6`** (`BepInEx\config\com.antigravity.easyred2.humanai.cfg`):
 
 * **`F` (in Free Camera / Auto-Spectator)**: Cycle Spectator Tactical View (**`Full Tactical`** $\rightarrow$ **`Objectives Only`** $\rightarrow$ **`Clean Cinema`** $\rightarrow$ **`Command Net Overhead`** + live **`F8`** Vanilla A/B Observer), independent of Photo Mode's camera UI toggle.
 * **`F5`**: Open/Close the standalone **2-Tab Campaign, Multi-Map Playlist & Match Settings Picker** (SP & MP Host: build `[+]`/`[#N]` playlists, **`Campaign From Here`**, synced vanilla `Difficulty` & `Match` settings, `25%–300%` Allies/Axis Bot Scale, and `???` unlock masking).
-* **`F6`**: Open/Close the **5-Tab Modular Feature Menu** (Main Menu & in-battle — live-toggle all `117` config options + 1440p/4K UI scaling; rebindable via `ConfigMenuHotkey`).
+* **`F6`**: Open/Close the **5-Tab Modular Feature Menu** (Main Menu & in-battle — live-toggle all `118` config options, Auto-Mod Compatibility overrides & 1440p/4K UI scaling; rebindable via `ConfigMenuHotkey`).
 * **`F7`**: Open/Close the **Searchable Dogtag Collection Archive** (`Brought Home` vs. `Enemy Trophy`, `My Kills`, Age, rarity, and battle filter).
 * **`F8`**: Master Toggle Mod **ENABLED / DISABLED** live in-game.
 * **`F9`**: **Hot-Reload** `.cfg` from disk without restarting.

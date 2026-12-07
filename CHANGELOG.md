@@ -5,6 +5,24 @@ For pre-compiled downloads, see **[GitHub Releases](https://github.com/sudraviro
 
 ---
 
+## `v1.0.2` — Automatic Multi-Mod Compatibility, Non-Destructive `F6` Auto-Yield UI & `AI Rescue System` Live Bridge
+* **21-Mod Audited Ecosystem Auto-Compatibility (`ModCompat.cs`, `Plugin.cs`, `VisionConfig.cs`, `AiCore.cs`)**:
+  * Added `[BepInDependency(..., SoftDependency)]` load ordering for `21` community BepInEx plugins and startup `IL2CPPChainloader.Instance.Plugins` detection in `ModCompat.Initialize(Log)` (zero changes to your saved `.cfg` preferences).
+  * Added **`CompatYieldFlags`** (`18`-bit bitmask checked inline with zero per-frame allocations across `19` runtime source files) and **`[0. General] EnableAutoModCompatibility`** (`118` total config options, visible in `F6 -> Tab 5`):
+    * **Gameplay Companions (Auto-Yield overlapping subsystems cleanly)**: `AI Rescue System` (`2ndarium.Rescue.System` -> yields `BuddyCasualtyDragging` + `AntiDogpileMedicTriage`), *UngodlyBallistics* (`com.stixsworldhd.easyred2.ungodlyballistics` -> yields `RealisticVehicleArmor` so kinetic penetration/armor rules never fight).
+    * **Heavy Overhauls (Auto-Yield NativeDetours -> 100% HarmonyX chaining + overlapping subsystems)**: *Realism Overhaul* (`er2realismfixesnoverhaul` -> `8` flags), *UngodlyAI* (`com.stixsworldhd.easyred2.ungodlyai` -> `6` flags), *Advanced Combat Movement* (`AdvancedCombatMovement` -> `8` flags).
+    * **Clean Companions (`0` yields required — full HarmonyX chaining + shared-hotkey heads-up in log)**: *Gunplay Overhaul*, *BloodWorks* (`ImpactFXBW`, `FleshWoundsBW`, `GoreBW`, `DeathAnimationsBW`, `ReactiveRagdollBW`, `RemoveStainsBW`), *Realistic Effects*, *Cinematic Bleedout*, *Better Scopes*, *Turret Traverse Speeds*, *UngodlyGFX*, *Killstreak Announcer*, *CustomAudio*, and *ER2 Mod Manager* (`com.er2.modmanager` / `er2.modmanager`).
+* **Live `AI Rescue System` Per-Bot Cooperation Bridge (`ModCompat.cs`, `StanceAndCoverTactics.cs`, `ThreatMemoryAndWatchSectors.cs`, `LocomotionAndVaulting.cs`)**:
+  * Bound zero-allocation closed delegates (`Func<int>`, `Func<int, bool>`) to `ER2AIRescue.Rescues.ByRescuer`, `ByEscort`, and `MedicCalls` when `AI Rescue System` is loaded.
+  * When `AI Rescue System` dispatches an active rescuer, escort, or medic, Battle Hardened automatically yields `SoldierAI.SequentialUpdate` post-ticks, `SoldierAI.MovementRoutine` stance/bound overrides, and `SoldierAI.UpdateMoveDirection` micro-steps for that soldier until the rescue finishes (zero IL2CPP calls when no rescue is active).
+* **Live `F6` Auto-Compat Banner & Click-to-Override `[YIELDED]` Rows (`ConfigMenuAndHud.cs`, `VisionConfig.cs`)**:
+  * Added a color-coded status strip below the `F6` tab bar when other plugins are present (`Amber` for Heavy Overhaul stacks, `Cyan` for Companion yields, `Green` for Clean Companions), plus a **`Reset Overrides`** button whenever session overrides are active.
+  * Rendered auto-yielded rows cleanly in muted slate-grey (`[YIELDED: <Mod>] ...`), skipped auto-yielded entries on section `[ALL]`/`[OFF]` bundle clicks, and let users click non-startup yielded toggles to force an amber **`[OVERRIDE]`** for the current session (or click again to restore Auto-Yield).
+* **Live Multi-Mod Confirmation Battles (`tools\bench`)**:
+  * Verified live alongside **10 companion mods** on *Kwajalein* (`220.6 FPS`, `0.72ms/f` ModCPU, `AI Rescue` bridge `ACTIVE`, `3` yields, `0` `PatchErrs`), **exact `vros` 11-mod heavy-overhaul stack** incl. *Realism Overhaul* on *Kwajalein* (`211.0 FPS`, `0.71ms/f` ModCPU, `NativeDetours: 0 (cfg:auto-yielded)`, `Patches: 211/211 OK`, `0` crashes/`PatchErrs`), **9 additional ecosystem mods** incl. *UngodlyAI*, *UngodlyGFX*, *TurretTraverseSpeeds*, *Killstreak*, *Cinematic Bleedout*, and *BloodWorks Gore/DeathAnimations* on *Bastogne* (`150.0 FPS`, `1.01ms/f` ModCPU, `NativeDetours: 0`, `0` crashes/`PatchErrs`), and clean solo sanity on *Bastogne* (`NativeDetours: 20 (cfg:ON)`, `0` `PatchErrs`).
+
+---
+
 ## `v1.0.1` — Multi-Mod Compatibility Hotfix (`INativeDetour` Chaining Crash Fix) & Main Menu `F6` Hotkey Hardenings
 * **Cross-Mod `Funchook` Double-Detour Crash Fix (`Plugin.cs`, `AiCore.cs`, `VisionConfig.cs`, `PlayerVisualsAndReloadQoL.cs`, `DeathScreenAndAttribution.cs`, `TurretAmmoAndBailout.cs`, `BallisticsAndArmorRealism.cs`, `CombinedArmsAndTurrets.cs`, `SquadMapAndWorldMarkers.cs`, `VisionRangeAndCamo.cs`)**:
   * Minidump forensics (`Easy Red 2.exe.31940.dmp`, `coreclr.dll+0x1D1FDD` / `0xC0000005` on `BulletInstance.OnHit -> ResourcesManager.PlayImpactEffect`) proved that installing raw `INativeDetour` hooks on shared gameplay/FX surfaces collided with HarmonyX `Funchook` detours installed by subsequently loaded visual, ballistics, and audio mods (`ER2_ImpactFXBW`, `ER2_RemoveStainsBW`, *Immersive Effects*, *Stix's Ballistics*, *Gunplay Overhaul*).

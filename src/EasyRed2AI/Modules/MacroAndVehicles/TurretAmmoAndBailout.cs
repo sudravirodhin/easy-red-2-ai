@@ -1423,7 +1423,7 @@ namespace EasyRed2HumanAI
             public static void Postfix(TurretGun __instance, Spottable __0, ref bool __result)
             {
                 if (!VisionConfig.EnableMod.Value ||
-                    !VisionConfig.EnableSmartVehicleAmmoSelection.Value ||
+                    !ModCompat.IsEnabled(VisionConfig.EnableSmartVehicleAmmoSelection, CompatYieldFlags.SmartVehicleAmmoSelection) ||
                     __instance == null ||
                     __0 == null ||
                     __0.Pointer == IntPtr.Zero)

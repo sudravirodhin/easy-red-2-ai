@@ -1,0 +1,648 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Text;
+using BepInEx;
+using BepInEx.Configuration;
+using BepInEx.Logging;
+using BepInEx.Unity.IL2CPP;
+
+namespace EasyRed2HumanAI
+{
+    [Flags]
+    public enum CompatYieldFlags : uint
+    {
+        None = 0u,
+        NativeDetours = 1u << 0,
+        BuddyCasualtyDragging = 1u << 1,
+        AntiDogpileMedicTriage = 1u << 2,
+        RealisticVehicleArmor = 1u << 3,
+        FriendlyVehicleRightOfWay = 1u << 4,
+        SmartTankCrewRepair = 1u << 5,
+        LiveGrenadeReflexes = 1u << 6,
+        TacticalReloadAndBipodCancel = 1u << 7,
+        QuickTapSpot = 1u << 8,
+        VehicleRoadAndClearPathing = 1u << 9,
+        UrgentVehicleCruiseSpeed = 1u << 10,
+        CombinedArmsPrioritySupport = 1u << 11,
+        SmartVehicleAmmoSelection = 1u << 12,
+        ProactiveEmplacementStaffing = 1u << 13,
+        AdaptiveAiTickScaling = 1u << 14,
+        MacroObjectiveDirector = 1u << 15,
+        AntiStacking = 1u << 16,
+        TacticalRetreatsAndRegroup = 1u << 17
+    }
+
+    public enum CompatModTier
+    {
+        CleanCompanion,
+        GameplayCompanion,
+        HeavyOverhaul,
+        UnknownThirdParty
+    }
+
+    /// <summary>
+    /// Detects companion and overhaul BepInEx plugins at startup, automatically yields overlapping
+    /// Battle Hardened features without mutating user .cfg entries, and bridges live bot state with AI Rescue System.
+    /// </summary>
+    public static class ModCompat
+    {
+        private const int BitCount = 18;
+        private const string AiRescueGuid = "2ndarium.Rescue.System";
+
+        private readonly struct ModRule
+        {
+            public readonly string Guid;
+            public readonly string ShortName;
+            public readonly CompatModTier Tier;
+            public readonly CompatYieldFlags YieldFlags;
+            public readonly string HotkeyNote;
+
+            public ModRule(string guid, string shortName, CompatModTier tier, CompatYieldFlags yieldFlags, string hotkeyNote = null)
+            {
+                Guid = guid;
+                ShortName = shortName;
+                Tier = tier;
+                YieldFlags = yieldFlags;
+                HotkeyNote = hotkeyNote;
+            }
+        }
+
+        private readonly struct DetectedModInfo
+        {
+            public readonly string Guid;
+            public readonly string ShortName;
+            public readonly string Version;
+            public readonly CompatModTier Tier;
+            public readonly CompatYieldFlags YieldFlags;
+            public readonly string HotkeyNote;
+
+            public DetectedModInfo(string guid, string shortName, string version, CompatModTier tier, CompatYieldFlags yieldFlags, string hotkeyNote)
+            {
+                Guid = guid;
+                ShortName = shortName;
+                Version = version;
+                Tier = tier;
+                YieldFlags = yieldFlags;
+                HotkeyNote = hotkeyNote;
+            }
+        }
+
+        private static readonly ModRule[] KnownModRules =
+        {
+            // Gameplay Companions (narrow overlap, clean Harmony chaining)
+            new ModRule(
+                AiRescueGuid,
+                "AI Rescue",
+                CompatModTier.GameplayCompanion,
+                CompatYieldFlags.BuddyCasualtyDragging | CompatYieldFlags.AntiDogpileMedicTriage),
+            new ModRule(
+                "com.stixsworldhd.easyred2.ungodlyballistics",
+                "UngodlyBallistics",
+                CompatModTier.GameplayCompanion,
+                CompatYieldFlags.RealisticVehicleArmor,
+                "F7 (Dogtag Archive)"),
+
+            // Heavy Overhauls (force 100% Harmony chaining + yield overlapping AI/vehicle subsystems)
+            new ModRule(
+                "er2realismfixesnoverhaul",
+                "Realism Overhaul",
+                CompatModTier.HeavyOverhaul,
+                CompatYieldFlags.NativeDetours |
+                CompatYieldFlags.RealisticVehicleArmor |
+                CompatYieldFlags.SmartTankCrewRepair |
+                CompatYieldFlags.CombinedArmsPrioritySupport |
+                CompatYieldFlags.SmartVehicleAmmoSelection |
+                CompatYieldFlags.VehicleRoadAndClearPathing |
+                CompatYieldFlags.UrgentVehicleCruiseSpeed |
+                CompatYieldFlags.ProactiveEmplacementStaffing,
+                "F7 (Dogtag Archive)"),
+            new ModRule(
+                "AdvancedCombatMovement",
+                "ACM",
+                CompatModTier.HeavyOverhaul,
+                CompatYieldFlags.NativeDetours |
+                CompatYieldFlags.FriendlyVehicleRightOfWay |
+                CompatYieldFlags.LiveGrenadeReflexes |
+                CompatYieldFlags.SmartTankCrewRepair |
+                CompatYieldFlags.TacticalReloadAndBipodCancel |
+                CompatYieldFlags.QuickTapSpot |
+                CompatYieldFlags.VehicleRoadAndClearPathing |
+                CompatYieldFlags.UrgentVehicleCruiseSpeed,
+                "F9 (Reload Config)"),
+            new ModRule(
+                "com.stixsworldhd.easyred2.ungodlyai",
+                "UngodlyAI",
+                CompatModTier.HeavyOverhaul,
+                CompatYieldFlags.NativeDetours |
+                CompatYieldFlags.AdaptiveAiTickScaling |
+                CompatYieldFlags.MacroObjectiveDirector |
+                CompatYieldFlags.AntiStacking |
+                CompatYieldFlags.TacticalRetreatsAndRegroup |
+                CompatYieldFlags.CombinedArmsPrioritySupport,
+                "F6 (Feature Menu)"),
+
+            // Clean Companions (0 functional hook yield required; HarmonyX chains cleanly)
+            new ModRule("drax.ER2_GunplayOverhaul", "Gunplay Overhaul", CompatModTier.CleanCompanion, CompatYieldFlags.None),
+            new ModRule("ER2_ImpactFX", "ImpactFX", CompatModTier.CleanCompanion, CompatYieldFlags.None),
+            new ModRule("ER2_FleshWounds", "Flesh Wounds", CompatModTier.CleanCompanion, CompatYieldFlags.None),
+            new ModRule("ER2_Gore", "BloodWorks Gore", CompatModTier.CleanCompanion, CompatYieldFlags.None),
+            new ModRule("ER2_DeathAnimations", "Death Anims", CompatModTier.CleanCompanion, CompatYieldFlags.None),
+            new ModRule("ER2_ReactiveRagdoll", "Reactive Ragdoll", CompatModTier.CleanCompanion, CompatYieldFlags.None),
+            new ModRule("ER2_RemoveStains", "Remove Stains", CompatModTier.CleanCompanion, CompatYieldFlags.None),
+            new ModRule("ER2_RealisticEffects", "Realistic Effects", CompatModTier.CleanCompanion, CompatYieldFlags.None),
+            new ModRule("er2.community.cinematicbleedout", "Cinematic Bleedout", CompatModTier.CleanCompanion, CompatYieldFlags.None),
+            new ModRule("ER2_BetterScopes", "Better Scopes", CompatModTier.CleanCompanion, CompatYieldFlags.None),
+            new ModRule("er2.turrettraversespeeds", "Turret Traverse", CompatModTier.CleanCompanion, CompatYieldFlags.None, "F6/F8 (diagnostics)"),
+            new ModRule("com.stixsworldhd.easyred2.ungodlygfx", "UngodlyGFX", CompatModTier.CleanCompanion, CompatYieldFlags.None, "F8 (Master Toggle)"),
+            new ModRule("com.stixsworldhd.easyred2.killstreakannouncer", "Killstreak", CompatModTier.CleanCompanion, CompatYieldFlags.None),
+            new ModRule("easyred2.customaudio", "CustomAudio", CompatModTier.CleanCompanion, CompatYieldFlags.None),
+            new ModRule("com.er2.modmanager", "ER2 Mod Manager", CompatModTier.CleanCompanion, CompatYieldFlags.None),
+            new ModRule("er2.modmanager", "ER2 Mod Manager", CompatModTier.CleanCompanion, CompatYieldFlags.None)
+        };
+
+        private static readonly string[] _bitOwners = new string[BitCount];
+        private static readonly List<DetectedModInfo> _detectedMods = new List<DetectedModInfo>(16);
+        private static readonly Dictionary<ConfigEntry<bool>, CompatYieldFlags> _entryToFlag = new Dictionary<ConfigEntry<bool>, CompatYieldFlags>(BitCount);
+
+        private static CompatYieldFlags _detectedYieldMask;
+        private static CompatYieldFlags _sessionOverrideMask;
+        private static CompatYieldFlags _activeYieldMask;
+        private static bool _nativeDetoursYieldedAtStartup;
+        private static bool _initialized;
+
+        // Live AI Rescue System delegates (zero allocation / zero reflection during gameplay ticks)
+        private static bool _hasAiRescueBridge;
+        private static Func<int> _aiRescueByRescuerCount;
+        private static Func<int, bool> _aiRescueByRescuerContains;
+        private static Func<int> _aiRescueByEscortCount;
+        private static Func<int, bool> _aiRescueByEscortContains;
+        private static Func<int> _aiRescueMedicCallsCount;
+        private static Func<int, bool> _aiRescueMedicCallsContains;
+
+        public static bool HasHeavyOverhaul { get; private set; }
+        public static int DetectedOtherModCount { get; private set; }
+        public static int DetectedYieldedHookCount { get; private set; }
+        public static int ActiveYieldedHookCount { get; private set; }
+        public static bool HasSessionOverrides => _sessionOverrideMask != CompatYieldFlags.None;
+        public static bool IsAutoCompatEnabled => VisionConfig.EnableAutoModCompatibility == null || VisionConfig.EnableAutoModCompatibility.Value;
+        public static string BannerText { get; private set; } = string.Empty;
+
+        public static void Initialize(ManualLogSource log)
+        {
+            _detectedMods.Clear();
+            Array.Clear(_bitOwners, 0, _bitOwners.Length);
+            _entryToFlag.Clear();
+            _detectedYieldMask = CompatYieldFlags.None;
+            _sessionOverrideMask = CompatYieldFlags.None;
+            _activeYieldMask = CompatYieldFlags.None;
+            _nativeDetoursYieldedAtStartup = false;
+            HasHeavyOverhaul = false;
+            DetectedOtherModCount = 0;
+            DetectedYieldedHookCount = 0;
+            ActiveYieldedHookCount = 0;
+            BannerText = string.Empty;
+            ResetAiRescueBridge();
+
+            RegisterEntryMappings();
+
+            Dictionary<string, ModRule> ruleMap = new Dictionary<string, ModRule>(KnownModRules.Length, StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < KnownModRules.Length; i++)
+                ruleMap[KnownModRules[i].Guid] = KnownModRules[i];
+
+            PluginInfo aiRescuePlugin = null;
+
+            try
+            {
+                IL2CPPChainloader chainloader = IL2CPPChainloader.Instance;
+                Dictionary<string, PluginInfo> plugins = chainloader != null ? chainloader.Plugins : null;
+                if (plugins != null)
+                {
+                    foreach (KeyValuePair<string, PluginInfo> kv in plugins)
+                    {
+                        string guid = kv.Key;
+                        if (string.IsNullOrWhiteSpace(guid) ||
+                            string.Equals(guid, Plugin.PluginGuid, StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(guid, "com.antigravity.easyred2.benchrunner", StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
+
+                        PluginInfo pInfo = kv.Value;
+                        string ver = "?";
+                        if (pInfo != null && pInfo.Metadata != null)
+                        {
+                            object verObj = pInfo.Metadata.GetType().GetProperty("Version")?.GetValue(pInfo.Metadata, null);
+                            if (verObj != null)
+                                ver = verObj.ToString();
+                        }
+
+                        if (ruleMap.TryGetValue(guid, out ModRule rule))
+                        {
+                            _detectedMods.Add(new DetectedModInfo(guid, rule.ShortName, ver, rule.Tier, rule.YieldFlags, rule.HotkeyNote));
+                            if (rule.Tier == CompatModTier.HeavyOverhaul)
+                                HasHeavyOverhaul = true;
+                            RecordBitOwners(rule.YieldFlags, rule.ShortName);
+                            _detectedYieldMask |= rule.YieldFlags;
+
+                            if (string.Equals(guid, AiRescueGuid, StringComparison.OrdinalIgnoreCase))
+                                aiRescuePlugin = pInfo;
+                        }
+                        else
+                        {
+                            string pluginName = pInfo != null && pInfo.Metadata != null && !string.IsNullOrWhiteSpace(pInfo.Metadata.Name)
+                                ? pInfo.Metadata.Name
+                                : guid;
+                            _detectedMods.Add(new DetectedModInfo(guid, TrimUnknownName(pluginName), ver, CompatModTier.UnknownThirdParty, CompatYieldFlags.None, null));
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                log?.LogWarning($"[ModCompat] Chainloader inspection failed cleanly: {ex.Message}");
+            }
+
+            DetectedOtherModCount = _detectedMods.Count;
+            DetectedYieldedHookCount = CountBits(_detectedYieldMask);
+            _initialized = true;
+
+            if (aiRescuePlugin != null)
+                TryBindAiRescueBridge(aiRescuePlugin, log);
+
+            RefreshActiveMask();
+            _nativeDetoursYieldedAtStartup = IsYielded(CompatYieldFlags.NativeDetours);
+
+            if (DetectedOtherModCount > 0 && log != null)
+                LogStartupSummary(log);
+        }
+
+        private static void RegisterEntryMappings()
+        {
+            MapEntry(VisionConfig.EnableNativeDetours, CompatYieldFlags.NativeDetours);
+            MapEntry(VisionConfig.EnableBuddyCasualtyDragging, CompatYieldFlags.BuddyCasualtyDragging);
+            MapEntry(VisionConfig.EnableAntiDogpileMedicTriage, CompatYieldFlags.AntiDogpileMedicTriage);
+            MapEntry(VisionConfig.EnableRealisticVehicleArmorAndTopAttack, CompatYieldFlags.RealisticVehicleArmor);
+            MapEntry(VisionConfig.EnableFriendlyVehicleRightOfWay, CompatYieldFlags.FriendlyVehicleRightOfWay);
+            MapEntry(VisionConfig.EnableSmartTankCrewRepair, CompatYieldFlags.SmartTankCrewRepair);
+            MapEntry(VisionConfig.EnableLiveGrenadeReflexes, CompatYieldFlags.LiveGrenadeReflexes);
+            MapEntry(VisionConfig.EnableTacticalReloadAndBipodCancel, CompatYieldFlags.TacticalReloadAndBipodCancel);
+            MapEntry(VisionConfig.EnableQuickTapSpot, CompatYieldFlags.QuickTapSpot);
+            MapEntry(VisionConfig.EnableVehicleRoadAndClearPathing, CompatYieldFlags.VehicleRoadAndClearPathing);
+            MapEntry(VisionConfig.EnableUrgentVehicleCruiseSpeed, CompatYieldFlags.UrgentVehicleCruiseSpeed);
+            MapEntry(VisionConfig.EnableCombinedArmsPrioritySupport, CompatYieldFlags.CombinedArmsPrioritySupport);
+            MapEntry(VisionConfig.EnableSmartVehicleAmmoSelection, CompatYieldFlags.SmartVehicleAmmoSelection);
+            MapEntry(VisionConfig.EnableProactiveEmplacementStaffing, CompatYieldFlags.ProactiveEmplacementStaffing);
+            MapEntry(VisionConfig.EnableAdaptiveAiTickScaling, CompatYieldFlags.AdaptiveAiTickScaling);
+            MapEntry(VisionConfig.EnableMacroObjectiveDirector, CompatYieldFlags.MacroObjectiveDirector);
+            MapEntry(VisionConfig.EnableAntiStacking, CompatYieldFlags.AntiStacking);
+            MapEntry(VisionConfig.EnableTacticalRetreatsAndRegroup, CompatYieldFlags.TacticalRetreatsAndRegroup);
+        }
+
+        private static void MapEntry(ConfigEntry<bool> entry, CompatYieldFlags flag)
+        {
+            if (entry != null)
+                _entryToFlag[entry] = flag;
+        }
+
+        private static void RecordBitOwners(CompatYieldFlags flags, string ownerShort)
+        {
+            uint mask = (uint)flags;
+            for (int bit = 0; bit < BitCount; bit++)
+            {
+                if ((mask & (1u << bit)) == 0u)
+                    continue;
+                string existing = _bitOwners[bit];
+                if (string.IsNullOrEmpty(existing))
+                    _bitOwners[bit] = ownerShort;
+                else if (existing.IndexOf(ownerShort, StringComparison.OrdinalIgnoreCase) < 0)
+                    _bitOwners[bit] = existing + " + " + ownerShort;
+            }
+        }
+
+        private static string TrimUnknownName(string name)
+        {
+            string trimmed = name.Trim();
+            return trimmed.Length > 22 ? trimmed.Substring(0, 19) + "..." : trimmed;
+        }
+
+        private static int CountBits(CompatYieldFlags flags)
+        {
+            uint v = (uint)flags;
+            int count = 0;
+            while (v != 0u)
+            {
+                count += (int)(v & 1u);
+                v >>= 1;
+            }
+            return count;
+        }
+
+        private static int BitIndexOf(CompatYieldFlags singleBit)
+        {
+            uint v = (uint)singleBit;
+            for (int i = 0; i < BitCount; i++)
+            {
+                if ((v & (1u << i)) != 0u)
+                    return i;
+            }
+            return -1;
+        }
+
+        public static void RefreshActiveMask()
+        {
+            if (IsAutoCompatEnabled)
+            {
+                _activeYieldMask = _detectedYieldMask & ~_sessionOverrideMask;
+                if (_nativeDetoursYieldedAtStartup)
+                    _activeYieldMask |= CompatYieldFlags.NativeDetours;
+            }
+            else
+            {
+                _activeYieldMask = CompatYieldFlags.None;
+            }
+
+            ActiveYieldedHookCount = CountBits(_activeYieldMask);
+            RebuildBannerText();
+        }
+
+        private static void RebuildBannerText()
+        {
+            if (DetectedOtherModCount <= 0)
+            {
+                BannerText = string.Empty;
+                return;
+            }
+
+            StringBuilder modsSb = new StringBuilder(96);
+            int maxListed = DetectedOtherModCount <= 4 ? DetectedOtherModCount : 3;
+            for (int i = 0; i < maxListed; i++)
+            {
+                if (i > 0) modsSb.Append(", ");
+                modsSb.Append(_detectedMods[i].ShortName);
+            }
+            if (DetectedOtherModCount > maxListed)
+                modsSb.Append($" (+{DetectedOtherModCount - maxListed} more)");
+
+            if (!IsAutoCompatEnabled)
+            {
+                BannerText = $"Auto-Compat OFF (Manual): {modsSb} | All Battle Hardened toggles under user control";
+            }
+            else if (ActiveYieldedHookCount > 0)
+            {
+                string prefix = HasHeavyOverhaul ? "Overhaul Stack" : "Auto-Compat Active";
+                string detourNote = (_activeYieldMask & CompatYieldFlags.NativeDetours) != 0 ? " (100% Harmony)" : "";
+                string ovNote = _sessionOverrideMask != CompatYieldFlags.None ? $" | {CountBits(_sessionOverrideMask)} override" : "";
+                BannerText = $"{prefix}: {modsSb} | {ActiveYieldedHookCount} yielded{detourNote}{ovNote}";
+            }
+            else
+            {
+                BannerText = $"Auto-Compat: {modsSb} — 0 hook yields (clean Harmony chaining)";
+            }
+
+            if (BannerText.Length > 118)
+                BannerText = BannerText.Substring(0, 115) + "...";
+        }
+
+        private static void LogStartupSummary(ManualLogSource log)
+        {
+            StringBuilder modList = new StringBuilder(256);
+            StringBuilder hotkeyList = new StringBuilder(128);
+            for (int i = 0; i < _detectedMods.Count; i++)
+            {
+                DetectedModInfo m = _detectedMods[i];
+                if (i > 0) modList.Append(", ");
+                modList.Append($"{m.ShortName} v{m.Version} [{m.Tier}]");
+                if (!string.IsNullOrEmpty(m.HotkeyNote))
+                {
+                    if (hotkeyList.Length > 0) hotkeyList.Append(", ");
+                    hotkeyList.Append($"{m.ShortName} -> {m.HotkeyNote}");
+                }
+            }
+
+            log.LogInfo($"[ModCompat] Detected {DetectedOtherModCount} other plugin(s): {modList}");
+            if (IsAutoCompatEnabled && DetectedYieldedHookCount > 0)
+            {
+                string detourNote = _nativeDetoursYieldedAtStartup
+                    ? "NativeDetours auto-yielded (running 100% HarmonyX chaining)."
+                    : "Win64 NativeDetours remain active (safe non-colliding surfaces).";
+                log.LogInfo($"[ModCompat] Auto-Compat ON: {DetectedYieldedHookCount} overlapping feature flag(s) yielded without modifying .cfg. {detourNote}");
+            }
+            else if (!IsAutoCompatEnabled)
+            {
+                log.LogWarning($"[ModCompat] Auto-Compat OFF in config: {DetectedYieldedHookCount} potential overlap(s) left under manual .cfg control.");
+            }
+            else
+            {
+                log.LogInfo("[ModCompat] All detected mods are Clean Companions — 0 feature yields needed.");
+            }
+
+            if (hotkeyList.Length > 0)
+                log.LogInfo($"[ModCompat] Shared hotkey heads-up (rebindable in .cfg): {hotkeyList}");
+        }
+
+        private static void ResetAiRescueBridge()
+        {
+            _hasAiRescueBridge = false;
+            _aiRescueByRescuerCount = null;
+            _aiRescueByRescuerContains = null;
+            _aiRescueByEscortCount = null;
+            _aiRescueByEscortContains = null;
+            _aiRescueMedicCallsCount = null;
+            _aiRescueMedicCallsContains = null;
+        }
+
+        private static void TryBindAiRescueBridge(PluginInfo aiRescuePlugin, ManualLogSource log)
+        {
+            try
+            {
+                Assembly rescueAsm = aiRescuePlugin?.Instance?.GetType().Assembly;
+                if (rescueAsm == null)
+                {
+                    Assembly[] loaded = AppDomain.CurrentDomain.GetAssemblies();
+                    for (int i = 0; i < loaded.Length; i++)
+                    {
+                        string asmName = loaded[i].GetName().Name;
+                        if (string.Equals(asmName, "AIRescueSystem", StringComparison.OrdinalIgnoreCase))
+                        {
+                            rescueAsm = loaded[i];
+                            break;
+                        }
+                    }
+                }
+                if (rescueAsm == null)
+                {
+                    log?.LogWarning("[ModCompat] AI Rescue System detected in chainloader, but assembly could not be resolved for live bridge.");
+                    return;
+                }
+
+                Type rescuesType = rescueAsm.GetType("ER2AIRescue.Rescues", false);
+                if (rescuesType == null)
+                {
+                    log?.LogWarning("[ModCompat] AI Rescue System assembly missing ER2AIRescue.Rescues; falling back to config-level yield only.");
+                    return;
+                }
+
+                bool boundRescuer = TryBindIntDictionaryDelegates(rescuesType, "ByRescuer", out _aiRescueByRescuerCount, out _aiRescueByRescuerContains);
+                bool boundEscort = TryBindIntDictionaryDelegates(rescuesType, "ByEscort", out _aiRescueByEscortCount, out _aiRescueByEscortContains);
+                bool boundMedic = TryBindIntDictionaryDelegates(rescuesType, "MedicCalls", out _aiRescueMedicCallsCount, out _aiRescueMedicCallsContains);
+
+                _hasAiRescueBridge = boundRescuer;
+                if (_hasAiRescueBridge)
+                {
+                    log?.LogInfo($"[ModCompat] AI Rescue System live cooperation bridge: ACTIVE (Rescuer={boundRescuer}, Escort={boundEscort}, Medic={boundMedic})");
+                }
+                else
+                {
+                    ResetAiRescueBridge();
+                    log?.LogWarning("[ModCompat] AI Rescue System ByRescuer dictionary binding failed; live bot yield disabled.");
+                }
+            }
+            catch (Exception ex)
+            {
+                ResetAiRescueBridge();
+                log?.LogWarning($"[ModCompat] AI Rescue System live cooperation bridge skipped: {ex.Message}");
+            }
+        }
+
+        private static bool TryBindIntDictionaryDelegates(
+            Type rescuesType,
+            string fieldName,
+            out Func<int> countFn,
+            out Func<int, bool> containsFn)
+        {
+            countFn = null;
+            containsFn = null;
+            const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
+            FieldInfo fi = rescuesType.GetField(fieldName, flags);
+            object dictObj = fi != null ? fi.GetValue(null) : null;
+            if (dictObj == null)
+                return false;
+
+            Type dictType = dictObj.GetType();
+            MethodInfo countMi = dictType.GetMethod("get_Count", BindingFlags.Public | BindingFlags.Instance);
+            MethodInfo containsMi = dictType.GetMethod("ContainsKey", BindingFlags.Public | BindingFlags.Instance, null, new[] { typeof(int) }, null);
+            if (countMi == null || containsMi == null)
+                return false;
+
+            countFn = (Func<int>)Delegate.CreateDelegate(typeof(Func<int>), dictObj, countMi);
+            containsFn = (Func<int, bool>)Delegate.CreateDelegate(typeof(Func<int, bool>), dictObj, containsMi);
+            return countFn != null && containsFn != null;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool IsEnabled(ConfigEntry<bool> entry, CompatYieldFlags flag)
+        {
+            return entry != null && entry.Value && (_activeYieldMask & flag) == 0u;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool IsYielded(CompatYieldFlags flag)
+        {
+            return (_activeYieldMask & flag) != 0u;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool IsExternalRescueBot(Soldier soldier)
+        {
+            if (!_hasAiRescueBridge || !IsAutoCompatEnabled || soldier == null || soldier.Pointer == IntPtr.Zero)
+                return false;
+            try
+            {
+                int rc = _aiRescueByRescuerCount != null ? _aiRescueByRescuerCount() : 0;
+                int ec = _aiRescueByEscortCount != null ? _aiRescueByEscortCount() : 0;
+                int mc = _aiRescueMedicCallsCount != null ? _aiRescueMedicCallsCount() : 0;
+                if ((rc | ec | mc) == 0)
+                    return false;
+
+                int id = soldier.GetInstanceID();
+                return (rc > 0 && _aiRescueByRescuerContains(id)) ||
+                       (ec > 0 && _aiRescueByEscortContains(id)) ||
+                       (mc > 0 && _aiRescueMedicCallsContains(id));
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public static bool TryGetYieldStatus(
+            ConfigEntry<bool> entry,
+            out string ownerShort,
+            out bool isUserOverridden,
+            out bool isStartupOnly)
+        {
+            ownerShort = null;
+            isUserOverridden = false;
+            isStartupOnly = false;
+
+            if (!_initialized || entry == null || !IsAutoCompatEnabled)
+                return false;
+            if (!_entryToFlag.TryGetValue(entry, out CompatYieldFlags flag))
+                return false;
+            if ((_detectedYieldMask & flag) == 0u)
+                return false;
+
+            int bit = BitIndexOf(flag);
+            ownerShort = (bit >= 0 && bit < _bitOwners.Length && !string.IsNullOrEmpty(_bitOwners[bit]))
+                ? _bitOwners[bit]
+                : "Other Mod";
+
+            isStartupOnly = flag == CompatYieldFlags.NativeDetours && _nativeDetoursYieldedAtStartup;
+            isUserOverridden = !isStartupOnly && (_sessionOverrideMask & flag) != 0u;
+            return true;
+        }
+
+        public static bool IsEntryAutoYielded(ConfigEntry<bool> entry)
+        {
+            return TryGetYieldStatus(entry, out _, out bool isOverridden, out _) && !isOverridden;
+        }
+
+        public static bool ToggleSessionOverride(
+            ConfigEntry<bool> entry,
+            out string ownerShort,
+            out bool nowOverridden)
+        {
+            ownerShort = null;
+            nowOverridden = false;
+
+            if (!_initialized || entry == null || !IsAutoCompatEnabled)
+                return false;
+            if (!_entryToFlag.TryGetValue(entry, out CompatYieldFlags flag))
+                return false;
+            if ((_detectedYieldMask & flag) == 0u)
+                return false;
+
+            int bit = BitIndexOf(flag);
+            ownerShort = (bit >= 0 && bit < _bitOwners.Length && !string.IsNullOrEmpty(_bitOwners[bit]))
+                ? _bitOwners[bit]
+                : "Other Mod";
+
+            if (flag == CompatYieldFlags.NativeDetours && _nativeDetoursYieldedAtStartup)
+                return false;
+
+            if ((_sessionOverrideMask & flag) != 0u)
+            {
+                _sessionOverrideMask &= ~flag;
+                nowOverridden = false;
+            }
+            else
+            {
+                _sessionOverrideMask |= flag;
+                nowOverridden = true;
+            }
+
+            RefreshActiveMask();
+            return true;
+        }
+
+        public static void ResetSessionOverrides()
+        {
+            if (_sessionOverrideMask == CompatYieldFlags.None)
+                return;
+            _sessionOverrideMask = CompatYieldFlags.None;
+            RefreshActiveMask();
+        }
+    }
+}

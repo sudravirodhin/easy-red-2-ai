@@ -333,7 +333,7 @@ namespace EasyRed2HumanAI
 
         internal static void UpdatePlayerVehicleInfantryEvacuation()
         {
-            if (!VisionConfig.EnableMod.Value || !VisionConfig.EnableFriendlyVehicleRightOfWay.Value || Time.timeScale <= 0.01f)
+            if (!VisionConfig.EnableMod.Value || !ModCompat.IsEnabled(VisionConfig.EnableFriendlyVehicleRightOfWay, CompatYieldFlags.FriendlyVehicleRightOfWay) || Time.timeScale <= 0.01f)
                 return;
 
             float now = Time.time;
@@ -763,7 +763,7 @@ namespace EasyRed2HumanAI
         {
             if (bvh == null)
                 bvh = AiCore.GetCachedVehicleHandlesForAiVehicle(aiVeh);
-            if (!VisionConfig.EnableFriendlyVehicleRightOfWay.Value || aiVeh.placingInUnstuck)
+            if (!ModCompat.IsEnabled(VisionConfig.EnableFriendlyVehicleRightOfWay, CompatYieldFlags.FriendlyVehicleRightOfWay) || aiVeh.placingInUnstuck)
                 return bvh;
 
             Vehicle veh = bvh != null ? bvh.Ref : null;
@@ -865,7 +865,7 @@ namespace EasyRed2HumanAI
                 }
             }
 
-            if (VisionConfig.EnableCombinedArmsPrioritySupport.Value)
+            if (ModCompat.IsEnabled(VisionConfig.EnableCombinedArmsPrioritySupport, CompatYieldFlags.CombinedArmsPrioritySupport))
             {
                 if (now >= vehH.NextSupportSteerTime)
                 {
@@ -1111,7 +1111,7 @@ namespace EasyRed2HumanAI
                 try
                 {
                     if (VisionConfig.EnableMod.Value &&
-                        VisionConfig.EnableFriendlyVehicleRightOfWay.Value &&
+                        ModCompat.IsEnabled(VisionConfig.EnableFriendlyVehicleRightOfWay, CompatYieldFlags.FriendlyVehicleRightOfWay) &&
                         selfPtr != IntPtr.Zero &&
                         colPtr != IntPtr.Zero &&
                         !_nonSoldierTriggerColliders.Contains(colPtr) &&
@@ -1141,7 +1141,7 @@ namespace EasyRed2HumanAI
                 try
                 {
                     if (!VisionConfig.EnableMod.Value ||
-                        !VisionConfig.EnableFriendlyVehicleRightOfWay.Value ||
+                        !ModCompat.IsEnabled(VisionConfig.EnableFriendlyVehicleRightOfWay, CompatYieldFlags.FriendlyVehicleRightOfWay) ||
                         !AiCore.IsUnityAlive(__instance) ||
                         !AiCore.IsUnityAlive(__0))
                     {

@@ -2849,7 +2849,7 @@ namespace EasyRed2HumanAI
             bool combatAbort = closeEnemyAbort || visEnemyCloseAbort || dropSupp >= (carrierIsMedic ? 20.0f : 28.0f);
             bool reachedDrop = hasState && (myPos - activeDrag.DropSpot).sqrMagnitude <= 2.6f * 2.6f;
 
-            bool shouldDrop = !VisionConfig.EnableBuddyCasualtyDragging.Value ||
+            bool shouldDrop = !ModCompat.IsEnabled(VisionConfig.EnableBuddyCasualtyDragging, CompatYieldFlags.BuddyCasualtyDragging) ||
                               !hasState ||
                               carried == null ||
                               carried.IsDead ||
@@ -2915,7 +2915,7 @@ namespace EasyRed2HumanAI
             out float maxDragRadius)
         {
             maxDragRadius = 10.0f;
-            if (!VisionConfig.EnableBuddyCasualtyDragging.Value || soldier == null)
+            if (!ModCompat.IsEnabled(VisionConfig.EnableBuddyCasualtyDragging, CompatYieldFlags.BuddyCasualtyDragging) || soldier == null)
                 return false;
 
             if (soldier.IsCarryingBody())

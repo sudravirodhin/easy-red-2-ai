@@ -2615,6 +2615,9 @@ namespace EasyRed2HumanAI
                     if (!AiCore.IsLocallyOwnedBot(h) || AiCore.IsSoldierInVehicleOrTransition(soldier) || soldier.HasSurrended())
                         return;
 
+                    if (ModCompat.IsExternalRescueBot(soldier))
+                        return;
+
                     TickBotInventoryWeightAndDelayedWeaponRefill(h, soldier, Time.time);
 
                     float vet01 = GetVeterancy01(soldier);
@@ -3068,7 +3071,7 @@ namespace EasyRed2HumanAI
 
                     VehicleRepairTask repairTask = null;
                     bool isRepairingVehicle = false;
-                    if (VisionConfig.EnableSmartTankCrewRepair.Value &&
+                    if (ModCompat.IsEnabled(VisionConfig.EnableSmartTankCrewRepair, CompatYieldFlags.SmartTankCrewRepair) &&
                         AiCore.ResolveTargetDestination(h) == AiCore.CachedDestKind.VehicleRepair)
                     {
                         repairTask = h.CachedRepairTask;
@@ -4926,7 +4929,7 @@ namespace EasyRed2HumanAI
 
                     bool wallSideEnabled = VisionConfig.EnableSmartWallSideCover.Value;
                     bool ffEnabled = VisionConfig.EnableFriendlyFireAvoidance.Value;
-                    bool vehRowEnabled = VisionConfig.EnableFriendlyVehicleRightOfWay.Value;
+                    bool vehRowEnabled = ModCompat.IsEnabled(VisionConfig.EnableFriendlyVehicleRightOfWay, CompatYieldFlags.FriendlyVehicleRightOfWay);
                     if (!wallSideEnabled && !ffEnabled && !vehRowEnabled)
                         return true;
 
@@ -5173,7 +5176,7 @@ namespace EasyRed2HumanAI
                         return;
 
                     // Keep squad members INSIDE the actual MissionTask capture radius without dogpiling the dead center!
-                    if (VisionConfig.EnableMacroObjectiveDirector.Value &&
+                    if (ModCompat.IsEnabled(VisionConfig.EnableMacroObjectiveDirector, CompatYieldFlags.MacroObjectiveDirector) &&
                         __instance.currentTask != null)
                     {
                         Vector3 taskCenter = __instance.currentTask.GetTaskDestination();

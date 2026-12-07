@@ -1277,7 +1277,7 @@ namespace EasyRed2HumanAI
 
             // Before surrendering at mid-close range (> 11m), able-bodied isolated soldiers first attempt
             // an "Oh Shit!" break-contact sprint rearward (with smoke if carried) toward friendly lines/cover!
-            if (VisionConfig.EnableTacticalRetreatsAndRegroup.Value &&
+            if (ModCompat.IsEnabled(VisionConfig.EnableTacticalRetreatsAndRegroup, CompatYieldFlags.TacticalRetreatsAndRegroup) &&
                 !soldier.isBleeding &&
                 closestEnemyDistSq > 11.0f * 11.0f &&
                 TryTriggerImmediateIndividualFallback(soldier, myPos))
@@ -2063,7 +2063,7 @@ namespace EasyRed2HumanAI
                 try
                 {
                     if (!VisionConfig.EnableMod.Value ||
-                        !VisionConfig.EnableAntiDogpileMedicTriage.Value ||
+                        !ModCompat.IsEnabled(VisionConfig.EnableAntiDogpileMedicTriage, CompatYieldFlags.AntiDogpileMedicTriage) ||
                         ReferenceEquals(character, null) ||
                         character.Pointer == IntPtr.Zero)
                     {
@@ -2525,7 +2525,7 @@ namespace EasyRed2HumanAI
                         }
                     }
 
-                    if (!VisionConfig.EnableLiveGrenadeReflexes.Value)
+                    if (!ModCompat.IsEnabled(VisionConfig.EnableLiveGrenadeReflexes, CompatYieldFlags.LiveGrenadeReflexes))
                         return;
 
                     if (__instance.grenadeType == GrenadeType.smokeGrenade)
@@ -3003,7 +3003,7 @@ namespace EasyRed2HumanAI
             bool isOnBridge,
             float now)
         {
-            if (!VisionConfig.EnableLiveGrenadeReflexes.Value ||
+            if (!ModCompat.IsEnabled(VisionConfig.EnableLiveGrenadeReflexes, CompatYieldFlags.LiveGrenadeReflexes) ||
                 _activeLiveGrenades.Count == 0 ||
                 !VisionConfig.EnableMod.Value ||
                 ai == null ||

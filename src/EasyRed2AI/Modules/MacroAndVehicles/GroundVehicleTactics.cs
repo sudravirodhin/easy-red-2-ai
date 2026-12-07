@@ -884,7 +884,7 @@ namespace EasyRed2HumanAI
                 try
                 {
                     if (!VisionConfig.EnableMod.Value ||
-                        !VisionConfig.EnableSmartTankCrewRepair.Value ||
+                        !ModCompat.IsEnabled(VisionConfig.EnableSmartTankCrewRepair, CompatYieldFlags.SmartTankCrewRepair) ||
                         __instance == null)
                     {
                         return;
@@ -911,7 +911,7 @@ namespace EasyRed2HumanAI
                 try
                 {
                     if (!VisionConfig.EnableMod.Value ||
-                        !VisionConfig.EnableSmartTankCrewRepair.Value ||
+                        !ModCompat.IsEnabled(VisionConfig.EnableSmartTankCrewRepair, CompatYieldFlags.SmartTankCrewRepair) ||
                         __instance == null ||
                         !__instance.VehicleStillneedsRepair)
                     {
@@ -973,7 +973,7 @@ namespace EasyRed2HumanAI
                 try
                 {
                     if (!VisionConfig.EnableMod.Value ||
-                        !VisionConfig.EnableSmartTankCrewRepair.Value ||
+                        !ModCompat.IsEnabled(VisionConfig.EnableSmartTankCrewRepair, CompatYieldFlags.SmartTankCrewRepair) ||
                         __instance == null ||
                         __0 == null)
                     {
@@ -1291,7 +1291,7 @@ namespace EasyRed2HumanAI
             if (TryRouteVehicleToRepairStation(aiVeh, veh, now))
                 return;
 
-            if (!VisionConfig.EnableCombinedArmsPrioritySupport.Value ||
+            if (!ModCompat.IsEnabled(VisionConfig.EnableCombinedArmsPrioritySupport, CompatYieldFlags.CombinedArmsPrioritySupport) ||
                 !AiCore.IsLocallyOwnedVehicle(veh) ||
                 !veh.CanFight() ||
                 veh.IsAirVehicle() ||
@@ -1916,7 +1916,7 @@ namespace EasyRed2HumanAI
                 try
                 {
                     if (!VisionConfig.EnableMod.Value ||
-                        !VisionConfig.EnableUrgentVehicleCruiseSpeed.Value ||
+                        !ModCompat.IsEnabled(VisionConfig.EnableUrgentVehicleCruiseSpeed, CompatYieldFlags.UrgentVehicleCruiseSpeed) ||
                         selfPtr == IntPtr.Zero)
                     {
                         return;
@@ -1992,7 +1992,7 @@ namespace EasyRed2HumanAI
                 try
                 {
                     if (!VisionConfig.EnableMod.Value ||
-                        !VisionConfig.EnableUrgentVehicleCruiseSpeed.Value ||
+                        !ModCompat.IsEnabled(VisionConfig.EnableUrgentVehicleCruiseSpeed, CompatYieldFlags.UrgentVehicleCruiseSpeed) ||
                         selfPtr == IntPtr.Zero)
                     {
                         return;
@@ -2017,7 +2017,7 @@ namespace EasyRed2HumanAI
 
         private static void ApplyUrgentStraightawayCruiseBoost(AIVehicle ai, bool isTank, AiCore.VehicleFastHandles vh = null)
         {
-            if (!VisionConfig.EnableMod.Value || !VisionConfig.EnableUrgentVehicleCruiseSpeed.Value)
+            if (!VisionConfig.EnableMod.Value || !ModCompat.IsEnabled(VisionConfig.EnableUrgentVehicleCruiseSpeed, CompatYieldFlags.UrgentVehicleCruiseSpeed))
                 return;
 
             if (!AiCore.IsUnityAlive(ai) || ai.going_in_retro || ai.lastDriveThrottle < 0f || ai.placingInUnstuck)
@@ -2755,7 +2755,7 @@ namespace EasyRed2HumanAI
                 try
                 {
                     if (VisionConfig.EnableMod.Value &&
-                        VisionConfig.EnableVehicleRoadAndClearPathing.Value &&
+                        ModCompat.IsEnabled(VisionConfig.EnableVehicleRoadAndClearPathing, CompatYieldFlags.VehicleRoadAndClearPathing) &&
                         selfPtr != IntPtr.Zero &&
                         nodePtr != IntPtr.Zero &&
                         IsVehicleGridPtr(selfPtr) &&
@@ -2778,7 +2778,7 @@ namespace EasyRed2HumanAI
 
             static void Prefix(global::A.f __instance, global::A.G __0, ref float __1)
             {
-                if (!VisionConfig.EnableMod.Value || !VisionConfig.EnableVehicleRoadAndClearPathing.Value)
+                if (!VisionConfig.EnableMod.Value || !ModCompat.IsEnabled(VisionConfig.EnableVehicleRoadAndClearPathing, CompatYieldFlags.VehicleRoadAndClearPathing))
                     return;
                 if (!IsVehicleGrid(__instance))
                     return;
@@ -2904,7 +2904,7 @@ namespace EasyRed2HumanAI
                 try
                 {
                     if (VisionConfig.EnableMod.Value &&
-                        VisionConfig.EnableVehicleRoadAndClearPathing.Value &&
+                        ModCompat.IsEnabled(VisionConfig.EnableVehicleRoadAndClearPathing, CompatYieldFlags.VehicleRoadAndClearPathing) &&
                         selfPtr != IntPtr.Zero &&
                         nodeAPtr != IntPtr.Zero &&
                         nodeBPtr != IntPtr.Zero &&
@@ -2922,7 +2922,7 @@ namespace EasyRed2HumanAI
 
             static bool Prefix(global::A.f __instance, global::A.G __0, global::A.G __1, byte __2, ref bool __result)
             {
-                if (!VisionConfig.EnableMod.Value || !VisionConfig.EnableVehicleRoadAndClearPathing.Value)
+                if (!VisionConfig.EnableMod.Value || !ModCompat.IsEnabled(VisionConfig.EnableVehicleRoadAndClearPathing, CompatYieldFlags.VehicleRoadAndClearPathing))
                     return true;
                 if (!IsVehicleGrid(__instance))
                     return true;

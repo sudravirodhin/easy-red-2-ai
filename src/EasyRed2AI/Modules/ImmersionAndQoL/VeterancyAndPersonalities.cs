@@ -944,7 +944,7 @@ namespace EasyRed2HumanAI
                 }
 
                 // Always run danger-close indirect-fire target sanitization & combined-arms / intercom priority
-                if (VisionConfig.EnableCombinedArmsPrioritySupport.Value ||
+                if (ModCompat.IsEnabled(VisionConfig.EnableCombinedArmsPrioritySupport, CompatYieldFlags.CombinedArmsPrioritySupport) ||
                     VisionConfig.EnableDynamicHumanReactionTime.Value ||
                     VisionConfig.FriendlyFireConeDegrees.Value > 0.1f)
                 {
@@ -1277,7 +1277,7 @@ namespace EasyRed2HumanAI
                 ai.nextFireCheckTime = now + 0.30f;
             }
 
-            if (!VisionConfig.EnableSmartVehicleAmmoSelection.Value)
+            if (!ModCompat.IsEnabled(VisionConfig.EnableSmartVehicleAmmoSelection, CompatYieldFlags.SmartVehicleAmmoSelection))
                 return turret;
 
             if (curTargetPtr != IntPtr.Zero)
@@ -1641,7 +1641,7 @@ namespace EasyRed2HumanAI
                     return vh;
             }
 
-            if (VisionConfig.EnableCombinedArmsPrioritySupport.Value)
+            if (ModCompat.IsEnabled(VisionConfig.EnableCombinedArmsPrioritySupport, CompatYieldFlags.CombinedArmsPrioritySupport))
             {
                 TrySteerAircraftOrbitTowardKnownThreat(plane, vh);
             }

@@ -1369,7 +1369,7 @@ namespace EasyRed2HumanAI
                         __state.HasArmorCrewAttr = true;
                     }
 
-                    if (!VisionConfig.EnableRealisticVehicleArmorAndTopAttack.Value ||
+                    if (!ModCompat.IsEnabled(VisionConfig.EnableRealisticVehicleArmorAndTopAttack, CompatYieldFlags.RealisticVehicleArmor) ||
                         __instance == null ||
                         __instance.Pointer == IntPtr.Zero ||
                         __0 == null)
@@ -1714,7 +1714,7 @@ namespace EasyRed2HumanAI
                         }
                     }
 
-                    if (!VisionConfig.EnableRealisticVehicleArmorAndTopAttack.Value)
+                    if (!ModCompat.IsEnabled(VisionConfig.EnableRealisticVehicleArmorAndTopAttack, CompatYieldFlags.RealisticVehicleArmor))
                     {
                         return true;
                     }
@@ -1804,7 +1804,7 @@ namespace EasyRed2HumanAI
             GameObject ignoreHittable,
             ref HitType hitType)
         {
-            if (!VisionConfig.EnableRealisticVehicleArmorAndTopAttack.Value || hitType != HitType.Explosion)
+            if (!ModCompat.IsEnabled(VisionConfig.EnableRealisticVehicleArmorAndTopAttack, CompatYieldFlags.RealisticVehicleArmor) || hitType != HitType.Explosion)
                 return;
 
             if (ignoreHittable != null && ignoreHittable.Pointer != IntPtr.Zero)
@@ -1852,7 +1852,7 @@ namespace EasyRed2HumanAI
                 try
                 {
                     if (!VisionConfig.EnableMod.Value ||
-                        !VisionConfig.EnableRealisticVehicleArmorAndTopAttack.Value ||
+                        !ModCompat.IsEnabled(VisionConfig.EnableRealisticVehicleArmorAndTopAttack, CompatYieldFlags.RealisticVehicleArmor) ||
                         !IsIncendiaryGrenadeObject(__instance))
                     {
                         return;
@@ -1880,7 +1880,7 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value || !VisionConfig.EnableRealisticVehicleArmorAndTopAttack.Value)
+                    if (!VisionConfig.EnableMod.Value || !ModCompat.IsEnabled(VisionConfig.EnableRealisticVehicleArmorAndTopAttack, CompatYieldFlags.RealisticVehicleArmor))
                         return true;
 
                     if (__4 == HitType.Fire ||
@@ -1922,7 +1922,7 @@ namespace EasyRed2HumanAI
                         VeteranAndTacticsPatches.NotifyExplosionReactionOnVehicle(expRootVeh, __2, __3);
                     }
 
-                    if (!VisionConfig.EnableRealisticVehicleArmorAndTopAttack.Value)
+                    if (!ModCompat.IsEnabled(VisionConfig.EnableRealisticVehicleArmorAndTopAttack, CompatYieldFlags.RealisticVehicleArmor))
                     {
                         return true;
                     }

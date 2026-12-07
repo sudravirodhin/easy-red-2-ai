@@ -39,7 +39,7 @@ namespace EasyRed2HumanAI
 
             if (!AiCore.IsMasterClient())
             {
-                if (step == 0 && VisionConfig.EnableMacroObjectiveDirector.Value)
+                if (step == 0 && ModCompat.IsEnabled(VisionConfig.EnableMacroObjectiveDirector, CompatYieldFlags.MacroObjectiveDirector))
                 {
                     try { TryUpdateLocalClientSquadLeaderSuggestion(); } catch { }
                 }
@@ -64,7 +64,7 @@ namespace EasyRed2HumanAI
 
             if (step == 0)
             {
-                if (VisionConfig.EnableMacroObjectiveDirector.Value)
+                if (ModCompat.IsEnabled(VisionConfig.EnableMacroObjectiveDirector, CompatYieldFlags.MacroObjectiveDirector))
                 {
                     long p0 = HitchProfiler.Begin();
                     try { RunMacroObjectiveDirector(phase); }
@@ -78,7 +78,7 @@ namespace EasyRed2HumanAI
             }
             else if (step == 1)
             {
-                if (VisionConfig.EnableProactiveEmplacementStaffing.Value)
+                if (ModCompat.IsEnabled(VisionConfig.EnableProactiveEmplacementStaffing, CompatYieldFlags.ProactiveEmplacementStaffing))
                 {
                     long p1 = HitchProfiler.Begin();
                     try { RunProactiveEmplacementStaffing(now); }

@@ -348,7 +348,7 @@ namespace EasyRed2HumanAI
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool IsNativeDetourSafeToInstall(IntPtr fnPtr)
         {
-            if (VisionConfig.EnableNativeDetours != null && !VisionConfig.EnableNativeDetours.Value)
+            if (!ModCompat.IsEnabled(VisionConfig.EnableNativeDetours, CompatYieldFlags.NativeDetours))
                 return false;
             if (!OperatingSystem.IsWindows() || IntPtr.Size != 8 || fnPtr == IntPtr.Zero)
                 return false;
@@ -7194,7 +7194,7 @@ namespace EasyRed2HumanAI
                 if (_isRunningExtraTicks)
                     return;
 
-                if (!VisionConfig.EnableMod.Value || !VisionConfig.EnableAdaptiveAiTickScaling.Value || FastTimeScale <= 0.01f)
+                if (!VisionConfig.EnableMod.Value || !ModCompat.IsEnabled(VisionConfig.EnableAdaptiveAiTickScaling, CompatYieldFlags.AdaptiveAiTickScaling) || FastTimeScale <= 0.01f)
                     return;
 
                 // Prioritize multiplayer ping & frame-time stability: never add extra ticks on busy frames

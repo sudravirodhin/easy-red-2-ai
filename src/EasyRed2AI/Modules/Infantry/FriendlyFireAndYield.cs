@@ -989,7 +989,7 @@ namespace EasyRed2HumanAI
             float now,
             float missCooldown)
         {
-            if (!VisionConfig.EnableAntiStacking.Value ||
+            if (!ModCompat.IsEnabled(VisionConfig.EnableAntiStacking, CompatYieldFlags.AntiStacking) ||
                 ai == null ||
                 soldier == null ||
                 h == null ||

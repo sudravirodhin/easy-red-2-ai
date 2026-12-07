@@ -182,6 +182,7 @@ namespace EasyRed2HumanAI
             else if (IsHotkeyDown(KeyCode.F9))
             {
                 Plugin.Instance.Config.Reload();
+                ModCompat.RefreshActiveMask();
                 HitchProfiler.RefreshConfigState();
                 BotActionTrace.RefreshConfigState();
                 if (inBattle)
@@ -682,6 +683,8 @@ namespace EasyRed2HumanAI
             private static string _cachedUiScaleHeaderText = "=== 4K / High-DPI UI Scale: 100% (1.00x) ===";
             private static readonly Dictionary<string, string> _toggleOnLabelCache = new Dictionary<string, string>(96, StringComparer.Ordinal);
             private static readonly Dictionary<string, string> _toggleOffLabelCache = new Dictionary<string, string>(96, StringComparer.Ordinal);
+            private static readonly Dictionary<ConfigEntry<bool>, string> _toggleYieldedLabelCache = new Dictionary<ConfigEntry<bool>, string>(32);
+            private static readonly Dictionary<ConfigEntry<bool>, string> _toggleOverrideLabelCache = new Dictionary<ConfigEntry<bool>, string>(32);
 
             private static void DrawConfigMenu(float virtualW, float virtualH)
             {
@@ -759,6 +762,50 @@ namespace EasyRed2HumanAI
                 float colW = 482f;
                 float rowH = 23f;
                 float startY = panelY + 74f;
+                if (ModCompat.DetectedOtherModCount > 0)
+                {
+                    float bannerY = panelY + 68f;
+                    float bannerH = 22f;
+                    Color bannerColor = ModCompat.HasHeavyOverhaul
+                        ? new Color(1.0f, 0.78f, 0.32f, 0.96f)
+                        : (ModCompat.ActiveYieldedHookCount > 0
+                            ? new Color(0.55f, 0.88f, 0.96f, 0.96f)
+                            : new Color(0.55f, 0.90f, 0.62f, 0.92f));
+                    GUI.color = new Color(0.10f, 0.12f, 0.16f, 0.95f);
+                    GUI.Box(new Rect(panelX + 20f, bannerY, panelW - 40f, bannerH), "");
+
+                    bool hasOverrides = ModCompat.HasSessionOverrides;
+                    float textW = hasOverrides ? (panelW - 172f) : (panelW - 52f);
+                    GUIStyle bStyle = GUI.skin != null ? GUI.skin.label : null;
+                    bool oldWrap = false;
+                    FontStyle oldFont = FontStyle.Normal;
+                    if (bStyle != null)
+                    {
+                        oldWrap = bStyle.wordWrap;
+                        oldFont = bStyle.fontStyle;
+                        bStyle.wordWrap = false;
+                        bStyle.fontStyle = FontStyle.Bold;
+                    }
+                    GUI.color = bannerColor;
+                    GUI.Label(new Rect(panelX + 26f, bannerY + 1f, textW, 20f), ModCompat.BannerText);
+                    if (bStyle != null)
+                    {
+                        bStyle.wordWrap = oldWrap;
+                        bStyle.fontStyle = oldFont;
+                    }
+
+                    if (hasOverrides)
+                    {
+                        GUI.color = new Color(1.0f, 0.82f, 0.38f, 1.0f);
+                        if (GUI.Button(new Rect(panelX + panelW - 140f, bannerY + 1f, 118f, 20f), "Reset Overrides"))
+                        {
+                            ModCompat.ResetSessionOverrides();
+                            ShowToast("Restored all Auto-Yield compatibility states for this session.");
+                        }
+                    }
+
+                    startY = panelY + 96f;
+                }
                 float yL = startY;
                 float yR = startY;
 
@@ -927,13 +974,24 @@ namespace EasyRed2HumanAI
 
                     case 4: // 5. Optimizations & QoL
                         bool prevNativeDetours = VisionConfig.EnableNativeDetours != null && VisionConfig.EnableNativeDetours.Value;
+                        bool prevAutoCompat = ModCompat.IsAutoCompatEnabled;
                         DrawSectionHeaderWithBundle(colLeftX, ref yL, colW, "CPU & Network Frame-Time Optimizations",
                             VisionConfig.EnableAdaptiveAiTickScaling,
-                            VisionConfig.EnableNativeDetours);
+                            VisionConfig.EnableNativeDetours,
+                            VisionConfig.EnableAutoModCompatibility);
                         DrawToggleButton(colLeftX, ref yL, colW, rowH, "Adaptive AI Brain Tick Scaling (SP & Co-op)", VisionConfig.EnableAdaptiveAiTickScaling);
                         DrawToggleButton(colLeftX, ref yL, colW, rowH, "Win64 Native AI Detours (Restart; OFF = 100% Harmony)", VisionConfig.EnableNativeDetours);
                         if (VisionConfig.EnableNativeDetours != null && VisionConfig.EnableNativeDetours.Value != prevNativeDetours)
                             ShowToast("Win64 Native AI Detours updated — restart Easy Red 2 to apply.");
+                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Auto-Mod Compatibility (Yield Overlapping Mods)", VisionConfig.EnableAutoModCompatibility);
+                        if (ModCompat.IsAutoCompatEnabled != prevAutoCompat)
+                        {
+                            ModCompat.RefreshActiveMask();
+                            string extra = ModCompat.HasHeavyOverhaul ? " Restart Easy Red 2 to apply NativeDetour change." : "";
+                            ShowToast(ModCompat.IsAutoCompatEnabled
+                                ? $"Auto-Mod Compatibility ON ({ModCompat.ActiveYieldedHookCount} hooks yielded).{extra}"
+                                : $"Auto-Mod Compatibility OFF (all toggles under manual control).{extra}");
+                        }
 
                         yL += 10f;
                         DrawSectionHeaderWithBundle(colLeftX, ref yL, colW, "Performance & Diagnostics (Default OFF)",
@@ -1050,6 +1108,7 @@ namespace EasyRed2HumanAI
                 if (GUI.Button(new Rect(panelX + 20f, bottomY, 300f, 26f), "Reload .cfg from Disk (F9)"))
                 {
                     Plugin.Instance.Config.Reload();
+                    ModCompat.RefreshActiveMask();
                     HitchProfiler.RefreshConfigState();
                     BotActionTrace.RefreshConfigState();
                     VeteranAndTacticsPatches.SyncPtfoRoomPropertyIfMaster();
@@ -1124,6 +1183,57 @@ namespace EasyRed2HumanAI
             private static void DrawToggleButton(float x, ref float y, float width, float height, string label, ConfigEntry<bool> entry)
             {
                 if (entry == null) return;
+
+                if (ModCompat.TryGetYieldStatus(entry, out string ownerShort, out bool isOverridden, out bool isStartupOnly))
+                {
+                    GUI.color = isOverridden
+                        ? new Color(1.0f, 0.78f, 0.30f, 1.0f)
+                        : new Color(0.68f, 0.68f, 0.60f, 0.86f);
+
+                    string yieldLabel;
+                    if (isOverridden)
+                    {
+                        if (!_toggleOverrideLabelCache.TryGetValue(entry, out yieldLabel))
+                        {
+                            if (_toggleOverrideLabelCache.Count > 64) _toggleOverrideLabelCache.Clear();
+                            string raw = "[OVERRIDE] " + label;
+                            yieldLabel = raw.Length > 64 ? raw.Substring(0, 61) + "..." : raw;
+                            _toggleOverrideLabelCache[entry] = yieldLabel;
+                        }
+                    }
+                    else
+                    {
+                        if (!_toggleYieldedLabelCache.TryGetValue(entry, out yieldLabel))
+                        {
+                            if (_toggleYieldedLabelCache.Count > 64) _toggleYieldedLabelCache.Clear();
+                            string raw = "[YIELDED: " + ownerShort + "] " + label;
+                            yieldLabel = raw.Length > 64 ? raw.Substring(0, 61) + "..." : raw;
+                            _toggleYieldedLabelCache[entry] = yieldLabel;
+                        }
+                    }
+
+                    if (GUI.Button(new Rect(x, y, width, height - 2f), yieldLabel))
+                    {
+                        if (isStartupOnly)
+                        {
+                            ShowToast($"Win64 Native AI Detours auto-disabled for {ownerShort} crash safety. Turn OFF Auto-Mod Compatibility and restart to force NativeDetours.");
+                        }
+                        else if (ModCompat.ToggleSessionOverride(entry, out string toggledOwner, out bool nowOverridden))
+                        {
+                            if (nowOverridden && !entry.Value)
+                            {
+                                entry.Value = true;
+                                Plugin.Instance.Config.Save();
+                            }
+                            ShowToast(nowOverridden
+                                ? $"Override ON: '{label}' forced active alongside {toggledOwner} (session only; click again to restore Auto-Yield)."
+                                : $"Restored Auto-Yield to {toggledOwner} for '{label}'.");
+                        }
+                    }
+                    y += height;
+                    return;
+                }
+
                 bool val = entry.Value;
                 GUI.color = val
                     ? new Color(0.45f, 0.95f, 0.52f, 1.0f)

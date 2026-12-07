@@ -3154,7 +3154,7 @@ namespace EasyRed2HumanAI
             }
 
             // 4. Evaluate Fighting Withdrawal / Regroup (sq.HoldArea + Smoke + 'Retreat!')
-            if (VisionConfig.EnableTacticalRetreatsAndRegroup.Value &&
+            if (ModCompat.IsEnabled(VisionConfig.EnableTacticalRetreatsAndRegroup, CompatYieldFlags.TacticalRetreatsAndRegroup) &&
                 !sq.InChargeTime() &&
                 board.HasActiveThreat &&
                 distToThreat <= 68.0f &&

@@ -2266,7 +2266,7 @@ namespace EasyRed2HumanAI
                     }
                 }
 
-                if (VisionConfig.EnableCombinedArmsPrioritySupport.Value)
+                if (ModCompat.IsEnabled(VisionConfig.EnableCombinedArmsPrioritySupport, CompatYieldFlags.CombinedArmsPrioritySupport))
                 {
                     Spottable candObj = resPtr != IntPtr.Zero ? (resOrNull ?? AiCore.GetCachedSpottableByPtr(resPtr)) : null;
                     IntPtr preCandPtr = !ReferenceEquals(candObj, null) ? candObj.Pointer : IntPtr.Zero;

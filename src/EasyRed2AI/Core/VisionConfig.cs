@@ -19,6 +19,7 @@ namespace EasyRed2HumanAI
         public static ConfigEntry<bool> EnableObjectiveTeamplayScoring;
         public static ConfigEntry<bool> EnableAdaptiveAiTickScaling;
         public static ConfigEntry<bool> EnableNativeDetours;
+        public static ConfigEntry<bool> EnableAutoModCompatibility;
         public static ConfigEntry<float> UiScaleMultiplier;
         public static ConfigEntry<KeyCode> MapPickerHotkey;
         public static ConfigEntry<KeyCode> ConfigMenuHotkey;
@@ -231,6 +232,12 @@ namespace EasyRed2HumanAI
                 "EnableNativeDetours",
                 true,
                 "Performance & Mod Compatibility (Win64, Restart Required): Use Win64 native INativeDetour trampolines on the 20 hottest AI/pathing/vehicle-AI hooks for minimal CPU and zero GC overhead. Shared FX, ballistics, audio, and HUD hooks always use Harmony chaining. Set to false if stacking other AI or vehicle overhaul mods for 100% HarmonyX chaining across all hooks.");
+
+            EnableAutoModCompatibility = config.Bind(
+                "0. General",
+                "EnableAutoModCompatibility",
+                true,
+                "Auto-Compatibility (Recommended): Automatically detects installed companion & overhaul BepInEx mods at startup and non-destructively yields overlapping hooks (plus switches Win64 NativeDetours to 100% HarmonyX chaining if heavy overhauls are present) without modifying your saved .cfg preferences.");
 
             UiScaleMultiplier = config.Bind(
                 "0. General",
@@ -910,7 +917,7 @@ namespace EasyRed2HumanAI
             if (entries == null) return;
             for (int i = 0; i < entries.Length; i++)
             {
-                if (entries[i] != null)
+                if (entries[i] != null && !ModCompat.IsEntryAutoYielded(entries[i]))
                     entries[i].Value = state;
             }
         }
