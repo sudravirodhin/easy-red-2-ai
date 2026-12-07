@@ -3503,10 +3503,40 @@ namespace EasyRed2HumanAI
                 : (s.transform != null ? s.transform.root : null);
             if (TryFindShelteredSideOfWall(pos, wDir, ignoreRoot, out Vector3 shPos, hasPrecomputedExposed, precomputedRearPoint))
             {
-                AiCore.AssignBotCoverOrDestination(ai, s, new DestinationWithoutCover(shPos, SoldierPose.Crouch).Cast<AiDestination>());
-                p.LockUnitCoverChange = true;
-                p.HasMoveOverride = (shPos - pos).sqrMagnitude > 3.2f;
-                p.MoveOverrideDest = shPos;
+                string wallFac = AiCore.GetCachedFaction(h, now);
+                AiCore.EnsureWorldSnapshot();
+                AiCore.EvaluateCoverSpotCrowding(IntPtr.Zero, shPos, wallFac, s.Pointer, now, checkLiveSoldiers: true, out _, out bool wallHardOverlap, out _);
+                if (wallHardOverlap)
+                {
+                    Vector3 tangent = new Vector3(-wDir.z, 0f, wDir.x);
+                    int tSign = ((AiCore.GetDeterministicHash(s.Pointer, 97) & 1) == 0) ? 1 : -1;
+                    bool hasWater = AiCore.TryGetActiveWaterLevel(out float waterY);
+                    for (int k = 0; k < 2; k++)
+                    {
+                        float side = (k == 0 ? tSign : -tSign) * 1.70f;
+                        if (AiCore.TrySnapWalkableGroundProbe(pos, shPos + tangent * side, 2.5f, 5.0f, 0.55f, 1.5f, hasWater, waterY, out Vector3 latSnapped) &&
+                            !IsPositionOnExposedSideOfWall(latSnapped, wDir, ignoreRoot, out _) &&
+                            IsPositionShelteredByFrontCover(latSnapped, wDir, ignoreRoot))
+                        {
+                            AiCore.EvaluateCoverSpotCrowding(IntPtr.Zero, latSnapped, wallFac, s.Pointer, now, checkLiveSoldiers: true, out _, out bool latHardOverlap, out _);
+                            if (!latHardOverlap)
+                            {
+                                shPos = latSnapped;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (AiCore.AssignBotCoverOrDestination(ai, s, new DestinationWithoutCover(shPos, SoldierPose.Crouch).Cast<AiDestination>()))
+                {
+                    p.LockUnitCoverChange = true;
+                    p.HasMoveOverride = (shPos - pos).sqrMagnitude > 3.2f;
+                    p.MoveOverrideDest = shPos;
+                }
+                else
+                {
+                    TrySeekNearbyCover(ai, s);
+                }
             }
             else
             {

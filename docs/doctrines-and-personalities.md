@@ -1,0 +1,158 @@
+# Faction Doctrines, Battle Atmospheres & Soldier Personalities Reference
+
+*Battle Hardened* layers national tactical doctrine, historical battle conditions, individual role personalities, deterministic micro-variance, and survival veterancy on top of the **H.A.R.M. 3-Tier Emergent Decision Engine**.
+
+```
+National Doctrine (21 Factions + Era/Elite + Terrain)
+        │
+        ▼
+Battle Atmosphere Directive (9 Historical Archetypes, +/-10–25% theater bias)
+        │
+        ▼
+Locked Role Personality (10 Roles × 3 Archetypes = 30 Personalities)
+        │
+        ▼
+Deterministic Micro-Variance (Aggression, Caution, Reaction Jitter, Suppression Grit, Pitch)
+        │
+        ▼
+15-Minute Linear Veterancy (Gradual steadiness, crouch/prone poise, comms & cures Cautious skittishness)
+```
+
+* **Config toggles (`F6`)**:
+  * `EnableFactionNetDoctrines` (Factions, sub-factions, era & terrain modifiers)
+  * `EnableBattleAtmosphereDirectives` (9 historical theater directives + spawn `[HQ Dispatch]` chat line)
+  * `EnableRolePersonalities` / `EnableInfantryPersonalities` / `EnableVehicleAndPilotPersonalities`
+  * `EnableVeteranSystem` (`VeteranFullMaturitySeconds = 900s`, `EnableStartingTourVeterans`, `VeterancyCuresSkittishness`)
+
+---
+
+## 1. The 21 Historical Faction Doctrines
+
+Implemented in [`GetFactionCommandProfile`](../src/EasyRed2AI/Modules/Goap/GoapDefinitionsAndPlanner.cs) and resolved cleanly across Workshop/sub-faction prefixes (e.g., `Germany_Winter` -> `Germany`, `USA_*` -> `UnitedStates`).
+
+### Parameter Key
+* **`Radio`** (`RadioRelayRadius`): Range in meters for squad Radioman / vehicle relay propagation.
+* **`Decentralized`** (`AllowDisconnectedLocalFlank`): If `true`, cut-off squads without a radio link retain NCO initiative to execute local flanks instead of falling back to cautious autonomous holds/links.
+* **`Ambush`** (`PreferAmbushWhenAlone`): Cut-off lone units hold ambush cover instead of breaking contact to merge.
+* **`Gyokusai`**: Unlocked **only** for `Japan` (and Pacific Bunker defense) under strict triggers — never routine daytime open-ground banzai charges.
+* **`Flank Bias`** (`FlankLateralBias`): Lateral sweep width (`0.72` tighter urban envelopments to `0.90+` wide encirclements; baseline `0.83`).
+* **`Garrison`** (`GarrisonSquadRatio`): Fraction of squads held back as objective garrison defenders (baseline `22%`).
+* **`Empl.`** (`EmplacementSearchMult`): Weight for seeking and staffing AT/field/AA guns (baseline `1.00x`).
+* **`Supp Base`** (`SuppressionThresholdBase`): Base suppression tolerance before flinch/cover pressure climbs (baseline `18`).
+* **`Pivot`** (`AttritionPivotThreshold`): Decayed friendly casualties tolerated on a stalled (`< 20%` captured) objective before Team Net pivots squads to a softer objective (baseline `7.5`).
+* **Cost Multipliers** (`Suppress`, `Smoke`, `Flank`, `Frag`, `Overwatch`, `Bayonet`, `EmergCov`, `Scavenge`, `BuddyAid`): `< 1.00x` **lowers** H.A.R.M. action cost (= more frequent/eager); `> 1.00x` **raises** cost (= rarer).
+* **Theater Medic Rule** (`DoesFactionTargetUnarmedMedics`): By default, Western/Mediterranean factions spare unarmed medics who aren't shooting. `Japan`, `Ussr`, `China`, `Manchukuo`, and `Finland` — plus `PacificBunkerAndNightGyokusai`, `Order227NotOneStepBack`, and `KesselEncircledPocket` theaters — treat all enemy personnel as valid targets.
+
+### Faction Matrix (21 Doctrines vs. `1.00x` Default Baseline)
+
+| Faction | Radio | Decentr. | Ambush | Flank Bias | Garrison | Empl. | Supp Base | Pivot | Standout Tactical Multipliers (`<1` = Boosted, `>1` = Reduced) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| **Baseline (`Default`)** | `45m` | Off | Off | `0.83` | `22%` | `1.00x` | `18.0` | `7.5` | All cost multipliers `1.00x` |
+| **Germany** | `48m` | On | Off | `0.82` | `22%` | `1.00x` | `19.5` | `6.5` | `Suppress 0.72x`, `Flank 0.78x`, `Scavenge 0.80x`, `Overwatch 0.82x`, `Aid 0.86x` |
+| **Finland** | `42m` | On | On | `0.90` | `18%` | `1.00x` | `23.0` | `5.5` | `Flank 0.72x`, `Scavenge 0.72x`, `Aid 0.76x`, `Frag 0.82x` |
+| **United States** | `55m` | On | Off | `0.83` | `22%` | `1.00x` | `15.5` | `6.0` | `Smoke 0.70x`, `Aid 0.74x`, `Flank/Overwatch/EmergCov/Scavenge 0.82x` |
+| **US 92nd Infantry** (`UnitedStates_Afrikan`) | `52m` | On | Off | `0.83` | `22%` | `1.00x` | `20.0` | `6.0` | `Aid 0.74x`, `Smoke 0.75x`, `Flank/Frag 0.80x`, `Scavenge 0.82x`, `Overwatch 0.84x` |
+| **England (UK)** | `50m` | Off | Off | `0.80` | `28%` | `1.15x` | `18.0` | `7.0` | `Smoke 0.76x`, `Overwatch 0.78x`, `Suppress 0.80x`, `Aid 0.82x`, `Scavenge 0.86x` |
+| **Canada** | `48m` | On | Off | `0.83` | `22%` | `1.00x` | `20.0` | `6.5` | `Smoke 0.75x`, `Flank 0.76x`, `Frag/Aid 0.78x`, `Scavenge 0.84x` |
+| **Australia (AIF)** | `46m` | On | Off | `0.86` | `22%` | `1.00x` | `21.5` | `6.5` | `Aid 0.75x`, `Flank 0.76x`, `Bayonet 0.82x`, `Scavenge 0.82x` |
+| **New Zealand** | `46m` | On | Off | `0.85` | `22%` | `1.00x` | `22.0` | `6.5` | `Bayonet/Aid 0.75x`, `Flank 0.78x`, `Frag/Scavenge 0.82x` |
+| **India** | `46m` | Off | Off | `0.83` | `25%` | `1.18x` | `18.0` | `7.0` | `Suppress 0.80x`, `Overwatch/Aid 0.82x`, `Scavenge 0.88x` |
+| **Gurkha** | `44m` | On | On | `0.88` | `22%` | `1.00x` | `24.0` | `8.5` | `Bayonet 0.65x`, `Flank 0.75x`, `Scavenge/Aid 0.78x` *(note: does NOT unlock Gyokusai)* |
+| **France (1940)** | `38m` | Off | Off | `0.78` | `28%` | `1.25x` | `18.0` | `7.5` | `Suppress 0.82x`, `Overwatch 0.84x`, `Aid 0.88x`, `Scavenge 0.94x` *(see 1943–45 Free French override below)* |
+| **Poland** | `42m` | On | Off | `0.83` | `22%` | `1.15x` | `22.0` | `7.0` | `Scavenge 0.76x`, `Aid 0.78x`, `Flank 0.82x`, `Frag 0.84x` |
+| **Greece** | `40m` | On | Off | `0.83` | `26%` | `1.22x` | `21.0` | `7.5` | `Scavenge 0.78x`, `Bayonet/Aid 0.80x` |
+| **USSR (Red Army)** | `38m` | Off | Off | `0.86` | `16%` | `1.00x` | `20.5` | `10.5` | `Flank 0.76x`, `Frag 0.78x`, `Scavenge 0.80x`, `Bayonet 0.84x`, `Aid 1.08x` |
+| **Mongolia** | `40m` | On | Off | `0.89` | `16%` | `1.00x` | `19.5` | `7.0` | `Flank 0.74x`, `Scavenge 0.84x`, `Overwatch 0.85x`, `Aid 0.90x` |
+| **China (NRA)** | `38m` | On | On | `0.85` | `22%` | `1.00x` | `21.0` | `9.5` | `Frag/Scavenge 0.74x`, `Bayonet 0.78x`, `EmergCov 0.84x`, `Aid 0.92x` |
+| **Japan (IJA / SNLF)** | `42m` | On | On | `0.88` | `16%` | `1.00x` | `25.0` | `12.0` | `AllowGyokusaiDesperation = true`, `Smoke/Bayonet 0.76x`, `Flank 0.78x`, `Scavenge 0.84x`, `Aid 1.22x` |
+| **Manchukuo** | `36m` | Off | Off | `0.83` | `26%` | `1.00x` | `14.5` | `6.5` | `EmergCov 0.78x`, `Overwatch 0.88x`, `Scavenge 0.95x`, `Aid 1.18x` |
+| **Italy** | `40m` | Off | Off | `0.83` | `28%` | `1.30x` | `16.0` | `7.0` | `Overwatch 0.84x`, `EmergCov 0.85x`, `Aid 0.90x`, `Scavenge 0.92x` *(see 1943–45 Co-Belligerent/Elite override)* |
+| **Romania** | `40m` | Off | Off | `0.83` | `25%` | `1.24x` | `16.5` | `7.5` | `Suppress 0.84x`, `EmergCov 0.86x`, `Scavenge 0.90x`, `Aid 0.92x` |
+| **Hungary** | `42m` | Off | Off | `0.83` | `24%` | `1.20x` | `18.5` | `7.5` | `Suppress/Frag 0.84x`, `Scavenge 0.86x`, `Aid 0.88x` |
+
+### Sub-Faction, Era (`BattleData.year`) & Elite Battalion Overrides
+
+* **1943–45 Free French (`2e DB`, `1re Armée`, `Goumier`) & FFI/Partisans/Resistance**: Upgrades French doctrine with `Radio 48m`, `Decentralized = On`, `Flank Bias 0.84`, `Smoke 0.76x`, `Flank/Scavenge 0.78x`.
+* **1943–45 Italian Co-Belligerents (`_allies`) & Elite Battalions (`Folgore`, `Alpini`, `Bersaglieri`, `San Marco`, `Arditi`, `Partig`)**: Sets `Radio 44m`, `Decentralized = On`, `Supp Base 21.5`, `Flank 0.78x`, `Frag/Scavenge/Aid 0.80x`.
+* **Stalingrad Urban Storm Groups & Late-War (1943+) Soviet `Guards` / `Shock` / `Storm`**: Upgrades `Ussr` to `Radio 44m`, `Decentralized = On`, `Smoke 0.82x`, `Aid 0.94x`, `Pivot 8.5`.
+* **USMC Pacific (Jungle/Atoll maps or `Marine`/`USMC`) & US Airborne/Rangers (`Airborne`, `Parachut`, `Ranger`, `101`, `82`)**: Boosts US grit to `Supp Base 21.0`, `Frag 0.76x`, `Flank 0.78x`, `Bayonet 0.80x`, `Aid 0.72x`.
+
+### Terrain Modifiers & Charge Mass Gating
+
+* **Amphibious Beach Invaders**: `Smoke 0.60x` multiplier (push off the sand under heavy smoke).
+* **Open Desert / Steppe Maps**: `Flank Bias +0.08` (cap `0.93`), `Smoke 0.82x`.
+* **Dense Urban Maps**: `Flank Bias -0.06` (floor `0.72`), `Garrison +6%` (cap `36%`), `Frag 0.88x`.
+* **Japan Gyokusai & Charge Gating** ([`IsTrueGyokusaiOrBanzaiCondition`](../src/EasyRed2AI/Modules/Goap/GoapDefinitionsAndPlanner.cs) / [`HasCoordinatedChargeWaveMass`](../src/EasyRed2AI/Modules/Goap/GoapDefinitionsAndPlanner.cs)):
+  * Routine daytime IJA squads fight with stealth, bush camo, smoke, and cover. Gyokusai desperation charges unlock **only** if `sq.isChargeSquad`, OR at night (`NightDarkness01 >= 0.55`), OR on final-stand defense (`ObjectiveCaptureProgress >= 60%`), OR low attacker tickets (`TicketRatio01 <= 20%`).
+  * Normal charges require a living Squad Leader and coordinated mass (`>= 5` squad members, or `>= 3` with `>= 5` friendlies within `25m`).
+
+---
+
+## 2. The 9 Battle Atmosphere Directives
+
+Detected automatically from map, mission location name, factions, battalions, time of day, and terrain tags in [`ResolveBattleAtmosphere`](../src/EasyRed2AI/Core/AiCore.cs). Broadcasts a single `[HQ Dispatch]` message on spawn and applies bounded theater modifiers (clamped safely: e.g., `LeaderAuraMult` `0.75x–1.45x`, cost multipliers floored at `0.45x–0.60x`).
+
+| Directive Archetype | Trigger Examples | Active Side Modifiers |
+| :--- | :--- | :--- |
+| **1. `KesselEncircledPocket`** | `gumrak`, `pocket`, `noose`, `kessel`, `encircl`, `trapped`, `budapest has fallen`, or Stalingrad 1943+ German defenders | **Defenders**: `Scavenge 0.78x`, `Garrison +8%` (cap `38%`), `Empl. 1.16x`, `Overwatch 0.88x`, `Pivot 1.15x` (cap `12.5`) |
+| **2. `Order227NotOneStepBack`** | `stalingrad`, `volga`, `mamayev`, `red october`, `pavlov`, `univermag`, `barrikady`, `tractor`, `grain elevator` (w/ USSR) | **USSR**: `LeaderAura 1.35x`, `SurrenderSupp +14`, `Supp Base +3` (cap `26`), `Pivot 1.18x` (cap `13`), `Frag 0.86x`, `Bayonet 0.88x`, `Garrison +6%` (cap `34%`) |
+| **3. `SiegeOfBastogne`** | `bastogne`, `foy`, `noville`, `marvie`, `nuts`, or Bulge/Ardennes 101st/Airborne siege | **Defenders**: `Garrison +8%` (cap `38%`), `Aid/Scavenge 0.82x`, `LeaderAura 1.22x`, `SurrenderSupp +10`. **Invaders**: `Flank 0.86x`, `Flank Bias +0.05` (cap `0.92`), `Smoke 0.86x` |
+| **4. `NightAirborneCoupDeMain`** | `pegasus`, `sainte-m`, `st mere`, `paradrop`, `drop zone`, or night non-Pacific Airborne/Fallschirmjäger drops | **Both sides**: `Decentralized = On`, `Ambush = On`, `Flank 0.84x`, `Bayonet 0.86x`, `Frag 0.88x` |
+| **5. `PacificBunkerAndNightGyokusai`** | Pacific island / jungle-atoll (`kwajalein`, `makin`, `roinamur`) with Japan (night/bunker phases take precedence) | **Japan / Defenders**: `Empl. 1.22x`, `Overwatch 0.82x`, `Ambush = On`, `Garrison +6%` (cap `34%`); Japan adds `Gyokusai`, `Bayonet 0.88x`, `SurrenderSupp +12`. **Invaders**: `Frag 0.84x`, `Smoke 0.84x` |
+| **6. `AmphibiousBeachhead`** | `omaha`, `utah`, `gold`, `juno`, `sword`, `pointe du hoc`, `anzio`, `d-day`, `beach`, `landing` | **Invaders**: `Smoke 0.76x`, `Supp Base +2.5` (cap `25`), `Flank 0.86x`. **Defenders**: `Empl. 1.24x`, `Garrison +6%` (cap `36%`), `Overwatch 0.84x` |
+| **7. `MountainRidgeGrind`** | `cassino`, `snakeshead`, `castle hill`, `takrouna`, `longstop`, `monte`, `ridge`, `summit`, `monastery`, `abbey` (non-urban steep ridges) | **Both sides**: `Suppress/Overwatch 0.84x`, `Smoke 0.78x`, `EmergCov 0.88x` |
+| **8. `BlitzkriegSchwerpunkt`** | `stonne`, `balaton`, `sedan`, `kasserine`, `sidi bou zid`, `frühlingswind`, `wiking`, `spearhead`, `breakthrough` | **Invaders**: `Flank 0.84x`, `Pivot 0.84x` (min `4.5`), `Smoke 0.86x`, `Garrison -4%` (min `12%`). **Defenders**: `Empl. 1.22x`, `Overwatch 0.88x` |
+| **9. `UrbanFortress`** | Dense urban maps or `sihang`, `warehouse`, `guanghua`, `house to house`, `streets`, `factory`, `citadel`, `fortress` | **Both sides**: `Garrison +8% Def / +4% Inv` (cap `38%`), `Frag 0.82x`, `Bayonet 0.88x`, `Flank Bias -0.04` (min `0.72`). **Defenders**: `Overwatch 0.86x`, `SurrenderSupp +6` |
+
+---
+
+## 3. The 30 Role-Based Soldier Personalities
+
+Rolled deterministically at spawn by unit role in [`RollPersonalityForRole`](../src/EasyRed2AI/Modules/ImmersionAndQoL/VeterancyAndPersonalities.cs) and displayed in roster/3D labels when enabled. Note:
+* **Leader Promotion**: If a squad's leader dies and a subordinate steps up (`TryEvaluateRiseToTheOccasion`), their personality converts to `Leader_Spearhead`, `Leader_Tactician`, or `Leader_OldGuard`.
+* **Bravery Aura** ([`ComputeLeaderBraveryAura`](../src/EasyRed2AI/Modules/ImmersionAndQoL/VeterancyAndPersonalities.cs)): Leaders project an aura (`Leader_Spearhead`: `0.09 + 0.07*vet`, `Leader_Tactician`: `0.05 + 0.05*vet`, `Leader_OldGuard`: `0.04 + 0.05*vet`, multiplied by doctrine `LeaderAuraMult`, capped at `0.22`).
+
+| Role | Personality (Spawn Weight) | H.A.R.M. Utility Multipliers (`EmergentDecisionCore.cs`) | Specific Mechanics & Combat Behavior |
+| :--- | :--- | :--- | :--- |
+| **1. Squad Leader** | **`Spearhead`** (`35%`) | `Surv 0.86`, `Win 1.24`, `Risk 1.22`, `Ind 0.55`, `Flank 1.18`, `Bayo 1.25`, `Standoff 0.80` | Strongest Bravery Aura (`0.09–0.16` base); aggressive charge orders (`0.72x` cost), resists retreating (`1.18x` cost) and covert hold-fire (`1.20x`); `62/74` peek grit (`1.6s` cd); never dynamically surrenders; kicks grenades up to `78%`. |
+| | **`Tactician`** (`40%`) | `Win 1.08`, `Aid 1.16`, `Smoke 1.10`, `Flank 1.12` | Seeks covert infiltration (`0.76x` cost) on offense; disciplined fallback (`0.88x` cost); never dynamically surrenders. |
+| | **`Old Guard`** (`25%`) | `Surv 1.22`, `Win 0.92`, `Risk 0.82`, `Ind 0.30`, `Standoff 1.26`, `Supp 1.14`, `Bayo 0.72` | Prioritizes squad survival and rescues pinned/overwhelmed squads (`0.80x` retreat cost, `1.18x` charge cost); never dynamically surrenders. |
+| **2. Assaulter / SMG** | **`Shock`** (`40%`) | `Surv 0.86`, `Win 1.24`, `Risk 1.22`, `Ind 0.55`, `Flank 1.18`, `Bayo 1.25`, `Standoff 0.80` | CQB engagement envelope (`55m–130m`); halts late in Fire & Movement (`2.8s–4.8s` bounding); `62/74` peek grit (`1.6s` cd); never dynamically surrenders; kicks grenades up to `78%`. |
+| | **`Breacher`** (`35%`) | `Surv 0.90`, `Win 1.18`, `Risk 1.16`, `Frag 1.28`, `Smoke 1.15`, `Bayo 1.18` | Rapid `1.6s` auto-peek cooldown (`62/74` suppression grit); favors doorway frags & breaching; kicks grenades up to `78%`. |
+| | **`Skirmisher`** (`25%`) | `Surv 0.96`, `Win 1.10`, `Risk 1.06`, `Ind 0.65`, `Flank 1.24` | Expands personal lateral spacing `1.15x` (up to `3.5m`) to avoid stacking and flank wide around CQB contacts. |
+| **3. Rifleman** | **`Regular`** (`40%`, `<35%` w/ GL) | Baseline (`1.00x`, `Ind 0.42`) | Balanced fire-and-maneuver; splits 50/50 between base-of-fire halts and bounding. |
+| | **`Cautious`** (`35%`) | `Surv 1.22`, `Win 0.92`, `Risk 0.82`, `Ind 0.30`, `Standoff 1.26`, `Supp 1.14`, `Bayo 0.72` | Low peek grit (`30/38`), slow `4.8s` peek cooldown, `12%` wider spread when suppressed `>28`, timid grenade kick (`<=1.85m`, `18%`); gradually cured by veterancy (`[Composed]` at Vet II+). |
+| | **`Grenadier`** (`25%`, `65%` w/ GL) | `Frag 1.32`, `Smoke 1.16` | Strongly favors rifle-grenades, hand frags, and smoke screening; slightly elevated base bravery aura (`0.01–0.04`). |
+| **4. Machine Gunner** | **`Anchor`** (`45%`) | `Surv 1.10`, `Win 0.96`, `Risk 0.90`, `Aid 1.18`, `Ind 0.25`, `Supp 1.35`, `Standoff 1.20`, `Flank 0.78` | Overwatches from static/elevated cover with extended hold times; quick `0.15s–0.85s` base-of-fire drop on contact; never dynamically surrenders. |
+| | **`Assault MG`** (`30%`) | `Win 1.12`, `Risk 1.08`, `Supp 1.22` | Pushes with riflemen rather than lingering exclusively in static rear overwatch while keeping strong suppressive fire weight. |
+| | **`Overwatch`** (`25%`) | `Surv 1.10`, `Win 0.96`, `Risk 0.90`, `Aid 1.18`, `Ind 0.25`, `Supp 1.35`, `Standoff 1.20`, `Flank 0.78` | `1.28x` stationary vision focus inside `28°` (vs `1.20x` default); prioritizes elevated/window overwatch sectors and long standoff. |
+| **5. Marksman / Sniper** | **`Deadeye`** (`40%`) | `Surv 1.16`, `Risk 0.84`, `Ind 0.78`, `Standoff 1.38`, `Flank 1.14`, `Bayo 0.65` | `12%` tighter weapon accuracy (`0.88x` spread) when shooting from `Crouch` or `Prone`. |
+| | **`Stalker`** (`35%`) | `Surv 1.16`, `Risk 0.84`, `Ind 0.78`, `Standoff 1.38`, `Flank 1.14`, `Bayo 0.65` | `35%` shorter firing-reveal window (`0.65x` duration) from `Crouch`/`Prone`; patient `3.6s` peek cadence; uses stealth-crouch when flanking/moving covertly. |
+| | **`Spotter`** (`25%`) | `Surv 1.12`, `Aid 1.22`, `Standoff 1.24` | `+5°` wider scoped optic cone and `1.28x` stationary focus inside `28°` for counter-sniping and early spotting. |
+| **6. Anti-Tank / Sapper** | **`Tank Hunter`** (`40%`) | `Win 1.14`, `Risk 1.10`, `Ind 0.58`, `Flank 1.18`, `Frag 1.20` | High individualism & flank bias to stalk armor from side/rear arcs. |
+| | **`Ambusher`** (`35%`) | `Surv 1.14`, `Ind 0.70`, `Standoff 1.16` | Stealthy (`Ind 0.70`), prefers stealth-crouch flanks against unaware squads (`<=30m`). |
+| | **`Demolitionist`** (`25%`) | `Win 1.14`, `Risk 1.10`, `Ind 0.58`, `Flank 1.18`, `Frag 1.20` | Always clears enemy-in-cover frag preference gate; high grenade-kick boldness (`78%/55%`). |
+| **7. Field Medic** | **`Heroic`** (`35%`) | `Risk 1.14`, `Aid 1.42`, `Smoke 1.26`, `Ind 0.28` | Highest comrade-aid & rescue weight (`Aid 1.42`), screens rescues with smoke, and never dynamically surrenders. |
+| | **`Combat Medic`** (`40%`) | `Aid 1.24`, `Smoke 1.12`, `Ind 0.34` | Balanced aid urgency (`Aid 1.24`); fights nearby threats aggressively alongside medic duties. |
+| | **`Triage`** (`25%`) | `Surv 1.18`, `Risk 0.85`, `Aid 1.26`, `Ind 0.24` | Low `30/38` peek suppression, slow `4.8s` peek cadence, cautious grenade-kick limit (`<=1.85m`) to stay alive and patch casualties. |
+| **8. Tank / Armor Crew** | **`Brawler`** (`35%`) | `Surv 0.86`, `Win 1.24`, `Risk 1.22`, `Ind 0.55`, `Flank 1.18`, `Bayo 1.25`, `Standoff 0.80` | `12%` faster Tank Commander -> Gunner intercom handoff (`0.88x` delay) and fastest post-bailout recovery (`2.1s` shock vs `2.8s`/`3.5s`). |
+| | **`Sniper Crew`** (`35%`) | `Surv 1.22`, `Win 0.92`, `Risk 0.82`, `Ind 0.30`, `Standoff 1.26`, `Supp 1.14`, `Bayo 0.72` | `+5°` wider magnified turret optic cone (`TurretAI.CanSee`) and long-range standoff bias. |
+| | **`Support Crew`** (`30%`) | `Win 1.08`, `Aid 1.16`, `Smoke 1.10`, `Flank 1.12` | Infantry/squad cooperation bias (`Aid 1.16`); cautious dismounted grenade-kick limit and deliberate `3.5s` bailout recovery. |
+| **9. Light Vehicle / AA** | **`Outrider`** (`35%`) | `Surv 0.96`, `Win 1.10`, `Risk 1.06`, `Ind 0.65`, `Flank 1.24` | Bold reconnaissance / mobile support bias (`Flank 1.24`, `Ind 0.65`); standard `2.8s` bailout shock. |
+| | **`Escort`** (`40%`) | `Win 1.08`, `Aid 1.16`, `Smoke 1.10`, `Flank 1.12` | Infantry-support focus (`Aid 1.16`), conservative dismounted grenade-kick tolerance (`18%`), `3.5s` bailout shock. |
+| | **`Flak Watch`** (`25%`) | `Surv 1.22`, `Win 0.92`, `Risk 0.82`, `Ind 0.30`, `Standoff 1.26`, `Supp 1.14`, `Bayo 0.72` | `+12°` wider AA turret horizontal scan cone (`102°` half-FOV inside `125m` vs `90°` default) for spotting aircraft. |
+| **10. Aircraft Pilot** | **`Ace`** (`35%`) | `Win 1.08`, `Aid 1.16`, `Smoke 1.10`, `Flank 1.12` | `22%` faster air AI tactical refresh (`0.78x` `nextUpdateCheck` wait) and `30%` crippled-plane kamikaze chance. |
+| | **`Daredevil`** (`35%`) | `Surv 0.86`, `Win 1.24`, `Risk 1.22`, `Ind 0.55`, `Flank 1.18`, `Bayo 1.25`, `Standoff 0.80` | Cuts dive recovery `0.45s` tighter (`exitDiveEndTime - 0.45s`), presses through heavy AA damage in dives, and `55%` kamikaze probability when crippled. |
+| | **`Disciplined`** (`30%`) | `Surv 1.22`, `Win 0.92`, `Risk 0.82`, `Ind 0.30`, `Standoff 1.26`, `Supp 1.14`, `Bayo 0.72` | Pulls out cleanly with `+0.65s` `exitDiveEndTime`, `0%` kamikaze chance (always bails out), and fast `2.1s` bailout shock recovery. |
+
+---
+
+## 4. Per-Soldier Micro-Variance (`BotMicroVariance`)
+
+Generated zero-allocation via MurmurHash3 (`BotMicroVariance.FromSoldier(IntPtr)`) so two bots with the same nation, role, and personality still behave like distinct humans:
+
+* **`AggressionCostMult`**: `0.85x – 1.15x` (boldness on flanking, grenades, smoke pushes, and CQB)
+* **`CautionCostMult`**: `0.85x – 1.15x` (speed to seek emergency cover, wall shelter, and suppressive pinning)
+* **`ReactionJitterSeconds`**: `0.00s – 0.38s` (desynchronizes squadmate replan ticks so squads never move in robotic lockstep)
+* **`SuppressionJitter`**: `-2.2 – +2.2` (individual nerve variance around suppression thresholds)
+* **Voice Pitch**: `0.92x – 1.08x` deterministic per-soldier pitch scaling across radio/combat callouts

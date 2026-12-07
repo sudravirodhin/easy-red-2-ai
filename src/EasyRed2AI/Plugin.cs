@@ -37,7 +37,7 @@ namespace EasyRed2HumanAI
     {
         public const string PluginGuid = "com.antigravity.easyred2.humanai";
         public const string PluginName = "Easy Red 2 - Battle Hardened";
-        public const string PluginVersion = "1.0.5";
+        public const string PluginVersion = "1.0.6";
 
         internal static Plugin Instance;
         internal static new ManualLogSource Log;
@@ -130,6 +130,7 @@ namespace EasyRed2HumanAI
             SafePatch(typeof(VeteranAndTacticsPatches.VehicleRepairTask_GetCoverPosition_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.VehicleRepairTask_IsReached_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.VehicleRepairTask_OnCoverReached_Patch));
+            SafePatch(typeof(VeteranAndTacticsPatches.Soldier_CoverPosition_Patch));
             if (allowNativeDetours && VeteranAndTacticsPatches.CombatCover_IsCoverAvailable_Patch.InstallNativeDetour())
                 _nativeDetoursInstalled++;
             else

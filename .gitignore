@@ -14,6 +14,7 @@ GEMINI.md
 backups/
 docs/*
 !docs/design-and-justifications.md
+!docs/doctrines-and-personalities.md
 !docs/MACOS_EXPERIMENTAL.md
 !docs/PERFORMANCE_BENCHMARKING.md
 !docs/images/

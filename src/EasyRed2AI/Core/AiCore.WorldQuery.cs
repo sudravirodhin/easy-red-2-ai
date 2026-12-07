@@ -3365,6 +3365,7 @@ namespace EasyRed2HumanAI
             {
                 EnqueueCloseProximityUrgentWakes(now, frame);
             }
+            PruneAndRefreshCoverReservations(now);
             AuditWorldSoldiersForAnomalies(now);
             HitchProfiler.End(HitchBucket.WorldSnapshot, profSnapStart);
         }
@@ -3819,6 +3820,103 @@ namespace EasyRed2HumanAI
                         h.WatchdogStationarySince = 0f;
                     }
                 }
+            }
+
+            AuditCoverStackingPairs(now);
+        }
+
+        private static readonly int[] _coverAuditSoldierIndices = new int[256];
+        private static readonly IntPtr[] _coverAuditCombatCoverPtrs = new IntPtr[256];
+
+        private static void AuditCoverStackingPairs(float now)
+        {
+            int covCount = 0;
+            int wCount = WorldSoldierCount;
+            if (wCount > 1)
+            {
+                if (!_nativeFieldOffsetsResolved)
+                    EnsureNativeFieldOffsetsResolved();
+
+                for (int i = 0; i < wCount && covCount < _coverAuditSoldierIndices.Length; i++)
+                {
+                    ref SoldierSnapshot ws = ref WorldSoldiers[i];
+                    if (ws.IsPlayer || ws.IsOnVehicle || ws.HasSurrendered || ws.IsInjured ||
+                        ReferenceEquals(ws.Ref, null) || !ws.Ref.IsOnCover())
+                    {
+                        continue;
+                    }
+
+                    IntPtr rawDestPtr = GetRawTargetDestinationPtr(ws.Ref);
+                    IntPtr staticCovPtr = (rawDestPtr != IntPtr.Zero && IsNativePtrAssignableTo(rawDestPtr, _classCombatCover))
+                        ? rawDestPtr
+                        : IntPtr.Zero;
+                    _coverAuditSoldierIndices[covCount] = i;
+                    _coverAuditCombatCoverPtrs[covCount] = staticCovPtr;
+                    covCount++;
+                }
+            }
+
+            int sameNodePairs = 0;
+            int closePairs = 0;
+            float firstDist = 0f;
+            bool firstIsStatic = false;
+            float hardSq = CoverHardOverlapRadius * CoverHardOverlapRadius;
+
+            for (int a = 0; a < covCount; a++)
+            {
+                int idxA = _coverAuditSoldierIndices[a];
+                IntPtr covA = _coverAuditCombatCoverPtrs[a];
+                ref SoldierSnapshot wa = ref WorldSoldiers[idxA];
+
+                for (int b = a + 1; b < covCount; b++)
+                {
+                    int idxB = _coverAuditSoldierIndices[b];
+                    ref SoldierSnapshot wb = ref WorldSoldiers[idxB];
+                    IntPtr covB = _coverAuditCombatCoverPtrs[b];
+
+                    bool sameNode = covA != IntPtr.Zero && covA == covB;
+                    float dx = wa.Pos.x - wb.Pos.x;
+                    float dz = wa.Pos.z - wb.Pos.z;
+                    bool close = false;
+                    float dSq = 0f;
+                    if (Abs(dx) < CoverHardOverlapRadius &&
+                        Abs(dz) < CoverHardOverlapRadius &&
+                        Abs(wa.Pos.y - wb.Pos.y) <= CoverReservationVerticalTolerance)
+                    {
+                        dSq = dx * dx + dz * dz;
+                        close = dSq < hardSq;
+                    }
+
+                    if (!sameNode && !close)
+                        continue;
+
+                    if (!AreSameSideFactions(wa.Faction, wb.Faction))
+                        continue;
+
+                    if (sameNode)
+                        sameNodePairs++;
+                    if (close)
+                        closePairs++;
+
+                    if (sameNodePairs + closePairs == 1)
+                    {
+                        firstDist = dSq > 0f ? Sqrt(dSq) : Sqrt(VecHorizDistSq(in wa.Pos, in wb.Pos));
+                        firstIsStatic = sameNode || covA != IntPtr.Zero || covB != IntPtr.Zero;
+                    }
+                }
+            }
+
+            CoverStackAuditTicks++;
+            if (sameNodePairs > CoverStackSameNodePeak)
+                CoverStackSameNodePeak = sameNodePairs;
+            if (closePairs > CoverStackClosePairsPeak)
+                CoverStackClosePairsPeak = closePairs;
+            if (closePairs > 0)
+                CoverStackCloseSamples++;
+
+            if ((sameNodePairs > 0 || closePairs > 0) && VisionConfig.DebugLogging.Value)
+            {
+                LogDebug("CoverStack", $"sameNode={sameNodePairs} closePairs={closePairs} dist={firstDist:F2}m static={(firstIsStatic ? 1 : 0)}", 15.0f);
             }
         }
 
@@ -4279,6 +4377,7 @@ namespace EasyRed2HumanAI
             _nextWatchObjectiveSnapshotTime = 0f;
             _watchObjectiveSnapshotCount = 0;
             _nextVehicleAnomalyScanTime = 0f;
+            ClearCoverReservations();
             VeteranAndTacticsPatches.ClearActiveLiveGrenades();
             ResetMatchTelemetryAndExceptions();
         }
@@ -4436,27 +4535,37 @@ namespace EasyRed2HumanAI
             return !ReferenceEquals(cc, null) && cc != null && cc.Pointer != IntPtr.Zero && !cc.destroyed && cc.isActiveAndEnabled;
         }
 
-        public static void AssignBotCoverOrDestination(
+        public static bool AssignBotCoverOrDestination(
             SoldierAI ai,
             Soldier soldier,
             AiDestination dest,
             bool requestImmediatePath = true)
         {
             if (ReferenceEquals(soldier, null) || soldier == null || soldier.Pointer == IntPtr.Zero)
-                return;
+                return false;
 
+            bool wantsNonNullDest = !ReferenceEquals(dest, null) && dest != null && dest.Pointer != IntPtr.Zero;
             soldier.CoverPosition(dest);
             InvalidateTargetDestinationCache(soldier);
 
+            // Native Soldier.CoverPosition nulls targetDestination if the CombatCover was already
+            // occupied by another unit; abort pathing instead of sending this bot onto an occupied spot.
+            if (wantsNonNullDest && GetRawTargetDestinationPtr(soldier) == IntPtr.Zero)
+            {
+                ReleaseCoverReservation(soldier.Pointer);
+                CoverReservationsBlockedCount++;
+                return false;
+            }
+
             if (ReferenceEquals(ai, null) || ai == null || ai.Pointer == IntPtr.Zero)
-                return;
+                return true;
 
             if (ai.moveDirectlyToward_end > Time.time)
                 ai.moveDirectlyToward_end = 0f;
 
             ResetBotPathLockout(ai);
 
-            if (!ReferenceEquals(dest, null) && dest != null && dest.Pointer != IntPtr.Zero)
+            if (wantsNonNullDest)
             {
                 Vector3 coverPos = dest.GetCoverPosition();
                 if (coverPos.sqrMagnitude > 0.01f)
@@ -4465,6 +4574,8 @@ namespace EasyRed2HumanAI
                 if (requestImmediatePath)
                     ai.UpdatePath();
             }
+
+            return true;
         }
 
         public static bool SetBotMoveDestinationAndRefreshPath(SoldierAI ai, Vector3 dest, float minDeltaSq = 0.49f)
@@ -4544,6 +4655,515 @@ namespace EasyRed2HumanAI
             return pers == VeteranAndTacticsPatches.SoldierPersonality.AT_TankHunter ||
                    pers == VeteranAndTacticsPatches.SoldierPersonality.AT_Ambusher ||
                    pers == VeteranAndTacticsPatches.SoldierPersonality.AT_Demolitionist;
+        }
+
+        // =====================================================================
+        // Cover Reservation & Spatial Anti-Stacking Core (Pure C#, Zero Alloc)
+        // =====================================================================
+        internal struct CoverReservationEntry
+        {
+            public IntPtr SoldierPtr;
+            public IntPtr CoverPtr;
+            public Vector3 Pos;
+            public string Faction;
+            public float ExpireTime;
+            public bool IsStaticCover;
+        }
+
+        internal const float CoverHardOverlapRadius = 1.15f;
+        internal const float CoverPreferredSpacingRadius = 2.15f;
+        internal const float CoverHumanPlayerSpacingRadius = 1.05f;
+        internal const float CoverReservationVerticalTolerance = 1.65f;
+        internal const float StaticCoverReservationTtl = 30.0f;
+        internal const float DynamicCoverReservationTtl = 12.0f;
+
+        private static CoverReservationEntry[] _coverReservations = new CoverReservationEntry[128];
+        private static int _coverReservationCount;
+        private static readonly Dictionary<IntPtr, int> _coverReservationSlotByCoverPtr = new Dictionary<IntPtr, int>(128);
+        internal static int ActiveCoverReservationCount => _coverReservationCount;
+        internal static IntPtr ActiveCoverQuerySoldierPtr;
+
+        internal static void ClearCoverReservations()
+        {
+            _coverReservationSlotByCoverPtr.Clear();
+            if (_coverReservationCount > 0)
+                Array.Clear(_coverReservations, 0, _coverReservationCount);
+            _coverReservationCount = 0;
+            ActiveCoverQuerySoldierPtr = IntPtr.Zero;
+        }
+
+        private static void ReleaseCoverReservationAt(int slot)
+        {
+            if (slot < 0 || slot >= _coverReservationCount)
+                return;
+
+            CoverReservationEntry removed = _coverReservations[slot];
+            if (removed.CoverPtr != IntPtr.Zero &&
+                _coverReservationSlotByCoverPtr.TryGetValue(removed.CoverPtr, out int mappedSlot) &&
+                mappedSlot == slot)
+            {
+                _coverReservationSlotByCoverPtr.Remove(removed.CoverPtr);
+            }
+
+            int last = _coverReservationCount - 1;
+            if (slot != last)
+            {
+                CoverReservationEntry moved = _coverReservations[last];
+                _coverReservations[slot] = moved;
+                if (moved.CoverPtr != IntPtr.Zero)
+                    _coverReservationSlotByCoverPtr[moved.CoverPtr] = slot;
+            }
+
+            _coverReservations[last] = default;
+            _coverReservationCount = last;
+        }
+
+        internal static void ReleaseCoverReservation(IntPtr soldierPtr)
+        {
+            if (soldierPtr == IntPtr.Zero)
+                return;
+
+            for (int i = _coverReservationCount - 1; i >= 0; i--)
+            {
+                if (_coverReservations[i].SoldierPtr == soldierPtr)
+                    ReleaseCoverReservationAt(i);
+            }
+        }
+
+        internal static void RegisterCoverReservation(
+            IntPtr soldierPtr,
+            IntPtr coverPtr,
+            Vector3 pos,
+            string faction,
+            bool isStaticCover,
+            float now)
+        {
+            if (soldierPtr == IntPtr.Zero)
+                return;
+
+            if (coverPtr != IntPtr.Zero &&
+                _coverReservationSlotByCoverPtr.TryGetValue(coverPtr, out int prevOwnerSlot))
+            {
+                if (prevOwnerSlot >= 0 && prevOwnerSlot < _coverReservationCount)
+                {
+                    if (_coverReservations[prevOwnerSlot].SoldierPtr != soldierPtr)
+                    {
+                        if (now < _coverReservations[prevOwnerSlot].ExpireTime)
+                            return;
+                        ReleaseCoverReservationAt(prevOwnerSlot);
+                    }
+                }
+                else
+                {
+                    _coverReservationSlotByCoverPtr.Remove(coverPtr);
+                }
+            }
+
+            int slot = -1;
+            for (int i = 0; i < _coverReservationCount; i++)
+            {
+                if (_coverReservations[i].SoldierPtr == soldierPtr)
+                {
+                    slot = i;
+                    break;
+                }
+            }
+
+            if (slot < 0)
+            {
+                if (_coverReservationCount >= _coverReservations.Length)
+                    Array.Resize(ref _coverReservations, _coverReservations.Length * 2);
+                slot = _coverReservationCount++;
+            }
+            else
+            {
+                IntPtr oldCoverPtr = _coverReservations[slot].CoverPtr;
+                if (oldCoverPtr != IntPtr.Zero &&
+                    oldCoverPtr != coverPtr &&
+                    _coverReservationSlotByCoverPtr.TryGetValue(oldCoverPtr, out int oldMapped) &&
+                    oldMapped == slot)
+                {
+                    _coverReservationSlotByCoverPtr.Remove(oldCoverPtr);
+                }
+            }
+
+            _coverReservations[slot] = new CoverReservationEntry
+            {
+                SoldierPtr = soldierPtr,
+                CoverPtr = coverPtr,
+                Pos = pos,
+                Faction = faction,
+                ExpireTime = now + (isStaticCover ? StaticCoverReservationTtl : DynamicCoverReservationTtl),
+                IsStaticCover = isStaticCover
+            };
+
+            if (coverPtr != IntPtr.Zero)
+                _coverReservationSlotByCoverPtr[coverPtr] = slot;
+        }
+
+        internal static bool IsCombatCoverReservedByOther(IntPtr coverPtr, IntPtr excludeSoldierPtr, float now)
+        {
+            if (coverPtr == IntPtr.Zero)
+                return false;
+
+            if (!_coverReservationSlotByCoverPtr.TryGetValue(coverPtr, out int slot))
+                return false;
+
+            if (slot < 0 || slot >= _coverReservationCount)
+                return false;
+
+            ref CoverReservationEntry entry = ref _coverReservations[slot];
+            return entry.SoldierPtr != excludeSoldierPtr && now < entry.ExpireTime;
+        }
+
+        internal static bool IsCoverPositionBlockedByReservationCore(
+            IntPtr coverPtr,
+            Vector3 pos,
+            string faction,
+            IntPtr excludeSoldierPtr,
+            float now,
+            float hardRadius = CoverHardOverlapRadius)
+        {
+            if (IsCombatCoverReservedByOther(coverPtr, excludeSoldierPtr, now))
+                return true;
+
+            if (_coverReservationCount <= 0 || string.IsNullOrEmpty(faction))
+                return false;
+
+            float hardSq = hardRadius * hardRadius;
+            for (int i = 0; i < _coverReservationCount; i++)
+            {
+                ref CoverReservationEntry e = ref _coverReservations[i];
+                if (e.SoldierPtr == excludeSoldierPtr || now >= e.ExpireTime || (coverPtr != IntPtr.Zero && e.CoverPtr == coverPtr))
+                    continue;
+
+                float dx = pos.x - e.Pos.x;
+                if (Abs(dx) >= hardRadius)
+                    continue;
+                float dz = pos.z - e.Pos.z;
+                if (Abs(dz) >= hardRadius)
+                    continue;
+                if (Abs(pos.y - e.Pos.y) > CoverReservationVerticalTolerance)
+                    continue;
+                if (dx * dx + dz * dz >= hardSq)
+                    continue;
+
+                if (AreSameSideFactions(faction, e.Faction))
+                    return true;
+            }
+
+            return false;
+        }
+
+        internal static void EvaluateCoverSpotReservationsCore(
+            IntPtr coverPtr,
+            Vector3 pos,
+            string faction,
+            IntPtr excludeSoldierPtr,
+            float now,
+            out bool exactCoverReserved,
+            out bool hardOverlap,
+            out float nearestFriendlyDistSq)
+        {
+            exactCoverReserved = IsCombatCoverReservedByOther(coverPtr, excludeSoldierPtr, now);
+            hardOverlap = exactCoverReserved;
+            nearestFriendlyDistSq = exactCoverReserved ? 0f : float.MaxValue;
+
+            if (_coverReservationCount <= 0 || string.IsNullOrEmpty(faction))
+                return;
+
+            float prefR = CoverPreferredSpacingRadius;
+            float prefSq = prefR * prefR;
+            float hardSq = CoverHardOverlapRadius * CoverHardOverlapRadius;
+
+            for (int i = 0; i < _coverReservationCount; i++)
+            {
+                ref CoverReservationEntry e = ref _coverReservations[i];
+                if (e.SoldierPtr == excludeSoldierPtr || now >= e.ExpireTime || (coverPtr != IntPtr.Zero && e.CoverPtr == coverPtr))
+                    continue;
+
+                float dx = pos.x - e.Pos.x;
+                if (Abs(dx) >= prefR)
+                    continue;
+                float dz = pos.z - e.Pos.z;
+                if (Abs(dz) >= prefR)
+                    continue;
+                if (Abs(pos.y - e.Pos.y) > CoverReservationVerticalTolerance)
+                    continue;
+
+                float dSq = dx * dx + dz * dz;
+                if (dSq >= prefSq)
+                    continue;
+
+                if (!AreSameSideFactions(faction, e.Faction))
+                    continue;
+
+                if (dSq < hardSq)
+                    hardOverlap = true;
+                if (dSq < nearestFriendlyDistSq)
+                    nearestFriendlyDistSq = dSq;
+            }
+        }
+
+        internal static void ComputeCoverCrowdingPenalty(
+            bool hardOverlap,
+            float nearestFriendlyDistSq,
+            out float scoreMult,
+            out float additivePenalty)
+        {
+            float prefSq = CoverPreferredSpacingRadius * CoverPreferredSpacingRadius;
+            if (!hardOverlap && nearestFriendlyDistSq >= prefSq)
+            {
+                scoreMult = 1.0f;
+                additivePenalty = 0f;
+                return;
+            }
+
+            if (hardOverlap)
+            {
+                scoreMult = 16.0f;
+                additivePenalty = 600.0f;
+                return;
+            }
+
+            float d = Sqrt(Max(0f, nearestFriendlyDistSq));
+            float t = Clamp01((CoverPreferredSpacingRadius - d) / (CoverPreferredSpacingRadius - CoverHardOverlapRadius));
+            scoreMult = 2.2f + t * 2.8f;
+            additivePenalty = 25.0f + t * 60.0f;
+        }
+
+        internal static void PruneExpiredCoverReservationsCore(float now)
+        {
+            for (int i = _coverReservationCount - 1; i >= 0; i--)
+            {
+                if (now >= _coverReservations[i].ExpireTime)
+                    ReleaseCoverReservationAt(i);
+            }
+        }
+
+        // =====================================================================
+        // Cover Reservation Unity / IL2CPP Integration Helpers
+        // =====================================================================
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static IntPtr BeginCoverQueryForSoldier(IntPtr soldierPtr)
+        {
+            IntPtr prev = ActiveCoverQuerySoldierPtr;
+            ActiveCoverQuerySoldierPtr = soldierPtr;
+            return prev;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void EndCoverQueryForSoldier(IntPtr prevSoldierPtr)
+        {
+            ActiveCoverQuerySoldierPtr = prevSoldierPtr;
+        }
+
+        internal static void EvaluateCoverSpotCrowding(
+            IntPtr coverPtr,
+            Vector3 pos,
+            string faction,
+            IntPtr excludeSoldierPtr,
+            float now,
+            bool checkLiveSoldiers,
+            out bool exactCoverReserved,
+            out bool hardOverlap,
+            out float nearestFriendlyDistSq)
+        {
+            EvaluateCoverSpotReservationsCore(
+                coverPtr,
+                pos,
+                faction,
+                excludeSoldierPtr,
+                now,
+                out exactCoverReserved,
+                out hardOverlap,
+                out nearestFriendlyDistSq);
+
+            if (!checkLiveSoldiers || string.IsNullOrEmpty(faction) || WorldSoldierCount <= 0)
+                return;
+
+            float prefR = CoverPreferredSpacingRadius;
+            float prefSq = prefR * prefR;
+            float hardSq = CoverHardOverlapRadius * CoverHardOverlapRadius;
+            float humanSq = CoverHumanPlayerSpacingRadius * CoverHumanPlayerSpacingRadius;
+
+            for (int w = 0; w < WorldSoldierCount; w++)
+            {
+                ref SoldierSnapshot ws = ref WorldSoldiers[w];
+                if (ws.Ptr == excludeSoldierPtr || ws.IsOnVehicle || ws.HasSurrendered)
+                    continue;
+
+                float dx = pos.x - ws.Pos.x;
+                if (Abs(dx) >= prefR)
+                    continue;
+                float dz = pos.z - ws.Pos.z;
+                if (Abs(dz) >= prefR)
+                    continue;
+                if (Abs(pos.y - ws.Pos.y) > CoverReservationVerticalTolerance)
+                    continue;
+
+                float dSq = dx * dx + dz * dz;
+                if (dSq >= prefSq)
+                    continue;
+
+                if (!AreSameSideFactions(faction, ws.Faction))
+                    continue;
+
+                if (dSq < nearestFriendlyDistSq)
+                    nearestFriendlyDistSq = dSq;
+
+                if (ws.IsPlayer)
+                {
+                    if (dSq < humanSq)
+                        hardOverlap = true;
+                }
+                else if (dSq < hardSq && (ws.Handles == null || !ws.Handles.CachedIsMoveTimeResult))
+                {
+                    hardOverlap = true;
+                }
+            }
+        }
+
+        internal static bool IsCoverPositionBlockedForIsAvailable(
+            IntPtr coverPtr,
+            Vector3 pos,
+            string faction,
+            IntPtr excludeSoldierPtr,
+            float now)
+        {
+            if (IsCoverPositionBlockedByReservationCore(coverPtr, pos, faction, excludeSoldierPtr, now, CoverHardOverlapRadius))
+                return true;
+
+            if (string.IsNullOrEmpty(faction) || WorldSoldierCount <= 0)
+                return false;
+
+            float humanR = CoverHumanPlayerSpacingRadius;
+            float humanSq = humanR * humanR;
+            for (int w = 0; w < WorldSoldierCount; w++)
+            {
+                ref SoldierSnapshot ws = ref WorldSoldiers[w];
+                if (!ws.IsPlayer || ws.Ptr == excludeSoldierPtr || ws.IsOnVehicle || ws.HasSurrendered)
+                    continue;
+
+                float dx = pos.x - ws.Pos.x;
+                if (Abs(dx) >= humanR)
+                    continue;
+                float dz = pos.z - ws.Pos.z;
+                if (Abs(dz) >= humanR)
+                    continue;
+                if (Abs(pos.y - ws.Pos.y) > CoverReservationVerticalTolerance)
+                    continue;
+                if (dx * dx + dz * dz >= humanSq)
+                    continue;
+
+                if (AreSameSideFactions(faction, ws.Faction))
+                    return true;
+            }
+
+            return false;
+        }
+
+        internal static void SyncCoverReservationForSoldier(Soldier soldier)
+        {
+            if (ReferenceEquals(soldier, null) || soldier.Pointer == IntPtr.Zero)
+                return;
+
+            IntPtr sPtr = soldier.Pointer;
+            InvalidateTargetDestinationCache(soldier);
+
+            if (!IsUnityNativePtrAlive(sPtr) || !IsAliveFast(soldier) || IsOnVehicleFast(soldier))
+            {
+                ReleaseCoverReservation(sPtr);
+                return;
+            }
+
+            IntPtr rawDestPtr = GetRawTargetDestinationPtr(soldier);
+            if (rawDestPtr == IntPtr.Zero)
+            {
+                ReleaseCoverReservation(sPtr);
+                return;
+            }
+
+            SoldierFastHandles h = GetOrCreateSoldierHandles(soldier);
+            if (h == null)
+            {
+                ReleaseCoverReservation(sPtr);
+                return;
+            }
+
+            CachedDestKind kind = ResolveTargetDestination(h);
+            float now = FastTime;
+            if (kind == CachedDestKind.CombatCover && !ReferenceEquals(h.CachedCover, null) && IsCombatCoverIntact(h.CachedCover))
+            {
+                RegisterCoverReservation(sPtr, rawDestPtr, h.CachedCover.GetCoverPosition(), GetCachedFaction(h, now), isStaticCover: true, now);
+            }
+            else if (kind == CachedDestKind.DestinationWithoutCover && !ReferenceEquals(h.CachedNoCoverDest, null))
+            {
+                RegisterCoverReservation(sPtr, IntPtr.Zero, h.CachedNoCoverDest.GetCoverPosition(), GetCachedFaction(h, now), isStaticCover: false, now);
+            }
+            else
+            {
+                ReleaseCoverReservation(sPtr);
+            }
+        }
+
+        private static void PruneAndRefreshCoverReservations(float now)
+        {
+            if (_coverReservationCount <= 0)
+                return;
+
+            int frame = FastFrameCount;
+            for (int i = _coverReservationCount - 1; i >= 0; i--)
+            {
+                ref CoverReservationEntry e = ref _coverReservations[i];
+                if (now >= e.ExpireTime || !_seenWorldSoldierPtrs.Contains(e.SoldierPtr))
+                {
+                    ReleaseCoverReservationAt(i);
+                    continue;
+                }
+
+                if (!TryGetSoldierHandles(e.SoldierPtr, out SoldierFastHandles oh) ||
+                    ReferenceEquals(oh.Ref, null) ||
+                    !IsUnityNativePtrAlive(oh.Ptr) ||
+                    !IsAliveFast(oh.Ref) ||
+                    IsOnVehicleFast(oh.Ref) ||
+                    IsTrueSurrenderedPrisoner(oh.Ref, oh))
+                {
+                    ReleaseCoverReservationAt(i);
+                    continue;
+                }
+
+                IntPtr curDest = GetRawTargetDestinationPtr(oh.Ref);
+                if (e.IsStaticCover)
+                {
+                    if (curDest != e.CoverPtr)
+                    {
+                        ReleaseCoverReservationAt(i);
+                        continue;
+                    }
+                    _coverReservations[i].ExpireTime = now + StaticCoverReservationTtl;
+                }
+                else
+                {
+                    if (curDest != IntPtr.Zero && ResolveTargetDestination(oh) == CachedDestKind.CombatCover)
+                    {
+                        ReleaseCoverReservationAt(i);
+                        continue;
+                    }
+
+                    if (curDest == IntPtr.Zero)
+                    {
+                        Vector3 pos = GetCachedPosition(oh, frame);
+                        float dx = pos.x - e.Pos.x;
+                        float dz = pos.z - e.Pos.z;
+                        if (dx * dx + dz * dz > 2.5f * 2.5f)
+                        {
+                            ReleaseCoverReservationAt(i);
+                            continue;
+                        }
+                    }
+                }
+            }
         }
     }
 }

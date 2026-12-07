@@ -55,6 +55,7 @@ $wqSnapProbe  = Slice-LinesBetween $wqLines '^\s*public static bool TrySnapWalka
 $wqBarrelPart = Slice-LinesBetween $wqLines '^\s*public static float GetBarrelHeightForPose\(' '^\s*return 1\.24f;' 2
 $wqSmokeRiskPart = Slice-LinesBetween $wqLines '^\s*public static bool EvaluateBlindSmokeTraversalRisk\(' '^\s*public static bool IsBlindSmokePathHighRisk\(' -2
 $wqProxWakePart = Slice-LinesBetween $wqLines '^\s*internal static bool ShouldTriggerCloseProximityWake\(' '^\s*private static void EnqueueCloseProximityUrgentWakes\(' -2
+$wqCoverResvPart = Slice-LinesBetween $wqLines '^\s*internal struct CoverReservationEntry\b' '^\s*// Cover Reservation Unity / IL2CPP Integration Helpers' -2
 
 $goapLines = Get-Content $goapFile
 $goapPartA = Slice-LinesBetween $goapLines '^\s*internal enum SquadNetDirective' 'public Vector3 MoveOverrideDest;' 1
@@ -260,6 +261,15 @@ if ($thmRaw -notmatch 'TryEnqueueAcousticUrgentWake\(' -or
 if ($locRaw -notmatch 'ShouldHaltMovingBotForCloseFlank\(' -or
     $locRaw -notmatch 'targetDist <= 18\.0f[\s\S]*?HasClearLineOfFireFromStanding\(') {
     throw "Regression: LocomotionAndVaulting.cs must enforce ShouldHaltMovingBotForCloseFlank and standing LOF fallback inside 18m!"
+}
+if ($stRaw -notmatch 'Soldier_CoverPosition_Patch' -or
+    $pluginRaw -notmatch 'SafePatch\(typeof\(VeteranAndTacticsPatches\.Soldier_CoverPosition_Patch\)\)') {
+    throw "Regression: StanceAndCoverTactics.cs must define Soldier_CoverPosition_Patch and Plugin.cs must register it via SafePatch!"
+}
+if ($wqRaw -notmatch 'ClearSpatialCaches[\s\S]*?ClearCoverReservations\(\);' -or
+    $wqRaw -notmatch 'EnsureWorldSnapshot[\s\S]*?PruneAndRefreshCoverReservations\(' -or
+    $wqRaw -notmatch 'AssignBotCoverOrDestination[\s\S]*?GetRawTargetDestinationPtr\(soldier\)\s*==\s*IntPtr\.Zero') {
+    throw "Regression: AiCore.WorldQuery.cs must clear cover reservations on scene change, prune/refresh in EnsureWorldSnapshot, and abort pathing on rejected CoverPosition in AssignBotCoverOrDestination!"
 }
 function Extract-CqbFloat {
     param([string]$Text, [string]$Pattern, [string]$Label)
@@ -970,6 +980,7 @@ $wqBarrelPart
 $wqSnapProbe
 $wqSmokeRiskPart
 $wqProxWakePart
+$wqCoverResvPart
     }
 
     public static partial class VisionPatches
@@ -2650,6 +2661,86 @@ $locCloseFlankPart
                            !VeteranAndTacticsPatches.ShouldHaltMovingBotForCloseFlank(8.0f, 70f, true, false) &&
                            !VeteranAndTacticsPatches.ShouldHaltMovingBotForCloseFlank(8.0f, 70f, false, true),
                         "11O Close-flank halt must fire strictly for >52 deg <=10m non-charging non-cover-dive encounters!");
+
+                    // 11P. Two-Tier Cover Reservation Exclusivity, Swap-With-Last Integrity, Spatial Spacing & Expiry
+                    AiCore.ClearCoverReservations();
+                    IntPtr botA = new IntPtr(101);
+                    IntPtr botB = new IntPtr(102);
+                    IntPtr botC = new IntPtr(103);
+                    IntPtr enemyBot = new IntPtr(201);
+                    IntPtr cov1 = new IntPtr(1001);
+                    IntPtr cov2 = new IntPtr(1002);
+                    IntPtr cov3 = new IntPtr(1003);
+                    IntPtr covNear = new IntPtr(1004);
+                    IntPtr covSoft = new IntPtr(1005);
+                    IntPtr covClear = new IntPtr(1006);
+                    IntPtr covUpper = new IntPtr(1007);
+
+                    // 1) Exact CombatCover exclusivity, self-check pass, and freeing old cover on switch (C1 -> C2)
+                    AiCore.RegisterCoverReservation(botA, cov1, new Vector3(10f, 0f, 10f), "UnitedStates_allies", true, 100f);
+                    Assert(AiCore.IsCombatCoverReservedByOther(cov1, botB, 101f) &&
+                           !AiCore.IsCombatCoverReservedByOther(cov1, botA, 101f),
+                        "11P Exact CombatCover reservation must block other bots while allowing self-checks!");
+                    AiCore.RegisterCoverReservation(botB, cov1, new Vector3(10f, 0f, 10f), "UnitedStates_allies", true, 101f);
+                    Assert(AiCore.IsCombatCoverReservedByOther(cov1, botB, 101f),
+                        "11P RegisterCoverReservation must not overwrite an active owner on the same CombatCover!");
+                    AiCore.RegisterCoverReservation(botA, cov2, new Vector3(20f, 0f, 10f), "UnitedStates_allies", true, 102f);
+                    Assert(!AiCore.IsCombatCoverReservedByOther(cov1, botB, 102f) &&
+                           AiCore.IsCombatCoverReservedByOther(cov2, botB, 102f),
+                        "11P Switching covers (C1 -> C2) must immediately release C1 and claim C2!");
+
+                    // 2) Swap-with-last removal integrity across 3 bots (C1, C2, C3 -> remove middle/first -> C3 lookup intact)
+                    AiCore.ClearCoverReservations();
+                    AiCore.RegisterCoverReservation(botA, cov1, new Vector3(0f, 0f, 0f), "UnitedStates_allies", true, 100f);
+                    AiCore.RegisterCoverReservation(botB, cov2, new Vector3(10f, 0f, 0f), "UnitedStates_allies", true, 100f);
+                    AiCore.RegisterCoverReservation(botC, cov3, new Vector3(20f, 0f, 0f), "UnitedStates_allies", true, 100f);
+                    AiCore.ReleaseCoverReservation(botA);
+                    AiCore.ReleaseCoverReservation(botB);
+                    Assert(AiCore.ActiveCoverReservationCount == 1 &&
+                           AiCore.IsCombatCoverReservedByOther(cov3, botA, 105f) &&
+                           !AiCore.IsCombatCoverReservedByOther(cov1, botC, 105f) &&
+                           !AiCore.IsCombatCoverReservedByOther(cov2, botC, 105f),
+                        "11P Swap-with-last removal must keep C3 mapped to BotC in O(1) dictionary!");
+
+                    // 3) Two-tier spatial spacing (0.8m hard, 1.6m soft, 2.5m clear, dy=3.0m multi-floor independent)
+                    AiCore.ClearCoverReservations();
+                    AiCore.RegisterCoverReservation(botA, cov1, new Vector3(10f, 0f, 10f), "UnitedStates_allies", true, 100f);
+                    AiCore.EvaluateCoverSpotReservationsCore(covNear, new Vector3(10.8f, 0f, 10f), "UnitedStates_allies", botB, 101f, out bool eNear, out bool hNear, out float dNearSq);
+                    AiCore.ComputeCoverCrowdingPenalty(hNear, dNearSq, out float mNear, out float aNear);
+                    AiCore.EvaluateCoverSpotReservationsCore(covSoft, new Vector3(11.6f, 0f, 10f), "UnitedStates_allies", botB, 101f, out bool eSoft, out bool hSoft, out float dSoftSq);
+                    AiCore.ComputeCoverCrowdingPenalty(hSoft, dSoftSq, out float mSoft, out float aSoft);
+                    AiCore.EvaluateCoverSpotReservationsCore(covClear, new Vector3(12.5f, 0f, 10f), "UnitedStates_allies", botB, 101f, out bool eClr, out bool hClr, out float dClrSq);
+                    AiCore.ComputeCoverCrowdingPenalty(hClr, dClrSq, out float mClr, out float aClr);
+                    AiCore.EvaluateCoverSpotReservationsCore(covUpper, new Vector3(10.5f, 3.0f, 10f), "UnitedStates_allies", botB, 101f, out bool eUp, out bool hUp, out float dUpSq);
+                    Assert(!eNear && hNear && Mathf.Abs(mNear - 16.0f) < 1e-4f && Mathf.Abs(aNear - 600.0f) < 1e-4f &&
+                           !eSoft && !hSoft && mSoft >= 2.2f && mSoft <= 5.0f && aSoft >= 25.0f &&
+                           !eClr && !hClr && Mathf.Abs(mClr - 1.0f) < 1e-4f && Mathf.Abs(aClr) < 1e-4f &&
+                           !eUp && !hUp && dUpSq > 100f,
+                        $"11P Two-tier spatial spacing penalties mismatch (near={hNear}/{mNear:F1}, soft={hSoft}/{mSoft:F2}, clr={hClr}/{mClr:F2}, upper={hUp})!");
+
+                    // 4) Cross-faction behavior: enemy reservation blocks same coverPtr globally, but different cover 0.9m across wall does NOT spatially block friendly
+                    AiCore.ClearCoverReservations();
+                    AiCore.RegisterCoverReservation(enemyBot, cov1, new Vector3(10f, 0f, 10f), "Germany_axis", true, 100f);
+                    Assert(AiCore.IsCombatCoverReservedByOther(cov1, botA, 101f) &&
+                           AiCore.IsCoverPositionBlockedByReservationCore(cov1, new Vector3(10f, 0f, 10f), "UnitedStates_allies", botA, 101f) &&
+                           !AiCore.IsCoverPositionBlockedByReservationCore(covNear, new Vector3(10.9f, 0f, 10f), "UnitedStates_allies", botA, 101f),
+                        "11P Cross-faction coverPtr must block same node globally while allowing opposite-side neighboring cover at 0.9m!");
+
+                    // 5) Dynamic DestinationWithoutCover (IntPtr.Zero) spatial claim & TTL expiry
+                    AiCore.ClearCoverReservations();
+                    AiCore.RegisterCoverReservation(botA, IntPtr.Zero, new Vector3(50f, 0f, 50f), "UnitedStates_allies", false, 100f);
+                    Assert(AiCore.IsCoverPositionBlockedByReservationCore(IntPtr.Zero, new Vector3(50.4f, 0f, 50f), "UnitedStates_allies", botB, 105f),
+                        "11P Dynamic DestinationWithoutCover reservation must block second bot within 0.4m!");
+                    AiCore.PruneExpiredCoverReservationsCore(100f + AiCore.DynamicCoverReservationTtl + 0.1f);
+                    Assert(AiCore.ActiveCoverReservationCount == 0 &&
+                           !AiCore.IsCoverPositionBlockedByReservationCore(IntPtr.Zero, new Vector3(50.4f, 0f, 50f), "UnitedStates_allies", botB, 120f),
+                        "11P Expired DestinationWithoutCover reservation must prune cleanly!");
+
+                    // 6) ClearCoverReservations zeroes count and map
+                    AiCore.RegisterCoverReservation(botA, cov1, Vector3.zero, "UnitedStates_allies", true, 120f);
+                    AiCore.ClearCoverReservations();
+                    Assert(AiCore.ActiveCoverReservationCount == 0 && !AiCore.IsCombatCoverReservedByOther(cov1, botB, 121f),
+                        "11P ClearCoverReservations must reset count and dictionary cleanly!");
                 }
                 finally
                 {

@@ -1120,23 +1120,32 @@ namespace EasyRed2HumanAI
                         !onNarrowBridge &&
                         scatterOffCooldown &&
                         (!tooFarBehindSquad || immediatePersonalDanger) &&
-                        TryComputeTacticalFallbackPosition(soldier, sq, myPos, myPos + openThreatDir * 20.0f, 6.0f, 10.5f, out Vector3 openScatterPos))
+                        TryComputeTacticalFallbackPosition(soldier, sq, myPos, myPos + openThreatDir * 20.0f, 6.0f, 10.5f, out Vector3 openScatterPos, out CombatCover openScatterCover))
                     {
-                        DestinationWithoutCover openDest = new DestinationWithoutCover(openScatterPos, SoldierPose.Crouch);
-                        AiCore.AssignBotCoverOrDestination(ai, soldier, openDest.Cast<AiDestination>());
-                        if (shGoap != null)
+                        bool assignedScatter = openScatterCover != null &&
+                                               AiCore.AssignBotCoverOrDestination(ai, soldier, openScatterCover.Cast<AiDestination>());
+                        if (!assignedScatter)
                         {
-                            shGoap.Stance.LocalCoverProtectedUntil = now + 4.2f;
-                            shGoap.Goap.NextOpenScatterTime = now + 16.0f;
+                            DestinationWithoutCover openDest = new DestinationWithoutCover(openScatterPos, SoldierPose.Crouch);
+                            assignedScatter = AiCore.AssignBotCoverOrDestination(ai, soldier, openDest.Cast<AiDestination>());
                         }
-                        plan.LockUnitCoverChange = true;
-                        plan.HasMoveOverride = true;
-                        plan.MoveOverrideDest = openScatterPos;
-                        float scatterSq = (openScatterPos - myPos).sqrMagnitude;
-                        if (soldier.m_pose == SoldierPose.Prone && scatterSq > 1.8f * 1.8f)
-                            SetBotPose(ai, soldier, SoldierPose.Crouch, true);
-                        ApplyDesiredMovingPose(ai, soldier, scatterSq, suppression);
-                        GoapPlansExecutedCount++;
+                        if (assignedScatter)
+                        {
+                            Vector3 finalScatterPos = openScatterCover != null ? openScatterCover.GetCoverPosition() : openScatterPos;
+                            if (shGoap != null)
+                            {
+                                shGoap.Stance.LocalCoverProtectedUntil = now + 4.2f;
+                                shGoap.Goap.NextOpenScatterTime = now + 16.0f;
+                            }
+                            plan.LockUnitCoverChange = true;
+                            plan.HasMoveOverride = true;
+                            plan.MoveOverrideDest = finalScatterPos;
+                            float scatterSq = (finalScatterPos - myPos).sqrMagnitude;
+                            if (soldier.m_pose == SoldierPose.Prone && scatterSq > 1.8f * 1.8f)
+                                SetBotPose(ai, soldier, SoldierPose.Crouch, true);
+                            ApplyDesiredMovingPose(ai, soldier, scatterSq, suppression);
+                            GoapPlansExecutedCount++;
+                        }
                     }
                     else if (alreadyMovingToShelter)
                     {
@@ -1283,8 +1292,13 @@ namespace EasyRed2HumanAI
             if (soldier == null)
                 return false;
 
+            string myFac = AiCore.GetCachedFaction(soldier);
+            float now = AiCore.FastTime;
             var unreachable = soldier.nonReachableCovers;
             if (board.FlankLeftCover != null &&
+                AiCore.IsCombatCoverIntact(board.FlankLeftCover) &&
+                !board.FlankLeftCover.IsCoverOccupied(myFac) &&
+                !AiCore.IsCombatCoverReservedByOther(board.FlankLeftCover.Pointer, ptr, now) &&
                 (board.FlankerLeftPtr == IntPtr.Zero || board.FlankerLeftPtr == ptr) &&
                 (unreachable == null || !unreachable.Contains(board.FlankLeftCover.Cast<AiDestination>())))
             {
@@ -1293,6 +1307,9 @@ namespace EasyRed2HumanAI
                 return true;
             }
             if (board.FlankRightCover != null &&
+                AiCore.IsCombatCoverIntact(board.FlankRightCover) &&
+                !board.FlankRightCover.IsCoverOccupied(myFac) &&
+                !AiCore.IsCombatCoverReservedByOther(board.FlankRightCover.Pointer, ptr, now) &&
                 (board.FlankerRightPtr == IntPtr.Zero || board.FlankerRightPtr == ptr) &&
                 (unreachable == null || !unreachable.Contains(board.FlankRightCover.Cast<AiDestination>())))
             {
@@ -1357,7 +1374,26 @@ namespace EasyRed2HumanAI
                     {
                         if (shGoap != null)
                             shGoap.Goap.NextFlankCoverAssignTime = now + 5.5f;
-                        AiCore.AssignBotCoverOrDestination(ai, soldier, chosenCover.Cast<AiDestination>());
+                        if (!AiCore.AssignBotCoverOrDestination(ai, soldier, chosenCover.Cast<AiDestination>()))
+                        {
+                            if (claimedLeft)
+                            {
+                                if (board.FlankerLeftPtr == ptr)
+                                    board.FlankerLeftPtr = IntPtr.Zero;
+                                board.FlankLeftCover = null;
+                            }
+                            else
+                            {
+                                if (board.FlankerRightPtr == ptr)
+                                    board.FlankerRightPtr = IntPtr.Zero;
+                                board.FlankRightCover = null;
+                            }
+                            plan.LockUnitCoverChange = false;
+                            if (shGoap != null)
+                                shGoap.Stance.LocalCoverProtectedUntil = 0f;
+                            plan.PlanExpireTime = 0f;
+                            return;
+                        }
                         plan.HasMoveOverride = flankDistSq > 1.8f * 1.8f;
                         plan.MoveOverrideDest = chosenPos;
                         if (soldier.m_pose == SoldierPose.Prone && flankDistSq > 1.8f * 1.8f)
@@ -2612,6 +2648,9 @@ namespace EasyRed2HumanAI
                 return;
             }
 
+            AiCore.EnsureWorldSnapshot();
+            string advFaction = AiCore.GetCachedFaction(covH, now);
+
             var octree = CoverManager.staticCovers;
             CombatCover bestAdvanceCover = null;
             if (octree != null)
@@ -2623,61 +2662,93 @@ namespace EasyRed2HumanAI
                     float myDistToThreatSq = (threatPos - myPos).sqrMagnitude;
                     var unreachable = soldier.nonReachableCovers;
                     float bestScore = -999f;
-
-                    int count = nearby.Count;
-                    for (int i = 0; i < count; i++)
+                    IntPtr prevQuery = AiCore.BeginCoverQueryForSoldier(soldier.Pointer);
+                    try
                     {
-                        AiDestination dest = nearby[i];
-                        if (dest == null || dest.Pointer == IntPtr.Zero)
-                            continue;
-                        if (unreachable != null && unreachable.Contains(dest))
-                            continue;
+                        int count = nearby.Count;
+                        for (int i = 0; i < count; i++)
+                        {
+                            AiDestination dest = nearby[i];
+                            if (dest == null || dest.Pointer == IntPtr.Zero)
+                                continue;
+                            if (unreachable != null && unreachable.Contains(dest))
+                                continue;
 
-                        CombatCover cc = dest.TryCast<CombatCover>();
-                        if (cc == null || cc.destroyed)
-                            continue;
+                            CombatCover cc = dest.TryCast<CombatCover>();
+                            if (!AiCore.IsCombatCoverIntact(cc))
+                                continue;
 
-                        Vector3 covPos = cc.GetCoverPosition();
-                        float dFromMeSq = (covPos - myPos).sqrMagnitude;
-                        if (dFromMeSq < 5.5f * 5.5f || dFromMeSq > 22.0f * 22.0f)
-                            continue;
+                            Vector3 covPos = cc.GetCoverPosition();
+                            float dFromMeSq = (covPos - myPos).sqrMagnitude;
+                            if (dFromMeSq < 5.5f * 5.5f || dFromMeSq > 22.0f * 22.0f)
+                                continue;
 
-                        float maxBoundDeltaY = isOnBridge ? 1.15f : Mathf.Max(2.8f, Mathf.Sqrt(dFromMeSq) * 0.48f);
-                        if (Mathf.Abs(covPos.y - myPos.y) > maxBoundDeltaY)
-                            continue;
+                            float maxBoundDeltaY = isOnBridge ? 1.15f : Mathf.Max(2.8f, Mathf.Sqrt(dFromMeSq) * 0.48f);
+                            if (Mathf.Abs(covPos.y - myPos.y) > maxBoundDeltaY)
+                                continue;
 
-                        float covDistToThreatSq = (threatPos - covPos).sqrMagnitude;
-                        if (covDistToThreatSq >= myDistToThreatSq - 25.0f || covDistToThreatSq < 8.0f * 8.0f)
-                            continue;
+                            float covDistToThreatSq = (threatPos - covPos).sqrMagnitude;
+                            if (covDistToThreatSq >= myDistToThreatSq - 25.0f || covDistToThreatSq < 8.0f * 8.0f)
+                                continue;
 
-                        float advanceGain = Vector3.Dot(covPos - myPos, threatDir);
-                        if (advanceGain < 4.5f)
-                            continue;
+                            float advanceGain = Vector3.Dot(covPos - myPos, threatDir);
+                            if (advanceGain < 4.5f)
+                                continue;
 
-                        float score = advanceGain - Mathf.Sqrt(dFromMeSq) * 0.25f;
-                        if (score <= bestScore)
-                            continue;
+                            float score = advanceGain - Mathf.Sqrt(dFromMeSq) * 0.25f;
+                            if (score <= bestScore)
+                                continue;
 
-                        if (isOnBridge && !AiCore.IsSafeBridgeDeckStep(myPos, covPos, out _))
-                            continue;
+                            if (isOnBridge && !AiCore.IsSafeBridgeDeckStep(myPos, covPos, out _))
+                                continue;
 
-                        if (AiCore.IsBlindSmokePathHighRisk(covH, myPos, covPos, now, false, false, 0f, out _))
-                            continue;
+                            if (AiCore.IsBlindSmokePathHighRisk(covH, myPos, covPos, now, false, false, 0f, out _))
+                                continue;
 
-                        if (!cc.IsCoverAvailable(threatDir, AiCore.GetCachedFaction(soldier)))
-                            continue;
+                            if (!cc.IsCoverAvailable(threatDir, advFaction))
+                                continue;
 
-                        bestScore = score;
-                        bestAdvanceCover = cc;
+                            AiCore.EvaluateCoverSpotCrowding(
+                                cc.Pointer,
+                                covPos,
+                                advFaction,
+                                soldier.Pointer,
+                                now,
+                                checkLiveSoldiers: true,
+                                out bool exactResv,
+                                out bool hardOverlap,
+                                out float nearestFriendlySq);
+                            if (exactResv || hardOverlap)
+                            {
+                                if (exactResv)
+                                    AiCore.CoverReservationsBlockedCount++;
+                                continue;
+                            }
+
+                            AiCore.ComputeCoverCrowdingPenalty(false, nearestFriendlySq, out float advCrowdMult, out _);
+                            if (advCrowdMult > 1.0f)
+                            {
+                                score -= 10.0f;
+                                if (score <= bestScore)
+                                    continue;
+                            }
+
+                            bestScore = score;
+                            bestAdvanceCover = cc;
+                        }
+                    }
+                    finally
+                    {
+                        AiCore.EndCoverQueryForSoldier(prevQuery);
                     }
                 }
             }
 
-            if (bestAdvanceCover != null)
+            if (bestAdvanceCover != null &&
+                AiCore.AssignBotCoverOrDestination(ai, soldier, bestAdvanceCover.Cast<AiDestination>()))
             {
                 Vector3 advPos = bestAdvanceCover.GetCoverPosition();
                 float advDistSq = (advPos - myPos).sqrMagnitude;
-                AiCore.AssignBotCoverOrDestination(ai, soldier, bestAdvanceCover.Cast<AiDestination>());
                 if (soldier.m_pose == SoldierPose.Prone && advDistSq > 1.8f * 1.8f)
                     SetBotPose(ai, soldier, SoldierPose.Crouch, true);
                 ApplyDesiredMovingPose(ai, soldier, advDistSq, soldier.GetSuppressionValue());
@@ -2705,24 +2776,32 @@ namespace EasyRed2HumanAI
                         bridgeBoundSpot = verifiedParapet;
                     }
 
+                    AiCore.EvaluateCoverSpotCrowding(IntPtr.Zero, bridgeBoundSpot, advFaction, soldier.Pointer, now, checkLiveSoldiers: true, out _, out bool brHardOverlap, out _);
+                    if (brHardOverlap)
+                    {
+                        Vector3 brSide = new Vector3(-threatDir.z, 0f, threatDir.x);
+                        float brSign = ((AiCore.GetDeterministicHash(soldier.Pointer, 419) & 1) == 0) ? 1f : -1f;
+                        for (int bLat = 0; bLat < 2; bLat++)
+                        {
+                            float sideOffset = (bLat == 0 ? brSign : -brSign) * 1.5f;
+                            if (AiCore.IsSafeBridgeDeckStep(myPos, bridgeBoundSpot + brSide * sideOffset, out Vector3 shiftedBridge))
+                            {
+                                AiCore.EvaluateCoverSpotCrowding(IntPtr.Zero, shiftedBridge, advFaction, soldier.Pointer, now, checkLiveSoldiers: true, out _, out bool shiftedOverlap, out _);
+                                if (!shiftedOverlap)
+                                {
+                                    bridgeBoundSpot = shiftedBridge;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+
                     float bridgeDistSq = (bridgeBoundSpot - myPos).sqrMagnitude;
                     if (bridgeDistSq >= 4.5f * 4.5f &&
                         Vector3.Dot(bridgeBoundSpot - myPos, threatDir) >= 3.5f &&
-                        !AiCore.IsBlindSmokePathHighRisk(covH, myPos, bridgeBoundSpot, now, false, false, 0f, out _))
+                        !AiCore.IsBlindSmokePathHighRisk(covH, myPos, bridgeBoundSpot, now, false, false, 0f, out _) &&
+                        CommitDestinationWithoutCoverBound(ai, soldier, sq, covH, ref plan, bridgeBoundSpot, bridgeDistSq, 4.8f, 3.2f, now))
                     {
-                        DestinationWithoutCover bridgeBoundDest = new DestinationWithoutCover(bridgeBoundSpot, SoldierPose.Crouch);
-                        AiCore.AssignBotCoverOrDestination(ai, soldier, bridgeBoundDest.Cast<AiDestination>());
-                        if (soldier.m_pose == SoldierPose.Prone && bridgeDistSq > 1.8f * 1.8f)
-                            SetBotPose(ai, soldier, SoldierPose.Crouch, true);
-                        ApplyDesiredMovingPose(ai, soldier, bridgeDistSq, soldier.GetSuppressionValue());
-                        plan.LockUnitCoverChange = true;
-                        plan.HasMoveOverride = true;
-                        plan.MoveOverrideDest = bridgeBoundSpot;
-                        plan.PlanExpireTime = now + 4.8f;
-                        covH.Emergent.NextPlanTime = Mathf.Max(covH.Emergent.NextPlanTime, now + 3.2f);
-                        covH.Stance.LocalCoverProtectedUntil = now + 4.8f;
-                        GoapPlansExecutedCount++;
-                        TrySayTacticalVoice(soldier, sq, VoiceManager.VoiceClip.imMoving, 0.20f);
                         return;
                     }
                 }
@@ -2764,6 +2843,8 @@ namespace EasyRed2HumanAI
                 float boundLen = 9.5f + ((bHash >> 4) & 7) * 0.42f;
                 bool hasWater = AiCore.TryGetActiveWaterLevel(out float waterY);
                 Vector3 waist = myPos + Vector3.up * 0.55f;
+                bool hasCrowdedFallback = false;
+                Vector3 crowdedFallbackPos = Vector3.zero;
 
                 for (int attempt = 0; attempt < 2; attempt++)
                 {
@@ -2784,25 +2865,59 @@ namespace EasyRed2HumanAI
                     if (AiCore.IsBlindSmokePathHighRisk(covH, myPos, openBoundPos, now, false, false, 0f, out _))
                         continue;
 
-                    float openDistSq = (openBoundPos - myPos).sqrMagnitude;
-                    DestinationWithoutCover openBoundDest = new DestinationWithoutCover(openBoundPos, SoldierPose.Crouch);
-                    AiCore.AssignBotCoverOrDestination(ai, soldier, openBoundDest.Cast<AiDestination>());
-                    if (soldier.m_pose == SoldierPose.Prone && openDistSq > 1.8f * 1.8f)
-                        SetBotPose(ai, soldier, SoldierPose.Crouch, true);
-                    ApplyDesiredMovingPose(ai, soldier, openDistSq, soldier.GetSuppressionValue());
-                    plan.LockUnitCoverChange = true;
-                    plan.HasMoveOverride = true;
-                    plan.MoveOverrideDest = openBoundPos;
-                    plan.PlanExpireTime = now + 4.6f;
-                    covH.Emergent.NextPlanTime = Mathf.Max(covH.Emergent.NextPlanTime, now + 3.0f);
-                    covH.Stance.LocalCoverProtectedUntil = now + 4.6f;
-                    GoapPlansExecutedCount++;
-                    TrySayTacticalVoice(soldier, sq, VoiceManager.VoiceClip.imMoving, 0.20f);
+                    AiCore.EvaluateCoverSpotCrowding(IntPtr.Zero, openBoundPos, advFaction, soldier.Pointer, now, checkLiveSoldiers: true, out _, out bool boundHardOverlap, out _);
+                    if (boundHardOverlap)
+                    {
+                        if (!hasCrowdedFallback)
+                        {
+                            hasCrowdedFallback = true;
+                            crowdedFallbackPos = openBoundPos;
+                        }
+                        continue;
+                    }
+
+                    if (CommitDestinationWithoutCoverBound(ai, soldier, sq, covH, ref plan, openBoundPos, (openBoundPos - myPos).sqrMagnitude, 4.6f, 3.0f, now))
+                        return;
+                }
+
+                if (hasCrowdedFallback &&
+                    CommitDestinationWithoutCoverBound(ai, soldier, sq, covH, ref plan, crowdedFallbackPos, (crowdedFallbackPos - myPos).sqrMagnitude, 4.6f, 3.0f, now))
+                {
                     return;
                 }
             }
 
             plan.PlanExpireTime = Mathf.Min(plan.PlanExpireTime, now + 0.85f);
+        }
+
+        private static bool CommitDestinationWithoutCoverBound(
+            SoldierAI ai,
+            Soldier soldier,
+            Squad sq,
+            AiCore.SoldierFastHandles covH,
+            ref BotGoapPlan plan,
+            Vector3 boundPos,
+            float boundDistSq,
+            float protectDuration,
+            float nextPlanDelay,
+            float now)
+        {
+            DestinationWithoutCover boundDest = new DestinationWithoutCover(boundPos, SoldierPose.Crouch);
+            if (!AiCore.AssignBotCoverOrDestination(ai, soldier, boundDest.Cast<AiDestination>()))
+                return false;
+
+            if (soldier.m_pose == SoldierPose.Prone && boundDistSq > 1.8f * 1.8f)
+                SetBotPose(ai, soldier, SoldierPose.Crouch, true);
+            ApplyDesiredMovingPose(ai, soldier, boundDistSq, soldier.GetSuppressionValue());
+            plan.LockUnitCoverChange = true;
+            plan.HasMoveOverride = true;
+            plan.MoveOverrideDest = boundPos;
+            plan.PlanExpireTime = now + protectDuration;
+            covH.Emergent.NextPlanTime = Mathf.Max(covH.Emergent.NextPlanTime, now + nextPlanDelay);
+            covH.Stance.LocalCoverProtectedUntil = now + protectDuration;
+            GoapPlansExecutedCount++;
+            TrySayTacticalVoice(soldier, sq, VoiceManager.VoiceClip.imMoving, 0.20f);
+            return true;
         }
 
         private static void HandleActiveCasualtyCarryTick(SoldierAI ai, Soldier soldier, IntPtr ptr, float now)

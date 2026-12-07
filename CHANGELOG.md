@@ -5,6 +5,22 @@ For pre-compiled downloads, see **[GitHub Releases](https://github.com/sudraviro
 
 ---
 
+## `v1.0.6` — Two-Tier Cover Reservation & Anti-Stacking System, 1 Hz Cover-Stack Audit & Doctrines/Personalities Guide
+* **Two-Tier Cover Reservation & Spatial Anti-Stacking (`AiCore.WorldQuery.cs`, `StanceAndCoverTactics.cs`, `Plugin.cs`)**:
+  * Added zero-alloc cover reservation registry (`CoverHardOverlapRadius = 1.15m`, `CoverPreferredSpacingRadius = 2.15m`, `CoverHumanPlayerSpacingRadius = 1.05m`, `CoverReservationVerticalTolerance = 1.65m`, single `_coverReservationSlotByCoverPtr` dictionary cleared on scene/cache clear with swap-with-last removal and live refresh inside `EnsureWorldSnapshot`).
+  * Registered `Soldier_CoverPosition_Patch` (`214` Harmony patches) to claim/release cover slots immediately when vanilla assigns or clears `Soldier.CoverPosition`, hardened `CombatCover_IsCoverAvailable_Patch` to reject occupied/reserved spots and spots crowding friendly human players, and updated `AssignBotCoverOrDestination` to return `bool` and abort pathing cleanly whenever native cover assignment rejects an occupied node.
+* **Squad Flank, Fallback, Procedural & Wall-Side Stagger (`TeamNetAndSquadCommand.cs`, `SoldierGoapExecution.cs`, `EmergentRuntimeBridge.cs`, `StanceAndCoverTactics.cs`)**:
+  * Wired reservation checks and lateral tangent staggering across nearby cover searches, vantage/window upgrades, defender perimeter patrol, tank hull escort spots, bridge parapet/pillar spots, squad flank cover selection, emergency/fallback cover claims (`out CombatCover fallbackCover`), procedural micro-cover, forward bounds (`CommitDestinationWithoutCoverBound`), and wall-side sidesteps.
+* **1 Hz Live Cover-Stack Audit & Telemetry (`AiCore.WorldQuery.cs`, `AiCore.cs`, `ConfigMenuAndHud.cs`)**:
+  * Added `AuditCoverStackingPairs` inside `AuditWorldSoldiersForAnomalies` tracking `CoverReservationsBlockedCount`, `CoverStackSameNodePeak`, `CoverStackClosePairsPeak`, `CoverStackCloseSamples`, and `CoverStackAuditTicks`, surfaced as `CovResvBlk` and `CovStk` in `[MatchSummary]`, Heartbeat, and F10 HUD.
+* **Doctrines & Personalities Reference Guide (`docs/doctrines-and-personalities.md`, `README.md`, `.gitignore`)**:
+  * Added a complete, code-verified reference covering all `21` Faction Doctrines, `4` Era/Elite overrides, `3` Terrain modifiers, Japan Gyokusai & Charge Mass gating, `9` Battle Atmosphere Directives, all `30` Role Personalities (spawn weights, H.A.R.M. utility weights, optics/bailout/kamikaze behavior), and deterministic `BotMicroVariance`.
+* **Verification & Live Bench Receipts (`VerifyEmergentEngine.ps1`, `VerifyPhysicsAndAcoustics.ps1`, `Run-LiveBench.ps1`)**:
+  * Verified `214` Harmony patches + `20` NativeDetours + `9` Animator literals (`0` mismatches), `68` dictionaries & `25` sets leak-free, `74/74` `VerifyEmergentEngine.ps1`, `721` assertions in `VerifyPhysicsAndAcoustics.ps1` (new Suite `11P` + source guards), `687` battles (`8,359,489` plans, `0/8` loss counters, `9.3%` stalemates, `99.2%` plausible deaths), `Run-EmergentPathAudit.ps1` `CRITICAL:0 HIGH:0 MEDIUM:0`, and `--review-map` `0` unread config / `0` low-ref state fields.
+  * Confirmed live in `1920x1080` uncapped bench runs (`PatchErrs: 0`) on **Kwajalein** (`205.0 FPS` avg, `ModCPU: 0.60ms/f`, `0` `.NET 6` GCs, `CovResvBlk: 199`, `CovStk: 0/1 (2/47)`) and **Bastogne** (`180.6 FPS` avg, `ModCPU: 0.56ms/f`, `CovResvBlk: 219`, `CovStk: 0/0 (0/47)`).
+
+---
+
 ## `v1.0.5` — Responsive Human Reaction Pipeline, Live Aim-Lock, Close/Acoustic Urgent Wakes & Moving-CQB Fixes
 * **Live `aimingEnemy` Refresh & Single-Authority Human Reaction (`StanceAndCoverTactics.cs`, `FriendlyFireAndYield.cs`, `Plugin.cs`)**:
   * Fixed vanilla's #1 close-range stare deadlock where `SoldierAI.RotateAndFireToward` (`0x18055E6F7`) rotates a bot straight onto a player/target yet refuses to fire for a full extra `SequentialUpdate` queue cycle (`+1.0s–2.0s`) waiting for `SequentialUpdate` (`0x18055FD6E`) to flip `aimingEnemy = true`; `TryRefreshLiveAimingEnemy` now refreshes `aimingEnemy` (and keeps `pointGunEndTime` armed) live once muzzle alignment reaches `<= 20°` (`<= 10m`) / `<= 16°` (`> 10m`).

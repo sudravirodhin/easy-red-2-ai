@@ -1259,8 +1259,20 @@ namespace EasyRed2HumanAI
             float minDist,
             float maxDist,
             out Vector3 fallbackPos)
+            => TryComputeTacticalFallbackPosition(soldier, excludeSquad, fromPos, threatPos, minDist, maxDist, out fallbackPos, out _);
+
+        private static bool TryComputeTacticalFallbackPosition(
+            Soldier soldier,
+            Squad excludeSquad,
+            Vector3 fromPos,
+            Vector3 threatPos,
+            float minDist,
+            float maxDist,
+            out Vector3 fallbackPos,
+            out CombatCover fallbackCover)
         {
             fallbackPos = fromPos;
+            fallbackCover = null;
             if (soldier == null || string.IsNullOrEmpty(soldier.faction))
                 return false;
 
@@ -1327,48 +1339,80 @@ namespace EasyRed2HumanAI
                 if (nearby != null && nearby.Count > 0)
                 {
                     float bestCovDistSq = float.MaxValue;
-                    int nearbyCount = nearby.Count;
-                    for (int i = 0; i < nearbyCount; i++)
+                    CombatCover bestFbCover = null;
+                    float nowFb = AiCore.FastTime;
+                    IntPtr prevFbQuery = AiCore.BeginCoverQueryForSoldier(soldier.Pointer);
+                    try
                     {
-                        AiDestination d = nearby[i];
-                        CombatCover cc = d != null ? d.TryCast<CombatCover>() : null;
-                        if (cc == null)
-                            continue;
-
-                        Vector3 cPos = cc.GetCoverPosition();
-                        if (Mathf.Abs(cPos.y - fromPos.y) > 6.5f)
-                            continue;
-
-                        Vector3 stepVec = cPos - fromPos;
-                        stepVec.y = 0f;
-                        if (stepVec.sqrMagnitude < (minDist * 0.65f) * (minDist * 0.65f) || Vector3.Dot(stepVec.normalized, awayDir) < 0.15f)
-                            continue;
-
-                        if (!cc.IsCoverAvailable(threatDir, soldier.faction))
-                            continue;
-
-                        float covScore = (cPos - searchAnchor).sqrMagnitude;
-                        if (hasFbWater)
+                        int nearbyCount = nearby.Count;
+                        for (int i = 0; i < nearbyCount; i++)
                         {
-                            if (cPos.y <= fbWaterLevel + 0.35f)
-                                covScore += onDryAboveWater ? 2500.0f : 900.0f;
-                            else if (nearWaterline)
+                            AiDestination d = nearby[i];
+                            CombatCover cc = d != null ? d.TryCast<CombatCover>() : null;
+                            if (!AiCore.IsCombatCoverIntact(cc))
+                                continue;
+
+                            Vector3 cPos = cc.GetCoverPosition();
+                            if (Mathf.Abs(cPos.y - fromPos.y) > 6.5f)
+                                continue;
+
+                            Vector3 stepVec = cPos - fromPos;
+                            stepVec.y = 0f;
+                            if (stepVec.sqrMagnitude < (minDist * 0.65f) * (minDist * 0.65f) || Vector3.Dot(stepVec.normalized, awayDir) < 0.15f)
+                                continue;
+
+                            if (!cc.IsCoverAvailable(threatDir, myFac))
+                                continue;
+
+                            AiCore.EvaluateCoverSpotCrowding(
+                                cc.Pointer,
+                                cPos,
+                                myFac,
+                                soldier.Pointer,
+                                nowFb,
+                                checkLiveSoldiers: true,
+                                out bool exactResv,
+                                out bool hardOverlap,
+                                out float nearestFriendlySq);
+                            if (exactResv || hardOverlap)
                             {
-                                if (cPos.y > fromPos.y + 0.35f)
-                                    covScore *= 0.65f;
-                                else if (cPos.y < fromPos.y - 0.35f)
-                                    covScore += 400.0f;
+                                if (exactResv)
+                                    AiCore.CoverReservationsBlockedCount++;
+                                continue;
+                            }
+
+                            AiCore.ComputeCoverCrowdingPenalty(false, nearestFriendlySq, out float fbCrowdMult, out float fbCrowdAdd);
+                            float covScore = (cPos - searchAnchor).sqrMagnitude * fbCrowdMult + fbCrowdAdd;
+                            if (hasFbWater)
+                            {
+                                if (cPos.y <= fbWaterLevel + 0.35f)
+                                    covScore += onDryAboveWater ? 2500.0f : 900.0f;
+                                else if (nearWaterline)
+                                {
+                                    if (cPos.y > fromPos.y + 0.35f)
+                                        covScore *= 0.65f;
+                                    else if (cPos.y < fromPos.y - 0.35f)
+                                        covScore += 400.0f;
+                                }
+                            }
+
+                            if (covScore < bestCovDistSq)
+                            {
+                                bestCovDistSq = covScore;
+                                fallbackPos = cPos;
+                                bestFbCover = cc;
                             }
                         }
-
-                        if (covScore < bestCovDistSq)
-                        {
-                            bestCovDistSq = covScore;
-                            fallbackPos = cPos;
-                        }
+                    }
+                    finally
+                    {
+                        AiCore.EndCoverQueryForSoldier(prevFbQuery);
                     }
                     if (bestCovDistSq < float.MaxValue)
+                    {
+                        fallbackCover = bestFbCover;
                         return true;
+                    }
                 }
             }
 
@@ -1379,6 +1423,25 @@ namespace EasyRed2HumanAI
             float maxNonTerrainDy = Mathf.Clamp(anchorFlatDist * 0.08f, 2.0f, 2.4f);
             if (AiCore.TrySnapWalkableGroundProbe(fromPos, searchAnchor, fbLiftY, fbLiftY * 2.05f, 0.55f, maxNonTerrainDy, hasFbWater, fbWaterLevel, out Vector3 snappedFb))
             {
+                AiCore.EvaluateCoverSpotCrowding(IntPtr.Zero, snappedFb, myFac, soldier.Pointer, AiCore.FastTime, checkLiveSoldiers: true, out _, out bool snapHardOverlap, out _);
+                if (snapHardOverlap)
+                {
+                    Vector3 rightLat = new Vector3(awayDir.z, 0f, -awayDir.x);
+                    float latSignFb = ((AiCore.GetDeterministicHash(soldier.Pointer, 23) & 1) == 0) ? 1f : -1f;
+                    for (int k = 0; k < 2; k++)
+                    {
+                        float sFb = (k == 0 ? latSignFb : -latSignFb) * 2.2f;
+                        if (AiCore.TrySnapWalkableGroundProbe(fromPos, searchAnchor + rightLat * sFb, fbLiftY, fbLiftY * 2.05f, 0.55f, maxNonTerrainDy, hasFbWater, fbWaterLevel, out Vector3 latFb))
+                        {
+                            AiCore.EvaluateCoverSpotCrowding(IntPtr.Zero, latFb, myFac, soldier.Pointer, AiCore.FastTime, checkLiveSoldiers: true, out _, out bool latOverlap, out _);
+                            if (!latOverlap)
+                            {
+                                snappedFb = latFb;
+                                break;
+                            }
+                        }
+                    }
+                }
                 fallbackPos = snappedFb;
                 return true;
             }
@@ -2360,6 +2423,8 @@ namespace EasyRed2HumanAI
             float bestLeftScore = -999f;
             float bestRightScore = -999f;
 
+            AiCore.EnsureWorldSnapshot();
+            float nowFlank = AiCore.FastTime;
             int count = nearby.Count;
             for (int i = 0; i < count; i++)
             {
@@ -2368,7 +2433,7 @@ namespace EasyRed2HumanAI
                     continue;
 
                 CombatCover cc = dest.TryCast<CombatCover>();
-                if (cc == null)
+                if (!AiCore.IsCombatCoverIntact(cc))
                     continue;
 
                 Vector3 covPos = cc.GetCoverPosition();
@@ -2389,15 +2454,34 @@ namespace EasyRed2HumanAI
                 if (!cc.IsCoverAvailable(covToThreatDir, faction))
                     continue;
 
+                AiCore.EvaluateCoverSpotCrowding(
+                    cc.Pointer,
+                    covPos,
+                    faction,
+                    IntPtr.Zero,
+                    nowFlank,
+                    checkLiveSoldiers: true,
+                    out bool exactResv,
+                    out bool hardOverlap,
+                    out float nearestFriendlySq);
+                if (exactResv || hardOverlap)
+                {
+                    if (exactResv)
+                        AiCore.CoverReservationsBlockedCount++;
+                    continue;
+                }
+
                 if (VisionConfig.EnableSmartWallSideCover.Value &&
                     IsPositionOnExposedSideOfWall(covPos, covToThreatDir, null, out _))
                 {
                     continue;
                 }
 
+                AiCore.ComputeCoverCrowdingPenalty(false, nearestFriendlySq, out float flankCrowdMult, out _);
+                float crowdPen = flankCrowdMult > 1.0f ? 12.0f : 0f;
                 float leewardBonus = IsPositionShelteredByFrontCover(covPos, covToThreatDir, null) ? 8.0f : 0f;
                 float side = Vector3.Dot(covPos - squadCenter, rightPerp);
-                float score = angleOffAxis * 0.5f - Mathf.Abs(distToThreat - 18f) * 0.4f + leewardBonus;
+                float score = angleOffAxis * 0.5f - Mathf.Abs(distToThreat - 18f) * 0.4f + leewardBonus - crowdPen;
                 if (side < -2.5f && score > bestLeftScore)
                 {
                     bestLeftScore = score;
