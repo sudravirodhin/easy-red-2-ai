@@ -29,6 +29,7 @@ namespace EasyRed2HumanAI
         private static readonly Dictionary<IntPtr, float> _squadTaskCommittedUntil = new Dictionary<IntPtr, float>(64);
         private static readonly Dictionary<IntPtr, float> _nextTurretFFCheckTime = new Dictionary<IntPtr, float>(64);
         private static readonly Dictionary<IntPtr, float> _turretFFBlockedUntil = new Dictionary<IntPtr, float>(64);
+        public static int ArmorObjectiveStandoffsCount;
 
         // =====================================================================
         // Helper: Sheltered Tank / Vehicle Repair Position (Leeward Hull Cover)
@@ -1397,6 +1398,10 @@ namespace EasyRed2HumanAI
             }
 
             AiCore.VehicleFastHandles vh = AiCore.GetOrCreateVehicleHandles(veh);
+            mainTurret.CheckBullets(out bool mainHasHe, out bool mainHasAp, out bool mainHasFire, out _);
+            bool isPureFlameTank = mainHasFire && !mainHasHe && !mainHasAp;
+            bool armorStandoffEnabled = ModCompat.IsEnabled(VisionConfig.EnableArmorObjectiveStandoff, CompatYieldFlags.CombinedArmsPrioritySupport);
+
             float maxAllowedOffset = Mathf.Max(15.0f, aiVeh.GetCurrentSquadDestinationAreaSize() * 0.84f);
             bool hasMissionFocus = focusSupportSquad != null || (isCounterArmorIntercept && bestFocusScore > -900f);
             bool answeringFarTankSupport = hasMissionFocus && Vector3.Distance(squadDest, bestFocusPos) > maxAllowedOffset;
@@ -1424,13 +1429,23 @@ namespace EasyRed2HumanAI
                     }
                     aiVeh.rerollDestination = true;
                 }
+
+                TryApplyArmorObjectiveStandoff(aiVeh, veh, vh, mainTurret, crewSq, myFaction, isPureFlameTank, armorStandoffEnabled, now);
                 return;
+            }
+
+            if (vh != null)
+            {
+                vh.ObjectiveStandoffActive = false;
+                vh.ObjectiveStandoffHoldUntil = 0f;
             }
 
             Vector3 fromFocusToTank = vehPos - bestFocusPos;
             fromFocusToTank.y = 0f;
             Vector3 standoffDir = fromFocusToTank.sqrMagnitude > 0.25f ? fromFocusToTank.normalized : -veh.transform.forward;
-            float standoffDist = isCounterArmorIntercept ? 82.0f : 38.0f;
+            float standoffDist = isCounterArmorIntercept
+                ? 82.0f
+                : ((armorStandoffEnabled && !isPureFlameTank) ? 65.0f : 38.0f);
             Vector3 desiredDest = bestFocusPos + standoffDir * standoffDist;
             if (Physics.Raycast(
                     new Vector3(desiredDest.x, bestFocusPos.y + 22.0f, desiredDest.z),
@@ -1469,7 +1484,9 @@ namespace EasyRed2HumanAI
                     if (crewSq.order == Order.follow)
                         crewSq.order = Order.defend;
                     crewSq.moveOrderPosition = desiredDest;
-                    crewSq.moveOrderRadius = isTank ? 46.0f : 34.0f;
+                    crewSq.moveOrderRadius = (armorStandoffEnabled && !isPureFlameTank)
+                        ? (isTank ? 22.0f : 20.0f)
+                        : (isTank ? 46.0f : 34.0f);
                 }
 
                 aiVeh.setVehicleDestination = desiredDest;
@@ -1496,6 +1513,275 @@ namespace EasyRed2HumanAI
                         isCounterArmorIntercept
                             ? $"{myFaction} combat vehicle moving to intercept Radio-Net-reported enemy armor."
                             : $"{myFaction} combat vehicle answering friendly tank support radio request.");
+                }
+            }
+        }
+
+        private static void ClearObjectiveStandoffState(AIVehicle aiVeh, AiCore.VehicleFastHandles vh, Squad crewSq)
+        {
+            if (vh == null || !vh.ObjectiveStandoffActive)
+                return;
+
+            vh.ObjectiveStandoffActive = false;
+            vh.ObjectiveStandoffHoldUntil = 0f;
+            if (crewSq != null && !AiCore.HasAnyHumanPlayerInSquad(crewSq))
+            {
+                crewSq.timed_order_end = 0f;
+                if (crewSq.Leader != null &&
+                    (!Photon.Pun.PhotonNetwork.InRoom || AiCore.TryConsumeBotRpcBudget(0.45f)))
+                {
+                    try { crewSq.Leader_OrderAttackCurrentTask(crewSq.Leader); } catch { }
+                }
+            }
+            if (aiVeh != null)
+                aiVeh.rerollDestination = true;
+        }
+
+        private static void TryApplyArmorObjectiveStandoff(
+            AIVehicle aiVeh,
+            Vehicle veh,
+            AiCore.VehicleFastHandles vh,
+            Turret mainTurret,
+            Squad crewSq,
+            string myFaction,
+            bool isPureFlameTank,
+            bool armorStandoffEnabled,
+            float now)
+        {
+            if (!armorStandoffEnabled ||
+                isPureFlameTank ||
+                veh.IsTransportVehicle() ||
+                (veh.TryCast<VehicleTank>() == null && GetVehicleMaxHullArmorMm(veh) < 12.0f) ||
+                crewSq == null ||
+                AiCore.HasAnyHumanPlayerInSquad(crewSq))
+            {
+                ClearObjectiveStandoffState(aiVeh, vh, crewSq);
+                return;
+            }
+
+            SquadTask curTask = crewSq.currentTask;
+            if (curTask == null || curTask.Pointer == IntPtr.Zero)
+            {
+                ClearObjectiveStandoffState(aiVeh, vh, crewSq);
+                return;
+            }
+
+            Vector3 objCenter = curTask.GetTaskDestination();
+            float objRadius = Mathf.Clamp(curTask.GetTaskAreaRadius(), 14.0f, 45.0f);
+            BattleData bd = null;
+            try { bd = BattleManager.GetCurrentBattleData(); } catch { }
+
+            AiCore.EvaluateSquadTaskForFaction(
+                curTask,
+                myFaction,
+                bd,
+                _garrisonAssignedObjectiveBySquad.ContainsKey(crewSq.Pointer),
+                out bool isDefendingObj,
+                out float objCapProg);
+
+            bool isDespOvertime = isDefendingObj && objCapProg >= 0.72f;
+            if (!isDespOvertime && !isDefendingObj && !ConquestEconomy.IsActive && bd != null && bd.invadersTickets > 0 && bd.IsInvaderFaction(myFaction))
+            {
+                float ticketRatio = Mathf.Clamp01(bd.GetRemainingInvaderTickets() / Mathf.Max(40.0f, (float)bd.invadersTickets));
+                if (ticketRatio <= 0.16f)
+                    isDespOvertime = true;
+            }
+
+            if (isDespOvertime)
+            {
+                ClearObjectiveStandoffState(aiVeh, vh, crewSq);
+                return;
+            }
+
+            AiCore.EnsureWorldSnapshot();
+            bool hasFriendlyInfantry = false;
+            bool hasEnemyNearCap = false;
+            float friendlySqLimit = 130.0f * 130.0f;
+            float enemyCapSqLimit = (objRadius + 45.0f) * (objRadius + 45.0f);
+            int wCount = AiCore.WorldSoldierCount;
+            var wSoldiers = AiCore.WorldSoldiers;
+            for (int i = 0; i < wCount; i++)
+            {
+                ref AiCore.SoldierSnapshot ws = ref wSoldiers[i];
+                if (ws.HasSurrendered)
+                    continue;
+                if (AiCore.AreSameSideFactions(myFaction, ws.Faction))
+                {
+                    if (!hasFriendlyInfantry && !ws.IsOnVehicle && (ws.Pos - objCenter).sqrMagnitude <= friendlySqLimit)
+                        hasFriendlyInfantry = true;
+                }
+                else
+                {
+                    if (!hasEnemyNearCap && (ws.Pos - objCenter).sqrMagnitude <= enemyCapSqLimit)
+                        hasEnemyNearCap = true;
+                }
+
+                if (hasFriendlyInfantry && hasEnemyNearCap)
+                    break;
+            }
+
+            if (!hasEnemyNearCap)
+            {
+                for (int c = 0; c < _knownEnemyClusters.Count; c++)
+                {
+                    KnownEnemyCluster cl = _knownEnemyClusters[c];
+                    if (!AiCore.AreSameSideFactions(myFaction, cl.Faction) &&
+                        (cl.Position - objCenter).sqrMagnitude <= enemyCapSqLimit)
+                    {
+                        hasEnemyNearCap = true;
+                        break;
+                    }
+                }
+            }
+
+            if (!hasEnemyNearCap && mainTurret != null && mainTurret.autoPilot != null)
+            {
+                Spottable visTgt = mainTurret.autoPilot.CurrentVisibleTarget;
+                if (AiCore.IsValidAliveSpottable(visTgt) &&
+                    Vector3.Distance(objCenter, visTgt.GetCenterOfUnit()) <= 80.0f)
+                {
+                    hasEnemyNearCap = true;
+                }
+            }
+
+            if (!hasFriendlyInfantry || !hasEnemyNearCap)
+            {
+                ClearObjectiveStandoffState(aiVeh, vh, crewSq);
+                return;
+            }
+
+            Vector3 vehPos = veh.transform.position;
+            float minStandoff = Mathf.Clamp(Mathf.Max(55.0f, objRadius + 24.0f), 55.0f, 80.0f);
+            Vector3 curSetDest = aiVeh.setVehicleDestination;
+            float curDestDistToObj = curSetDest.sqrMagnitude > 0.1f ? Vector3.Distance(curSetDest, objCenter) : 0f;
+            float vehDistToObj = Vector3.Distance(vehPos, objCenter);
+
+            bool needStandoffPullback =
+                curDestDistToObj < (minStandoff - 6.0f) ||
+                vehDistToObj < (minStandoff - 10.0f);
+
+            if (!needStandoffPullback)
+            {
+                if (vh != null && vh.ObjectiveStandoffActive && now >= vh.ObjectiveStandoffHoldUntil)
+                    ClearObjectiveStandoffState(aiVeh, vh, crewSq);
+                return;
+            }
+
+            if (vh != null &&
+                vh.ObjectiveStandoffActive &&
+                now < vh.ObjectiveStandoffHoldUntil &&
+                Vector3.Distance(vh.ObjectiveStandoffAnchor, objCenter) >= (minStandoff - 6.0f))
+            {
+                crewSq.timed_order_end = Mathf.Max(crewSq.timed_order_end, vh.ObjectiveStandoffHoldUntil);
+                if ((aiVeh.setVehicleDestination - vh.ObjectiveStandoffAnchor).sqrMagnitude > 6.0f * 6.0f)
+                {
+                    aiVeh.setVehicleDestination = vh.ObjectiveStandoffAnchor;
+                    aiVeh.rerollDestination = false;
+                }
+                return;
+            }
+
+            Vector3 baseOut = vehPos - objCenter;
+            baseOut.y = 0f;
+            if (baseOut.sqrMagnitude < 4.0f)
+                baseOut = -veh.transform.forward;
+            baseOut.y = 0f;
+            baseOut = baseOut.sqrMagnitude > 0.01f ? baseOut.normalized : Vector3.back;
+
+            float desiredStandoff = Mathf.Clamp(objRadius + 36.0f, 58.0f, 78.0f);
+            float[] candidateAngles = { 0f, -22f, 22f, -42f, 42f };
+            int envMask = AiCore.GetSolidEnvironmentMask();
+            bool hasWater = AiCore.TryGetActiveWaterLevel(out float waterY);
+            IntPtr vehPtr = veh.Pointer;
+            Transform rootTr = veh.transform.root;
+
+            Vector3 bestOverwatch = Vector3.zero;
+            float bestOverwatchScore = -9999f;
+            bool foundOverwatch = false;
+
+            for (int a = 0; a < candidateAngles.Length; a++)
+            {
+                Vector3 dir = Quaternion.Euler(0f, candidateAngles[a], 0f) * baseOut;
+                Vector3 cand = objCenter + dir * desiredStandoff;
+                if (Physics.Raycast(
+                        new Vector3(cand.x, Mathf.Max(vehPos.y, objCenter.y) + 26.0f, cand.z),
+                        Vector3.down,
+                        out RaycastHit gHit,
+                        60.0f,
+                        envMask,
+                        QueryTriggerInteraction.Ignore))
+                {
+                    if (gHit.normal.y < 0.72f)
+                        continue;
+                    cand = gHit.point;
+                }
+                else
+                {
+                    cand.y = vehPos.y;
+                }
+
+                if (hasWater && cand.y <= waterY + 0.35f)
+                    continue;
+
+                Vector3 gunEye = cand + Vector3.up * 2.15f;
+                Vector3 capAim = objCenter + Vector3.up * 1.80f;
+                Vector3 toCap = capAim - gunEye;
+                float losDist = toCap.magnitude;
+                bool hasClearLos = losDist <= 4.0f ||
+                                   !AiCore.RaycastEnvironment(gunEye, toCap / losDist, Mathf.Min(losDist - 3.0f, 85.0f), rootTr, out _);
+
+                float score = (hasClearLos ? 120.0f : 0f) - Vector3.Distance(vehPos, cand) * 0.25f;
+                foreach (var kvp in _claimedVehicleDestinations)
+                {
+                    if (kvp.Key == vehPtr)
+                        continue;
+                    if ((kvp.Value - cand).sqrMagnitude < 16.0f * 16.0f)
+                    {
+                        score -= 45.0f;
+                        break;
+                    }
+                }
+
+                if (score > bestOverwatchScore)
+                {
+                    bestOverwatchScore = score;
+                    bestOverwatch = cand;
+                    foundOverwatch = true;
+                }
+            }
+
+            if (!foundOverwatch)
+                return;
+
+            bool anchorChanged = vh == null || !vh.ObjectiveStandoffActive || (vh.ObjectiveStandoffAnchor - bestOverwatch).sqrMagnitude > 14.0f * 14.0f;
+            if (vh != null)
+            {
+                vh.ObjectiveStandoffActive = true;
+                vh.ObjectiveStandoffHoldUntil = now + 8.0f;
+                vh.ObjectiveStandoffAnchor = bestOverwatch;
+            }
+
+            if (crewSq.order == Order.follow)
+                crewSq.order = Order.defend;
+            crewSq.moveOrderPosition = bestOverwatch;
+            crewSq.moveOrderRadius = 20.0f;
+            crewSq.timed_order_end = Mathf.Max(crewSq.timed_order_end, now + 12.0f);
+
+            if (anchorChanged || (aiVeh.setVehicleDestination - bestOverwatch).sqrMagnitude > 8.0f * 8.0f)
+            {
+                aiVeh.setVehicleDestination = bestOverwatch;
+                aiVeh.rerollDestination = false;
+                _claimedVehicleDestinations[vehPtr] = bestOverwatch;
+
+                if (vh == null || now >= vh.NextStandoffCountTime)
+                {
+                    if (vh != null)
+                        vh.NextStandoffCountTime = now + 15.0f;
+                    ArmorObjectiveStandoffsCount++;
+                    AiCore.LogDebug(
+                        "ArmorStandoff",
+                        $"{myFaction} armor holding {Vector3.Distance(bestOverwatch, objCenter):F0}m overwatch perimeter outside contested objective (LOS={bestOverwatchScore >= 80f}).",
+                        4.0f);
                 }
             }
         }

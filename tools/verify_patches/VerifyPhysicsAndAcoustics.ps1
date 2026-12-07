@@ -84,6 +84,7 @@ $stLines = Get-Content $stFile
 $stStealthPart = Slice-LinesBetween $stLines '^\s*internal static bool EvaluateTacticalStealthCrouch\(' '^\s*internal static bool ShouldBotStealthCrouch\(' -2
 $stProneSafetyPart = Slice-LinesBetween $stLines '^\s*internal static bool EvaluateProneSafetyVsWin\(' '^\s*internal static bool ShouldBotChooseOrStayProneForSafety\(' -2
 $stLofPart = Slice-LinesBetween $stLines '^\s*private static bool HasClearLineOfFireAtHeight\(' '^\s*private static bool TrySidestepWallObstruction\(' -2
+$stHvtPart = Slice-LinesBetween $stLines '^\s*internal static bool DoesFactionTargetUnarmedMedics\(' '^\s*private static bool HasFriendlyCombatArmorWithin\(' -2
 
 $tnLines = Get-Content $tnFile
 $tnEnemyHealSafetyPart = Slice-LinesBetween $tnLines '^\s*internal static bool EvaluateMedicConfidentlySafeForEnemyHeal\(' '^\s*internal static bool IsMedicConfidentlySafeToHealEnemy\(' -2
@@ -985,6 +986,7 @@ $stProneSafetyPart
 $tnEnemyHealSafetyPart
 $thmGrenadeClearancePart
 $stLofPart
+$stHvtPart
 $locVaultArcPart
 
         public static bool TestIsMuzzleBlockedByWall(Soldier shooter, Vector3 targetPos, float dist, bool targetIsVehicle = false) =>
@@ -2533,6 +2535,37 @@ $locVaultArcPart
                     Assert(VisionPatches.TryGetNearestEnemyGunfirePosition(Vector3.zero, "UnitedStates_allies", 250f, 5f, out Vector3 closeGunPos) && closeGunPos.x > 90f &&
                            VisionPatches.TryGetDominantEnemyGunfireDirection(Vector3.zero, "UnitedStates_allies", 250f, 5f, out Vector3 closeGunDir, out _) && closeGunDir.x > 0.9f,
                         "11L Closer 95m rifle shot must still penetrate 110m masked gunfire threshold under artillery blast!");
+
+                    // 11M. Coordinated Banzai Wave Mass & Infantry HVT Priority + Theater Medic Rules
+                    Assert(!VeteranAndTacticsPatches.HasCoordinatedChargeWaveMass(3, 3, true, false, 24f) &&
+                           !VeteranAndTacticsPatches.HasCoordinatedChargeWaveMass(3, 3, true, true, 24f) &&
+                           !VeteranAndTacticsPatches.HasCoordinatedChargeWaveMass(6, 8, false, true, 12f) &&
+                           VeteranAndTacticsPatches.HasCoordinatedChargeWaveMass(5, 5, true, false, 28f) &&
+                           VeteranAndTacticsPatches.HasCoordinatedChargeWaveMass(3, 5, true, true, 24f) &&
+                           VeteranAndTacticsPatches.HasCoordinatedChargeWaveMass(2, 2, true, true, 12f),
+                        "11M Coordinated charge must require mass (>=5 or nearby friendlies >=5), living SL, or <=15m CQB for vanilla charge squads!");
+
+                    Assert(!VeteranAndTacticsPatches.DoesFactionTargetUnarmedMedics("UnitedStates_allies", AiCore.BattleAtmosphereArchetype.None) &&
+                           VeteranAndTacticsPatches.DoesFactionTargetUnarmedMedics("Japan_axis", AiCore.BattleAtmosphereArchetype.PacificBunkerAndNightGyokusai) &&
+                           VeteranAndTacticsPatches.DoesFactionTargetUnarmedMedics("Ussr_allies", AiCore.BattleAtmosphereArchetype.None) &&
+                           VeteranAndTacticsPatches.DoesFactionTargetUnarmedMedics("UnitedStates_allies", AiCore.BattleAtmosphereArchetype.PacificBunkerAndNightGyokusai),
+                        "11M Western Front without brutal theater must spare unarmed medics while Japan/USSR/Pacific target exposed medics!");
+
+                    float rifle50 = VeteranAndTacticsPatches.ComputeInfantryHvtScore(50f, false, false, false, false, false, false, false, false, false, false, 0.5f, false);
+                    float firingMg50 = VeteranAndTacticsPatches.ComputeInfantryHvtScore(50f, true, false, false, false, false, false, false, true, false, false, 0.5f, false);
+                    float atNearArmor50 = VeteranAndTacticsPatches.ComputeInfantryHvtScore(50f, false, true, true, false, false, false, false, false, false, false, 0.5f, false);
+                    float sniperVsSl80 = VeteranAndTacticsPatches.ComputeInfantryHvtScore(80f, false, false, false, true, false, false, false, false, false, true, 0.5f, false);
+                    float sniperVsRifle50 = VeteranAndTacticsPatches.ComputeInfantryHvtScore(50f, false, false, false, false, false, false, false, false, false, true, 0.5f, false);
+                    float westernUnarmedMed = VeteranAndTacticsPatches.ComputeInfantryHvtScore(40f, false, false, false, false, false, false, true, false, false, false, 0.5f, false);
+                    float westernFiringMed = VeteranAndTacticsPatches.ComputeInfantryHvtScore(40f, false, false, false, false, false, false, true, true, false, false, 0.5f, false);
+                    float pacificUnarmedMed = VeteranAndTacticsPatches.ComputeInfantryHvtScore(40f, false, false, false, false, false, false, true, false, false, false, 0.5f, true);
+                    Assert(firingMg50 >= rifle50 + 18f &&
+                           atNearArmor50 >= rifle50 + 18f &&
+                           sniperVsSl80 >= sniperVsRifle50 + 18f &&
+                           westernUnarmedMed < rifle50 &&
+                           westernFiringMed > rifle50 &&
+                           pacificUnarmedMed > rifle50,
+                        $"11M HVT scoring must prioritize MG/AT/SL and enforce theater medic rule (rifle={rifle50:F1}, mg={firingMg50:F1}, at={atNearArmor50:F1}, sl80={sniperVsSl80:F1}, wMed={westernUnarmedMed:F1}, wfMed={westernFiringMed:F1}, pMed={pacificUnarmedMed:F1})!");
                 }
                 finally
                 {

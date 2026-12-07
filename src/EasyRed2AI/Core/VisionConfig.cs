@@ -113,6 +113,12 @@ namespace EasyRed2HumanAI
         public static ConfigEntry<bool> EnableSpecialMunitionsAndSappers;
         public static ConfigEntry<bool> EnableEmergentDecisionEngine;
         public static ConfigEntry<bool> EnableEmergentDebugTelemetry;
+        public static ConfigEntry<bool> EnableArmorObjectiveStandoff;
+        public static ConfigEntry<bool> EnableCoordinatedChargeDiscipline;
+        public static ConfigEntry<bool> EnableProceduralMicroCover;
+        public static ConfigEntry<float> CoverSeekRadiusMeters;
+        public static ConfigEntry<int> CoverDisciplinePreset;
+        public static ConfigEntry<bool> EnableInfantryHvtTargeting;
 
         // 7. Phase 3: Role-Based AI Personalities (3 Archetypes per Infantry & Vehicle Role)
         public static ConfigEntry<bool> EnableRolePersonalities;
@@ -730,6 +736,42 @@ namespace EasyRed2HumanAI
                 "EnableEmergentDebugTelemetry",
                 false,
                 "Diagnostics (Default OFF): emits 30s + match-end emergent signal telemetry summaries ([HARMTelemetry], [HARMMIA], [HARMT3]) to BepInEx/LogOutput.log (default false).");
+
+            EnableArmorObjectiveStandoff = config.Bind(
+                "6. Tactical Self-Preservation & Muzzle Discipline",
+                "EnableArmorObjectiveStandoff",
+                true,
+                "Armor Objective Overwatch Standoff: holds gun tanks and armored vehicles at a 55-80m LOS overwatch perimeter outside contested objectives (and 65m for friendly tankSupport calls) instead of rushing into close infantry CQB, except flamethrower tanks, transports, or wiped-out infantry / overtime desperation.");
+
+            EnableCoordinatedChargeDiscipline = config.Bind(
+                "6. Tactical Self-Preservation & Muzzle Discipline",
+                "EnableCoordinatedChargeDiscipline",
+                true,
+                "Coordinated Banzai & Squad Charge Discipline: requires critical mass (>= 5 alive attackers/nearby friendlies), living Squad Leader, and tight cohesion (~22m) before triggering Banzai/Squad charges or vanilla isChargeSquad surges so isolated 1-3 man remnants fight with stealth & cover instead of solo suicide charges.");
+
+            EnableProceduralMicroCover = config.Bind(
+                "6. Tactical Self-Preservation & Muzzle Discipline",
+                "EnableProceduralMicroCover",
+                true,
+                "Procedural Micro-Cover Fallback: when map-authored static CombatCover nodes are absent (e.g. Pacific jungles, dunes, rocks, berms), probes solid nearby boulders, trees, earthen banks, and wall corners (<= 9.5m) for crouched 3D-LOS-shielded micro-cover.");
+
+            CoverSeekRadiusMeters = config.Bind(
+                "6. Tactical Self-Preservation & Muzzle Discipline",
+                "CoverSeekRadiusMeters",
+                14.0f,
+                "Base search radius (meters, clamped 10-32m; F6 cycles 14m / 20m / 26m) for Infantry CombatCover seeking.");
+
+            CoverDisciplinePreset = config.Bind(
+                "6. Tactical Self-Preservation & Muzzle Discipline",
+                "CoverDisciplinePreset",
+                1,
+                "H.A.R.M. Infantry Cover Discipline preset (0 = Aggressive [push longer under light fire], 1 = Balanced [default], 2 = Cautious [seek cover earlier and hold shelter longer]).");
+
+            EnableInfantryHvtTargeting = config.Bind(
+                "6. Tactical Self-Preservation & Muzzle Discipline",
+                "EnableInfantryHvtTargeting",
+                true,
+                "Infantry High-Value Target (HVT) Priority: prioritizes firing Machine Gunners, AT gunners near friendly armor, Squad Leaders, Radiomen, and Snipers cleanly (stronger for Marksmen and Veterans) with historical theater-aware Medic rules and zero artificial player bias.");
 
             // 7. AI Role Personalities (3 Archetypes per Infantry & Vehicle Role)
             EnableRolePersonalities = config.Bind(

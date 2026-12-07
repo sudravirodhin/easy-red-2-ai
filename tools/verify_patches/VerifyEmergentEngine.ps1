@@ -1065,6 +1065,36 @@ $partB
                     $"{decCovHeavyAdv.Step0} ({decCovHeavyAdv.Reason})");
             }
 
+            // 22. F6 Cover Discipline Preset Sensitivity (Aggressive / Balanced / Cautious)
+            Console.WriteLine("[Group 22] Cover Discipline Preset Sensitivity");
+            {
+                var lightFireInp = new EmergentEngine.EmergentInput
+                {
+                    Now = 140f, InCover = false, CoverAvailable = true,
+                    HasVisibleEnemy = true, VisibleEnemyDist = 45f, CanHarmTarget = 0.60f,
+                    HasObjectiveTask = true, ObjectiveDist = 50f, ObjectiveUrgency = 0.45f,
+                    SmoothedHarmNow = 0.22f, ProjectedHarm = 0.0f, CoverDisciplineMult = 1.32f
+                };
+                var decCautious = EmergentEngine.EvaluateDeliberative(in lightFireInp, in wDefault, default, 140f);
+                var balancedInp = lightFireInp;
+                balancedInp.CoverDisciplineMult = 1.0f;
+                var decBalanced = EmergentEngine.EvaluateDeliberative(in balancedInp, in wDefault, default, 140f);
+                var aggrInp = lightFireInp;
+                aggrInp.CoverDisciplineMult = 0.78f;
+                aggrInp.SmoothedHarmNow = 0.36f;
+                var decAggr = EmergentEngine.EvaluateDeliberative(in aggrInp, in wDefault, default, 140f);
+                var balMidInp = balancedInp;
+                balMidInp.SmoothedHarmNow = 0.36f;
+                var decBalMid = EmergentEngine.EvaluateDeliberative(in balMidInp, in wDefault, default, 140f);
+
+                Check("Cautious CoverDiscipline (1.32x) lowers SeekCover harm threshold below Balanced (1.0x) and Aggressive (0.78x)",
+                    decCautious.Step0 == EmergentEngine.EmergentActionId.SeekCover &&
+                    decBalanced.Step0 != EmergentEngine.EmergentActionId.SeekCover &&
+                    decBalMid.Step0 == EmergentEngine.EmergentActionId.SeekCover &&
+                    decAggr.Step0 != EmergentEngine.EmergentActionId.SeekCover,
+                    $"caut(0.22)={decCautious.Step0} bal(0.22)={decBalanced.Step0} bal(0.36)={decBalMid.Step0} aggr(0.36)={decAggr.Step0}");
+            }
+
             Console.WriteLine("============================================================");
             Console.WriteLine($"VerifyEmergentEngine: {_passed} passed, {_failed} failed");
             return _failed == 0 ? 0 : 1;

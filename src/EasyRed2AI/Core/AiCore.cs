@@ -752,6 +752,7 @@ namespace EasyRed2HumanAI
             public float NextWallSidestepTime;
             public float LocalCoverProtectedUntil;
             public float NextLocalCoverSeekTime;
+            public float NextMicroCoverProbeTime;
             public float CoverSettledUntil;
             public float NextStandCrouchLofCheckTime;
             public float NextIndoorCeilingCountTime;
@@ -812,6 +813,9 @@ namespace EasyRed2HumanAI
             public float MeleeWhiffFallbackUntil;
             public float NextAtCapCheckTime;
             public bool CachedHasUsableAt;
+            public float NextRoleTagRefreshTime;
+            public bool CachedIsMachineGunner;
+            public bool CachedIsSniper;
             public float NextDeadzoneNodeCheckTime;
             public VeteranAndTacticsPatches.FireAndMovementState FireAndMovement;
             public VeteranAndTacticsPatches.RotateAndFireFrameState RotateFireFrame;
@@ -998,6 +1002,10 @@ namespace EasyRed2HumanAI
             public Vector3 RemotePlaneSyncVel;
             public float RemotePlaneSyncReceivedAt;
             public float TankSupportHoldUntil;
+            public bool ObjectiveStandoffActive;
+            public float ObjectiveStandoffHoldUntil;
+            public Vector3 ObjectiveStandoffAnchor;
+            public float NextStandoffCountTime;
             public Vector3 LastTrackedWorldPos;
             public float LastTrackedWorldPosTime;
             public Vector3 EstimatedFlatVel;

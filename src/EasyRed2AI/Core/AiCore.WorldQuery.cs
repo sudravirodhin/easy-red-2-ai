@@ -2875,6 +2875,32 @@ namespace EasyRed2HumanAI
             public bool IsAmmoCarrier;
             public bool CanBorrowAmmo;
             public bool HasHeadgear;
+            public bool IsMachineGunner;
+            public bool IsAntiTank;
+            public bool IsSniper;
+        }
+
+        private static void RefreshSoldierRoleTagsIfNeeded(Soldier u, SoldierFastHandles h, float now)
+        {
+            if (u == null || h == null)
+                return;
+
+            if (now >= h.Combat.NextRoleTagRefreshTime || now < h.Combat.NextRoleTagRefreshTime - 10.0f)
+            {
+                h.Combat.NextRoleTagRefreshTime = now + 4.5f;
+                h.Combat.CachedIsMachineGunner = GetCachedGunnerAndBipod(h, now, out _);
+                bool sniper = u.isMarksMan || u.IsMarksman();
+                if (!sniper)
+                {
+                    GenericGun heldGun = u.GetHeldGun();
+                    if (!ReferenceEquals(heldGun, null) && IsUnityAlive(heldGun))
+                        sniper = heldGun.IsSniperRifle() || heldGun.HasScopeWithMagnification();
+                    if (!sniper && GetCachedOpticZoom(h, now) > 1.05f)
+                        sniper = true;
+                }
+                h.Combat.CachedIsSniper = sniper;
+                VeteranAndTacticsPatches.HasUsableAntiTankCapability(u);
+            }
         }
 
         public static SquadSnapshot[] WorldSquads = new SquadSnapshot[96];
@@ -3108,6 +3134,7 @@ namespace EasyRed2HumanAI
                             if (WorldSoldierCount >= WorldSoldiers.Length)
                                 Array.Resize(ref WorldSoldiers, WorldSoldiers.Length * 2);
 
+                            RefreshSoldierRoleTagsIfNeeded(u, uHandles, now);
                             _seenWorldSoldierPtrs.Add(uHandles.Ptr);
                             WorldSoldiers[WorldSoldierCount++] = new SoldierSnapshot
                             {
@@ -3127,7 +3154,10 @@ namespace EasyRed2HumanAI
                                 IsMedic = IsMedicFast(u),
                                 IsAmmoCarrier = IsAmmoBoxCarrierFast(u),
                                 CanBorrowAmmo = u.CanBorrowAmmo,
-                                HasHeadgear = u.hasHeadgear
+                                HasHeadgear = u.hasHeadgear,
+                                IsMachineGunner = uHandles.Combat.CachedIsMachineGunner,
+                                IsAntiTank = uHandles.Combat.CachedHasUsableAt,
+                                IsSniper = uHandles.Combat.CachedIsSniper
                             };
                             addedUnits++;
                         }
@@ -3293,6 +3323,7 @@ namespace EasyRed2HumanAI
                         if (WorldSoldierCount >= WorldSoldiers.Length)
                             Array.Resize(ref WorldSoldiers, WorldSoldiers.Length * 2);
 
+                        RefreshSoldierRoleTagsIfNeeded(u, dh, now);
                         WorldSoldiers[WorldSoldierCount++] = new SoldierSnapshot
                         {
                             Ptr = dh.Ptr,
@@ -3310,7 +3341,10 @@ namespace EasyRed2HumanAI
                             IsMedic = u.IsMedic(),
                             IsAmmoCarrier = u.IsAmmoBoxCarrier(),
                             CanBorrowAmmo = u.CanBorrowAmmo,
-                            HasHeadgear = u.hasHeadgear
+                            HasHeadgear = u.hasHeadgear,
+                            IsMachineGunner = dh.Combat.CachedIsMachineGunner,
+                            IsAntiTank = dh.Combat.CachedHasUsableAt,
+                            IsSniper = dh.Combat.CachedIsSniper
                         };
                     }
                 }

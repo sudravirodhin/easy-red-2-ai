@@ -918,6 +918,39 @@ namespace EasyRed2HumanAI
                 EmergentRuntimeBridge.RunEmergentCommandNetTick(now);
         }
 
+        internal static bool IsTrueCoordinatedGyokusaiOrBanzaiCondition(
+            in FactionCommandProfile profile,
+            Squad sq,
+            in SquadBlackboard board)
+        {
+            if (ModCompat.IsEnabled(VisionConfig.EnableCoordinatedChargeDiscipline, CompatYieldFlags.TacticalRetreatsAndRegroup))
+            {
+                Soldier ldr = sq != null ? sq.Leader : null;
+                if (!HasCoordinatedChargeMassAndCohesion(sq, ldr, in board))
+                    return false;
+            }
+
+            return IsTrueGyokusaiOrBanzaiCondition(in profile, sq, in board);
+        }
+
+        private static bool HasCoordinatedChargeMassAndCohesion(
+            Squad sq,
+            Soldier leader,
+            in SquadBlackboard board)
+        {
+            bool leaderAlive = !ReferenceEquals(leader, null) && leader != null && AiCore.IsAliveFast(leader);
+            if (!leaderAlive || leader.transform == null)
+                return false;
+
+            Vector3 leaderPos = leader.transform.position;
+            float distToObj = board.HasActiveObjectiveTask ? Vector3.Distance(leaderPos, board.ObjectivePosition) : 999f;
+            bool isVanillaCharge = sq != null && sq.isChargeSquad;
+            if (!HasCoordinatedChargeWaveMass(board.AliveMemberCount, board.NearbyFriendlyCount25m, leaderAlive, isVanillaCharge, distToObj))
+                return false;
+
+            return AreMajorityOfSquadFollowersNearLeader(sq, leader, leaderPos, 22.0f);
+        }
+
         internal static void CheckAndAbortSuicidalAiCharge(Squad sq, Soldier leader, ref SquadBlackboard board, float now)
         {
             if (sq == null || leader == null)
@@ -929,13 +962,34 @@ namespace EasyRed2HumanAI
                 return;
             }
 
-            if (sq.isChargeSquad || AiCore.HasAnyHumanPlayerInSquad(sq))
+            if (AiCore.HasAnyHumanPlayerInSquad(sq))
                 return;
+
+            bool chargeDiscipline = ModCompat.IsEnabled(VisionConfig.EnableCoordinatedChargeDiscipline, CompatYieldFlags.TacticalRetreatsAndRegroup);
+            if (sq.isChargeSquad)
+            {
+                if (!chargeDiscipline || HasCoordinatedChargeMassAndCohesion(sq, leader, in board))
+                    return;
+
+                if (!Photon.Pun.PhotonNetwork.InRoom || AiCore.TryConsumeBotRpcBudget(0.45f))
+                {
+                    board.IsAiChargeOrdered = false;
+                    board.NextAiSquadChargeTime = Mathf.Max(board.NextAiSquadChargeTime, now + 35.0f);
+                    sq.timed_order_end = 0f;
+                    try { sq.Leader_OrderAttackCurrentTask(leader); } catch { }
+                    SoloBanzaisPreventedCount++;
+                    BotActionTrace.RecordEvent(leader, BotTraceEventKind.LeaderBalk, "abort_solo_banzai", board.AliveMemberCount);
+                }
+                return;
+            }
 
             FactionCommandProfile profile = GetFactionCommandProfile(leader.faction);
-            if (IsTrueGyokusaiOrBanzaiCondition(in profile, sq, in board))
+            if (IsTrueCoordinatedGyokusaiOrBanzaiCondition(in profile, sq, in board))
                 return;
 
+            bool soloRemnantCharge = chargeDiscipline &&
+                                     board.IsAiChargeOrdered &&
+                                     !HasCoordinatedChargeMassAndCohesion(sq, leader, in board);
             bool orderedChargeCas = board.IsAiChargeOrdered &&
                                     board.DecayedRecentDeaths >= board.AiChargeBaselineDeaths + 1.65f;
             bool recentHeavyDeaths = board.LastCasualtyTime > 0f && (now - board.LastCasualtyTime) <= 8.0f && board.DecayedRecentDeaths >= 1.65f;
@@ -945,7 +999,7 @@ namespace EasyRed2HumanAI
             float distThreat = board.HasActiveThreat ? Vector3.Distance(leaderPos, board.ThreatPosition) : 999f;
             bool pinnedFar = leaderSupp >= 68.0f && distObj > 20.0f && distThreat > 20.0f;
 
-            if ((orderedChargeCas || recentHeavyDeaths || pinnedFar) && (!Photon.Pun.PhotonNetwork.InRoom || AiCore.TryConsumeBotRpcBudget(0.45f)))
+            if ((soloRemnantCharge || orderedChargeCas || recentHeavyDeaths || pinnedFar) && (!Photon.Pun.PhotonNetwork.InRoom || AiCore.TryConsumeBotRpcBudget(0.45f)))
             {
                 board.IsAiChargeOrdered = false;
                 board.NextAiSquadChargeTime = Mathf.Max(board.NextAiSquadChargeTime, now + 40.0f);
@@ -953,7 +1007,9 @@ namespace EasyRed2HumanAI
                 try { sq.Leader_OrderAttackCurrentTask(leader); } catch { }
                 TrySayTacticalVoice(leader, sq, VoiceManager.VoiceClip.keepYourHeadDown, 0.08f);
                 SquadLeaderBalksCount++;
-                BotActionTrace.RecordEvent(leader, BotTraceEventKind.LeaderBalk, "abort_charge_casualties", distThreat);
+                if (soloRemnantCharge)
+                    SoloBanzaisPreventedCount++;
+                BotActionTrace.RecordEvent(leader, BotTraceEventKind.LeaderBalk, soloRemnantCharge ? "abort_solo_banzai" : "abort_charge_casualties", distThreat);
             }
         }
 
@@ -1917,6 +1973,7 @@ namespace EasyRed2HumanAI
             board.AliveMemberCount = 0;
             board.NearbyEnemyCount42m = 0;
             board.NearbyFriendlyCount42m = 0;
+            board.NearbyFriendlyCount25m = 0;
             board.FriendlyUnitsInsideObjective = 0;
             board.EnemyUnitsInsideObjective = 0;
             board.CloserFriendlyUnitsToObjective = 0;
@@ -2089,16 +2146,26 @@ namespace EasyRed2HumanAI
                         continue;
 
                     int end = sSnap.UnitStartIndex + sSnap.UnitCount;
+                    const float localR25Sq = 25.0f * 25.0f;
                     for (int u = sSnap.UnitStartIndex; u < end; u++)
                     {
                         Vector3 uPos = wSoldiers[u].Pos;
                         if (nearSquad)
                         {
                             Vector3 dL = uPos - sqCenter;
-                            if (dL.x * dL.x + dL.z * dL.z <= localR42Sq && Mathf.Abs(dL.y) <= 14.0f)
+                            float horizSq = dL.x * dL.x + dL.z * dL.z;
+                            if (horizSq <= localR42Sq && Mathf.Abs(dL.y) <= 14.0f)
                             {
-                                if (sameSide) board.NearbyFriendlyCount42m++;
-                                else board.NearbyEnemyCount42m++;
+                                if (sameSide)
+                                {
+                                    board.NearbyFriendlyCount42m++;
+                                    if (horizSq <= localR25Sq)
+                                        board.NearbyFriendlyCount25m++;
+                                }
+                                else
+                                {
+                                    board.NearbyEnemyCount42m++;
+                                }
                             }
                         }
 
@@ -2978,7 +3045,7 @@ namespace EasyRed2HumanAI
 
             FactionCommandProfile profile = GetFactionCommandProfile(leader.faction);
             SoldierPersonality leaderPers = GetPersonality(leader);
-            bool isTrueGyokusai = IsTrueGyokusaiOrBanzaiCondition(in profile, sq, in board);
+            bool isTrueGyokusai = IsTrueCoordinatedGyokusaiOrBanzaiCondition(in profile, sq, in board);
 
             float bestCost = 0.98f;
             int bestAction = 0; // 1 = Charge, 2 = Covert HoldFire, 3 = Follow Column, 4 = Fighting Withdrawal / Regroup
@@ -2986,6 +3053,10 @@ namespace EasyRed2HumanAI
             Vector3 retreatRallyPos = Vector3.zero;
 
             // 1. Evaluate Charge! (sq.Charge) — Short-Range Shock Breach
+            bool chargeDiscipline = ModCompat.IsEnabled(VisionConfig.EnableCoordinatedChargeDiscipline, CompatYieldFlags.TacticalRetreatsAndRegroup);
+            bool chargeMassOk = chargeDiscipline
+                ? HasCoordinatedChargeMassAndCohesion(sq, leader, in board)
+                : board.AliveMemberCount >= 3;
             bool chargeAllowedByDirective = isTrueGyokusai ||
                                             now < board.BarrageSurgeUntil ||
                                             activeT3Lever == EmergentEngine.Tier3NetLever.MassAssault ||
@@ -2995,7 +3066,7 @@ namespace EasyRed2HumanAI
                                             t2Directive == EmergentEngine.Tier2SquadDirective.SquadSmokePush;
             if (chargeAllowedByDirective &&
                 !sq.InChargeTime() &&
-                board.AliveMemberCount >= 3 &&
+                chargeMassOk &&
                 now >= board.NextAiSquadChargeTime &&
                 !AiCore.IsOnBridgeOrNarrowCrossing(leaderPos))
             {
@@ -3718,6 +3789,67 @@ namespace EasyRed2HumanAI
             if (found)
                 relayDist = Mathf.Sqrt(bestSq);
             return found;
+        }
+
+        [HarmonyPatch(typeof(Squad), nameof(Squad.Leader_OrderAttackCurrentTask))]
+        public static class Squad_Leader_OrderAttackCurrentTask_Patch
+        {
+            public static void Prefix(Squad __instance, Soldier __0, out bool __state)
+            {
+                __state = false;
+                if (!VisionConfig.EnableMod.Value ||
+                    !ModCompat.IsEnabled(VisionConfig.EnableCoordinatedChargeDiscipline, CompatYieldFlags.TacticalRetreatsAndRegroup))
+                {
+                    return;
+                }
+
+                if (__instance == null ||
+                    !__instance.isChargeSquad ||
+                    __0 == null ||
+                    !AiCore.IsLocallyOwnedBot(__0) ||
+                    AiCore.HasAnyHumanPlayerInSquad(__instance))
+                {
+                    return;
+                }
+
+                int aliveMembers = 0;
+                var units = __instance.units;
+                if (units != null)
+                {
+                    int uCount = units.Count;
+                    for (int i = 0; i < uCount; i++)
+                    {
+                        Soldier u = units[i];
+                        if (u != null && u.IsAlive && !u.HasSurrended())
+                            aliveMembers++;
+                    }
+                }
+
+                Vector3 leaderPos = __0.transform != null ? __0.transform.position : Vector3.zero;
+                float distToObj = __instance.currentTask != null
+                    ? Vector3.Distance(leaderPos, __instance.currentTask.GetTaskDestination())
+                    : 999f;
+                int nearby25m = aliveMembers;
+                if (_squadBlackboards.TryGetValue(__instance.Pointer, out SquadBlackboard b) && b.NearbyFriendlyCount25m > aliveMembers)
+                    nearby25m = b.NearbyFriendlyCount25m;
+
+                bool leaderAlive = AiCore.IsAliveFast(__0);
+                bool massOk = HasCoordinatedChargeWaveMass(aliveMembers, nearby25m, leaderAlive, isVanillaChargeSquad: true, distToObj);
+                bool cohesive = AreMajorityOfSquadFollowersNearLeader(__instance, __0, leaderPos, 22.0f);
+
+                if (!massOk || (aliveMembers >= 2 && !cohesive))
+                {
+                    __instance.isChargeSquad = false;
+                    __state = true;
+                    SoloBanzaisPreventedCount++;
+                }
+            }
+
+            public static void Postfix(Squad __instance, bool __state)
+            {
+                if (__state && __instance != null)
+                    __instance.isChargeSquad = true;
+            }
         }
     }
 }

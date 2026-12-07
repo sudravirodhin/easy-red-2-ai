@@ -5,6 +5,25 @@ For pre-compiled downloads, see **[GitHub Releases](https://github.com/sudraviro
 
 ---
 
+## `v1.0.3` — Armor Objective Overwatch Standoff, Coordinated Banzai Discipline, Procedural Micro-Cover & Infantry HVT Targeting
+* **Armor Objective Overwatch Standoff (`GroundVehicleTactics.cs`, `AiCore.cs`, `VisionConfig.cs`, `ModCompat.cs`)**:
+  * Added **`[6. Tactical Self-Preservation & Muzzle Discipline] EnableArmorObjectiveStandoff`** (`124` total config options, mapped cleanly to `CompatYieldFlags.CombinedArmsPrioritySupport` and visible in `F6 -> Tab 1`).
+  * Holds gun tanks and armored cars (`TryApplyArmorObjectiveStandoff`) on a ground-snapped LOS overwatch arc **`55–80m`** outside contested objectives and bumps `RadioRequest.tankSupport` standoff `38m -> 65m` while leaving vanilla `AIVehicle.UpdatePath` and `MoveTowardCurrentNodeTank` physics completely untouched (still allows close-in pushes for pure flamethrower tanks, transports/APCs, uncontested caps, wiped-out friendly infantry within `130m`, or overtime desperation).
+* **Coordinated Banzai & Squad Charge Discipline (`GoapDefinitionsAndPlanner.cs`, `TeamNetAndSquadCommand.cs`, `EmergentRuntimeBridge.cs`, `Plugin.cs`)**:
+  * Added **`EnableCoordinatedChargeDiscipline`** (mapped to `CompatYieldFlags.TacticalRetreatsAndRegroup`, visible in `F6 -> Tab 1`) plus `[HarmonyPatch(typeof(Squad), nameof(Squad.Leader_OrderAttackCurrentTask))]` (`212` verified Harmony patches) and `HasCoordinatedChargeWaveMass` / `HasCoordinatedChargeMassAndCohesion`.
+  * Requires critical mass (`>= 5` alive squadmates or `>= 3` backed by `>= 5` nearby friendlies within `25m`), living Squad Leader, and squad cohesion (`<= 22m`) for H.A.R.M. surges and vanilla `Squad.isChargeSquad` orders (`<= 15m` CQB exception for vanilla charge squads `>= 2` alive); aborts stranded `< 4` remnant charges back into stealth/cover in `CheckAndAbortSuicidalAiCharge`, and eases daytime Japan `BayonetBreachCostMult` (`0.62f -> 0.76f`).
+* **Procedural Micro-Cover Fallback & `F6` Cover Controls (`StanceAndCoverTactics.cs`, `EmergentDecisionCore.cs`, `VisionConfig.cs`, `ConfigMenuAndHud.cs`)**:
+  * Added **`EnableProceduralMicroCover`** (`Procedural Micro-Cover Fallback (Rocks / Trees / Berms)`), **`CoverSeekRadiusMeters`** (`14m / 20m / 26m` click-to-cycle), and **`CoverDisciplinePreset`** (`Balanced / Cautious / Aggressive` click-to-cycle wired via `CoverDisciplineMult` into H.A.R.M. `EvaluateDeliberative` `SeekCover`) on `F6 -> Tab 1`.
+  * When static `CombatCover` searches return empty (such as sparse Pacific jungles), `TryFindProceduralMicroCoverSpot` probes solid colliders (`<= 9.5m`) on a `6.5s` per-bot cooldown using a horizontal sweep, downward ground snap, crouched `+0.82m` 3D LOS-break check, clear aim-lane check, and anti-stacking check.
+* **Infantry HVT Target Priority & Historical Theater Medic Rule (`StanceAndCoverTactics.cs`, `AiCore.WorldQuery.cs`)**:
+  * Added **`EnableInfantryHvtTargeting`** (`Infantry HVT Target Priority (MG / AT / SL / Radio)` on `F6 -> Tab 1`) and lazy `4.5s` role tagging on `AiCore.SoldierSnapshot` (`IsMachineGunner`, `IsAntiTank`, `IsSniper`).
+  * Extends `PriorityTargetLockUntil` multi-target selection (`20–160m`, `UnderFire <= 120m` > `CQB <= 18m` > `ComputeInfantryHvtScore`: `Firing MG` / `AT near friendly armor` > `SL` / `Radioman` > `Sniper` > `Rifleman` with zero artificial `IsPlayer` bonus); enforces `DoesFactionTargetUnarmedMedics` so Western Front bots deprioritize unarmed non-firing Medics while firing Medics and Pacific/Eastern theaters (`Japan`, `Ussr`, `China`, `Manchukuo`, `Finland`, `Order227`, `Kessel`) target exposed Medics.
+* **Verification & Live Bench Receipts (`VerifyEmergentEngine.ps1`, `VerifyPhysicsAndAcoustics.ps1`, `tools\bench`)**:
+  * Expanded suites to **`69/69`** in `VerifyEmergentEngine.ps1` (new `[Group 22]` `CoverDisciplinePreset` sensitivity) and **`708`** assertions in `VerifyPhysicsAndAcoustics.ps1` (new Suite `11M`), alongside **`687`** simulated battles (`0/8` loss counters, `99.2%` plausible deaths) and `CRITICAL:0 HIGH:0 MEDIUM:0` in `Run-EmergentPathAudit.ps1`.
+  * Confirmed live in uncapped `1920x1080` bench runs on **Kwajalein** (`18,838` frames, `259.2 FPS`, `ModCPU: 0.56ms/f`, `MicroCov: 15`, `SoloBanzaiBlk: 4`, `PatchErrs: 0`, clean F6 Tab 1 layout screenshot) and **Bastogne** (`13,816` frames, `184.3 FPS`, `ModCPU: 0.45ms/f`, `Net6: 1.39 KB/f`, `0` `.NET 6` GCs, `PatchErrs: 0`).
+
+---
+
 ## `v1.0.2` — Automatic Multi-Mod Compatibility, Non-Destructive `F6` Auto-Yield UI & `AI Rescue System` Live Bridge
 * **21-Mod Audited Ecosystem Auto-Compatibility (`ModCompat.cs`, `Plugin.cs`, `VisionConfig.cs`, `AiCore.cs`)**:
   * Added `[BepInDependency(..., SoftDependency)]` load ordering for `21` community BepInEx plugins and startup `IL2CPPChainloader.Instance.Plugins` detection in `ModCompat.Initialize(Log)` (zero changes to your saved `.cfg` preferences).

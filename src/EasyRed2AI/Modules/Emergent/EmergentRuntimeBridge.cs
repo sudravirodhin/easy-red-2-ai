@@ -645,7 +645,7 @@ namespace EasyRed2HumanAI
                 ? hb.SectorDesperationBias
                 : 0f;
             var facProfile = VeteranAndTacticsPatches.GetFactionCommandProfile(fac);
-            if (VeteranAndTacticsPatches.IsTrueGyokusaiOrBanzaiCondition(in facProfile, sq, in board))
+            if (VeteranAndTacticsPatches.IsTrueCoordinatedGyokusaiOrBanzaiCondition(in facProfile, sq, in board))
                 desp = Mathf.Max(desp, 0.48f);
 
             Soldier sqLeader = !ReferenceEquals(sq, null) && sq != null ? sq.Leader : null;
@@ -1351,6 +1351,9 @@ namespace EasyRed2HumanAI
                 PrisonerSameSquad = prisonerSameSq,
                 AidOverwatchSameSquad = sameSqMedAid || sameSqRepAid,
                 SquadCohesionBonus = cohesionBonus,
+                CoverDisciplineMult = VisionConfig.CoverDisciplinePreset != null
+                    ? (VisionConfig.CoverDisciplinePreset.Value <= 0 ? 0.78f : (VisionConfig.CoverDisciplinePreset.Value >= 2 ? 1.32f : 1.0f))
+                    : 1.0f,
                 PrereqBlockedUntil = h.Emergent.PrereqBlockedUntil,
                 PrereqBlockedAction = (byte)h.Emergent.PrereqBlockedAction,
                 SquadDirective = sqDir,
@@ -2341,7 +2344,7 @@ namespace EasyRed2HumanAI
                     HasIntactRadio = board.IsConnectedToRadioNet,
                     IsVehicleCrew = sqSnap.IsVehicleCrew,
                     LeaderIsSpearhead = pers == VeteranAndTacticsPatches.SoldierPersonality.Leader_Spearhead,
-                    IsGyokusaiOrFinalStand = VeteranAndTacticsPatches.IsTrueGyokusaiOrBanzaiCondition(in prof, sq, in board),
+                    IsGyokusaiOrFinalStand = VeteranAndTacticsPatches.IsTrueCoordinatedGyokusaiOrBanzaiCondition(in prof, sq, in board),
                     SectorDesperationBias = sIdx == 0 ? _side0Desperation : _side1Desperation
                 };
 

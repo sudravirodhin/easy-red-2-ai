@@ -43,6 +43,7 @@ namespace EasyRed2HumanAI
             public int AliveMemberCount;
             public int NearbyEnemyCount42m;
             public int NearbyFriendlyCount42m;
+            public int NearbyFriendlyCount25m;
             public int FriendlyUnitsInsideObjective;
             public int EnemyUnitsInsideObjective;
             public int CloserFriendlyUnitsToObjective;
@@ -246,6 +247,22 @@ namespace EasyRed2HumanAI
                 LeaderAuraMult = 1.0f,
                 SurrenderSuppDelta = 0f
             };
+        }
+
+        internal static bool HasCoordinatedChargeWaveMass(
+            int aliveMembers,
+            int nearbyFriendlies25m,
+            bool leaderAlive,
+            bool isVanillaChargeSquad,
+            float distToObj)
+        {
+            if (!leaderAlive)
+                return false;
+
+            if (isVanillaChargeSquad)
+                return aliveMembers >= 4 || (aliveMembers >= 3 && nearbyFriendlies25m >= 5) || (aliveMembers >= 2 && distToObj <= 15.0f);
+
+            return aliveMembers >= 5 || (aliveMembers >= 3 && nearbyFriendlies25m >= 5);
         }
 
         internal static bool IsTrueGyokusaiOrBanzaiCondition(
@@ -548,7 +565,7 @@ namespace EasyRed2HumanAI
                     p.SuppressionThresholdBase = 25f;
                     p.SmokeCostMult = 0.76f;
                     p.FlankMoveCostMult = 0.78f;
-                    p.BayonetBreachCostMult = 0.62f;
+                    p.BayonetBreachCostMult = 0.76f;
                     p.ScavengeAndResupplyMult = 0.84f;
                     p.ComradeAidAndDragMult = 1.22f;
                     p.AttritionPivotThreshold = 12.0f;
@@ -860,6 +877,7 @@ namespace EasyRed2HumanAI
         public static int BotKillCalloutsCount { get; set; }
         public static int TacticalRetreatsCount { get; private set; }
         public static int SquadLeaderBalksCount { get; private set; }
+        public static int SoloBanzaisPreventedCount { get; private set; }
         public static int FootBotUnsticksCount { get; private set; }
         public static int StuckSurrendersCount { get; private set; }
 

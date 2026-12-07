@@ -164,7 +164,7 @@ namespace EasyRed2HumanAI
 
         private static readonly string[] _bitOwners = new string[BitCount];
         private static readonly List<DetectedModInfo> _detectedMods = new List<DetectedModInfo>(16);
-        private static readonly Dictionary<ConfigEntry<bool>, CompatYieldFlags> _entryToFlag = new Dictionary<ConfigEntry<bool>, CompatYieldFlags>(BitCount);
+        private static readonly Dictionary<ConfigEntry<bool>, CompatYieldFlags> _entryToFlag = new Dictionary<ConfigEntry<bool>, CompatYieldFlags>(BitCount + 4);
 
         private static CompatYieldFlags _detectedYieldMask;
         private static CompatYieldFlags _sessionOverrideMask;
@@ -292,12 +292,14 @@ namespace EasyRed2HumanAI
             MapEntry(VisionConfig.EnableVehicleRoadAndClearPathing, CompatYieldFlags.VehicleRoadAndClearPathing);
             MapEntry(VisionConfig.EnableUrgentVehicleCruiseSpeed, CompatYieldFlags.UrgentVehicleCruiseSpeed);
             MapEntry(VisionConfig.EnableCombinedArmsPrioritySupport, CompatYieldFlags.CombinedArmsPrioritySupport);
+            MapEntry(VisionConfig.EnableArmorObjectiveStandoff, CompatYieldFlags.CombinedArmsPrioritySupport);
             MapEntry(VisionConfig.EnableSmartVehicleAmmoSelection, CompatYieldFlags.SmartVehicleAmmoSelection);
             MapEntry(VisionConfig.EnableProactiveEmplacementStaffing, CompatYieldFlags.ProactiveEmplacementStaffing);
             MapEntry(VisionConfig.EnableAdaptiveAiTickScaling, CompatYieldFlags.AdaptiveAiTickScaling);
             MapEntry(VisionConfig.EnableMacroObjectiveDirector, CompatYieldFlags.MacroObjectiveDirector);
             MapEntry(VisionConfig.EnableAntiStacking, CompatYieldFlags.AntiStacking);
             MapEntry(VisionConfig.EnableTacticalRetreatsAndRegroup, CompatYieldFlags.TacticalRetreatsAndRegroup);
+            MapEntry(VisionConfig.EnableCoordinatedChargeDiscipline, CompatYieldFlags.TacticalRetreatsAndRegroup);
         }
 
         private static void MapEntry(ConfigEntry<bool> entry, CompatYieldFlags flag)

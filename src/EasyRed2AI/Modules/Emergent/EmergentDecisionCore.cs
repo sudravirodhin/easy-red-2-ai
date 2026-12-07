@@ -760,6 +760,7 @@ namespace EasyRed2HumanAI
             public bool PrisonerSameSquad;
             public bool AidOverwatchSameSquad;
             public float SquadCohesionBonus; // [0..1] soft attraction to staying near living squadmates
+            public float CoverDisciplineMult;
 
             // Vehicle-specific
             public bool NeedsTrackOrEngineRepair;
@@ -1366,23 +1367,30 @@ namespace EasyRed2HumanAI
                         curHarm >= 0.22f ? 0.14f : 0.0f,
                         "shelter_wall_side");
                 }
-                else if (!cqbImmediate && !safeInCover && curHarm >= 0.28f)
+                else if (!cqbImmediate && !safeInCover)
                 {
-                    float coverHarmDrop = curHarm * (inp.CoverAvailable ? 0.26f : 0.48f);
-                    float urgency = inp.SmoothedHarmNow >= 0.62f
-                        ? 0.28f
-                        : ((curHarm >= 0.48f && !inp.SmokeActive && !inp.AllyPinningThreat)
-                            ? 0.18f
-                            : (curHarm >= 0.32f ? 0.10f : -0.05f));
-                    ConsiderCandidate(
-                        EmergentActionId.SeekCover,
-                        EmergentActionId.None,
-                        coverHarmDrop,
-                        0.02f,
-                        0f,
-                        coverHarmDrop,
-                        urgency,
-                        "seek_cover");
+                    float disc = inp.CoverDisciplineMult > 0.01f ? inp.CoverDisciplineMult : 1.0f;
+                    float harmMin = disc > 1.05f ? 0.18f : (disc < 0.90f ? 0.42f : 0.28f);
+                    if (curHarm >= harmMin)
+                    {
+                        float coverHarmDrop = curHarm * (inp.CoverAvailable ? 0.26f : 0.48f);
+                        float midUrgencyMin = disc > 1.05f ? 0.20f : (disc < 0.90f ? 0.44f : 0.32f);
+                        float discUrgency = disc > 1.05f ? 0.16f : (disc < 0.90f ? -0.10f : 0.0f);
+                        float urgency = (inp.SmoothedHarmNow >= 0.62f
+                            ? 0.28f
+                            : ((curHarm >= 0.48f && !inp.SmokeActive && !inp.AllyPinningThreat)
+                                ? 0.18f
+                                : (curHarm >= midUrgencyMin ? 0.10f : -0.05f))) + discUrgency;
+                        ConsiderCandidate(
+                            EmergentActionId.SeekCover,
+                            EmergentActionId.None,
+                            coverHarmDrop,
+                            0.02f,
+                            0f,
+                            coverHarmDrop,
+                            urgency,
+                            "seek_cover");
+                    }
                 }
 
                 // 2. SelfBandage (+ 2-3 ply SeekCover / Smoke prerequisite chain + open-field urgency)
