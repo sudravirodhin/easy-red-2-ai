@@ -13,6 +13,8 @@ For pre-compiled downloads, see **[GitHub Releases](https://github.com/sudraviro
 * **Main Menu `F6` Support & Multi-Backend Input Fallback (`ConfigMenuAndHud.cs`, `MapPickerMenu.cs`)**:
   * Extracted unified `VisionPatches.PollModHotkeys(bool inBattle)` and `BattleManager_OnGUI_Patch.DrawStandaloneMenuAndToast()` wired through persistent `MpTransitionBannerBehaviour.Update()` / `OnGUI()`, allowing **`F6`** (Feature Menu), **`F7`** (Dogtag Archive), **`F8`** (Master Toggle), and **`F9`** (Reload Config) to work cleanly on the **Main Menu** as well as in-battle (and as an automatic fallback if another mod suppresses `BattleManager.OnGUI`).
   * Added native `UnityEngine.Input.GetKeyDown(...)` fallback alongside `UnityInput.Current.GetKeyDown(...)` inside an isolated `try/catch` before battle update ticks so neither alternative BepInEx input backends nor unrelated update exceptions can ever drop hotkeys.
+* **4K / High-DPI `F6` Feature Menu Layout Polish (`ConfigMenuAndHud.cs`)**:
+  * Widened the `F6` Feature Menu panel (`panelW: 820 -> 1020`, `colW: 382 -> 482`, `maxScaleW = sw / 1060f`), switched section headers to single-line bold text (`wordWrap = false`) without `=== ===` padding, shortened Tab 1 (`1. H.A.R.M. & Tactics`) and 3 longest toggle labels, and re-centered the 3 bottom action buttons (`300px` each) so no labels clip or wrap at 4K/high-DPI scales.
 * **Mod Stacking Docs Clarification (`README.md`, `docs/`)**:
   * Clarified that full combined-arms/AI overhauls like *Realism Overhaul* overlap on AI, turrets, and vehicles and should not be stacked, while *Stix's Ballistics*, *Gunplay Overhaul*, *Immersive Effects*, *ER2 ImpactFX*, and *Better Scopes* chain cleanly on `v1.0.1` alongside toggleable `F6` ballistics/QoL hooks.
 

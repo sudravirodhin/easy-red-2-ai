@@ -307,7 +307,7 @@ namespace EasyRed2HumanAI
                 : 1.0f;
             float scale = autoScale * userMult;
 
-            float maxScaleW = sw / 850f;
+            float maxScaleW = sw / 1060f;
             float maxScaleH = sh / 704f;
             float maxAllowed = Mathf.Max(0.75f, Mathf.Min(maxScaleW, maxScaleH));
             if (scale > maxAllowed)
@@ -671,7 +671,7 @@ namespace EasyRed2HumanAI
             private static string _cachedMpBtnText = "Open Map Picker (F5)";
             private static readonly string[] _configTabNames =
             {
-                "1. H.A.R.M. & Bot Behaviors",
+                "1. H.A.R.M. & Tactics",
                 "2. Vanilla Fixes",
                 "3. Vision & Realism",
                 "4. Vets & Roles",
@@ -680,13 +680,12 @@ namespace EasyRed2HumanAI
             private static int _cachedUiScalePct = -1;
             private static int _cachedEffScaleX100 = -1;
             private static string _cachedUiScaleHeaderText = "=== 4K / High-DPI UI Scale: 100% (1.00x) ===";
-            private static readonly Dictionary<string, string> _sectionHeaderLabelCache = new Dictionary<string, string>(32, StringComparer.Ordinal);
             private static readonly Dictionary<string, string> _toggleOnLabelCache = new Dictionary<string, string>(96, StringComparer.Ordinal);
             private static readonly Dictionary<string, string> _toggleOffLabelCache = new Dictionary<string, string>(96, StringComparer.Ordinal);
 
             private static void DrawConfigMenu(float virtualW, float virtualH)
             {
-                float panelW = 820f;
+                float panelW = 1020f;
                 float panelH = 684f;
                 float panelX = (virtualW - panelW) * 0.5f;
                 float panelY = (virtualH - panelH) * 0.5f;
@@ -756,8 +755,8 @@ namespace EasyRed2HumanAI
                 }
 
                 float colLeftX = panelX + 20f;
-                float colRightX = panelX + 418f;
-                float colW = 382f;
+                float colRightX = panelX + 518f;
+                float colW = 482f;
                 float rowH = 23f;
                 float startY = panelY + 74f;
                 float yL = startY;
@@ -795,7 +794,7 @@ namespace EasyRed2HumanAI
                         DrawToggleButton(colLeftX, ref yL, colW, rowH, "Buddy Casualty Dragging to Cover / Medic", VisionConfig.EnableBuddyCasualtyDragging);
                         DrawToggleButton(colLeftX, ref yL, colW, rowH, "Shell-Shocked & Skittish Surrender", VisionConfig.EnableShellShockSurrender);
                         DrawToggleButton(colLeftX, ref yL, colW, rowH, "Surrendered Comrade Liberation", VisionConfig.EnableComradeLiberation);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Special Munitions & Sappers (AT/AP Mines, Satchels & Tripods)", VisionConfig.EnableSpecialMunitionsAndSappers);
+                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Special Munitions & Sappers (Mines, Satchels, Tripods)", VisionConfig.EnableSpecialMunitionsAndSappers);
 
                         DrawSectionHeaderWithBundle(colRightX, ref yR, colW, "Infantry Combat, Cover & CQB",
                             VisionConfig.EnableBoundingOverwatch,
@@ -962,7 +961,7 @@ namespace EasyRed2HumanAI
                         }
                         DrawToggleButton(colLeftX, ref yL, colW, rowH, ptfoLabel, VisionConfig.EnableObjectiveTeamplayScoring);
                         bool prevPvpMode = VisionConfig.EnableVanillaPvpMode.Value;
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Vanilla PvP Mode (Disable Local/Ballistics/HUD Advantages)", VisionConfig.EnableVanillaPvpMode);
+                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Vanilla PvP Mode (Disable Local Ballistics/HUD Edge)", VisionConfig.EnableVanillaPvpMode);
                         if (VisionConfig.EnableVanillaPvpMode.Value != prevPvpMode)
                         {
                             VisionConfig.ApplyVanillaPvpMode(VisionConfig.EnableVanillaPvpMode.Value);
@@ -998,7 +997,7 @@ namespace EasyRed2HumanAI
                         DrawToggleButton(colRightX, ref yR, colW, rowH, "Dogtag Collection Archive (F7)", VisionConfig.EnableDogTagArchive);
                         DrawToggleButton(colRightX, ref yR, colW, rowH, "Objective Bar Faction + Side Names", VisionConfig.EnableObjectiveBarFactionNames);
                         DrawToggleButton(colRightX, ref yR, colW, rowH, "Spectator Tactical HUD + Overhead Net (F Cycles)", VisionConfig.EnableSpectatorHudRetention);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Spectator Hovered-Bot H.A.R.M./GOAP Inspector (F Cycles)", VisionConfig.EnableSpectatorBotInspector);
+                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Spectator Hovered-Bot H.A.R.M. Inspector (F Cycles)", VisionConfig.EnableSpectatorBotInspector);
                         DrawToggleButton(colRightX, ref yR, colW, rowH, "Calm Auto Battle Camera (Anti-Thrash & Smooth)", VisionConfig.EnableCalmAutoCamera);
                         DrawToggleButton(colRightX, ref yR, colW, rowH, "64-Char Multiplayer Room Names", VisionConfig.EnableExtendedRoomNames);
                         DrawToggleButton(colRightX, ref yR, colW, rowH, "Host Lobby Welcome MOTD (Joiners)", VisionConfig.EnableLobbyJoinMotd);
@@ -1048,7 +1047,7 @@ namespace EasyRed2HumanAI
                 // Bottom Action Buttons
                 float bottomY = panelY + panelH - 38f;
                 GUI.color = new Color(0.75f, 0.90f, 1.0f, 1.0f);
-                if (GUI.Button(new Rect(panelX + 20f, bottomY, 240f, 26f), "Reload .cfg from Disk (F9)"))
+                if (GUI.Button(new Rect(panelX + 20f, bottomY, 300f, 26f), "Reload .cfg from Disk (F9)"))
                 {
                     Plugin.Instance.Config.Reload();
                     HitchProfiler.RefreshConfigState();
@@ -1059,14 +1058,14 @@ namespace EasyRed2HumanAI
                 }
 
                 GUI.color = new Color(0.85f, 1.0f, 0.85f, 1.0f);
-                if (GUI.Button(new Rect(panelX + 290f, bottomY, 240f, 26f), "Save to .cfg File"))
+                if (GUI.Button(new Rect(panelX + 360f, bottomY, 300f, 26f), "Save to .cfg File"))
                 {
                     Plugin.Instance.Config.Save();
                     ShowToast($"[Battle Hardened v{Plugin.PluginVersion}] Saved configuration to com.antigravity.easyred2.humanai.cfg!");
                 }
 
                 GUI.color = new Color(1.0f, 0.80f, 0.80f, 1.0f);
-                if (GUI.Button(new Rect(panelX + 560f, bottomY, 240f, 26f), _cachedCloseBtnText))
+                if (GUI.Button(new Rect(panelX + 700f, bottomY, 300f, 26f), _cachedCloseBtnText))
                 {
                     _showConfigMenu = false;
                     _lastModOverlayClosedFrame = Time.frameCount;
@@ -1077,14 +1076,25 @@ namespace EasyRed2HumanAI
 
             private static void DrawSectionHeaderWithBundle(float x, ref float y, float width, string title, params ConfigEntry<bool>[] bundleEntries)
             {
-                if (!_sectionHeaderLabelCache.TryGetValue(title, out string headerLabel))
+                GUIStyle lblStyle = GUI.skin != null ? GUI.skin.label : null;
+                bool oldWrap = false;
+                FontStyle oldFontStyle = FontStyle.Normal;
+                if (lblStyle != null)
                 {
-                    headerLabel = $"=== {title} ===";
-                    _sectionHeaderLabelCache[title] = headerLabel;
+                    oldWrap = lblStyle.wordWrap;
+                    oldFontStyle = lblStyle.fontStyle;
+                    lblStyle.wordWrap = false;
+                    lblStyle.fontStyle = FontStyle.Bold;
                 }
 
                 GUI.color = new Color(0.55f, 0.82f, 1.0f, 1.0f);
-                GUI.Label(new Rect(x, y, width - 96f, 20f), headerLabel);
+                GUI.Label(new Rect(x, y, width - 96f, 20f), title);
+
+                if (lblStyle != null)
+                {
+                    lblStyle.wordWrap = oldWrap;
+                    lblStyle.fontStyle = oldFontStyle;
+                }
 
                 GUI.color = new Color(0.45f, 0.95f, 0.52f, 0.92f);
                 if (GUI.Button(new Rect(x + width - 92f, y - 1f, 44f, 19f), "ALL"))
