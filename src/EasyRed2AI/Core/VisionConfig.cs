@@ -246,13 +246,13 @@ namespace EasyRed2HumanAI
                 "0. General",
                 "EnableNativeDetours",
                 true,
-                "Performance & Mod Compatibility (Win64, Restart Required): Use Win64 native INativeDetour trampolines on the 20 hottest AI/pathing/vehicle-AI hooks for minimal CPU and zero GC overhead. Shared FX, ballistics, audio, and HUD hooks always use Harmony chaining. Set to false if stacking other AI or vehicle overhaul mods for 100% HarmonyX chaining across all hooks.");
+                "Performance & Mod Compatibility (Win64, Restart Required): Use Win64 native INativeDetour trampolines on uncontested hot AI/pathing/vehicle-AI hooks for minimal CPU and zero GC overhead. Shared targets patched by another mod automatically fall back per-method to HarmonyX chaining; set false for manual 100% HarmonyX mode (hot A* Harmony wrappers are skipped when disabled).");
 
             EnableAutoModCompatibility = config.Bind(
                 "0. General",
                 "EnableAutoModCompatibility",
                 true,
-                "Auto-Compatibility (Recommended): Automatically detects installed companion & overhaul BepInEx mods at startup and non-destructively yields overlapping hooks (plus switches Win64 NativeDetours to 100% HarmonyX chaining if heavy overhauls are present) without modifying your saved .cfg preferences.");
+                "Auto-Compatibility (Recommended): Automatically detects installed companion & overhaul BepInEx mods at startup, yields overlapping functional subsystems cleanly without touching your saved .cfg preferences, and falls back to HarmonyX only on specific detour targets touched by another mod.");
 
             UiScaleMultiplier = config.Bind(
                 "0. General",

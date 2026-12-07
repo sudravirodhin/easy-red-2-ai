@@ -1320,7 +1320,7 @@ namespace EasyRed2HumanAI
                         if (ModCompat.IsAutoCompatEnabled != prevAutoCompat)
                         {
                             ModCompat.RefreshActiveMask();
-                            string extra = ModCompat.HasHeavyOverhaul ? " Restart Easy Red 2 to apply NativeDetour change." : "";
+                            string extra = ModCompat.HasHeavyOverhaul ? " Restart Easy Red 2 to apply startup hook changes." : "";
                             ShowToast(ModCompat.IsAutoCompatEnabled
                                 ? $"Auto-Mod Compatibility ON ({ModCompat.ActiveYieldedHookCount} hooks yielded).{extra}"
                                 : $"Auto-Mod Compatibility OFF (all toggles under manual control).{extra}");

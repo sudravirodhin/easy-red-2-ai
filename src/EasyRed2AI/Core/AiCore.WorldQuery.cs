@@ -18,6 +18,7 @@ namespace EasyRed2HumanAI
             public GrenadeType Type;
             public float MaxPenetration;
             public float ExplosionRadius;
+            public float ExplosionDamage;
             public bool IsPressureMine;
             public bool IsAtMine;
             public bool IsApMine;
@@ -1600,6 +1601,54 @@ namespace EasyRed2HumanAI
                 return false;
             }
             return RaycastEnvironment(start, VecScale(in delta, 1f / len), len, ignoreRoot, out envHit, ignoreVehicles);
+        }
+
+        public static Vector3 EvaluateParabolicArcPoint(Vector3 start, Vector3 end, float apexHeight, float t)
+        {
+            float clampedT = t < 0f ? 0f : (t > 1f ? 1f : t);
+            Vector3 p = Vector3.Lerp(start, end, clampedT);
+            p.y += 4.0f * clampedT * (1.0f - clampedT) * apexHeight;
+            return p;
+        }
+
+        public static bool IsThrowableArcClearOfObstacles(
+            Vector3 throwerPos,
+            Vector3 targetPos,
+            Transform ignoreRoot,
+            bool isLethal,
+            out Vector3 blockedPoint)
+        {
+            Vector3 start = new Vector3(throwerPos.x, throwerPos.y + 1.45f, throwerPos.z);
+            Vector3 end = new Vector3(targetPos.x, targetPos.y + 0.45f, targetPos.z);
+            float dx = targetPos.x - throwerPos.x;
+            float dz = targetPos.z - throwerPos.z;
+            float flatDist = Sqrt(dx * dx + dz * dz);
+            if (flatDist < 0.25f)
+            {
+                blockedPoint = start;
+                return false;
+            }
+
+            float apexHeight = Clamp(flatDist * 0.22f, 1.35f, 6.5f);
+            int maxSegs = isLethal ? 3 : 2;
+            Vector3 prev = start;
+            for (int seg = 0; seg < 4; seg++)
+            {
+                float nextT = (seg + 1) * 0.25f;
+                Vector3 next = EvaluateParabolicArcPoint(start, end, apexHeight, nextT);
+                if (seg < maxSegs || (!isLethal && flatDist * nextT <= 4.5f))
+                {
+                    if (LinecastEnvironment(prev, next, ignoreRoot, out RaycastHit hit))
+                    {
+                        blockedPoint = hit.point;
+                        return false;
+                    }
+                }
+                prev = next;
+            }
+
+            blockedPoint = default;
+            return true;
         }
 
         public static bool HasLowCeilingOverhead(Vector3 feetPos, float maxHeight = 2.6f)
@@ -4031,6 +4080,7 @@ namespace EasyRed2HumanAI
                     info.Type = ig.grenadeType;
                     info.MaxPenetration = ig.explosionMaxPenetration;
                     info.ExplosionRadius = ig.explosionRadius;
+                    info.ExplosionDamage = ig.explosionDamage;
                     info.IsAtMine = info.Fuse == FuseType.VehiclePressionFuse;
                     info.IsApMine = info.Fuse == FuseType.InfantryPressionFuse;
                     info.IsPressureMine = info.IsAtMine || info.IsApMine;
@@ -4116,6 +4166,49 @@ namespace EasyRed2HumanAI
         public static bool IsSatchelOrHeavyDemoItem(VirtualItem vi)
         {
             return TryGetThrowablePrefabInfo(vi, out ThrowablePrefabInfo info) && info.IsSatchelOrHeavyDemo;
+        }
+
+        public static bool IsWhitePhosphorusItem(VirtualItem vi)
+        {
+            return TryGetThrowablePrefabInfo(vi, out ThrowablePrefabInfo info) &&
+                   info.IsValid &&
+                   info.Type == GrenadeType.phosporusGrenade;
+        }
+
+        public static bool IsNonLethalSmokeItem(VirtualItem vi)
+        {
+            if (ReferenceEquals(vi, null) || vi == null || vi.Pointer == IntPtr.Zero)
+                return false;
+            if (vi.TryCast<VirtualSmokeGrenade>() == null)
+                return false;
+            if (TryGetThrowablePrefabInfo(vi, out ThrowablePrefabInfo info) && info.IsValid)
+            {
+                if (info.Type == GrenadeType.phosporusGrenade ||
+                    info.Type == GrenadeType.ATGrenade ||
+                    info.Type == GrenadeType.infantryGrenate ||
+                    info.ExplosionDamage > 1.0f)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        public static VirtualItem FindNonLethalSmokeInInventory(InventoryManager inv)
+        {
+            var invInner = inv != null ? inv.inventory : null;
+            var items = invInner != null ? invInner.items : null;
+            if (items == null)
+                return null;
+
+            int count = items.Count;
+            for (int i = 0; i < count; i++)
+            {
+                VirtualItem vi = items[i];
+                if (IsNonLethalSmokeItem(vi))
+                    return vi;
+            }
+            return null;
         }
 
         /// <summary>

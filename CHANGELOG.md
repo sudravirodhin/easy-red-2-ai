@@ -5,6 +5,51 @@ For pre-compiled downloads, see **[GitHub Releases](https://github.com/sudraviro
 
 ---
 
+## `v1.1.1` — Community Hotfix & Tactician's Map Overhaul
+
+### 1. Tactician's `M`-Map Overhaul (`2ndarium`, `vros`)
+* **Viewport Clipping & Bounds Guards (`SquadMapAndWorldMarkers.cs`)**:
+  * Resolved `MiniMapGUI`'s viewport container (`mapViewportForRectZoom` / parent `Mask` or `RectMask2D`), enforced Cohen-Sutherland `ClipSegmentToRect` + `GUI.BeginClip(clipRect)` so arrows, badges, and HQ lines can never escape map borders, and filtered `(0,0)` / uninitialized routes from spawning stray origin-to-corner streaks.
+* **Semantic Zoom LOD (`CMD VIEW` vs `SQUAD VIEW`) & Hand-Drawn WWII Frontline Symbols (`build.ps1`, `Assets/MapIconsAtlas.bin`, `SquadMapAndWorldMarkers.cs`)**:
+  * Zoomed out (`< 1.65x`), `BuildMacroCommanderClusters` consolidates co-located squads with matching orders into Commander arrows & objective clusters (`3x PUSH`, `2x FLANK`, defensive arcs). Zoomed in (`>= 1.65x`), routes expand cleanly into individual squad movements and callsigns.
+  * Embedded `2ndarium`'s hand-drawn WWII frontline & route symbols (`MapIconsAtlas.bin`, `512x768` compressed raw alpha atlas) directly inside `EasyRed2HumanAI.dll` (zero external PNG assets), rendered in WWII grease-pencil inks (navy, ochre, crimson, slate, olive, charcoal) with subtle parchment halos.
+
+### 2. White Phosphorus Smoke Exclusion & 4-Segment Parabolic Throwable Arc Check (`2ndarium`)
+* **No Friendly WP Self-Burns (`AiCore.WorldQuery.cs`, `AiCore.cs`, `TeamNetAndSquadCommand.cs`, `SoldierGoapExecution.cs`, `EmergentRuntimeBridge.cs`, `CloseCombatAndSupport.cs`)**:
+  * Strictly excluded `GrenadeType.phosporusGrenade` via `IsWhitePhosphorusItem` / `IsNonLethalSmokeItem` / `FindNonLethalSmokeInInventory` across all defensive squad/individual smoke checks and corpse scavenging, and enforced `>= 14m` AI / `>= 17m` friendly-player burn clearance on offensive WP throws.
+* **Solid Parabolic Trajectory Check (`AiCore.WorldQuery.cs`, `VeterancyAndPersonalities.cs`, `ThreatMemoryAndWatchSectors.cs`)**:
+  * Added shared 4-segment `EvaluateParabolicArcPoint` / `IsThrowableArcClearOfObstacles` obstacle checks across all AI frag, smoke, WP, and AT throws—including vanilla AI `Soldier.Throw` prefixes—so bots no longer bounce grenades/smoke off doorways, ceilings, beams, or trenches back onto their own squad.
+
+### 3. Close-Range Under-Fire Ambush Fight-Back (`AiCore.cs`, `EmergentDecisionCore.cs`, `EmergentRuntimeBridge.cs`, `LocomotionAndVaulting.cs` — `TheCalcMan`)
+* When ambushed at close range (`<= 16m`, armed, non-armor) with no shelter within a quick `2.5m` sidestep (`HasImmediateSidestepCover == false`), H.A.R.M. now halts movement and commits to `HoldAndFight` (`close_ambush_fight_back`) turning immediately toward `UnderFireFromPos` at normal human turn speed and keeping the genuine `0.12s–0.28s` CQB reflex floor intact (zero aimbot/ESP). Mid-range (`16–30m`) open-field under-fire also penalizes sprinting `> 8m` with backs turned (`under_fire_orient_engage`).
+
+### 4. Ammo Carrier `PushAmmoDrop` Fix (`AiCore.cs`, `EmergentRuntimeBridge.cs` — `maggotnum`)
+* Changed ammo carrier drop triggers from routine mid-mag reloads to actual depleted reserve ammo (`Soldier.IsOutOfAmmosFor(allyGun)`), gated out of active incoming fire, and added a `25s` per-carrier drop cooldown so gunfire alone never floods the field with ammo boxes.
+
+### 5. Tactical Reload Cancel Trio (`PlayerVisualsAndReloadQoL.cs`, `Plugin.cs` — `Se7enupMustang`, `TheCalcMan`, `maggotnum`)
+* **MG42 Barrel-Swap Immunity (`GenericGun_ChangeBarrell_Patch`)**: Tracked `GenericGun.ChangeBarrell` (`_ChangeBarrell_d__176`) so overheat barrel swaps can never be reload-canceled to bypass swap animations.
+* **Instant Reload Audio Cutoff (`GenericGun_PlayMechanicalSound_Patch`, `SoundManager_SpawnAndPlay_ReloadAudio_Patch`)**: Tracked mechanical sound emitters spawned through `SoundManager.SpawnAndPlay` in a zero-alloc 4-slot ring and `.Stop()`ped active reload sounds immediately on cancel or single-bullet fire-interrupt.
+* **Fresh-Sprint Guard & Bolt-Action Exclusion**: Sprint-cancel now requires a fresh Sprint press *after* reload starts (held `0.22s`, never canceling from an already-held `Shift` key) and excludes manual bolt-action (`isManualBoltOperated`) and single-bullet reloads from sprint-cancel while preserving Switch / Melee / Throw / Vault / Bipod-Dismount & Fire-interrupt.
+
+### 6. Per-Method Smart `NativeDetours` & A* Harmony Skip (`AiCore.cs`, `ModCompat.cs`, `VisionConfig.cs`, `Plugin.cs` — `lovlxshed`)
+* Replaced the blanket `HeavyOverhaul` shutdown of all `20` Win64 native detours with per-method `Harmony.GetPatchInfo()` conflict inspection (`CanInstallSmartNativeDetour`), keeping Win64 `INativeDetour` speed on uncontested methods and falling back to HarmonyX chaining only on methods touched by another mod.
+* Skipped installing expensive managed HarmonyX wrappers on A* node hot-paths (`A_f.EnqueueOrUpdateOpenNode`, `A_f.CanSkipStringPullNode`) whenever `VehicleRoadAndClearPathing` is yielded or `EnableNativeDetours = false`, protecting multi-mod CPU headroom (`ModCompat` shows e.g. `20/20 NativeDetours` alongside overhauls).
+
+### Community Credits
+* Special thanks to **`2ndarium`** (hand-drawn WWII frontline & route symbol pack, `M`-map bounds report, WP smoke/trajectory feedback), **`vros`** (`M`-map semantic zoom LOD suggestion), **`TheCalcMan`** (close-ambush fight-back & persistent reload sound report), **`maggotnum`** (ammo carrier under-fire drop & bolt-action sprint-cancel feedback), **`Se7enupMustang`** (MG42 barrel-swap reload-cancel report), and **`lovlxshed`** (ACM + Battle Hardened multi-mod FPS profiling).
+
+### Release Status & Verification Receipts (`v1.1.1`)
+* **Release Status:** Passes all automated QA, static IL2CPP/leak audits, `687`-battle deterministic simulations, dual-zoom visual checks, and live `1920x1080` uncapped benchmarks (`PatchErrs: 0`); **pending live human & Co-op playtest feedback**.
+* **Static & IL2CPP Safety (`.\build.ps1`):** `219` HarmonyPatch signatures (`6` coroutine watch-list hooks, `0` mismatches), `20` NativeDetours (`0` mismatches), `9` Animator literals (`0` mismatches), `68` static `IntPtr` dicts & `25` sets (`0` leaks), `12` Co-op bot-RPC sites (`0` unthrottled), `0` IL2CPP footguns, and `--review-map --section dead` (`0` unread config keys, `0` low-ref state fields).
+* **Offline Suites (`.\build.ps1 -Test`):** `85/85` `VerifyEmergentEngine.ps1` (`25` test groups), `731` assertions in `VerifyPhysicsAndAcoustics.ps1` (`0` failures), `687` simulated battles (`8,302,579` plans, `0/8` loss counters across `7,196` live-state audits, `8/8` determinism, `229/229` emergence, `9.5%` stalemates `65/687`, `99.2%` plausible deaths across `366,829` deaths), and `Run-EmergentPathAudit.ps1` (`CRITICAL:0 HIGH:0 MEDIUM:0`).
+* **Live Uncapped `1920x1080` Bench (`PatchErrs: 0`, `0` mod exceptions):**
+  * **Stalingrad Rework (`NativeDetours: 20`):** `10,046` frames, **`223.3 FPS`** (`4.48ms` avg, `P99 107 FPS / 9.4ms`, `ModCPU: 0.49ms/f`, `Net6: 1.32 KB/f`, `2` GCs).
+  * **Belgian Ardennes (`NativeDetours: 20`):** `6,891` frames, **`153.3 FPS`** (`6.52ms` avg, `P99 79 FPS / 12.6ms`, `ModCPU: 0.59ms/f`, `Net6: 2.15 KB/f`, `1` GC).
+  * **Stalingrad Rework (`EnableNativeDetours = false`, `100% HarmonyX`, `SkippedHotHooks: 2`):** `7,430` frames, **`248.0 FPS`** (`4.03ms` avg, `P99 121 FPS / 8.3ms`, `ModCPU: 0.43ms/f`, `Net6: 1.92 KB/f`, `0` GCs).
+  * **Dual-Zoom `UiShowcase` (`Stalingrad Rework`):** `9,719` frames, **`217.2 FPS`** (`ModCPU: 0.73ms/f`, `PatchErrs: 0`), visually verifying zoomed-out `CMD VIEW (1.00x)` & zoomed-in `SQUAD VIEW (2.60x)` with embedded `2ndarium` frontline/route symbols, single-line callsign badges, and strict viewport clipping.
+
+---
+
 ## `v1.1.0` — Playtest Polish, Welcome Field Guide, Radio-Gated `M`-Map HQ Net, Kuribayashi Late-War Doctrine, Nation Specials & Building Strongpoints
 
 ### Pillar 1 — Playtest Fixes (`2ndarium` Co-op Session & 92-Min Live Audit)

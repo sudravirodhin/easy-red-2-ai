@@ -1466,7 +1466,7 @@ namespace EasyRed2HumanAI
                     if (__0 == null)
                         return true;
 
-                    if (__0.TryCast<VirtualSmokeGrenade>() != null)
+                    if (AiCore.IsNonLethalSmokeItem(__0))
                     {
                         bool allowSmoke = TryHandleBotSmokeThrowAim(__instance, __0, ref __1);
                         if (allowSmoke)
@@ -1540,12 +1540,18 @@ namespace EasyRed2HumanAI
                         float dist = Vector3.Distance(h.Tr.position, targetPos);
                         float reqSafeRadius = 11.5f;
                         if (AiCore.TryGetThrowablePrefabInfo(__0, out AiCore.ThrowablePrefabInfo tInfo) &&
-                            tInfo.IsValid &&
-                            tInfo.ExplosionRadius > 0.1f)
+                            tInfo.IsValid)
                         {
-                            reqSafeRadius = Mathf.Max(11.5f, tInfo.ExplosionRadius + 3.5f);
-                            if (tInfo.IsSatchelOrHeavyDemo)
-                                reqSafeRadius = Mathf.Max(reqSafeRadius, 16.0f);
+                            if (tInfo.Type == GrenadeType.phosporusGrenade)
+                            {
+                                reqSafeRadius = Mathf.Max(14.0f, tInfo.ExplosionRadius + 5.0f);
+                            }
+                            else if (tInfo.ExplosionRadius > 0.1f)
+                            {
+                                reqSafeRadius = Mathf.Max(11.5f, tInfo.ExplosionRadius + 3.5f);
+                                if (tInfo.IsSatchelOrHeavyDemo)
+                                    reqSafeRadius = Mathf.Max(reqSafeRadius, 16.0f);
+                            }
                         }
                         if (!IsSafeToThrowGrenadeAt(__instance, targetPos, dist, reqSafeRadius))
                         {

@@ -218,6 +218,7 @@ $cscArgs = @(
     "/r:$dotnetDir\System.Runtime.dll",
     "/r:$dotnetDir\System.Collections.dll",
     "/r:$dotnetDir\System.IO.FileSystem.dll",
+    "/r:$dotnetDir\System.IO.Compression.dll",
     "/r:$dotnetDir\System.Threading.dll",
     "/r:$dotnetDir\System.Threading.Thread.dll",
     "/r:$dotnetDir\netstandard.dll",
@@ -244,7 +245,12 @@ $cscArgs = @(
     "/r:$interopDir\PhotonUnityNetworking.dll",
     "/r:$interopDir\Assembly-CSharp.dll",
     "/out:$buildDir\EasyRed2HumanAI.dll"
-) + $sourceFiles
+)
+$mapIconsAsset = Join-Path $workspace "src\EasyRed2AI\Assets\MapIconsAtlas.bin"
+if (Test-Path $mapIconsAsset) {
+    $cscArgs += "/resource:$mapIconsAsset,EasyRed2HumanAI.MapIconsAtlas.bin"
+}
+$cscArgs = $cscArgs + $sourceFiles
 
 & dotnet $cscArgs
 

@@ -1253,6 +1253,58 @@ $partB
                 Check("UsFireSupportPrep Tier3 selects ArtilleryHE with US prep priority",
                     t3Us.PrimaryLever == EmergentEngine.Tier3NetLever.ArtilleryHE,
                     $"{t3Us.PrimaryLever} ({t3Us.Reason})");
+
+                // [Group 25] Close-Range Under-Fire Ambush Fight-Back & Open-Field Cover Resistance (v1.1.1)
+                var grp25Profile = VeteranAndTacticsPatches.GetFactionCommandProfile("Germany_axis");
+                var w25 = EmergentEngine.ComputeWeights(in grp25Profile, VeteranAndTacticsPatches.SoldierPersonality.Rifleman_Regular, 0.5f, 2501u);
+
+                // 25a. Close ambush (<=16m, no sidestep cover within 2.5m, armed, non-armor): MUST HoldAndFight (never turn back to flee)
+                var ambushReflex = new EmergentEngine.EmergentInput
+                {
+                    Now = 200f, InCover = false, HasObjectiveTask = true, ObjectiveDist = 60f, ObjectiveUrgency = 0.55f,
+                    UnderFireCloseAmbush = true, UnderFireDist = 6.0f, HasImmediateSidestepCover = false, NearestCoverDist = 14.0f,
+                    CoverAvailable = true, AmmoEmpty = false, HasVisibleEnemy = false, SmoothedHarmNow = 0.45f, RawHarmNow = 0.45f,
+                    CloseAcousticThreat = true
+                };
+                bool hasAmbushReflex = EmergentEngine.EvaluateFastReflex(in ambushReflex, in w25, 200f, out var decAmbushReflex);
+                Check("25a. FastReflex suppresses CloseAcoustic/Penetrating flee inside <=16m close ambush (returns false or HoldAndFight so Deliberative HoldAndFight wins)",
+                    !hasAmbushReflex || decAmbushReflex.Step0 == EmergentEngine.EmergentActionId.HoldAndFight,
+                    $"{decAmbushReflex.Step0} ({decAmbushReflex.Reason})");
+
+                var decAmbushDelib = EmergentEngine.EvaluateDeliberative(in ambushReflex, in w25, default, 200f);
+                Check("25b. Deliberative selects HoldAndFight ('close_ambush_fight_back') instead of SeekCover inside <=16m ambush with no 2.5m sidestep cover",
+                    decAmbushDelib.Step0 == EmergentEngine.EmergentActionId.HoldAndFight && decAmbushDelib.Reason == "close_ambush_fight_back",
+                    $"{decAmbushDelib.Step0} ({decAmbushDelib.Reason})");
+
+                // 25c. Same close ambush WITH 2.5m sidestep cover -> SeekCover is allowed!
+                var ambushSidestep = ambushReflex;
+                ambushSidestep.HasImmediateSidestepCover = true;
+                ambushSidestep.NearestCoverDist = 1.9f;
+                var decSidestep = EmergentEngine.EvaluateDeliberative(in ambushSidestep, in w25, default, 201f);
+                Check("25c. Close ambush with immediate <=2.5m sidestep cover allows SeekCover",
+                    decSidestep.Step0 == EmergentEngine.EmergentActionId.SeekCover,
+                    $"{decSidestep.Step0} ({decSidestep.Reason})");
+
+                // 25d. Same close ambush when AmmoEmpty=true (cannot shoot back) -> SeekCover is allowed!
+                var ambushEmpty = ambushReflex;
+                ambushEmpty.AmmoEmpty = true;
+                var decEmpty = EmergentEngine.EvaluateDeliberative(in ambushEmpty, in w25, default, 202f);
+                Check("25d. Close ambush when AmmoEmpty=true allows SeekCover escape",
+                    decEmpty.Step0 == EmergentEngine.EmergentActionId.SeekCover,
+                    $"{decEmpty.Step0} ({decEmpty.Reason})");
+
+                // 25e. Mid-range open-field under-fire (16-30m, nearest cover >8m away) -> prefers HoldAndFight orient-engage over sprinting >8m with back turned
+                var openMidInp = new EmergentEngine.EmergentInput
+                {
+                    Now = 205f, InCover = false, HasObjectiveTask = true, ObjectiveDist = 70f, ObjectiveUrgency = 0.50f,
+                    UnderFireCloseAmbush = false, UnderFireDist = 22.0f, HasImmediateSidestepCover = false, NearestCoverDist = 18.0f,
+                    CoverAvailable = true, AmmoEmpty = false, HasVisibleEnemy = false, SmoothedHarmNow = 0.25f, RawHarmNow = 0.25f,
+                    HasLastKnownThreat = true, LastKnownThreatDist = 22.0f
+                };
+                var decOpenMid = EmergentEngine.EvaluateDeliberative(in openMidInp, in w25, default, 205f);
+                Check("25e. 16-30m open-field under-fire with distant >8m cover chooses HoldAndFight ('under_fire_orient_engage') over sprinting away",
+                    decOpenMid.Step0 == EmergentEngine.EmergentActionId.HoldAndFight && decOpenMid.Reason == "under_fire_orient_engage",
+                    $"{decOpenMid.Step0} ({decOpenMid.Reason})");
             }
             finally
             {

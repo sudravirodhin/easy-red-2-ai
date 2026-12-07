@@ -1849,8 +1849,8 @@ namespace EasyRed2HumanAI
                 if (!AiCore.IsLocallyOwnedBot(h))
                     return true;
 
-                if (item.TryCast<VirtualSmokeGrenade>() == null)
-                    return true;
+                if (!AiCore.IsNonLethalSmokeItem(item))
+                    return !AiCore.IsWhitePhosphorusItem(item);
 
                 float now = Time.time;
                 if (now <= h.Combat.PendingSmokeAimUntil)

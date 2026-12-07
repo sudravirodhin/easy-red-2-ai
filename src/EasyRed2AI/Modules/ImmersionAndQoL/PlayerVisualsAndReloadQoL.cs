@@ -1654,6 +1654,14 @@ namespace EasyRed2HumanAI
         private static IntPtr _activeLocalReloadSoldierPtr;
         private static IntPtr _canceledReloadEnumPtr;
         private static float _localSprintCancelHoldSeconds;
+        private static IntPtr _sprintTrackReloadKey;
+        private static bool _reloadSawSprintReleased;
+        private static GenericGun._ChangeBarrell_d__176 _activeLocalBarrelChangeEnum;
+        private static IntPtr _activeLocalBarrelChangeSoldierPtr;
+        private static bool _capturingLocalReloadSound;
+        private static readonly AudioSource[] _localReloadAudioSources = new AudioSource[4];
+        private static int _localReloadAudioCursor;
+        private static Il2CppSystem.Action<AudioSource> _cachedTrackReloadAudioCallback;
 
         private static void ResetTacticalReloadCancelState()
         {
@@ -1661,6 +1669,63 @@ namespace EasyRed2HumanAI
             _activeLocalReloadSoldierPtr = IntPtr.Zero;
             _canceledReloadEnumPtr = IntPtr.Zero;
             _localSprintCancelHoldSeconds = 0f;
+            _sprintTrackReloadKey = IntPtr.Zero;
+            _reloadSawSprintReleased = false;
+            _activeLocalBarrelChangeEnum = null;
+            _activeLocalBarrelChangeSoldierPtr = IntPtr.Zero;
+            _capturingLocalReloadSound = false;
+            _localReloadAudioCursor = 0;
+            Array.Clear(_localReloadAudioSources, 0, _localReloadAudioSources.Length);
+        }
+
+        private static bool IsSoldierChangingBarrel(Soldier s)
+        {
+            if (s == null || s.Pointer == IntPtr.Zero ||
+                _activeLocalBarrelChangeEnum == null || _activeLocalBarrelChangeEnum.Pointer == IntPtr.Zero)
+                return false;
+
+            if (_activeLocalBarrelChangeSoldierPtr != s.Pointer)
+                return false;
+
+            if (_activeLocalBarrelChangeEnum.__1__state >= 0)
+                return true;
+
+            _activeLocalBarrelChangeEnum = null;
+            _activeLocalBarrelChangeSoldierPtr = IntPtr.Zero;
+            return false;
+        }
+
+        private static void TrackLocalReloadAudioSource(AudioSource src)
+        {
+            if (src == null || src.Pointer == IntPtr.Zero)
+                return;
+            _localReloadAudioSources[_localReloadAudioCursor] = src;
+            _localReloadAudioCursor = (_localReloadAudioCursor + 1) & 3;
+        }
+
+        private static Il2CppSystem.Action<AudioSource> GetCachedTrackReloadAudioCallback()
+        {
+            if (_cachedTrackReloadAudioCallback == null)
+            {
+                _cachedTrackReloadAudioCallback = DelegateSupport.ConvertDelegate<Il2CppSystem.Action<AudioSource>>(
+                    new Action<AudioSource>(TrackLocalReloadAudioSource));
+            }
+            return _cachedTrackReloadAudioCallback;
+        }
+
+        private static void StopTrackedLocalReloadAudio()
+        {
+            for (int i = 0; i < _localReloadAudioSources.Length; i++)
+            {
+                AudioSource src = _localReloadAudioSources[i];
+                _localReloadAudioSources[i] = null;
+                try
+                {
+                    if (src != null && src.Pointer != IntPtr.Zero && src.isPlaying)
+                        src.Stop();
+                }
+                catch { }
+            }
         }
 
         private static bool IsLocalControlledHumanSoldier(Soldier s)
@@ -1676,6 +1741,11 @@ namespace EasyRed2HumanAI
 
         private static bool IsSoldierCurrentlyReloading(Soldier s, out GenericGun heldGun)
         {
+            if (IsSoldierChangingBarrel(s))
+            {
+                heldGun = null;
+                return false;
+            }
             bool hasActiveEnum = _activeLocalReloadEnum != null &&
                                  _activeLocalReloadSoldierPtr == s.Pointer &&
                                  _activeLocalReloadEnum.__1__state >= 0;
@@ -1694,6 +1764,9 @@ namespace EasyRed2HumanAI
                 return false;
 
             if (!IsLocalControlledHumanSoldier(player))
+                return false;
+
+            if (IsSoldierChangingBarrel(player))
                 return false;
 
             if (!IsSoldierCurrentlyReloading(player, out GenericGun heldGun))
@@ -1736,10 +1809,13 @@ namespace EasyRed2HumanAI
             _activeLocalReloadEnum = null;
             _activeLocalReloadSoldierPtr = IntPtr.Zero;
             _localSprintCancelHoldSeconds = 0f;
+            _sprintTrackReloadKey = IntPtr.Zero;
+            _reloadSawSprintReleased = false;
 
             try { if (targetGun != null) targetGun.TryInterruptReload(); } catch { }
             try { player.TryInterruptReload(); } catch { }
 
+            StopTrackedLocalReloadAudio();
             if (targetGun != null)
             {
                 try
@@ -1800,6 +1876,84 @@ namespace EasyRed2HumanAI
                         _activeLocalReloadSoldierPtr = soldier.Pointer;
                         _canceledReloadEnumPtr = IntPtr.Zero;
                         _localSprintCancelHoldSeconds = 0f;
+                        _sprintTrackReloadKey = cr.Pointer;
+                        _reloadSawSprintReleased = false;
+                        _activeLocalBarrelChangeEnum = null;
+                        _activeLocalBarrelChangeSoldierPtr = IntPtr.Zero;
+                    }
+                }
+                catch { }
+            }
+        }
+
+        [HarmonyPatch(typeof(GenericGun), nameof(GenericGun.ChangeBarrell))]
+        public static class GenericGun_ChangeBarrell_Patch
+        {
+            public static void Postfix(Soldier soldier, Il2CppSystem.Collections.IEnumerator __result)
+            {
+                try
+                {
+                    if (__result == null || !IsLocalControlledHumanSoldier(soldier))
+                        return;
+
+                    var cr = __result.TryCast<GenericGun._ChangeBarrell_d__176>();
+                    if (cr != null && cr.Pointer != IntPtr.Zero)
+                    {
+                        _activeLocalBarrelChangeEnum = cr;
+                        _activeLocalBarrelChangeSoldierPtr = soldier.Pointer;
+                    }
+                }
+                catch { }
+            }
+        }
+
+        [HarmonyPatch(typeof(GenericGun), nameof(GenericGun.PlayMechanicalSound))]
+        public static class GenericGun_PlayMechanicalSound_Patch
+        {
+            public static void Prefix(Soldier user)
+            {
+                try
+                {
+                    _capturingLocalReloadSound =
+                        user != null &&
+                        IsLocalControlledHumanSoldier(user) &&
+                        IsSoldierCurrentlyReloading(user, out _);
+                }
+                catch
+                {
+                    _capturingLocalReloadSound = false;
+                }
+            }
+
+            public static void Postfix()
+            {
+                _capturingLocalReloadSound = false;
+            }
+        }
+
+        [HarmonyPatch(typeof(SoundManager), nameof(SoundManager.SpawnAndPlay))]
+        public static class SoundManager_SpawnAndPlay_ReloadAudio_Patch
+        {
+            public static void Prefix(ref Il2CppSystem.Action<AudioSource> callback)
+            {
+                if (!_capturingLocalReloadSound)
+                    return;
+
+                try
+                {
+                    if (callback == null || callback.Pointer == IntPtr.Zero)
+                    {
+                        callback = GetCachedTrackReloadAudioCallback();
+                    }
+                    else
+                    {
+                        Il2CppSystem.Action<AudioSource> prev = callback;
+                        callback = DelegateSupport.ConvertDelegate<Il2CppSystem.Action<AudioSource>>(
+                            new Action<AudioSource>(src =>
+                            {
+                                TrackLocalReloadAudioSource(src);
+                                try { prev.Invoke(src); } catch { }
+                            }));
                     }
                 }
                 catch { }
@@ -1957,12 +2111,16 @@ namespace EasyRed2HumanAI
                     if (!VisionConfig.EnableMod.Value || !ModCompat.IsEnabled(VisionConfig.EnableTacticalReloadAndBipodCancel, CompatYieldFlags.TacticalReloadAndBipodCancel))
                     {
                         _localSprintCancelHoldSeconds = 0f;
+                        _reloadSawSprintReleased = false;
+                        _sprintTrackReloadKey = IntPtr.Zero;
                         return;
                     }
 
                     if (__instance == null || Time.timeScale <= 0.01f || __instance.lockRotationAndFiring)
                     {
                         _localSprintCancelHoldSeconds = 0f;
+                        _reloadSawSprintReleased = false;
+                        _sprintTrackReloadKey = IntPtr.Zero;
                         return;
                     }
 
@@ -1971,12 +2129,16 @@ namespace EasyRed2HumanAI
                     if (player == null || player.IsOnVehicle() || !AiCore.IsLocallyOwnedSoldier(player))
                     {
                         _localSprintCancelHoldSeconds = 0f;
+                        _reloadSawSprintReleased = false;
+                        _sprintTrackReloadKey = IntPtr.Zero;
                         return;
                     }
 
                     if (!IsSoldierCurrentlyReloading(player, out GenericGun heldGun))
                     {
                         _localSprintCancelHoldSeconds = 0f;
+                        _reloadSawSprintReleased = false;
+                        _sprintTrackReloadKey = IntPtr.Zero;
                         return;
                     }
 
@@ -2018,19 +2180,48 @@ namespace EasyRed2HumanAI
                     {
                         try { heldGun.TryInterruptReload(); } catch { }
                         try { player.TryInterruptReload(); } catch { }
+                        StopTrackedLocalReloadAudio();
                         _localSprintCancelHoldSeconds = 0f;
+                        _reloadSawSprintReleased = false;
+                        _sprintTrackReloadKey = IntPtr.Zero;
                         return;
                     }
 
-                    // 3) Deliberate held-sprint reload breakout (0.18s forward + sprint hold prevents accidental tap-cancels)
-                    if (!player.IsCrawling &&
-                        _vgpGetButton(gpad, GameInput.Sprint, StickPressCondition.All) &&
+                    // 3) Require a fresh Sprint press AFTER reload starts, and exclude single-bullet/manual bolt-action reloads
+                    //    from sprint-cancel so sprinting while chambering/loading bolt-action rifles never accidentally aborts.
+                    IntPtr reloadKey = _activeLocalReloadEnum != null
+                        ? _activeLocalReloadEnum.Pointer
+                        : (heldGun != null ? heldGun.Pointer : player.Pointer);
+                    if (reloadKey != _sprintTrackReloadKey)
+                    {
+                        _sprintTrackReloadKey = reloadKey;
+                        _reloadSawSprintReleased = false;
+                        _localSprintCancelHoldSeconds = 0f;
+                    }
+
+                    bool sprintHeld = _vgpGetButton(gpad, GameInput.Sprint, StickPressCondition.All);
+                    if (!sprintHeld)
+                    {
+                        _reloadSawSprintReleased = true;
+                        _localSprintCancelHoldSeconds = 0f;
+                    }
+
+                    bool allowSprintCancel =
+                        _activeLocalReloadEnum != null &&
+                        (heldGun == null || !heldGun.isManualBoltOperated);
+
+                    if (allowSprintCancel &&
+                        _reloadSawSprintReleased &&
+                        !player.IsCrawling &&
+                        sprintHeld &&
                         _vgpGetButton(gpad, GameInput.MoveForward, StickPressCondition.All))
                     {
                         _localSprintCancelHoldSeconds += Time.unscaledDeltaTime;
-                        if (_localSprintCancelHoldSeconds >= 0.18f)
+                        if (_localSprintCancelHoldSeconds >= 0.22f)
                         {
                             _localSprintCancelHoldSeconds = 0f;
+                            _reloadSawSprintReleased = false;
+                            _sprintTrackReloadKey = IntPtr.Zero;
                             TryCancelLocalPlayerReload(player, undeployBipodIfMounted: true, restoreHoldPose: true);
                         }
                     }

@@ -348,6 +348,8 @@ namespace EasyRed2HumanAI
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool IsNativeDetourSafeToInstall(IntPtr fnPtr)
         {
+            if (VisionConfig.EnableNativeDetours != null && !VisionConfig.EnableNativeDetours.Value)
+                return false;
             if (!ModCompat.IsEnabled(VisionConfig.EnableNativeDetours, CompatYieldFlags.NativeDetours))
                 return false;
             if (!OperatingSystem.IsWindows() || IntPtr.Size != 8 || fnPtr == IntPtr.Zero)
@@ -364,6 +366,77 @@ namespace EasyRed2HumanAI
             {
                 return false;
             }
+        }
+
+        public static bool IsMethodPatchedByOtherMod(MethodBase method, out string conflictOwner)
+        {
+            conflictOwner = null;
+            if (method == null)
+                return false;
+
+            try
+            {
+                Patches pInfo = HarmonyLib.Harmony.GetPatchInfo(method);
+                if (pInfo == null || pInfo.Owners == null || pInfo.Owners.Count == 0)
+                    return false;
+
+                for (int i = 0; i < pInfo.Owners.Count; i++)
+                {
+                    string owner = pInfo.Owners[i];
+                    if (!string.IsNullOrEmpty(owner) &&
+                        !string.Equals(owner, Plugin.PluginGuid, StringComparison.OrdinalIgnoreCase))
+                    {
+                        conflictOwner = owner;
+                        return true;
+                    }
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        public static bool CanInstallSmartNativeDetour(Type patchClass, out string conflictOwner)
+        {
+            conflictOwner = null;
+            if (patchClass == null)
+                return false;
+
+            try
+            {
+                var hpAttr = (HarmonyPatch)Attribute.GetCustomAttribute(patchClass, typeof(HarmonyPatch), false);
+                HarmonyMethod hm = hpAttr?.info;
+                if (hm == null || hm.declaringType == null || string.IsNullOrEmpty(hm.methodName))
+                    return true;
+
+                const BindingFlags allMembers =
+                    BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly;
+
+                if (hm.methodType == MethodType.Getter)
+                {
+                    PropertyInfo prop = hm.declaringType.GetProperty(hm.methodName, allMembers);
+                    MethodBase getter = prop != null ? prop.GetGetMethod(true) : null;
+                    return !IsMethodPatchedByOtherMod(getter, out conflictOwner);
+                }
+
+                if (hm.argumentTypes != null && hm.argumentTypes.Length > 0)
+                {
+                    MethodBase exact = hm.declaringType.GetMethod(hm.methodName, allMembers, null, hm.argumentTypes, null);
+                    return !IsMethodPatchedByOtherMod(exact, out conflictOwner);
+                }
+
+                MethodInfo[] methods = hm.declaringType.GetMethods(allMembers);
+                for (int i = 0; i < methods.Length; i++)
+                {
+                    MethodInfo m = methods[i];
+                    if (string.Equals(m.Name, hm.methodName, StringComparison.Ordinal) &&
+                        IsMethodPatchedByOtherMod(m, out conflictOwner))
+                    {
+                        return false;
+                    }
+                }
+            }
+            catch { }
+            return true;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -766,6 +839,8 @@ namespace EasyRed2HumanAI
             public float NextLeanProbeTime;
             public float NextCoverIntegrityCheckTime;
             public float NextVantageSeekTime;
+            public float NextUnderFireCoverProbeTime;
+            public float CachedUnderFireCoverDist;
             public float NoLocalCoverUntil;
             public float ExposedAimYOffset;
             public float ExposedAimUntil;
@@ -847,6 +922,7 @@ namespace EasyRed2HumanAI
             public float NextWeaponUpgradeAllowedTime;
             public float NextBuddyBandageRefillTime;
             public float NextBuddyAmmoResupplyTime;
+            public float NextAmmoDropTime;
             public float NextBotBoxOrCrateResupplyTime;
             public float NextSmokeGrenadeTime;
             public float NextSoldierVoiceTime;
@@ -3766,7 +3842,7 @@ namespace EasyRed2HumanAI
                         continue;
                     }
 
-                    if (!hasSmoke && vi.TryCast<VirtualSmokeGrenade>() != null)
+                    if (!hasSmoke && IsNonLethalSmokeItem(vi))
                     {
                         hasSmoke = true;
                         if (hasBandage && hasFrag)

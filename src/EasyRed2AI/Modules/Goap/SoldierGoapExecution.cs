@@ -1210,7 +1210,7 @@ namespace EasyRed2HumanAI
                 (now >= nextSmkThrow || nextSmkThrow - now > 60.0f) &&
                 (now >= board.SmokeActiveUntil || board.SmokeActiveUntil - now > 60.0f || (smokeTargetPos - board.LastSmokeTargetPos).sqrMagnitude > 18f * 18f))
             {
-                VirtualItem smokeItem = soldier.inventory.FindItemOfType<VirtualSmokeGrenade>();
+                VirtualItem smokeItem = AiCore.FindNonLethalSmokeInInventory(soldier.inventory);
                 if (smokeItem != null)
                 {
                     float dToThreat = Vector3.Distance(myPos, smokeTargetPos);
@@ -1993,9 +1993,9 @@ namespace EasyRed2HumanAI
 
                         if (scavCache.NeedSmokeGrenade &&
                             soldier.inventory != null &&
-                            soldier.inventory.FindItemOfType<VirtualSmokeGrenade>() == null)
+                            AiCore.FindNonLethalSmokeInInventory(soldier.inventory) == null)
                         {
-                            VirtualItem sg = targetInv.FindItemOfType<VirtualSmokeGrenade>();
+                            VirtualItem sg = AiCore.FindNonLethalSmokeInInventory(targetInv);
                             if (sg != null && CanSoldierAcceptExtraMass(soldier, sg.GetMass(), 0.20f))
                             {
                                 soldier.inventory.TakeIntoInventory(sg, targetInv);

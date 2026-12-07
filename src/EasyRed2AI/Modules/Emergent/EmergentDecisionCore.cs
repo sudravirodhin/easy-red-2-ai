@@ -710,6 +710,10 @@ namespace EasyRed2HumanAI
             public bool DoorwayFreshCasualtyAhead;
             public bool LiveGrenadeClose;
             public bool CloseAcousticThreat;
+            public bool UnderFireCloseAmbush;
+            public float UnderFireDist;
+            public bool HasImmediateSidestepCover;
+            public float NearestCoverDist;
             public bool HullBurningOrDoomed;
 
             public bool InCover;
@@ -1132,8 +1136,9 @@ namespace EasyRed2HumanAI
             }
 
             bool cqbLoaded = inp.HasVisibleEnemy && !inp.AmmoEmpty && inp.CanHarmTarget > 0.20f && inp.VisibleEnemyDist <= 9.0f;
+            bool ambushHold = inp.UnderFireCloseAmbush && !inp.AmmoEmpty && !inp.UncounterableArmorClose && !inp.HasImmediateSidestepCover;
 
-            if (inp.DoorwayFreshCasualtyAhead && !inp.InCover && !cqbLoaded && harmTotal >= 0.30f &&
+            if (inp.DoorwayFreshCasualtyAhead && !inp.InCover && !cqbLoaded && !ambushHold && harmTotal >= 0.30f &&
                 inp.CurrentStep0 != EmergentActionId.SeekCover &&
                 inp.CurrentStep0 != EmergentActionId.PopSmoke &&
                 inp.CurrentStep0 != EmergentActionId.EvadeGrenade &&
@@ -1145,7 +1150,7 @@ namespace EasyRed2HumanAI
                 return true;
             }
 
-            if (inp.SmoothedHarmNow >= 0.72f && !inp.InCover && !cqbLoaded &&
+            if (inp.SmoothedHarmNow >= 0.72f && !inp.InCover && !cqbLoaded && !ambushHold &&
                 inp.CurrentStep0 != EmergentActionId.SeekCover &&
                 inp.CurrentStep0 != EmergentActionId.PopSmoke &&
                 inp.CurrentStep0 != EmergentActionId.FallbackRegroup &&
@@ -1155,7 +1160,7 @@ namespace EasyRed2HumanAI
                 return true;
             }
 
-            if (inp.IsBleeding && inp.HasBandage && !inp.InCover && inp.CoverAvailable && !cqbLoaded && inp.SmoothedHarmNow >= 0.45f &&
+            if (inp.IsBleeding && inp.HasBandage && !inp.InCover && inp.CoverAvailable && !cqbLoaded && !ambushHold && inp.SmoothedHarmNow >= 0.45f &&
                 inp.CurrentStep0 != EmergentActionId.SeekCover &&
                 inp.CurrentStep0 != EmergentActionId.PopSmoke &&
                 inp.CurrentStep0 != EmergentActionId.SelfBandage &&
@@ -1166,9 +1171,9 @@ namespace EasyRed2HumanAI
                 return true;
             }
 
-            if (inp.CloseAcousticThreat && !inp.HasVisibleEnemy && !inp.AmmoEmpty &&
+            if ((inp.CloseAcousticThreat || ambushHold) && !inp.HasVisibleEnemy && !inp.AmmoEmpty &&
                 !inp.UncounterableArmorClose &&
-                !(harmTotal >= 0.70f && !inp.InCover) &&
+                (ambushHold || !(harmTotal >= 0.70f && !inp.InCover)) &&
                 inp.CurrentStep0 != EmergentActionId.HoldAndFight &&
                 inp.CurrentStep0 != EmergentActionId.SeekCover &&
                 inp.CurrentStep0 != EmergentActionId.EvadeGrenade &&
@@ -1179,7 +1184,15 @@ namespace EasyRed2HumanAI
                 inp.CurrentStep0 != EmergentActionId.FallbackRegroup &&
                 (inp.LastReflexTime <= 0f || (now - inp.LastReflexTime) >= 2.5f))
             {
-                decision = MakeReflexDecision(EmergentActionId.HoldAndFight, EmergentReflexKind.CloseAcousticAlert, harmTotal, 0.74f, inp, now, 0.85f, "reflex_close_acoustic");
+                decision = MakeReflexDecision(
+                    EmergentActionId.HoldAndFight,
+                    EmergentReflexKind.CloseAcousticAlert,
+                    harmTotal,
+                    ambushHold ? 0.85f : 0.74f,
+                    inp,
+                    now,
+                    0.85f,
+                    ambushHold ? "reflex_close_ambush" : "reflex_close_acoustic");
                 return true;
             }
 
@@ -1343,6 +1356,15 @@ namespace EasyRed2HumanAI
                 // ---- INFANTRY ----
                 bool safeInCover = inp.InCover && !inp.ExposedSideOfWall;
                 bool cqbImmediate = inp.HasVisibleEnemy && !inp.AmmoEmpty && inp.CanHarmTarget > 0.20f && inp.VisibleEnemyDist <= 12.0f;
+                bool ambushFightBack = inp.UnderFireCloseAmbush && !inp.AmmoEmpty && !inp.UncounterableArmorClose && !inp.HasImmediateSidestepCover;
+                bool openFieldMidFireHold = !safeInCover &&
+                                            !ambushFightBack &&
+                                            !inp.AmmoEmpty &&
+                                            !inp.UncounterableArmorClose &&
+                                            !inp.HasImmediateSidestepCover &&
+                                            inp.UnderFireDist > 16.0f &&
+                                            inp.UnderFireDist <= 30.0f &&
+                                            inp.NearestCoverDist > 8.0f;
                 float sqAff = Mathf.Lerp(1.45f, 1.12f, w.Individualism);
                 bool prereqResupplyBlocked = now < inp.PrereqBlockedUntil && inp.PrereqBlockedAction == (byte)EmergentActionId.ResupplyAmmo;
                 bool prereqBandageBlocked = now < inp.PrereqBlockedUntil && inp.PrereqBlockedAction == (byte)EmergentActionId.SelfBandage;
@@ -1376,7 +1398,7 @@ namespace EasyRed2HumanAI
                         curHarm >= 0.22f ? 0.14f : 0.0f,
                         "shelter_wall_side");
                 }
-                else if (!cqbImmediate && !safeInCover)
+                else if (!cqbImmediate && !ambushFightBack && !safeInCover)
                 {
                     float disc = inp.CoverDisciplineMult > 0.01f ? inp.CoverDisciplineMult : 1.0f;
                     float harmMin = disc > 1.05f ? 0.18f : (disc < 0.90f ? 0.42f : 0.28f);
@@ -1385,11 +1407,12 @@ namespace EasyRed2HumanAI
                         float coverHarmDrop = curHarm * (inp.CoverAvailable ? 0.26f : 0.48f);
                         float midUrgencyMin = disc > 1.05f ? 0.20f : (disc < 0.90f ? 0.44f : 0.32f);
                         float discUrgency = disc > 1.05f ? 0.16f : (disc < 0.90f ? -0.10f : 0.0f);
+                        float midOpenPenalty = openFieldMidFireHold ? -0.22f : 0f;
                         float urgency = (inp.SmoothedHarmNow >= 0.62f
                             ? 0.28f
                             : ((curHarm >= 0.48f && !inp.SmokeActive && !inp.AllyPinningThreat)
                                 ? 0.18f
-                                : (curHarm >= midUrgencyMin ? 0.10f : -0.05f))) + discUrgency;
+                                : (curHarm >= midUrgencyMin ? 0.10f : -0.05f))) + discUrgency + midOpenPenalty;
                         ConsiderCandidate(
                             EmergentActionId.SeekCover,
                             EmergentActionId.None,
@@ -1617,6 +1640,33 @@ namespace EasyRed2HumanAI
                 }
                 else
                 {
+                    if (!inp.HasVisibleEnemy && ambushFightBack)
+                    {
+                        float ambushAfterHarm = Mathf.Max(0f, curHarm * 0.45f);
+                        ConsiderCandidate(
+                            EmergentActionId.HoldAndFight,
+                            EmergentActionId.None,
+                            ambushAfterHarm,
+                            0.42f * w.BiasStandoff,
+                            0f,
+                            ambushAfterHarm,
+                            0.55f,
+                            "close_ambush_fight_back");
+                    }
+                    else if (!inp.HasVisibleEnemy && openFieldMidFireHold)
+                    {
+                        float openAfterHarm = Mathf.Max(0f, curHarm * 0.62f);
+                        ConsiderCandidate(
+                            EmergentActionId.HoldAndFight,
+                            EmergentActionId.None,
+                            openAfterHarm,
+                            0.28f * w.BiasStandoff,
+                            0f,
+                            openAfterHarm,
+                            0.18f,
+                            "under_fire_orient_engage");
+                    }
+
                     if (!inp.HasVisibleEnemy && safeInCover && !inp.AmmoEmpty && !inp.ObjectiveTickingAgainstUs &&
                         (inp.InsideObjectiveZone ||
                          inp.CoverSettledHold ||
@@ -2036,6 +2086,7 @@ namespace EasyRed2HumanAI
                     bestReason = "default_advance";
                 }
                 else if (!inp.InCover && inp.CoverAvailable && !hasEngageableVis &&
+                         !inp.UnderFireCloseAmbush &&
                          (inp.InsideObjectiveZone || inp.IsHomeGroundDefender || !inp.HasObjectiveTask))
                 {
                     bestStep0 = EmergentActionId.SeekCover;

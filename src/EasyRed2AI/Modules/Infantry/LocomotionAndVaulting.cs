@@ -212,6 +212,28 @@ namespace EasyRed2HumanAI
                             return false;
                         }
                     }
+                    else if (!hasEnemyFire &&
+                             !exemptFromFlankHalt &&
+                             !isInCoverDiveUnderFire &&
+                             now < h.Vision.UnderFireUntil &&
+                             h.Emergent.HasDecision &&
+                             h.Emergent.CurrentDecision.Step0 == EmergentEngine.EmergentActionId.HoldAndFight &&
+                             AiCore.HasUsableSmallArmsAmmo(soldier))
+                    {
+                        Vector3 ufPos = AiCore.TryGetSpottableCenter(h.Vision.UnderFireAttacker, out Vector3 liveUfPos)
+                            ? liveUfPos
+                            : h.Vision.UnderFireFromPos;
+                        float udx = ufPos.x - myPos.x;
+                        float udz = ufPos.z - myPos.z;
+                        float udSq = udx * udx + udz * udz;
+                        if (udSq > 0.04f && udSq <= 16.0f * 16.0f)
+                        {
+                            h.LastMoveTimeFrame = frame;
+                            h.CachedIsMoveTimeResult = false;
+                            __result = false;
+                            return false;
+                        }
+                    }
 
                     bool hasCloseEngageableEnemy = hasEnemyFire &&
                                                    __instance.distFromTarget >= 8.5f &&

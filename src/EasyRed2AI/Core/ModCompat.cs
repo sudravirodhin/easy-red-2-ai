@@ -104,12 +104,11 @@ namespace EasyRed2HumanAI
                 CompatYieldFlags.RealisticVehicleArmor,
                 "F7 (Dogtag Archive)"),
 
-            // Heavy Overhauls (force 100% Harmony chaining + yield overlapping AI/vehicle subsystems)
+            // Heavy Overhauls (yield overlapping AI/vehicle subsystems; Smart NativeDetours fallback per-method)
             new ModRule(
                 "er2realismfixesnoverhaul",
                 "Realism Overhaul",
                 CompatModTier.HeavyOverhaul,
-                CompatYieldFlags.NativeDetours |
                 CompatYieldFlags.RealisticVehicleArmor |
                 CompatYieldFlags.SmartTankCrewRepair |
                 CompatYieldFlags.CombinedArmsPrioritySupport |
@@ -122,7 +121,6 @@ namespace EasyRed2HumanAI
                 "AdvancedCombatMovement",
                 "ACM",
                 CompatModTier.HeavyOverhaul,
-                CompatYieldFlags.NativeDetours |
                 CompatYieldFlags.FriendlyVehicleRightOfWay |
                 CompatYieldFlags.LiveGrenadeReflexes |
                 CompatYieldFlags.SmartTankCrewRepair |
@@ -135,7 +133,6 @@ namespace EasyRed2HumanAI
                 "com.stixsworldhd.easyred2.ungodlyai",
                 "UngodlyAI",
                 CompatModTier.HeavyOverhaul,
-                CompatYieldFlags.NativeDetours |
                 CompatYieldFlags.AdaptiveAiTickScaling |
                 CompatYieldFlags.MacroObjectiveDirector |
                 CompatYieldFlags.AntiStacking |
@@ -185,6 +182,9 @@ namespace EasyRed2HumanAI
         public static int DetectedOtherModCount { get; private set; }
         public static int DetectedYieldedHookCount { get; private set; }
         public static int ActiveYieldedHookCount { get; private set; }
+        public static int NativeDetoursInstalled { get; private set; }
+        public static int SmartDetourFallbacks { get; private set; }
+        public static int SkippedYieldedHotHooks { get; private set; }
         public static bool HasSessionOverrides => _sessionOverrideMask != CompatYieldFlags.None;
         public static bool IsAutoCompatEnabled => VisionConfig.EnableAutoModCompatibility == null || VisionConfig.EnableAutoModCompatibility.Value;
         public static string BannerText { get; private set; } = string.Empty;
@@ -202,6 +202,9 @@ namespace EasyRed2HumanAI
             DetectedOtherModCount = 0;
             DetectedYieldedHookCount = 0;
             ActiveYieldedHookCount = 0;
+            NativeDetoursInstalled = 0;
+            SmartDetourFallbacks = 0;
+            SkippedYieldedHotHooks = 0;
             BannerText = string.Empty;
             ResetAiRescueBridge();
 
@@ -369,6 +372,14 @@ namespace EasyRed2HumanAI
             RebuildBannerText();
         }
 
+        public static void RecordSmartDetourStats(int installedNative, int harmonyFallbacks, int skippedYieldedHotHooks)
+        {
+            NativeDetoursInstalled = installedNative;
+            SmartDetourFallbacks = harmonyFallbacks;
+            SkippedYieldedHotHooks = skippedYieldedHotHooks;
+            RebuildBannerText();
+        }
+
         private static void RebuildBannerText()
         {
             if (DetectedOtherModCount <= 0)
@@ -394,7 +405,9 @@ namespace EasyRed2HumanAI
             else if (ActiveYieldedHookCount > 0)
             {
                 string prefix = HasHeavyOverhaul ? "Overhaul Stack" : "Auto-Compat Active";
-                string detourNote = (_activeYieldMask & CompatYieldFlags.NativeDetours) != 0 ? " (100% Harmony)" : "";
+                string detourNote = NativeDetoursInstalled > 0
+                    ? $" ({NativeDetoursInstalled}/20 NativeDetours)"
+                    : " (100% Harmony)";
                 string ovNote = _sessionOverrideMask != CompatYieldFlags.None ? $" | {CountBits(_sessionOverrideMask)} override" : "";
                 BannerText = $"{prefix}: {modsSb} | {ActiveYieldedHookCount} yielded{detourNote}{ovNote}";
             }
@@ -428,7 +441,7 @@ namespace EasyRed2HumanAI
             {
                 string detourNote = _nativeDetoursYieldedAtStartup
                     ? "NativeDetours auto-yielded (running 100% HarmonyX chaining)."
-                    : "Win64 NativeDetours remain active (safe non-colliding surfaces).";
+                    : "Per-method Smart NativeDetours active (automatic HarmonyX fallback only on contested targets).";
                 log.LogInfo($"[ModCompat] Auto-Compat ON: {DetectedYieldedHookCount} overlapping feature flag(s) yielded without modifying .cfg. {detourNote}");
             }
             else if (!IsAutoCompatEnabled)

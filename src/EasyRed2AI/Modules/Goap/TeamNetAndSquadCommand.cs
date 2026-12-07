@@ -1149,7 +1149,8 @@ namespace EasyRed2HumanAI
             bool checkRpcBudget)
         {
             if (soldier == null || soldier.Pointer == IntPtr.Zero || smokeItem == null ||
-                h == null || h.Tr == null || !AiCore.IsLocallyOwnedBot(h))
+                h == null || h.Tr == null || !AiCore.IsLocallyOwnedBot(h) ||
+                !AiCore.IsNonLethalSmokeItem(smokeItem))
             {
                 return false;
             }
@@ -1180,6 +1181,9 @@ namespace EasyRed2HumanAI
             int sideIdx = EmergentRuntimeBridge.ResolveSideIndex(soldier.faction);
             bool emergencyBleedingBypass = !soldier.IsOnCover() && soldier.isBleeding && !AiCore.IsPointInsideSmoke(myPos);
             if (!emergencyBleedingBypass && AiCore.HasActiveOrPendingSmokeNear(myPos, landingPos, sideIdx, now, 17.5f))
+                return false;
+
+            if (!AiCore.IsThrowableArcClearOfObstacles(myPos, landingPos, soldier.transform != null ? soldier.transform.root : null, isLethal: false, out _))
                 return false;
 
             h.Combat.PendingSmokeAimPoint = landingPos;
@@ -1237,7 +1241,7 @@ namespace EasyRed2HumanAI
                 if (cand.isInHandsAnimation || cand.isInBodyAnimation || now <= cand.throw_end_time + 4.0f)
                     continue;
 
-                VirtualItem smoke = cand.inventory.FindItemOfType<VirtualSmokeGrenade>();
+                VirtualItem smoke = AiCore.FindNonLethalSmokeInInventory(cand.inventory);
                 if (smoke == null)
                     continue;
 
@@ -1520,7 +1524,7 @@ namespace EasyRed2HumanAI
                 (fbHandles == null || now >= fbHandles.Goap.NextSmokeGrenadeTime) &&
                 (!hasFbBoard || now >= fbBoard.SmokeActiveUntil))
             {
-                VirtualItem smoke = soldier.inventory.FindItemOfType<VirtualSmokeGrenade>();
+                VirtualItem smoke = AiCore.FindNonLethalSmokeInInventory(soldier.inventory);
                 if (smoke != null &&
                     TryThrowTacticalSmokeToward(soldier, smoke, threatPos, smokeTarget, isDefensive: true, now))
                 {
@@ -2101,7 +2105,7 @@ namespace EasyRed2HumanAI
                     {
                         board.SquadHasAntiTank = true;
                     }
-                    if (!board.SquadHasSmokeAvailable && u.inventory != null && u.inventory.FindItemOfType<VirtualSmokeGrenade>() != null)
+                    if (!board.SquadHasSmokeAvailable && u.inventory != null && AiCore.FindNonLethalSmokeInInventory(u.inventory) != null)
                     {
                         board.SquadHasSmokeAvailable = true;
                     }

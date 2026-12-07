@@ -20,6 +20,7 @@ $cfgHudFile = Join-Path $workspace "src\EasyRed2AI\UI\ConfigMenuAndHud.cs"
 $tnFile   = Join-Path $workspace "src\EasyRed2AI\Modules\Goap\TeamNetAndSquadCommand.cs"
 $emFile   = Join-Path $workspace "src\EasyRed2AI\Modules\Emergent\EmergentRuntimeBridge.cs"
 $sqMapFile = Join-Path $workspace "src\EasyRed2AI\UI\SquadMapAndWorldMarkers.cs"
+$reloadFile = Join-Path $workspace "src\EasyRed2AI\Modules\ImmersionAndQoL\PlayerVisualsAndReloadQoL.cs"
 $pluginFile = Join-Path $workspace "src\EasyRed2AI\Plugin.cs"
 $buildDir = Join-Path $workspace "build"
 New-Item -ItemType Directory -Force -Path $buildDir | Out-Null
@@ -61,7 +62,9 @@ $wqSmokeDedupPart = Slice-LinesBetween $wqLines '^\s*private struct RecentSmokeT
 
 $sqMapLines = Get-Content $sqMapFile
 $hqStructPart = Slice-LinesBetween $sqMapLines '^\s*internal const int HqMapNetMaxSquads\b' '^\s*private static HqMapNetSnapshot _hqNetSide0;' -2
+$hqMacroStructPart = Slice-LinesBetween $sqMapLines '^\s*internal struct HqMacroCluster\b' '^\s*internal static void ClearHqMapNetCache\(' -2
 $hqPayloadPart = Slice-LinesBetween $sqMapLines '^\s*internal static string SerializeHqSnapshotPayload\(' '^\s*private static bool TryParseIntoExistingHqSnapshot\(' -2
+$hqMacroFnPart = Slice-LinesBetween $sqMapLines '^\s*internal static bool IsOffensiveMapRole\(' '^\s*private static Texture2D SliceAlphaTexture\(' -2
 
 $goapLines = Get-Content $goapFile
 $goapPartA = Slice-LinesBetween $goapLines '^\s*internal enum SquadNetDirective' 'public Vector3 MoveOverrideDest;' 1
@@ -277,6 +280,41 @@ if ($wqRaw -notmatch 'ClearSpatialCaches[\s\S]*?ClearCoverReservations\(\);' -or
     $wqRaw -notmatch 'AssignBotCoverOrDestination[\s\S]*?GetRawTargetDestinationPtr\(soldier\)\s*==\s*IntPtr\.Zero') {
     throw "Regression: AiCore.WorldQuery.cs must clear cover reservations on scene change, prune/refresh in EnsureWorldSnapshot, and abort pathing on rejected CoverPosition in AssignBotCoverOrDestination!"
 }
+$reloadRaw = Get-Content $reloadFile -Raw
+if ($wqRaw -notmatch 'EvaluateParabolicArcPoint\(' -or
+    $wqRaw -notmatch 'IsThrowableArcClearOfObstacles\(' -or
+    $wqRaw -notmatch 'FindNonLethalSmokeInInventory\(' -or
+    $wqRaw -notmatch 'phosporusGrenade') {
+    throw "Regression: AiCore.WorldQuery.cs must define EvaluateParabolicArcPoint, IsThrowableArcClearOfObstacles, and WP-excluding FindNonLethalSmokeInInventory!"
+}
+if ($vetRaw -notmatch 'Soldier_Throw_Patch[\s\S]*?IsNonLethalSmokeItem\(' -or
+    $vetRaw -notmatch 'Soldier_Throw_Patch[\s\S]*?phosporusGrenade[\s\S]*?14\.0f' -or
+    $vetRaw -notmatch 'Soldier_Throw_Patch[\s\S]*?IsSafeToThrowGrenadeAt\(' -or
+    $thmRaw -notmatch 'IsSafeToThrowGrenadeAt[\s\S]*?IsThrowableArcClearOfObstacles\(' -or
+    $thmRaw -notmatch 'IsSafeToThrowGrenadeAt[\s\S]*?15\.0f') {
+    throw "Regression: VeterancyAndPersonalities.cs and ThreatMemoryAndWatchSectors.cs must enforce non-lethal smoke filtering, WP >=14m/15m burn clearance, and IsThrowableArcClearOfObstacles!"
+}
+if ($reloadRaw -notmatch 'GenericGun_ChangeBarrell_Patch' -or
+    $reloadRaw -notmatch 'IsSoldierChangingBarrel\(' -or
+    $reloadRaw -notmatch 'GenericGun_PlayMechanicalSound_Patch' -or
+    $reloadRaw -notmatch 'SoundManager_SpawnAndPlay_ReloadAudio_Patch' -or
+    $reloadRaw -notmatch 'StopTrackedLocalReloadAudio\(' -or
+    $reloadRaw -notmatch '_reloadSawSprintReleased' -or
+    $reloadRaw -notmatch 'isManualBoltOperated') {
+    throw "Regression: PlayerVisualsAndReloadQoL.cs must guard ChangeBarrell, track/stop SpawnAndPlay reload audio, and require fresh Sprint + non-bolt-action for sprint cancel!"
+}
+if ($emRaw -notmatch 'IsOutOfAmmosFor\(' -or $emRaw -notmatch 'NextAmmoDropTime') {
+    throw "Regression: EmergentRuntimeBridge.cs PushAmmoDrop must require IsOutOfAmmosFor and enforce NextAmmoDropTime cooldown!"
+}
+if ($aiCoreRaw -notmatch 'CanInstallSmartNativeDetour\(' -or
+    $aiCoreRaw -notmatch 'IsMethodPatchedByOtherMod\(' -or
+    $pluginRaw -notmatch 'ShouldUseSmartNativeDetour\(' -or
+    $pluginRaw -notmatch 'RecordSkippedHotHook\(' -or
+    $pluginRaw -notmatch 'RecordSmartDetourStats\(' -or
+    $pluginRaw -notmatch 'SafePatch\(typeof\(VeteranAndTacticsPatches\.GenericGun_ChangeBarrell_Patch\)\)' -or
+    $pluginRaw -notmatch 'SafePatch\(typeof\(VeteranAndTacticsPatches\.SoundManager_SpawnAndPlay_ReloadAudio_Patch\)\)') {
+    throw "Regression: AiCore.cs and Plugin.cs must implement per-method Smart NativeDetours, A* Harmony skip, and Track 5 patch registrations!"
+}
 function Extract-CqbFloat {
     param([string]$Text, [string]$Pattern, [string]$Label)
     $m = [regex]::Match($Text, $Pattern)
@@ -318,6 +356,17 @@ namespace UnityEngine
         public float x, y;
         public Vector2(float x, float y) { this.x = x; this.y = y; }
         public float magnitude => MathF.Sqrt(x * x + y * y);
+    }
+
+    public struct Rect
+    {
+        public float x, y, width, height;
+        public Rect(float x, float y, float width, float height) { this.x = x; this.y = y; this.width = width; this.height = height; }
+        public float xMin => x;
+        public float xMax => x + width;
+        public float yMin => y;
+        public float yMax => y + height;
+        public bool Contains(Vector2 point) => point.x >= xMin && point.x < xMax && point.y >= yMin && point.y < yMax;
     }
 
     public struct Vector3
@@ -1060,8 +1109,10 @@ $stReactDelayPart
 $locVaultArcPart
 $locCloseFlankPart
 $hqStructPart
+$hqMacroStructPart
         private static readonly StringBuilder _hqNetSb = new StringBuilder(512);
 $hqPayloadPart
+$hqMacroFnPart
 
         public static bool TestIsMuzzleBlockedByWall(Soldier shooter, Vector3 targetPos, float dist, bool targetIsVehicle = false) =>
             IsMuzzleBlockedByWall(shooter, targetPos, dist, targetIsVehicle);
@@ -2881,6 +2932,59 @@ $hqPayloadPart
                     Assert(gurkhaCqb12 >= 0.12f && gurkhaCqb12 < stdCqb12 &&
                            Mathf.Abs((italyMgHvt - baseMgHvt) - 14.0f) < 0.01f,
                         $"11Q Nation Specials physics checks failed (std12={stdCqb12:F3}, gurk12={gurkhaCqb12:F3}, baseMg={baseMgHvt:F1}, itaMg={italyMgHvt:F1})!");
+
+                    // 11R. v1.1.1 M-Map Viewport Clipping, Macro Commander Clustering & Parabolic Throwable Arc
+                    // 1) Cohen-Sutherland ClipSegmentToRect
+                    var clipBounds = new Rect(100f, 50f, 400f, 300f); // x=[100..500], y=[50..350]
+                    Vector2 inA = new Vector2(150f, 100f), inB = new Vector2(300f, 250f);
+                    Assert(VeteranAndTacticsPatches.ClipSegmentToRect(ref inA, ref inB, clipBounds) &&
+                           Mathf.Abs(inA.x - 150f) < 1e-3f && Mathf.Abs(inB.y - 250f) < 1e-3f,
+                        "11R ClipSegmentToRect altered a segment strictly inside bounds!");
+
+                    Vector2 outA = new Vector2(20f, 10f), outB = new Vector2(60f, 40f);
+                    Assert(!VeteranAndTacticsPatches.ClipSegmentToRect(ref outA, ref outB, clipBounds),
+                        "11R ClipSegmentToRect failed to reject a segment completely outside bounds!");
+
+                    Vector2 crossA = new Vector2(50f, 200f), crossB = new Vector2(550f, 200f);
+                    Assert(VeteranAndTacticsPatches.ClipSegmentToRect(ref crossA, ref crossB, clipBounds) &&
+                           Mathf.Abs(crossA.x - 100f) < 1e-3f && Mathf.Abs(crossB.x - 500f) < 1e-3f &&
+                           Mathf.Abs(crossA.y - 200f) < 1e-3f && Mathf.Abs(crossB.y - 200f) < 1e-3f,
+                        $"11R ClipSegmentToRect diagonal/horizontal clip failed (A=({crossA.x:F1},{crossA.y:F1}), B=({crossB.x:F1},{crossB.y:F1}))!");
+
+                    Vector2 diagA = new Vector2(0f, 0f), diagB = new Vector2(600f, 450f);
+                    Assert(VeteranAndTacticsPatches.ClipSegmentToRect(ref diagA, ref diagB, clipBounds) &&
+                           diagA.x >= 99.9f && diagB.x <= 500.1f && diagA.y >= 49.9f && diagB.y <= 350.1f,
+                        $"11R ClipSegmentToRect diagonal clip escaped bounds (A=({diagA.x:F1},{diagA.y:F1}), B=({diagB.x:F1},{diagB.y:F1}))!");
+
+                    // 2) BuildMacroCommanderClusters consolidates 3 squads pushing same objective into 1 macro cluster,
+                    //    while preserving distinct roles / distant objectives
+                    var squads11R = new[]
+                    {
+                        new VeteranAndTacticsPatches.HqMapNetSquadEntry { Callsign = "1-1", Role = VeteranAndTacticsPatches.HqMapNetRoleCode.Advance, X = 10f, Z = 10f, TargetX = 200f, TargetZ = 200f },
+                        new VeteranAndTacticsPatches.HqMapNetSquadEntry { Callsign = "1-2", Role = VeteranAndTacticsPatches.HqMapNetRoleCode.Advance, X = 25f, Z = 18f, TargetX = 210f, TargetZ = 195f },
+                        new VeteranAndTacticsPatches.HqMapNetSquadEntry { Callsign = "1-3", Role = VeteranAndTacticsPatches.HqMapNetRoleCode.Advance, X = 18f, Z = 28f, TargetX = 205f, TargetZ = 210f },
+                        new VeteranAndTacticsPatches.HqMapNetSquadEntry { Callsign = "2-1", Role = VeteranAndTacticsPatches.HqMapNetRoleCode.Garrison, X = -180f, Z = -50f, TargetX = -180f, TargetZ = -50f },
+                        new VeteranAndTacticsPatches.HqMapNetSquadEntry { Callsign = "3-1", Role = VeteranAndTacticsPatches.HqMapNetRoleCode.Flank, X = 15f, Z = 15f, TargetX = 420f, TargetZ = 50f }
+                    };
+                    var clusters11R = new VeteranAndTacticsPatches.HqMacroCluster[8];
+                    int clusterCnt11R = VeteranAndTacticsPatches.BuildMacroCommanderClusters(squads11R, squads11R.Length, clusters11R);
+                    Assert(clusterCnt11R == 3 &&
+                           clusters11R[0].Role == VeteranAndTacticsPatches.HqMapNetRoleCode.Advance && clusters11R[0].MemberCount == 3 &&
+                           clusters11R[1].Role == VeteranAndTacticsPatches.HqMapNetRoleCode.Garrison && clusters11R[1].MemberCount == 1 &&
+                           clusters11R[2].Role == VeteranAndTacticsPatches.HqMapNetRoleCode.Flank && clusters11R[2].MemberCount == 1,
+                        $"11R BuildMacroCommanderClusters unexpected clustering: count={clusterCnt11R}, c0={clusters11R[0].MemberCount}x{clusters11R[0].Role}");
+
+                    // 3) EvaluateParabolicArcPoint rises cleanly above ceiling height at midpoint t=0.5
+                    Vector3 arcStart = new Vector3(0f, 1.5f, 0f);
+                    Vector3 arcEnd = new Vector3(20f, 1.5f, 0f);
+                    Vector3 arcP0 = AiCore.EvaluateParabolicArcPoint(arcStart, arcEnd, 4.0f, 0f);
+                    Vector3 arcMid = AiCore.EvaluateParabolicArcPoint(arcStart, arcEnd, 4.0f, 0.5f);
+                    Vector3 arcP1 = AiCore.EvaluateParabolicArcPoint(arcStart, arcEnd, 4.0f, 1.0f);
+                    Assert(Mathf.Abs(arcP0.y - 1.5f) < 1e-4f &&
+                           Mathf.Abs(arcMid.y - 5.5f) < 1e-4f &&
+                           Mathf.Abs(arcMid.x - 10f) < 1e-4f &&
+                           Mathf.Abs(arcP1.y - 1.5f) < 1e-4f,
+                        $"11R EvaluateParabolicArcPoint geometry mismatch (p0={arcP0.y:F2}, mid=({arcMid.x:F2},{arcMid.y:F2}), p1={arcP1.y:F2})!");
                 }
                 finally
                 {

@@ -1069,7 +1069,11 @@ namespace EasyRed2HumanAI
                     VeteranAndTacticsPatches._squadBlackboards[sq.Pointer] = board;
                 return;
             }
-            if (isAmmoCarrier)
+            if (isAmmoCarrier &&
+                now >= h.Goap.NextAmmoDropTime &&
+                now >= h.Vision.UnderFireUntil &&
+                suppression < 18.0f &&
+                rawHarmNow < 0.25f)
             {
                 for (int i = 0; i < AiCore.WorldSoldierCount; i++)
                 {
@@ -1079,11 +1083,14 @@ namespace EasyRed2HumanAI
                     bool sameSquadNeedy = s.SquadPtr == mySqPtr;
                     bool sameSideHumanNeedy = s.IsPlayer && AiCore.AreSameSideFactions(fac, s.Faction);
                     if ((sameSquadNeedy || sameSideHumanNeedy) &&
-                        (s.Pos - myPos).sqrMagnitude <= 14f * 14f &&
-                        AiCore.IsHeldGunEmptyOrReloading(s.Ref, s.Ref.GetHeldGun()))
+                        (s.Pos - myPos).sqrMagnitude <= 14f * 14f)
                     {
-                        allyNeedsAmmoNearby = true;
-                        break;
+                        GenericGun allyGun = s.Ref.GetHeldGun();
+                        if (allyGun != null && !allyGun.IsPistol() && s.Ref.IsOutOfAmmosFor(allyGun))
+                        {
+                            allyNeedsAmmoNearby = true;
+                            break;
+                        }
                     }
                 }
             }
@@ -1379,6 +1386,81 @@ namespace EasyRed2HumanAI
                 }
             }
 
+            bool underFireActive = now < h.Vision.UnderFireUntil;
+            float underFireDist = 999f;
+            if (underFireActive)
+            {
+                Vector3 ufPos = AiCore.TryGetSpottableCenter(h.Vision.UnderFireAttacker, out Vector3 liveUfPos)
+                    ? liveUfPos
+                    : h.Vision.UnderFireFromPos;
+                float udx = ufPos.x - myPos.x;
+                float udz = ufPos.z - myPos.z;
+                float udSq = udx * udx + udz * udz;
+                if (udSq > 0.01f && udSq < 90000f)
+                    underFireDist = Mathf.Sqrt(udSq);
+            }
+            bool underFireCloseAmbush = underFireActive &&
+                                        underFireDist <= 16.0f &&
+                                        hasUsableArms &&
+                                        !armorThreatPresent &&
+                                        !isEvadingArmor &&
+                                        !(visVehH != null ? visVehH.IsWheeledOrTank : (visTarget != null && visTarget.IsWheeledVehicleOrTank()));
+
+            bool isOnCoverNow = soldier.IsOnCover();
+            float nearestCoverDist = 999f;
+            if (isOnCoverNow)
+            {
+                nearestCoverDist = 0f;
+            }
+            else
+            {
+                AiCore.CachedDestKind covDestKind = AiCore.ResolveTargetDestination(h);
+                if (covDestKind == AiCore.CachedDestKind.CombatCover)
+                {
+                    Vector3 covDest = AiCore.GetMoveDestinationFast(ai);
+                    float cdx = covDest.x - myPos.x;
+                    float cdz = covDest.z - myPos.z;
+                    nearestCoverDist = Mathf.Sqrt(cdx * cdx + cdz * cdz);
+                }
+                else if (underFireActive && underFireDist <= 30.0f && !hasVisible && now >= h.Stance.NoLocalCoverUntil)
+                {
+                    if (now >= h.Stance.NextUnderFireCoverProbeTime)
+                    {
+                        h.Stance.NextUnderFireCoverProbeTime = now + 0.45f;
+                        float probed = 999f;
+                        var oct = CoverManager.staticCovers;
+                        if (oct != null)
+                        {
+                            var nearCovs = AiCore.GetNearbyCoversNonAlloc(oct, myPos, 8.5f);
+                            if (nearCovs != null && nearCovs.Count > 0)
+                            {
+                                var unreach = soldier.nonReachableCovers;
+                                for (int ci = 0; ci < nearCovs.Count; ci++)
+                                {
+                                    AiDestination cd = nearCovs[ci];
+                                    if (cd == null || cd.Pointer == IntPtr.Zero || (unreach != null && unreach.Contains(cd)))
+                                        continue;
+                                    CombatCover cc = cd.TryCast<CombatCover>();
+                                    if (!AiCore.IsCombatCoverIntact(cc))
+                                        continue;
+                                    Vector3 cp = cc.GetCoverPosition();
+                                    if (Mathf.Abs(cp.y - myPos.y) > 2.4f)
+                                        continue;
+                                    float dx = cp.x - myPos.x;
+                                    float dz = cp.z - myPos.z;
+                                    float d = Mathf.Sqrt(dx * dx + dz * dz);
+                                    if (d < probed && !AiCore.IsCombatCoverReservedByOther(cc.Pointer, h.Ptr, now))
+                                        probed = d;
+                                }
+                            }
+                        }
+                        h.Stance.CachedUnderFireCoverDist = probed;
+                    }
+                    nearestCoverDist = h.Stance.CachedUnderFireCoverDist;
+                }
+            }
+            bool hasImmediateSidestepCover = isOnCoverNow || (now >= h.Stance.NoLocalCoverUntil && nearestCoverDist <= 2.5f);
+
             var inp = new EmergentEngine.EmergentInput
             {
                 Now = now,
@@ -1401,7 +1483,11 @@ namespace EasyRed2HumanAI
                 DoorwayFreshCasualtyAhead = doorwayCas,
                 LiveGrenadeClose = hasLiveGrenade,
                 CloseAcousticThreat = closeAcousticReflex,
-                InCover = soldier.IsOnCover(),
+                UnderFireCloseAmbush = underFireCloseAmbush,
+                UnderFireDist = underFireDist,
+                HasImmediateSidestepCover = hasImmediateSidestepCover,
+                NearestCoverDist = nearestCoverDist,
+                InCover = isOnCoverNow,
                 ExposedSideOfWall = exposedWall,
                 IsOnBridge = isOnBridge,
                 IsBleeding = soldier.isBleeding,
@@ -1489,10 +1575,11 @@ namespace EasyRed2HumanAI
             else
             {
                 // Layer 2: Deliberative Utility + 2-3 Ply Prereq Chaining (staggered ~3.3 Hz, or instant wake on close visible enemy)
-                bool closeContactWake = hasVisible &&
-                                        dist <= 16.0f &&
-                                        hasUsableArms &&
-                                        canHarm > 0.20f &&
+                bool closeContactWake = ((hasVisible &&
+                                          dist <= 16.0f &&
+                                          hasUsableArms &&
+                                          canHarm > 0.20f) ||
+                                         underFireCloseAmbush) &&
                                         (!h.Emergent.HasDecision ||
                                          (h.Emergent.CurrentDecision.Step0 != EmergentEngine.EmergentActionId.HoldAndFight &&
                                           h.Emergent.CurrentDecision.Step0 != EmergentEngine.EmergentActionId.CloseBreach &&
@@ -1699,9 +1786,15 @@ namespace EasyRed2HumanAI
                     break;
 
                 case EmergentEngine.EmergentActionId.PushAmmoDrop:
-                    if (soldier.IsAmmoBoxCarrier() && (!Photon.Pun.PhotonNetwork.InRoom || AiCore.TryConsumeBotRpcBudget(0.40f)))
+                    if (soldier.IsAmmoBoxCarrier() &&
+                        now >= h.Goap.NextAmmoDropTime &&
+                        now >= h.Vision.UnderFireUntil &&
+                        suppression < 18.0f &&
+                        rawHarmNow < 0.25f &&
+                        (!Photon.Pun.PhotonNetwork.InRoom || AiCore.TryConsumeBotRpcBudget(0.40f)))
                     {
                         _troopInteractionsCount++;
+                        h.Goap.NextAmmoDropTime = now + 25.0f;
                         soldier.RequestAmmoDrop();
                         BotActionTrace.RecordEvent(soldier, BotTraceEventKind.TroopInteract, "push_ammo_drop", dist);
                     }
@@ -2901,7 +2994,7 @@ namespace EasyRed2HumanAI
 
             bool inCover = p.IsOnCover() || VeteranAndTacticsPatches.IsPositionShelteredByFrontCover(myPos, lookFwd, p.transform.root);
             bool hasBandage = p.inventory != null && p.inventory.FindItemOfType<VirtualBandages>() != null;
-            bool hasSmoke = p.inventory != null && p.inventory.FindItemOfType<VirtualSmokeGrenade>() != null;
+            bool hasSmoke = p.inventory != null && AiCore.FindNonLethalSmokeInInventory(p.inventory) != null;
             bool hasFrag = p.inventory != null && p.inventory.FindItemOfType<VirtualThrowable>() != null;
             bool ammoEmpty = !AiCore.HasUsableSmallArmsAmmo(p);
 

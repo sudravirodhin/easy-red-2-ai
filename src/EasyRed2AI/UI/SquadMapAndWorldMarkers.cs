@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
+using System.IO.Compression;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -1111,21 +1113,56 @@ namespace EasyRed2HumanAI
         private static Camera _hqMapCanvasCam;
         private static IntPtr _hqMapUnitsRectPtr;
         private static RectTransform _hqMapUnitsRect;
+        private static IntPtr _hqMapViewportCheckedMiniPtr;
+        private static RectTransform _hqMapViewportRect;
         private static Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<Vector3> _hqMapCorners;
+        private static Texture2D[] _mapIconTextures;
+        private static bool _mapIconAtlasLoadAttempted;
+        private static readonly HqMacroCluster[] _hqMacroClusters = new HqMacroCluster[HqMapNetMaxSquads];
         private static float _hqCardLastBuildTime = -99f;
         private static int _hqCardLastSide = -1;
         private static EmergentEngine.Tier3NetLever _hqCardLastLever = EmergentEngine.Tier3NetLever.None;
         private static int _hqCardLastSquadCount = -1;
         private static bool _hqCardLastSpectator;
+        private static bool _hqCardLastZoomedIn;
         private static string _hqCardLastCallsign = string.Empty;
         private static AiCore.BattleAtmosphereArchetype _hqCardLastAtmo = AiCore.BattleAtmosphereArchetype.None;
 
-        private static readonly Color HqColAdvance = new Color(0.24f, 0.90f, 1.00f, 0.90f);
-        private static readonly Color HqColAnvil = new Color(1.00f, 0.72f, 0.18f, 0.92f);
-        private static readonly Color HqColFlank = new Color(0.98f, 0.34f, 0.90f, 0.92f);
-        private static readonly Color HqColGarrison = new Color(0.45f, 0.72f, 1.00f, 0.90f);
-        private static readonly Color HqColBuilding = new Color(0.32f, 0.95f, 0.68f, 0.92f);
-        private static readonly Color HqColWithdraw = new Color(0.98f, 0.42f, 0.40f, 0.92f);
+        // WWII grease-pencil tactical map inks (navy, ochre, crimson, slate, olive, charcoal) + soft backing halo
+        private static readonly Color HqColAdvance = new Color(0.08f, 0.24f, 0.58f, 0.96f);
+        private static readonly Color HqColAnvil = new Color(0.64f, 0.32f, 0.05f, 0.96f);
+        private static readonly Color HqColFlank = new Color(0.68f, 0.11f, 0.16f, 0.96f);
+        private static readonly Color HqColGarrison = new Color(0.11f, 0.36f, 0.44f, 0.96f);
+        private static readonly Color HqColBuilding = new Color(0.13f, 0.42f, 0.21f, 0.96f);
+        private static readonly Color HqColWithdraw = new Color(0.24f, 0.22f, 0.21f, 0.94f);
+        private static readonly Color HqColHalo = new Color(0.97f, 0.95f, 0.89f, 0.78f);
+
+        private const int HqAtlasW = 512;
+        private const int HqAtlasH = 768;
+        private const int HqAtlasIconSize = 128;
+        private const int HqAtlasStripH = 64;
+        private const int TexIdxArrowSolid = 0;
+        private const int TexIdxArrowDotted = 1;
+        private const int TexIdxGarrison = 2;
+        private const int TexIdxInfantryBox = 3;
+        private const int TexIdxBuilding = 4;
+        private const int TexIdxAnvilArch = 5;
+        private const int TexIdxStripAdvance = 6;
+        private const int TexIdxStripFlank = 7;
+        private const int TexIdxStripAnvil = 8;
+        private const int TexIdxStripWithdraw = 9;
+        internal const float HqMapZoomInScaleThreshold = 1.65f;
+
+        internal struct HqMacroCluster
+        {
+            public HqMapNetRoleCode Role;
+            public int MemberCount;
+            public string Callsign;
+            public float AvgX;
+            public float AvgZ;
+            public float AvgTargetX;
+            public float AvgTargetZ;
+        }
 
         internal static void ClearHqMapNetCache()
         {
@@ -1143,9 +1180,12 @@ namespace EasyRed2HumanAI
             _hqMapCanvasCam = null;
             _hqMapUnitsRectPtr = IntPtr.Zero;
             _hqMapUnitsRect = null;
+            _hqMapViewportCheckedMiniPtr = IntPtr.Zero;
+            _hqMapViewportRect = null;
             _hqCardLastBuildTime = -99f;
             _hqCardLastSide = -1;
             _hqCardLastSquadCount = -1;
+            _hqCardLastZoomedIn = false;
             _hqCardCache[0] = null;
             _hqCardCache[1] = null;
             _hqCardCache[2] = null;
@@ -1297,6 +1337,12 @@ namespace EasyRed2HumanAI
                     continue;
 
                 HqMapNetRoleCode role = HqMapNetRoleCode.Advance;
+                if ((sqSnap.RefPos.x * sqSnap.RefPos.x + sqSnap.RefPos.z * sqSnap.RefPos.z) <= 1f ||
+                    float.IsNaN(sqSnap.RefPos.x) || float.IsNaN(sqSnap.RefPos.z))
+                {
+                    continue;
+                }
+
                 Vector3 tgt = sqSnap.RefPos;
                 bool hasBoard = _squadBlackboards.TryGetValue(sqSnap.Ptr, out SquadBlackboard b);
 
@@ -1316,21 +1362,31 @@ namespace EasyRed2HumanAI
                     role = HqMapNetRoleCode.Building;
                 }
 
+                Vector3 candTgt = Vector3.zero;
                 if (hasBoard &&
                     b.NetDirective != SquadNetDirective.Disconnected_Autonomous &&
                     b.NetDirective != SquadNetDirective.Connected_StandardObjective &&
                     now < b.NetDirectiveExpireTime &&
-                    b.NetDirectiveTargetPos.sqrMagnitude > 1f)
+                    (b.NetDirectiveTargetPos.x * b.NetDirectiveTargetPos.x + b.NetDirectiveTargetPos.z * b.NetDirectiveTargetPos.z) > 1f)
                 {
-                    tgt = b.NetDirectiveTargetPos;
+                    candTgt = b.NetDirectiveTargetPos;
                 }
-                else if (hasBoard && b.HasBuildingStrongpoint && now < b.BuildingHoldUntil)
+                else if (hasBoard &&
+                         b.HasBuildingStrongpoint &&
+                         now < b.BuildingHoldUntil &&
+                         (b.BuildingAnchorPos.x * b.BuildingAnchorPos.x + b.BuildingAnchorPos.z * b.BuildingAnchorPos.z) > 1f)
                 {
-                    tgt = b.BuildingAnchorPos;
+                    candTgt = b.BuildingAnchorPos;
                 }
                 else if (sqSnap.Ref.currentTask != null && sqSnap.Ref.currentTask.Pointer != IntPtr.Zero)
                 {
-                    tgt = sqSnap.Ref.currentTask.GetTaskDestination();
+                    candTgt = sqSnap.Ref.currentTask.GetTaskDestination();
+                }
+
+                if ((candTgt.x * candTgt.x + candTgt.z * candTgt.z) > 1f &&
+                    !float.IsNaN(candTgt.x) && !float.IsNaN(candTgt.z))
+                {
+                    tgt = candTgt;
                 }
 
                 string cs = AiCore.FormatSquadPhoneticCallsign(sqSnap.Ref);
@@ -1512,6 +1568,495 @@ namespace EasyRed2HumanAI
             return !float.IsNaN(guiPos.x) && !float.IsNaN(guiPos.y);
         }
 
+        internal static bool IsOffensiveMapRole(HqMapNetRoleCode role)
+            => role == HqMapNetRoleCode.Advance || role == HqMapNetRoleCode.Flank;
+
+        internal static int BuildMacroCommanderClusters(
+            HqMapNetSquadEntry[] squads,
+            int squadCount,
+            HqMacroCluster[] outClusters,
+            float targetRadius = 55f,
+            float originRadius = 120f)
+        {
+            if (squads == null || outClusters == null || squadCount <= 0)
+                return 0;
+
+            int maxOut = outClusters.Length;
+            int count = Math.Min(squadCount, squads.Length);
+            int outCount = 0;
+            float tgtRadSq = targetRadius * targetRadius;
+            float orgRadSq = originRadius * originRadius;
+
+            for (int i = 0; i < count; i++)
+            {
+                ref readonly HqMapNetSquadEntry e = ref squads[i];
+                bool offRole = IsOffensiveMapRole(e.Role);
+                int bestCluster = -1;
+                float bestScore = float.MaxValue;
+
+                for (int c = 0; c < outCount; c++)
+                {
+                    ref readonly HqMacroCluster mc = ref outClusters[c];
+                    if (mc.Role != e.Role)
+                        continue;
+
+                    float odx = e.X - mc.AvgX;
+                    float odz = e.Z - mc.AvgZ;
+                    float origDistSq = odx * odx + odz * odz;
+                    if (origDistSq > orgRadSq)
+                        continue;
+
+                    if (offRole)
+                    {
+                        float tdx = e.TargetX - mc.AvgTargetX;
+                        float tdz = e.TargetZ - mc.AvgTargetZ;
+                        float tgtDistSq = tdx * tdx + tdz * tdz;
+                        if (tgtDistSq > tgtRadSq)
+                            continue;
+                        if (tgtDistSq + origDistSq * 0.25f < bestScore)
+                        {
+                            bestScore = tgtDistSq + origDistSq * 0.25f;
+                            bestCluster = c;
+                        }
+                    }
+                    else
+                    {
+                        if (origDistSq <= tgtRadSq && origDistSq < bestScore)
+                        {
+                            bestScore = origDistSq;
+                            bestCluster = c;
+                        }
+                    }
+                }
+
+                if (bestCluster >= 0)
+                {
+                    ref HqMacroCluster mc = ref outClusters[bestCluster];
+                    int prevN = mc.MemberCount;
+                    int nextN = prevN + 1;
+                    float invN = 1f / nextN;
+                    mc.AvgX = (mc.AvgX * prevN + e.X) * invN;
+                    mc.AvgZ = (mc.AvgZ * prevN + e.Z) * invN;
+                    mc.AvgTargetX = (mc.AvgTargetX * prevN + e.TargetX) * invN;
+                    mc.AvgTargetZ = (mc.AvgTargetZ * prevN + e.TargetZ) * invN;
+                    mc.MemberCount = nextN;
+                }
+                else if (outCount < maxOut)
+                {
+                    outClusters[outCount++] = new HqMacroCluster
+                    {
+                        Role = e.Role,
+                        MemberCount = 1,
+                        Callsign = e.Callsign,
+                        AvgX = e.X,
+                        AvgZ = e.Z,
+                        AvgTargetX = e.TargetX,
+                        AvgTargetZ = e.TargetZ
+                    };
+                }
+            }
+
+            return outCount;
+        }
+
+        internal static bool ClipSegmentToRect(ref Vector2 a, ref Vector2 b, Rect rect)
+        {
+            const int INSIDE = 0;
+            const int LEFT = 1;
+            const int RIGHT = 2;
+            const int BOTTOM = 4;
+            const int TOP = 8;
+
+            float xmin = rect.xMin;
+            float xmax = rect.xMax;
+            float ymin = rect.yMin;
+            float ymax = rect.yMax;
+
+            int OutCode(Vector2 p)
+            {
+                int code = INSIDE;
+                if (p.x < xmin) code |= LEFT;
+                else if (p.x > xmax) code |= RIGHT;
+                if (p.y < ymin) code |= BOTTOM;
+                else if (p.y > ymax) code |= TOP;
+                return code;
+            }
+
+            int c0 = OutCode(a);
+            int c1 = OutCode(b);
+
+            for (int iter = 0; iter < 8; iter++)
+            {
+                if ((c0 | c1) == 0)
+                    return true;
+                if ((c0 & c1) != 0)
+                    return false;
+
+                int cOut = c0 != 0 ? c0 : c1;
+                float x = 0f;
+                float y = 0f;
+                float dx = b.x - a.x;
+                float dy = b.y - a.y;
+
+                if ((cOut & TOP) != 0)
+                {
+                    if (Mathf.Abs(dy) < 1e-5f) return false;
+                    x = a.x + dx * (ymax - a.y) / dy;
+                    y = ymax;
+                }
+                else if ((cOut & BOTTOM) != 0)
+                {
+                    if (Mathf.Abs(dy) < 1e-5f) return false;
+                    x = a.x + dx * (ymin - a.y) / dy;
+                    y = ymin;
+                }
+                else if ((cOut & RIGHT) != 0)
+                {
+                    if (Mathf.Abs(dx) < 1e-5f) return false;
+                    y = a.y + dy * (xmax - a.x) / dx;
+                    x = xmax;
+                }
+                else
+                {
+                    if (Mathf.Abs(dx) < 1e-5f) return false;
+                    y = a.y + dy * (xmin - a.x) / dx;
+                    x = xmin;
+                }
+
+                if (cOut == c0)
+                {
+                    a = new Vector2(x, y);
+                    c0 = OutCode(a);
+                }
+                else
+                {
+                    b = new Vector2(x, y);
+                    c1 = OutCode(b);
+                }
+            }
+
+            return false;
+        }
+
+        private static Texture2D SliceAlphaTexture(byte[] atlasRaw, int srcX, int srcUnityY, int w, int h)
+        {
+            var pixels = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<Color32>(w * h);
+            int dst = 0;
+            for (int y = 0; y < h; y++)
+            {
+                int rowBase = (srcUnityY + y) * HqAtlasW + srcX;
+                for (int x = 0; x < w; x++)
+                    pixels[dst++] = new Color32(255, 255, 255, atlasRaw[rowBase + x]);
+            }
+
+            var tex = new Texture2D(w, h, TextureFormat.RGBA32, false);
+            tex.wrapMode = TextureWrapMode.Clamp;
+            tex.filterMode = FilterMode.Bilinear;
+            tex.SetPixels32(pixels);
+            tex.Apply();
+            tex.hideFlags = HideFlags.HideAndDontSave;
+            UnityEngine.Object.DontDestroyOnLoad(tex);
+            return tex;
+        }
+
+        private static Texture2D[] EnsureMapIconTextures()
+        {
+            if (_mapIconTextures != null)
+                return _mapIconTextures;
+            if (_mapIconAtlasLoadAttempted)
+                return null;
+            _mapIconAtlasLoadAttempted = true;
+
+            try
+            {
+                using (Stream res = Assembly.GetExecutingAssembly().GetManifestResourceStream("EasyRed2HumanAI.MapIconsAtlas.bin"))
+                {
+                    if (res == null)
+                        return null;
+
+                    int total = HqAtlasW * HqAtlasH;
+                    byte[] raw = new byte[total];
+                    using (var df = new DeflateStream(res, CompressionMode.Decompress))
+                    {
+                        int offset = 0;
+                        while (offset < total)
+                        {
+                            int n = df.Read(raw, offset, total - offset);
+                            if (n <= 0) break;
+                            offset += n;
+                        }
+                        if (offset < total)
+                            return null;
+                    }
+
+                    var textures = new Texture2D[10];
+                    // Top 4x4 grid (row 0 = top-down, converted to Unity bottom-up Y)
+                    textures[TexIdxArrowSolid] = SliceAlphaTexture(raw, 0 * HqAtlasIconSize, HqAtlasH - 1 * HqAtlasIconSize, HqAtlasIconSize, HqAtlasIconSize);
+                    textures[TexIdxArrowDotted] = SliceAlphaTexture(raw, 1 * HqAtlasIconSize, HqAtlasH - 1 * HqAtlasIconSize, HqAtlasIconSize, HqAtlasIconSize);
+                    textures[TexIdxGarrison] = SliceAlphaTexture(raw, 0 * HqAtlasIconSize, HqAtlasH - 2 * HqAtlasIconSize, HqAtlasIconSize, HqAtlasIconSize);
+                    textures[TexIdxInfantryBox] = SliceAlphaTexture(raw, 1 * HqAtlasIconSize, HqAtlasH - 2 * HqAtlasIconSize, HqAtlasIconSize, HqAtlasIconSize);
+                    textures[TexIdxBuilding] = SliceAlphaTexture(raw, 2 * HqAtlasIconSize, HqAtlasH - 2 * HqAtlasIconSize, HqAtlasIconSize, HqAtlasIconSize);
+                    textures[TexIdxAnvilArch] = SliceAlphaTexture(raw, 3 * HqAtlasIconSize, HqAtlasH - 2 * HqAtlasIconSize, HqAtlasIconSize, HqAtlasIconSize);
+                    // Bottom 4 full-width 512x64 hand-drawn route strips
+                    textures[TexIdxStripAdvance] = SliceAlphaTexture(raw, 0, (3 - 0) * HqAtlasStripH, HqAtlasW, HqAtlasStripH);
+                    textures[TexIdxStripFlank] = SliceAlphaTexture(raw, 0, (3 - 1) * HqAtlasStripH, HqAtlasW, HqAtlasStripH);
+                    textures[TexIdxStripAnvil] = SliceAlphaTexture(raw, 0, (3 - 2) * HqAtlasStripH, HqAtlasW, HqAtlasStripH);
+                    textures[TexIdxStripWithdraw] = SliceAlphaTexture(raw, 0, (3 - 3) * HqAtlasStripH, HqAtlasW, HqAtlasStripH);
+                    _mapIconTextures = textures;
+                }
+            }
+            catch (Exception ex)
+            {
+                _mapIconTextures = null;
+                AiCore.ReportPatchException("HqMapAtlasInit", ex);
+            }
+            return _mapIconTextures;
+        }
+
+        private static void DrawMapAtlasSprite(
+            Texture2D[] iconTexs,
+            Vector2 centerLocal,
+            float sizePx,
+            float angleDeg,
+            int texIdx,
+            Color tint)
+        {
+            if (iconTexs == null || (uint)texIdx >= (uint)iconTexs.Length)
+                return;
+            Texture2D tex = iconTexs[texIdx];
+            if (tex == null)
+                return;
+
+            Rect r = new Rect(centerLocal.x - sizePx * 0.5f, centerLocal.y - sizePx * 0.5f, sizePx, sizePx);
+            Matrix4x4 prevMatrix = GUI.matrix;
+            Color prevCol = GUI.color;
+            try
+            {
+                if (Mathf.Abs(angleDeg) > 0.2f)
+                    GUIUtility.RotateAroundPivot(angleDeg, centerLocal);
+
+                // Subtle parchment/cream halo underneath so dark grease-pencil ink remains clear over map contour shading
+                GUI.color = new Color(HqColHalo.r, HqColHalo.g, HqColHalo.b, HqColHalo.a * tint.a * 0.72f);
+                GUI.DrawTexture(new Rect(r.x + 1.0f, r.y + 1.0f, r.width, r.height), tex);
+
+                GUI.color = tint;
+                GUI.DrawTexture(r, tex);
+            }
+            finally
+            {
+                GUI.matrix = prevMatrix;
+                GUI.color = prevCol;
+            }
+        }
+
+        private static void DrawMapAtlasStrip(
+            Texture2D[] iconTexs,
+            Vector2 localFrom,
+            Vector2 localTo,
+            float stripHeightPx,
+            int texIdx,
+            Color tint)
+        {
+            if (iconTexs == null || (uint)texIdx >= (uint)iconTexs.Length)
+                return;
+            Texture2D tex = iconTexs[texIdx];
+            Vector2 delta = localTo - localFrom;
+            float len = delta.magnitude;
+            if (tex == null || len < 4.0f)
+                return;
+
+            Vector2 mid = (localFrom + localTo) * 0.5f;
+            float ang = Mathf.Atan2(delta.y, delta.x) * Mathf.Rad2Deg;
+            Rect r = new Rect(mid.x - len * 0.5f, mid.y - stripHeightPx * 0.5f, len, stripHeightPx);
+
+            Matrix4x4 prevMatrix = GUI.matrix;
+            Color prevCol = GUI.color;
+            try
+            {
+                if (Mathf.Abs(ang) > 0.2f)
+                    GUIUtility.RotateAroundPivot(ang, mid);
+
+                GUI.color = new Color(HqColHalo.r, HqColHalo.g, HqColHalo.b, HqColHalo.a * tint.a * 0.72f);
+                GUI.DrawTexture(new Rect(r.x + 1.2f, r.y + 1.2f, r.width, r.height), tex);
+
+                GUI.color = tint;
+                GUI.DrawTexture(r, tex);
+            }
+            finally
+            {
+                GUI.matrix = prevMatrix;
+                GUI.color = prevCol;
+            }
+        }
+
+        private static void DrawClippedGreaseLine(
+            Vector2 localA,
+            Vector2 localB,
+            Rect localBounds,
+            float width,
+            Color color,
+            bool dashed)
+        {
+            Vector2 p0 = localA;
+            Vector2 p1 = localB;
+            if (!ClipSegmentToRect(ref p0, ref p1, localBounds))
+                return;
+
+            Vector2 d = p1 - p0;
+            float totalLen = d.magnitude;
+            if (totalLen < 2.0f)
+                return;
+
+            Color haloCol = new Color(HqColHalo.r, HqColHalo.g, HqColHalo.b, HqColHalo.a * color.a);
+            if (!dashed || totalLen <= 14.0f)
+            {
+                DrawScreenLine(p0, p1, width + 1.8f, haloCol);
+                DrawScreenLine(p0, p1, width, color);
+                return;
+            }
+
+            Vector2 dir = d / totalLen;
+            const float dashLen = 11.0f;
+            const float gapLen = 6.5f;
+            float dist = 0f;
+            while (dist < totalLen)
+            {
+                float segEnd = Mathf.Min(dist + dashLen, totalLen);
+                Vector2 s0 = p0 + dir * dist;
+                Vector2 s1 = p0 + dir * segEnd;
+                if ((s1 - s0).sqrMagnitude >= 4.0f)
+                {
+                    DrawScreenLine(s0, s1, width + 1.6f, haloCol);
+                    DrawScreenLine(s0, s1, width, color);
+                }
+                dist += dashLen + gapLen;
+            }
+        }
+
+        private static void DrawMapRouteGraphic(
+            Vector2 localFrom,
+            Vector2 localTo,
+            Rect localBounds,
+            float width,
+            HqMapNetRoleCode role,
+            Color roleCol,
+            Texture2D[] iconTexs,
+            float arrowSpriteSize)
+        {
+            Vector2 cp0 = localFrom;
+            Vector2 cp1 = localTo;
+            if (!ClipSegmentToRect(ref cp0, ref cp1, localBounds))
+                return;
+
+            Vector2 delta = localTo - localFrom;
+            float len = delta.magnitude;
+            if (len < 6.0f)
+                return;
+
+            bool isDashed = role == HqMapNetRoleCode.Withdraw || role == HqMapNetRoleCode.Anvil;
+
+            if (iconTexs != null && len >= 34.0f)
+            {
+                int stripTexIdx;
+                float stripH;
+                if (role == HqMapNetRoleCode.Flank)
+                {
+                    stripTexIdx = TexIdxStripFlank;
+                    stripH = Mathf.Clamp(len * 0.22f, 20f, 44f);
+                }
+                else if (role == HqMapNetRoleCode.Anvil)
+                {
+                    stripTexIdx = TexIdxStripAnvil;
+                    stripH = Mathf.Clamp(len * 0.16f, 16f, 32f);
+                }
+                else if (role == HqMapNetRoleCode.Withdraw)
+                {
+                    stripTexIdx = TexIdxStripWithdraw;
+                    stripH = Mathf.Clamp(len * 0.16f, 16f, 32f);
+                }
+                else
+                {
+                    stripTexIdx = TexIdxStripAdvance;
+                    stripH = Mathf.Clamp(len * 0.16f, 18f, 34f);
+                }
+
+                if (width >= 2.5f)
+                    stripH *= 1.15f;
+
+                DrawMapAtlasStrip(iconTexs, localFrom, localTo, stripH, stripTexIdx, roleCol);
+                return;
+            }
+
+            if (iconTexs != null && len >= 10.0f)
+            {
+                Vector2 mid = (localFrom + localTo) * 0.5f;
+                float ang = Mathf.Atan2(delta.y, delta.x) * Mathf.Rad2Deg;
+                float spriteSz = Mathf.Clamp(Mathf.Max(len, arrowSpriteSize), 16f, 32f);
+                DrawMapAtlasSprite(iconTexs, mid, spriteSz, ang, isDashed ? TexIdxArrowDotted : TexIdxArrowSolid, roleCol);
+                return;
+            }
+
+            if (isDashed)
+            {
+                DrawClippedGreaseLine(cp0, cp1, localBounds, width, roleCol, dashed: true);
+                return;
+            }
+
+            DrawScreenLine(cp0, cp1, width + 1.6f, HqColHalo);
+            DrawScreenArrow(cp0, cp1, width, roleCol);
+        }
+
+        private static RectTransform ResolveMinimapViewportRectTransform(MiniMapGUI mm)
+        {
+            if (mm == null)
+                return null;
+            if (AiCore.IsUnityAlive(mm.mapViewportForRectZoom))
+                return mm.mapViewportForRectZoom;
+            if (!AiCore.IsUnityAlive(mm.miniMap))
+                return null;
+
+            if (mm.miniMap.Pointer == _hqMapViewportCheckedMiniPtr && AiCore.IsUnityAlive(_hqMapViewportRect))
+                return _hqMapViewportRect;
+
+            _hqMapViewportCheckedMiniPtr = mm.miniMap.Pointer;
+            _hqMapViewportRect = null;
+
+            Transform cur = mm.miniMap.parent;
+            RectTransform fallbackParent = cur != null ? cur.TryCast<RectTransform>() : null;
+            for (int depth = 0; depth < 4 && AiCore.IsUnityAlive(cur); depth++)
+            {
+                if (cur.GetComponent(Il2CppType.Of<UnityEngine.UI.Mask>()) != null ||
+                    cur.GetComponent(Il2CppType.Of<UnityEngine.UI.RectMask2D>()) != null)
+                {
+                    _hqMapViewportRect = cur.TryCast<RectTransform>();
+                    break;
+                }
+                cur = cur.parent;
+            }
+
+            if (_hqMapViewportRect == null)
+                _hqMapViewportRect = fallbackParent != null ? fallbackParent : mm.miniMap;
+
+            return _hqMapViewportRect;
+        }
+
+        private static void DrawMapBadge(Vector2 centerLocal, Rect localBounds, string text, Color textColor, float pillW = 54f)
+        {
+            if (string.IsNullOrEmpty(text) || !localBounds.Contains(centerLocal))
+                return;
+
+            float w = Mathf.Clamp(Mathf.Max(pillW, text.Length * 6.3f + 10f), 42f, Mathf.Max(46f, localBounds.width - 8f));
+            float x = Mathf.Clamp(centerLocal.x - w * 0.5f, localBounds.xMin + 2f, localBounds.xMax - w - 2f);
+            float y = Mathf.Clamp(centerLocal.y, localBounds.yMin + 2f, localBounds.yMax - 18f);
+            Rect pill = new Rect(x, y, w, 15f);
+            GUI.color = new Color(0.95f, 0.92f, 0.84f, 0.88f);
+            GUI.DrawTexture(pill, Texture2D.whiteTexture);
+            GUI.color = new Color(textColor.r, textColor.g, textColor.b, 0.82f);
+            GUI.Box(pill, "");
+            GUI.color = textColor;
+            GUI.Label(new Rect(x - 2f, y - 2f, w + 4f, 19f), text);
+        }
+
         internal static void DrawRadioMapHqOverlay(float virtualW, float virtualH)
         {
             try
@@ -1563,6 +2108,9 @@ namespace EasyRed2HumanAI
                 if (!snap.HasData && sideIdx == 0 && _hqNetSide1.HasData)
                     snap = ref _hqNetSide1;
 
+                float mapZoom = AiCore.IsUnityAlive(mm.miniMap) ? Mathf.Max(1f, mm.miniMap.localScale.x) : 1f;
+                bool isZoomedIn = mapZoom >= HqMapZoomInScaleThreshold;
+
                 float uiScale = virtualW > 1f ? (Screen.width / virtualW) : 1f;
                 float uNow = AiCore.FastUnscaledTime;
                 string callsign = !isSpectator ? (AiCore.FormatSquadPhoneticCallsign(lpSq) ?? "Squad") : "Spectator";
@@ -1573,6 +2121,7 @@ namespace EasyRed2HumanAI
                     _hqCardLastLever != snap.ActiveLever ||
                     _hqCardLastSquadCount != snap.SquadCount ||
                     _hqCardLastSpectator != isSpectator ||
+                    _hqCardLastZoomedIn != isZoomedIn ||
                     _hqCardLastAtmo != theater.Atmosphere ||
                     !string.Equals(_hqCardLastCallsign, callsign, StringComparison.Ordinal))
                 {
@@ -1581,16 +2130,18 @@ namespace EasyRed2HumanAI
                     _hqCardLastLever = snap.ActiveLever;
                     _hqCardLastSquadCount = snap.SquadCount;
                     _hqCardLastSpectator = isSpectator;
+                    _hqCardLastZoomedIn = isZoomedIn;
                     _hqCardLastAtmo = theater.Atmosphere;
                     _hqCardLastCallsign = callsign;
 
                     string signalTag = isSpectator ? "SPECTATOR NET" : $"LINKED ({callsign})";
+                    string viewTag = isZoomedIn ? "SQUAD VIEW" : "CMD VIEW (Zoom in)";
                     _hqCardCache[0] = $"HQ RADIO NET  •  {signalTag}  •  {GetHqAtmosphereShortName(theater.Atmosphere)}";
                     _hqCardCache[1] = $"Tier-3 Directive: {DescribeTier3LeverForRadio(snap.ActiveLever)}";
-                    _hqCardCache[2] = $"Plotted Squads: {snap.SquadCount}  |  Cyan=Push  Amber=Anvil  Magenta=Flank  Blue=Garr  Teal=Bldg";
+                    _hqCardCache[2] = $"{viewTag} ({snap.SquadCount})  |  Navy=Push  Ochre=Anvil  Crim=Flank  Slate=Garr  Olive=Bldg";
                 }
 
-                float cardW = Mathf.Min(virtualW - 36f, 610f);
+                float cardW = Mathf.Min(virtualW - 36f, 560f);
                 Rect cardRect = new Rect(18f, 18f, cardW, 74f);
                 GUI.color = new Color(0.03f, 0.04f, 0.06f, 0.90f);
                 GUI.DrawTexture(cardRect, Texture2D.whiteTexture);
@@ -1617,11 +2168,12 @@ namespace EasyRed2HumanAI
                 }
 
                 Rect clipRect = new Rect(0f, 0f, virtualW, virtualH);
-                if (AiCore.IsUnityAlive(mm.miniMap))
+                RectTransform viewportRt = ResolveMinimapViewportRectTransform(mm);
+                if (AiCore.IsUnityAlive(viewportRt))
                 {
                     if (_hqMapCorners == null || _hqMapCorners.Length < 4)
                         _hqMapCorners = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<Vector3>(4);
-                    mm.miniMap.GetWorldCorners(_hqMapCorners);
+                    viewportRt.GetWorldCorners(_hqMapCorners);
                     float invS = uiScale > 0.001f ? (1f / uiScale) : 1f;
                     Vector2 s0 = RectTransformUtility.WorldToScreenPoint(_hqMapCanvasCam, _hqMapCorners[0]);
                     Vector2 s2 = RectTransformUtility.WorldToScreenPoint(_hqMapCanvasCam, _hqMapCorners[2]);
@@ -1629,66 +2181,168 @@ namespace EasyRed2HumanAI
                     float gy0 = (Screen.height - s2.y) * invS;
                     float gx1 = s2.x * invS;
                     float gy1 = (Screen.height - s0.y) * invS;
-                    float minX = Mathf.Min(gx0, gx1);
-                    float maxX = Mathf.Max(gx0, gx1);
-                    float minY = Mathf.Min(gy0, gy1);
-                    float maxY = Mathf.Max(gy0, gy1);
+                    float minX = Mathf.Max(0f, Mathf.Min(gx0, gx1) + 4f);
+                    float maxX = Mathf.Min(virtualW, Mathf.Max(gx0, gx1) - 4f);
+                    float minY = Mathf.Max(0f, Mathf.Min(gy0, gy1) + 4f);
+                    float maxY = Mathf.Min(virtualH, Mathf.Max(gy0, gy1) - 4f);
                     if ((maxX - minX) >= 40f && (maxY - minY) >= 40f)
                         clipRect = Rect.MinMaxRect(minX, minY, maxX, maxY);
                 }
 
-                GUIStyle lbl = GUI.skin != null ? GUI.skin.label : null;
-                int oldSize = 0;
-                TextAnchor oldAlign = TextAnchor.UpperLeft;
-                FontStyle oldStyle = FontStyle.Normal;
-                if (lbl != null)
-                {
-                    oldSize = lbl.fontSize;
-                    oldAlign = lbl.alignment;
-                    oldStyle = lbl.fontStyle;
-                    lbl.fontSize = 10;
-                    lbl.alignment = TextAnchor.MiddleCenter;
-                    lbl.fontStyle = FontStyle.Bold;
-                }
+                Texture2D[] iconTexs = EnsureMapIconTextures();
+                Rect localBounds = new Rect(0f, 0f, clipRect.width, clipRect.height);
+                Vector2 clipOrigin = new Vector2(clipRect.x, clipRect.y);
 
-                int drawCount = Math.Min(snap.SquadCount, snap.Squads.Length);
-                for (int i = 0; i < drawCount; i++)
+                Matrix4x4 outerMatrix = GUI.matrix;
+                Color outerColor = GUI.color;
+                GUI.BeginClip(clipRect);
+                try
                 {
-                    ref readonly HqMapNetSquadEntry e = ref snap.Squads[i];
-                    if (!TryProjectWorldPosToMinimapGui(mm, new Vector3(e.X, 0f, e.Z), uiScale, out Vector2 fromGui))
-                        continue;
-                    if (!clipRect.Contains(fromGui))
-                        continue;
-
-                    Color roleCol = GetHqRoleColor(e.Role);
-                    float dx = e.TargetX - e.X;
-                    float dz = e.TargetZ - e.Z;
-                    if ((dx * dx + dz * dz) >= 100f &&
-                        TryProjectWorldPosToMinimapGui(mm, new Vector3(e.TargetX, 0f, e.TargetZ), uiScale, out Vector2 toGui))
+                    GUIStyle lbl = GUI.skin != null ? GUI.skin.label : null;
+                    int oldSize = 0;
+                    TextAnchor oldAlign = TextAnchor.UpperLeft;
+                    FontStyle oldStyle = FontStyle.Normal;
+                    bool oldWrap = true;
+                    if (lbl != null)
                     {
-                        toGui.x = Mathf.Clamp(toGui.x, clipRect.xMin + 4f, clipRect.xMax - 4f);
-                        toGui.y = Mathf.Clamp(toGui.y, clipRect.yMin + 4f, clipRect.yMax - 4f);
-                        if ((toGui - fromGui).sqrMagnitude >= 36f)
-                            DrawScreenArrow(fromGui, toGui, 2.0f, roleCol);
+                        oldSize = lbl.fontSize;
+                        oldAlign = lbl.alignment;
+                        oldStyle = lbl.fontStyle;
+                        oldWrap = lbl.wordWrap;
+                        lbl.fontSize = 10;
+                        lbl.alignment = TextAnchor.MiddleCenter;
+                        lbl.fontStyle = FontStyle.Bold;
+                        lbl.wordWrap = false;
                     }
 
-                    string badge = GetHqRoleBadge(e.Role);
-                    Rect pill = new Rect(fromGui.x - 24f, fromGui.y + 8f, 48f, 14f);
-                    GUI.color = new Color(0.02f, 0.03f, 0.05f, 0.78f);
-                    GUI.Box(pill, "");
-                    GUI.color = roleCol;
-                    GUI.Label(pill, badge);
+                    if (!isZoomedIn)
+                    {
+                        int clusterCount = BuildMacroCommanderClusters(snap.Squads, snap.SquadCount, _hqMacroClusters);
+                        for (int i = 0; i < clusterCount; i++)
+                        {
+                            ref readonly HqMacroCluster mc = ref _hqMacroClusters[i];
+                            if (!TryProjectWorldPosToMinimapGui(mm, new Vector3(mc.AvgX, 0f, mc.AvgZ), uiScale, out Vector2 fromGui))
+                                continue;
+
+                            Vector2 localFrom = fromGui - clipOrigin;
+                            Color roleCol = GetHqRoleColor(mc.Role);
+                            float dx = mc.AvgTargetX - mc.AvgX;
+                            float dz = mc.AvgTargetZ - mc.AvgZ;
+                            Vector2 toGui = default;
+                            bool hasRoute = (dx * dx + dz * dz) >= 100f &&
+                                TryProjectWorldPosToMinimapGui(mm, new Vector3(mc.AvgTargetX, 0f, mc.AvgTargetZ), uiScale, out toGui);
+
+                            if (hasRoute)
+                            {
+                                Vector2 localTo = toGui - clipOrigin;
+                                DrawMapRouteGraphic(localFrom, localTo, localBounds, mc.MemberCount >= 2 ? 2.6f : 2.1f, mc.Role, roleCol, iconTexs, 24f);
+                            }
+
+                            if (localBounds.Contains(localFrom))
+                            {
+                                if (iconTexs != null)
+                                {
+                                    float faceAng = 0f;
+                                    if (hasRoute)
+                                    {
+                                        Vector2 d = toGui - fromGui;
+                                        if (d.sqrMagnitude > 4f)
+                                            faceAng = Mathf.Atan2(d.y, d.x) * Mathf.Rad2Deg + 90f;
+                                    }
+
+                                    if (mc.Role == HqMapNetRoleCode.Garrison)
+                                        DrawMapAtlasSprite(iconTexs, localFrom, 22f, faceAng, TexIdxGarrison, roleCol);
+                                    else if (mc.Role == HqMapNetRoleCode.Building)
+                                        DrawMapAtlasSprite(iconTexs, localFrom, 22f, 0f, TexIdxBuilding, roleCol);
+                                    else if (mc.Role == HqMapNetRoleCode.Anvil)
+                                        DrawMapAtlasSprite(iconTexs, localFrom, 20f, faceAng, TexIdxAnvilArch, roleCol);
+                                    else
+                                        DrawMapAtlasSprite(iconTexs, localFrom, 18f, 0f, TexIdxInfantryBox, roleCol);
+                                }
+
+                                string roleWord = GetHqRoleBadge(mc.Role);
+                                string badge = mc.MemberCount >= 2
+                                    ? $"{mc.MemberCount}x {roleWord}"
+                                    : roleWord;
+                                DrawMapBadge(new Vector2(localFrom.x, localFrom.y + 11f), localBounds, badge, roleCol, mc.MemberCount >= 2 ? 58f : 48f);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        int drawCount = Math.Min(snap.SquadCount, snap.Squads.Length);
+                        for (int i = 0; i < drawCount; i++)
+                        {
+                            ref readonly HqMapNetSquadEntry e = ref snap.Squads[i];
+                            if (!TryProjectWorldPosToMinimapGui(mm, new Vector3(e.X, 0f, e.Z), uiScale, out Vector2 fromGui))
+                                continue;
+
+                            Vector2 localFrom = fromGui - clipOrigin;
+                            Color roleCol = GetHqRoleColor(e.Role);
+                            float dx = e.TargetX - e.X;
+                            float dz = e.TargetZ - e.Z;
+                            Vector2 toGui = default;
+                            bool hasRoute = (dx * dx + dz * dz) >= 100f &&
+                                TryProjectWorldPosToMinimapGui(mm, new Vector3(e.TargetX, 0f, e.TargetZ), uiScale, out toGui);
+
+                            if (hasRoute)
+                            {
+                                Vector2 localTo = toGui - clipOrigin;
+                                DrawMapRouteGraphic(localFrom, localTo, localBounds, 2.0f, e.Role, roleCol, iconTexs, 21f);
+                            }
+
+                            if (localBounds.Contains(localFrom))
+                            {
+                                if (iconTexs != null)
+                                {
+                                    float faceAng = 0f;
+                                    if (hasRoute)
+                                    {
+                                        Vector2 d = toGui - fromGui;
+                                        if (d.sqrMagnitude > 4f)
+                                            faceAng = Mathf.Atan2(d.y, d.x) * Mathf.Rad2Deg + 90f;
+                                    }
+
+                                    if (e.Role == HqMapNetRoleCode.Garrison)
+                                        DrawMapAtlasSprite(iconTexs, localFrom, 20f, faceAng, TexIdxGarrison, roleCol);
+                                    else if (e.Role == HqMapNetRoleCode.Building)
+                                        DrawMapAtlasSprite(iconTexs, localFrom, 20f, 0f, TexIdxBuilding, roleCol);
+                                    else if (e.Role == HqMapNetRoleCode.Anvil)
+                                        DrawMapAtlasSprite(iconTexs, localFrom, 18f, faceAng, TexIdxAnvilArch, roleCol);
+                                    else
+                                        DrawMapAtlasSprite(iconTexs, localFrom, 16f, 0f, TexIdxInfantryBox, roleCol);
+                                }
+
+                                string roleWord = GetHqRoleBadge(e.Role);
+                                string badge = !string.IsNullOrEmpty(e.Callsign)
+                                    ? $"{e.Callsign}:{roleWord}"
+                                    : roleWord;
+                                DrawMapBadge(new Vector2(localFrom.x, localFrom.y + 10f), localBounds, badge, roleCol, badge.Length > 7 ? 74f : 52f);
+                            }
+                        }
+                    }
+
+                    if (lbl != null)
+                    {
+                        lbl.fontSize = oldSize;
+                        lbl.alignment = oldAlign;
+                        lbl.fontStyle = oldStyle;
+                        lbl.wordWrap = oldWrap;
+                    }
+                }
+                finally
+                {
+                    GUI.EndClip();
+                    GUI.matrix = outerMatrix;
+                    GUI.color = outerColor;
                 }
 
-                if (lbl != null)
-                {
-                    lbl.fontSize = oldSize;
-                    lbl.alignment = oldAlign;
-                    lbl.fontStyle = oldStyle;
-                }
                 GUI.color = Color.white;
             }
-            catch { }
+            catch (Exception ex)
+            {
+                AiCore.ReportPatchException("HqMapOverlay", ex);
+            }
         }
     }
 }

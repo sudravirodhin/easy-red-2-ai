@@ -660,26 +660,11 @@ namespace EasyRed2HumanAI
                 return false;
             }
 
-            // 1. Ensure throw arc is not blocked by an interior ceiling, window frame, or wall right in front of the thrower
-            Vector3 throwOrigin = myPos + Vector3.up * 1.45f;
-            Vector3 arcPeakTarget = targetPos + Vector3.up * 1.85f;
-            Vector3 toArc = arcPeakTarget - throwOrigin;
-            if (toArc.sqrMagnitude > 0.04f)
+            // 1. Ensure parabolic 4-segment throw arc is not blocked by walls, trees, props, or window lintels
+            if (!AiCore.IsThrowableArcClearOfObstacles(myPos, targetPos, thrower.transform.root, isLethal: true, out _))
             {
-                Vector3 arcDir = toArc.normalized;
-                float checkLen = Mathf.Min(dist * 0.55f, 7.5f);
-                if (AiCore.IsDirectionBlockedByEnvironment(throwOrigin, arcDir, checkLen, thrower.transform.root))
-                {
-                    VeteranAndTacticsPatches.WallsBlocked++;
-                    return false;
-                }
-
-                Vector3 highArcDir = (arcDir + Vector3.up * 0.35f).normalized;
-                if (AiCore.IsDirectionBlockedByEnvironment(throwOrigin, highArcDir, Mathf.Min(checkLen, 5.0f), thrower.transform.root))
-                {
-                    VeteranAndTacticsPatches.WallsBlocked++;
-                    return false;
-                }
+                VeteranAndTacticsPatches.WallsBlocked++;
+                return false;
             }
 
             // 2. Ensure no friendly soldiers (same-side sub-factions, local & remote Co-op human players, or downed casualties)
@@ -687,7 +672,7 @@ namespace EasyRed2HumanAI
             string myFaction = thrower.faction;
             IntPtr throwerPtr = thrower.Pointer;
             float aiSafeRadius = Mathf.Max(friendlySafeRadius, 11.5f);
-            float playerSafeRadius = Mathf.Max(aiSafeRadius, 15.0f);
+            float playerSafeRadius = Mathf.Max(aiSafeRadius + 3.0f, 15.0f);
             float moveCheckRadius = playerSafeRadius + 3.5f;
             float moveCheckRadiusSq = moveCheckRadius * moveCheckRadius;
 
