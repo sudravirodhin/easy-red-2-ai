@@ -1976,13 +1976,19 @@ namespace EasyRed2HumanAI
 
             private static void TryEnqueueAcousticUrgentWake(AiCore.SoldierFastHandles h, SoldierAI ai, float now)
             {
-                if (h == null || AiCore.GetRawVisibleTargetPtr(ai) != IntPtr.Zero)
+                if (h == null)
+                    return;
+
+                IntPtr visPtr = AiCore.GetRawVisibleTargetPtr(ai);
+                if (visPtr != IntPtr.Zero && ai.distFromTarget <= 16.0f)
                     return;
 
                 if (now >= h.Vision.LastProximityWakeTime + 0.65f || now < h.Vision.LastProximityWakeTime)
                 {
                     AiCore.EnqueueUrgentUnderFireWake(h, now + 0.10f);
                     h.Vision.LastProximityWakeTime = now;
+                    if (visPtr != IntPtr.Zero)
+                        AiCore.TotalCqbTargetSwitchWakes++;
                 }
             }
 
@@ -2230,7 +2236,7 @@ namespace EasyRed2HumanAI
                         return true;
                     }
 
-                    // Permit moving CQB fire (<= 14m, or <= 16m when charging) inside a natural 52-degree forward arc,
+                    // Permit moving CQB fire (<= 14m, or <= 16m when charging) inside a natural 78-degree forward arc,
                     // driving MoveFPSOptimized + RotateAndFireToward directly so vanilla's 2s OFF parity gate is bypassed.
                     float dist = __instance.distFromTarget;
                     bool isChargingMoveFire = AiCore.IsChargingFast(h, now);
@@ -2251,7 +2257,7 @@ namespace EasyRed2HumanAI
                         }
 
                         Vector3 toCqb = AiCore.Vec3(cqbPos.x - myPos.x, 0f, cqbPos.z - myPos.z);
-                        if (AiCore.VecSqrMag(in fwdRef) > 0.01f && AiCore.VecSqrMag(in toCqb) > 0.01f && AiCore.VecAngle(in fwdRef, in toCqb) <= 52f)
+                        if (AiCore.VecSqrMag(in fwdRef) > 0.01f && AiCore.VecSqrMag(in toCqb) > 0.01f && AiCore.VecAngle(in fwdRef, in toCqb) <= 78f)
                         {
                             float spdMult = isChargingMoveFire ? 1.0f : 0.72f;
                             __instance.moveLookingTarget = true;

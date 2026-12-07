@@ -264,8 +264,13 @@ if ($wqRaw -notmatch 'ShouldTriggerCloseProximityWake\(' -or
     throw "Regression: AiCore.WorldQuery.cs must define ShouldTriggerCloseProximityWake and invoke EnqueueCloseProximityUrgentWakes inside EnsureWorldSnapshot!"
 }
 if ($thmRaw -notmatch 'TryEnqueueAcousticUrgentWake\(' -or
-    $thmRaw -notmatch 'case 5:[\s\S]*?MoveFPSOptimized\(h\.Combat\.MovingFireSpeedMult') {
-    throw "Regression: ThreatMemoryAndWatchSectors.cs must invoke TryEnqueueAcousticUrgentWake and handle catch-up mode 5 for forward moving CQB fire!"
+    $thmRaw -notmatch 'case 5:[\s\S]*?MoveFPSOptimized\(h\.Combat\.MovingFireSpeedMult' -or
+    $thmRaw -notmatch 'VecAngle\(in fwdRef,\s*in toCqb\)\s*<=\s*78f') {
+    throw "Regression: ThreatMemoryAndWatchSectors.cs must invoke TryEnqueueAcousticUrgentWake, handle catch-up mode 5, and allow 78f forward moving CQB fire!"
+}
+if ($aiCoreRaw -notmatch 'ShouldProcessUrgentWakeFrame\(' -or
+    $aiCoreRaw -notmatch 'ComputeMaxUrgentWakesThisFrame\(') {
+    throw "Regression: AiCore.cs must invoke ShouldProcessUrgentWakeFrame and ComputeMaxUrgentWakesThisFrame inside Creature_ProcessSequentialUpdates_Patch!"
 }
 if ($locRaw -notmatch 'ShouldHaltMovingBotForCloseFlank\(' -or
     $locRaw -notmatch 'targetDist <= 18\.0f[\s\S]*?HasClearLineOfFireFromStanding\(') {
@@ -2747,6 +2752,28 @@ $hqMacroFnPart
                            !VeteranAndTacticsPatches.ShouldHaltMovingBotForCloseFlank(8.0f, 70f, true, false) &&
                            !VeteranAndTacticsPatches.ShouldHaltMovingBotForCloseFlank(8.0f, 70f, false, true),
                         "11O Close-flank halt must fire strictly for >52 deg <=10m non-charging non-cover-dive encounters!");
+
+                    Assert(AiCore.ShouldWakeBotForCloseEnemy(false, 99f, 400f) &&
+                           AiCore.ShouldWakeBotForCloseEnemy(true, 40f, 64f) &&
+                           AiCore.ShouldWakeBotForCloseEnemy(true, 14f, 25f) &&
+                           !AiCore.ShouldWakeBotForCloseEnemy(true, 6f, 64f) &&
+                           !AiCore.ShouldWakeBotForCloseEnemy(true, 40f, 225f) &&
+                           AiCore.ShouldWakeBotForCloseEnemy(true, 0f, 81f),
+                        "11O ShouldWakeBotForCloseEnemy must wake bots with no target or facing closer <=12m threats!");
+
+                    Assert(AiCore.ShouldProcessUrgentWakeFrame(1, 1, 0.033f) &&
+                           !AiCore.ShouldProcessUrgentWakeFrame(1, 1, 0.050f) &&
+                           AiCore.ShouldProcessUrgentWakeFrame(1, 4, 0.022f) &&
+                           !AiCore.ShouldProcessUrgentWakeFrame(1, 4, 0.030f) &&
+                           !AiCore.ShouldProcessUrgentWakeFrame(0, 1, 0.010f),
+                        "11O ShouldProcessUrgentWakeFrame must keep CQB wakes active down to ~24 FPS (SP/small coop) and ~40 FPS (4+ coop)!");
+
+                    Assert(AiCore.ComputeMaxUrgentWakesThisFrame(6, 1, 0.011f) == 2 &&
+                           AiCore.ComputeMaxUrgentWakesThisFrame(2, 1, 0.011f) == 1 &&
+                           AiCore.ComputeMaxUrgentWakesThisFrame(6, 1, 0.028f) == 1 &&
+                           AiCore.ComputeMaxUrgentWakesThisFrame(6, 4, 0.011f) == 1 &&
+                           AiCore.ComputeMaxUrgentWakesThisFrame(0, 1, 0.011f) == 0,
+                        "11O ComputeMaxUrgentWakesThisFrame must scale urgent CQB drain to 2 only on smooth high-FPS low-player bursts!");
 
                     // 11P. Two-Tier Cover Reservation Exclusivity, Swap-With-Last Integrity, Spatial Spacing & Expiry
                     AiCore.ClearCoverReservations();

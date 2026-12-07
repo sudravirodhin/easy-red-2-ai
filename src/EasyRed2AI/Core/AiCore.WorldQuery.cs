@@ -3508,6 +3508,39 @@ namespace EasyRed2HumanAI
             return false;
         }
 
+        internal static bool ShouldWakeBotForCloseEnemy(
+            bool hasVisibleTarget,
+            float currentTargetDist,
+            float candidateDistSq)
+        {
+            if (!hasVisibleTarget)
+                return true;
+
+            if (candidateDistSq > 12.0f * 12.0f)
+                return false;
+
+            if (currentTargetDist <= 0.1f || currentTargetDist > 16.0f)
+                return true;
+
+            return currentTargetDist > Sqrt(candidateDistSq) + 5.5f;
+        }
+
+        internal static bool ShouldProcessUrgentWakeFrame(int wakeCount, int connectedPlayers, float dt)
+        {
+            return wakeCount > 0 && ((connectedPlayers < 4 && dt < 0.042f) || (connectedPlayers >= 4 && dt < 0.025f));
+        }
+
+        internal static int ComputeMaxUrgentWakesThisFrame(int wakeCount, int connectedPlayers, float dt)
+        {
+            if (!ShouldProcessUrgentWakeFrame(wakeCount, connectedPlayers, dt))
+                return 0;
+
+            if (connectedPlayers < 4 && dt < 0.014f && wakeCount >= 4)
+                return 2;
+
+            return 1;
+        }
+
         private static void EnqueueCloseProximityUrgentWakes(float now, int frame)
         {
             int count = WorldSoldierCount;
@@ -3522,29 +3555,39 @@ namespace EasyRed2HumanAI
                     _proxWakePlayerIndices[playerCount++] = i;
             }
 
-            int wokenCount = 0;
-            for (int i = 0; i < count && wokenCount < 10; i++)
+            int start = _proxWakeScanCursor;
+            if (start < 0 || start >= count)
+                start = 0;
+            _proxWakeScanCursor = (start + 17) % count;
+
+            int playerWoken = 0;
+            if (playerCount > 0)
             {
-                ref SoldierSnapshot botSnap = ref WorldSoldiers[i];
-                if (botSnap.IsPlayer || botSnap.IsOnVehicle || botSnap.HasSurrendered || botSnap.IsInjured || string.IsNullOrEmpty(botSnap.Faction))
-                    continue;
-
-                SoldierFastHandles botH = botSnap.Handles;
-                if (botH == null || ReferenceEquals(botH.Ai, null) || !IsUnityNativePtrAlive(botH.AiPtr) || !IsLocallyOwnedBot(botH))
-                    continue;
-
-                if (GetRawVisibleTargetPtr(botH.Ai) != IntPtr.Zero)
-                    continue;
-
-                if (botH.Vision.UnderFireWakeAt > 0f && botH.Vision.UnderFireWakeAt <= now + 0.25f)
-                    continue;
-
-                bool hasFwd = false;
-                Vector3 botFwd = VecZero;
-                bool woke = false;
-
-                if (playerCount > 0 && (now >= botH.Vision.LastProximityWakeTime + 0.75f || now < botH.Vision.LastProximityWakeTime))
+                for (int step = 0; step < count && playerWoken < 8; step++)
                 {
+                    int i = start + step;
+                    if (i >= count)
+                        i -= count;
+
+                    ref SoldierSnapshot botSnap = ref WorldSoldiers[i];
+                    if (botSnap.IsPlayer || botSnap.IsOnVehicle || botSnap.HasSurrendered || botSnap.IsInjured || string.IsNullOrEmpty(botSnap.Faction))
+                        continue;
+
+                    SoldierFastHandles botH = botSnap.Handles;
+                    if (botH == null || ReferenceEquals(botH.Ai, null) || !IsUnityNativePtrAlive(botH.AiPtr) || !IsLocallyOwnedBot(botH))
+                        continue;
+
+                    if (botH.Vision.UnderFireWakeAt > 0f && botH.Vision.UnderFireWakeAt <= now + 0.25f)
+                        continue;
+
+                    if (!(now >= botH.Vision.LastProximityWakeTime + 0.75f || now < botH.Vision.LastProximityWakeTime))
+                        continue;
+
+                    bool hasVis = GetRawVisibleTargetPtr(botH.Ai) != IntPtr.Zero;
+                    float curTargetDist = hasVis ? botH.Ai.distFromTarget : float.MaxValue;
+                    bool hasFwd = false;
+                    Vector3 botFwd = VecZero;
+
                     for (int pi = 0; pi < playerCount; pi++)
                     {
                         ref SoldierSnapshot pSnap = ref WorldSoldiers[_proxWakePlayerIndices[pi]];
@@ -3554,7 +3597,8 @@ namespace EasyRed2HumanAI
                             continue;
                         float dx = pSnap.Pos.x - botSnap.Pos.x;
                         float dz = pSnap.Pos.z - botSnap.Pos.z;
-                        if (dx * dx + dz * dz > 625.0f)
+                        float distSq = dx * dx + dz * dz;
+                        if (distSq > 625.0f || !ShouldWakeBotForCloseEnemy(hasVis, curTargetDist, distSq))
                             continue;
 
                         if (!hasFwd)
@@ -3568,45 +3612,99 @@ namespace EasyRed2HumanAI
                         {
                             EnqueueUrgentUnderFireWake(botH, now + 0.04f);
                             botH.Vision.LastProximityWakeTime = now;
-                            wokenCount++;
-                            woke = true;
+                            playerWoken++;
+                            if (hasVis)
+                                TotalCqbTargetSwitchWakes++;
                             break;
                         }
                     }
                 }
+            }
 
-                if (!woke && wokenCount < 6 && (now >= botH.Vision.LastProximityWakeTime + 1.35f || now < botH.Vision.LastProximityWakeTime))
+            int botWoken = 0;
+            int sampledBots = 0;
+            for (int step = 0; step < count && (sampledBots < 48 || botWoken < 8); step++)
+            {
+                int i = start + step;
+                if (i >= count)
+                    i -= count;
+
+                ref SoldierSnapshot botSnap = ref WorldSoldiers[i];
+                if (botSnap.IsPlayer || botSnap.IsOnVehicle || botSnap.HasSurrendered || botSnap.IsInjured || string.IsNullOrEmpty(botSnap.Faction))
+                    continue;
+
+                SoldierFastHandles botH = botSnap.Handles;
+                if (botH == null || ReferenceEquals(botH.Ai, null) || !IsUnityNativePtrAlive(botH.AiPtr) || !IsLocallyOwnedBot(botH))
+                    continue;
+
+                bool needSample = sampledBots < 48;
+                bool canWakeBot = botWoken < 8 &&
+                                  !(botH.Vision.UnderFireWakeAt > 0f && botH.Vision.UnderFireWakeAt <= now + 0.25f) &&
+                                  (now >= botH.Vision.LastProximityWakeTime + 1.10f || now < botH.Vision.LastProximityWakeTime);
+                if (!needSample && !canWakeBot)
+                    continue;
+
+                if (needSample)
+                    sampledBots++;
+
+                bool hasVis = GetRawVisibleTargetPtr(botH.Ai) != IntPtr.Zero;
+                float curTargetDist = hasVis ? botH.Ai.distFromTarget : float.MaxValue;
+                bool hasFwd = false;
+                Vector3 botFwd = VecZero;
+                bool sampledClosePair = false;
+                bool wokeBot = false;
+
+                for (int j = 0; j < count; j++)
                 {
-                    for (int j = 0; j < count; j++)
+                    if (i == j)
+                        continue;
+
+                    ref SoldierSnapshot eSnap = ref WorldSoldiers[j];
+                    if (eSnap.IsPlayer || eSnap.IsOnVehicle || eSnap.HasSurrendered || eSnap.IsInjured || !AreEnemyFactions(botSnap.Faction, eSnap.Faction))
+                        continue;
+                    if (Abs(eSnap.Pos.y - botSnap.Pos.y) > 6.5f)
+                        continue;
+                    float dx = eSnap.Pos.x - botSnap.Pos.x;
+                    float dz = eSnap.Pos.z - botSnap.Pos.z;
+                    float distSq = dx * dx + dz * dz;
+                    if (distSq > 625.0f)
+                        continue;
+
+                    bool wantSampleHere = needSample && !sampledClosePair && distSq <= 144.0f;
+                    bool wantWakeHere = !wokeBot && canWakeBot && ShouldWakeBotForCloseEnemy(hasVis, curTargetDist, distSq);
+                    if (!wantSampleHere && !wantWakeHere)
+                        continue;
+
+                    if (!hasFwd)
                     {
-                        if (i == j)
-                            continue;
-
-                        ref SoldierSnapshot eSnap = ref WorldSoldiers[j];
-                        if (eSnap.IsPlayer || eSnap.IsOnVehicle || eSnap.HasSurrendered || eSnap.IsInjured || !AreEnemyFactions(botSnap.Faction, eSnap.Faction))
-                            continue;
-                        if (Abs(eSnap.Pos.y - botSnap.Pos.y) > 6.5f)
-                            continue;
-                        float dx = eSnap.Pos.x - botSnap.Pos.x;
-                        float dz = eSnap.Pos.z - botSnap.Pos.z;
-                        if (dx * dx + dz * dz > 625.0f)
-                            continue;
-
-                        if (!hasFwd)
-                        {
-                            botFwd = GetCachedForward(botH, frame);
-                            hasFwd = true;
-                        }
-                        SoldierPose ePose = !ReferenceEquals(eSnap.Ref, null) ? eSnap.Ref.m_pose : SoldierPose.Idle;
-                        bool eSprint = !ReferenceEquals(eSnap.Ref, null) && eSnap.Ref.isSprinting;
-                        if (ShouldTriggerCloseProximityWake(botSnap.Pos, botFwd, eSnap.Pos, ePose, eSprint))
-                        {
-                            EnqueueUrgentUnderFireWake(botH, now + 0.04f);
-                            botH.Vision.LastProximityWakeTime = now;
-                            wokenCount++;
-                            break;
-                        }
+                        botFwd = GetCachedForward(botH, frame);
+                        hasFwd = true;
                     }
+                    SoldierPose ePose = !ReferenceEquals(eSnap.Ref, null) ? eSnap.Ref.m_pose : SoldierPose.Idle;
+                    bool eSprint = !ReferenceEquals(eSnap.Ref, null) && eSnap.Ref.isSprinting;
+                    if (!ShouldTriggerCloseProximityWake(botSnap.Pos, botFwd, eSnap.Pos, ePose, eSprint))
+                        continue;
+
+                    if (wantSampleHere)
+                    {
+                        sampledClosePair = true;
+                        TotalCqbClosePairs++;
+                        if (!hasVis || curTargetDist > 16.0f)
+                            TotalCqbNoTargetPairs++;
+                    }
+
+                    if (wantWakeHere)
+                    {
+                        wokeBot = true;
+                        EnqueueUrgentUnderFireWake(botH, now + 0.04f);
+                        botH.Vision.LastProximityWakeTime = now;
+                        botWoken++;
+                        if (hasVis)
+                            TotalCqbTargetSwitchWakes++;
+                    }
+
+                    if ((!needSample || sampledClosePair) && (wokeBot || !canWakeBot))
+                        break;
                 }
             }
         }
@@ -4516,6 +4614,11 @@ namespace EasyRed2HumanAI
             ResetCoopRpcNetworkState();
             _nextLocalPlayerRadioHintTime = 0f;
             TotalAdaptiveAiExtraTicks = 0;
+            TotalUrgentCqbWakes = 0;
+            TotalCqbTargetSwitchWakes = 0;
+            TotalCqbClosePairs = 0;
+            TotalCqbNoTargetPairs = 0;
+            _proxWakeScanCursor = 0;
             TotalPingGovernorSkippedCycles = 0;
             TotalHitchesOver28ms = 0;
             _currentWindowMaxFrameMs = 0f;

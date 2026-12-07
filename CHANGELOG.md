@@ -5,6 +5,32 @@ For pre-compiled downloads, see **[GitHub Releases](https://github.com/sudraviro
 
 ---
 
+## `v1.1.2` — Close-Quarters Urgent-Wake & Cap-Point Responsiveness Hotfix
+
+### 1. Sub-50 FPS Urgent CQB Wake Continuity (`AiCore.cs`, `AiCore.WorldQuery.cs` — `YouMoMCallME`, `lovlxshed`)
+* Added `ShouldProcessUrgentWakeFrame` and `ComputeMaxUrgentWakesThisFrame` so urgent CQB / under-fire brain ticks remain active down to `dt < 0.042f` (`~24 FPS` in Singleplayer & small Co-op) and `dt < 0.025f` (`~40 FPS` in `4+` player Co-op), scaling up to `2` urgent wakes/frame during smooth `> 71 FPS` CQB bursts (`wakeCount >= 4`) while strictly honoring the `0.45ms` frame budget and `1` Squad Leader/frame octree cap (background non-urgent tick scaling remains gated to smooth frames).
+
+### 2. Close-Enemy Target-Switch Wakes & Fair Rotating Scan Cursor (`AiCore.WorldQuery.cs`, `ThreatMemoryAndWatchSectors.cs` — `YouMoMCallME`)
+* Added `ShouldWakeBotForCloseEnemy` so bots holding a stale/distant target (`> 16m`, `<= 0.1f` stale distance, or `> candidateDist + 5.5m`) immediately receive an urgent wake when a frontal/visible enemy closes inside `<= 12m`, eliminating close-range staring during multi-front cap-point fights.
+* Replaced the index-`0` proximity scan with a rotating `_proxWakeScanCursor` across `WorldSoldiers` (`48`-bot sampling budget, `<= 8` bot-vs-bot wakes) to eliminate Team 0 / earliest-squad starvation, while keeping Pass 1 human-player priority wakes (`<= 8`) and full rear crouch/prone stealth protection via `ShouldTriggerCloseProximityWake`.
+* Updated `TryEnqueueAcousticUrgentWake` so acoustic gunfire/footstep alerts still urgently wake bots unless they are already engaging a target inside `<= 16m`.
+
+### 3. Widened Moving CQB Forward Firing Arc & Diagnostics (`ThreatMemoryAndWatchSectors.cs`, `ConfigMenuAndHud.cs`, `VerifyPhysicsAndAcoustics.ps1`)
+* Widened `EvaluateMovementRoutinePrefix`'s forward moving CQB firing arc (`<= 14m`, or `<= 16m` when charging) from `52°` to `78°` within the forward hemisphere.
+* Added `UrgWake:{TotalUrgentCqbWakes}(Sw:{TotalCqbTargetSwitchWakes}) CqbNoTgt:{TotalCqbNoTargetPairs}/{TotalCqbClosePairs}` telemetry to `F10` and `[Diag:Heartbeat]`, plus unit & static regression tests in `VerifyPhysicsAndAcoustics.ps1` (`734` assertions).
+
+### Community Credits
+* Special thanks to **`YouMoMCallME`** (CQB cap-point reaction & point-blank staring report) and **`lovlxshed`** (sub-50 FPS multi-overhaul feedback & profiling).
+
+### Release Status & Verification Receipts (`v1.1.2`)
+* **Release Status:** Passes all automated QA gates, static IL2CPP/leak audits, `687`-battle deterministic simulations, and live `1920x1080` BEFORE/AFTER Stalingrad CQB benchmarks (`PatchErrs: 0`); **pending live human & Co-op playtest feedback**.
+* **Offline QA (`.\build.ps1 -Test` & `--review-map --section dead`):** `219` HarmonyPatch signatures (`0` mismatches), `20` NativeDetours (`0` mismatches), `9` Animator literals (`0` mismatches), `68` static `IntPtr` dicts & `25` sets (`0` leaks), `12` Co-op bot-RPC sites (`0` unthrottled), `0` IL2CPP footguns, `0` unread config keys & `0` low-ref state fields; `VerifyEmergentEngine` **`85/85`**, `VerifyPhysicsAndAcoustics` **`734` assertions (`0` failures)**, `687` simulated battles (`8,302,579` plans, `0/8` loss counters across `7,196` audits, `99.2%` plausible deaths), `Run-EmergentPathAudit` **`CRITICAL:0 HIGH:0 MEDIUM:0`**.
+* **Live `1920x1080` Uncapped BEFORE vs AFTER Stalingrad CQB (`1.5x` BotScale, `-EnableTrace`, `PatchErrs: 0`):**
+  * **Main Residential Invasion (`sp_ME_Stalingrad Rework_8f8v084u`):** `214.0 -> 247.4 FPS` (`P99 97 -> 102 FPS`), `ModCPU 0.51 -> 0.47ms/f`, `IL2CPP 68.8 -> 65.6 KB/f`, `<= 16m` CQB plans `11/13 Engage (84.6%)` (`close_ambush_fight_back: 0 -> 4`, `cqb_snap_engage: 0 -> 5`).
+  * **Univermag Department Store (`sp_ME_Stalingrad Rework_fnl41fc3`):** `164.9 -> 172.1 FPS` (`P99 77 -> 86 FPS`), `ModCPU 0.72 -> 0.67ms/f`, `IL2CPP 102.2 -> 92.2 KB/f`, hitches `>28ms` **`9 -> 5`**, `<= 16m` `Engage` share **`56.3% (27/48) -> 79.2% (19/24)`** (`SeekCover <= 16m: 6 -> 1`, `Advance <= 16m: 6 -> 1`), `Plausible Deaths: 71% -> 79%`.
+
+---
+
 ## `v1.1.1` — Community Hotfix & Tactician's Map Overhaul
 
 ### 1. Tactician's `M`-Map Overhaul (`2ndarium`, `vros`)

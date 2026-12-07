@@ -7172,6 +7172,11 @@ namespace EasyRed2HumanAI
         }
 
         public static int TotalAdaptiveAiExtraTicks;
+        public static int TotalUrgentCqbWakes;
+        public static int TotalCqbTargetSwitchWakes;
+        public static int TotalCqbClosePairs;
+        public static int TotalCqbNoTargetPairs;
+        private static int _proxWakeScanCursor;
 
         // =====================================================================
         // Adaptive AI Brain Tick Scheduler (Creature.ProcessSequentialUpdates)
@@ -7301,7 +7306,9 @@ namespace EasyRed2HumanAI
                     return;
 
                 float dt = FastUnscaledDeltaTime;
-                if (dt > 0.025f)
+                int players = GetConnectedPlayerCount();
+                bool hasUrgentWake = ShouldProcessUrgentWakeFrame(_urgentUnderFireWakeCount, players, dt);
+                if (dt > 0.042f || (dt > 0.025f && !hasUrgentWake))
                     return;
 
                 long extraProfStart = HitchProfiler.BeginModScope();
@@ -7324,7 +7331,6 @@ namespace EasyRed2HumanAI
                     if (count <= 1)
                         return;
 
-                    int players = GetConnectedPlayerCount();
                     float desiredTotalHz;
                     int maxScanSteps;
 
@@ -7356,8 +7362,6 @@ namespace EasyRed2HumanAI
                         _extraSeqTickCredit = Max(0f, _extraSeqTickCredit - 0.25f * dt);
 
                     int targetBgFootTicks = _extraSeqTickCredit >= 1.0f ? 2 : 1;
-
-                    bool hasUrgentWake = _urgentUnderFireWakeCount > 0 && ((players < 4 && dt < 0.020f) || (players >= 4 && dt < 0.0175f));
                     if (!hasUrgentWake && targetBgFootTicks <= 1)
                         return;
 
@@ -7380,7 +7384,8 @@ namespace EasyRed2HumanAI
                         }
                     }
 
-                    int urgentCap = hasUrgentWake ? MinInt(2, activeFootSoldiersTicked + 1) : targetBgFootTicks;
+                    int maxUrgentThisFrame = ComputeMaxUrgentWakesThisFrame(_urgentUnderFireWakeCount, players, dt);
+                    int urgentCap = hasUrgentWake ? activeFootSoldiersTicked + maxUrgentThisFrame : targetBgFootTicks;
                     if (activeFootSoldiersTicked >= urgentCap && activeFootSoldiersTicked >= targetBgFootTicks)
                         return;
 
@@ -7427,6 +7432,7 @@ namespace EasyRed2HumanAI
 
                             activeFootSoldiersTicked++;
                             TotalAdaptiveAiExtraTicks++;
+                            TotalUrgentCqbWakes++;
                             if (isUrgentLeader)
                                 squadLeaderTicked = true;
                         }
