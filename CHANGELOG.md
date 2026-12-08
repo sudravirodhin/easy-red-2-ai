@@ -20,7 +20,7 @@ For pre-compiled downloads, see **[GitHub Releases](https://github.com/sudraviro
 * Added deterministic stride-capped octree cover sampling (`GetCoverScanParams`), expanded `StaticCoverMeta` and front-shelter exposure caching before `TryCast<CombatCover>()`, lowered uncached cover exposure probe budgets (`40 -> 16`), throttled world snapshot/bot-wake/squad-board work during frame-time spikes, moved 3D squad label updates to even frames, and scheduled background `ThreadPool` `RuntimeHelpers.PrepareMethod` JIT prewarming across 9 cold-JIT methods (`RunEmergentCommandNetTick`, `ExecuteEmergentSquadLeaderOrders`, `ExecuteEmergentTeamNetManeuvers`, `GetOrUpdateSquadBlackboard`, `GetFactionCommandProfile`, `TrySteerAircraftOrbitTowardKnownThreat`, `UpdateAircraftDiveTerrainSafetyAndPersonality`, `TryExecuteJapaneseKamikazeDive`, and `TrySolveAdaptiveBallisticThrow`).
 
 ### Community Credits
-* Special thanks to **`Animal Xavier`** (Shanghai urban playtest report on grenade accuracy, barrier teleport-pops, and frame-pacing) and **`lovlxshed`** (author of *Advanced Combat Movement*).
+* Special thanks to **`Animal Xavier`** (Shanghai urban playtest report on grenade accuracy, barrier teleport-pops, and frame-pacing) and **`lovlxshed`** (maintainer of *Advanced Combat Movement* (continuation)).
 
 ### Release Status & Verification Receipts (`v1.1.3`)
 * **Release Status:** Passes all automated QA gates, static IL2CPP/leak audits, `687`-battle deterministic simulations, and live `1920x1080` BEFORE/AFTER Shanghai Mission #1 (`sp_ME_Shanghai_g7u50356`) benchmarks (`PatchErrs: 0`); **pending live human & Co-op playtest feedback**.
