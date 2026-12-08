@@ -52,6 +52,7 @@ namespace EasyRed2HumanAI
         private const int BitCount = 18;
         private const string AiRescueGuid = "2ndarium.Rescue.System";
         private const string DeathScreenEffectGuid = "er2.deathscreen.effect";
+        private const string ImmersiveHudGuid = "cochonnes.er2.immersivehud";
 
         private readonly struct ModRule
         {
@@ -160,7 +161,17 @@ namespace EasyRed2HumanAI
             new ModRule("liam.easyred2.audio.workbench", "Audio Workbench", CompatModTier.CleanCompanion, CompatYieldFlags.None, "F6/F7 (Config/Dogtags)"),
             new ModRule(DeathScreenEffectGuid, "Lights-Out Death", CompatModTier.CleanCompanion, CompatYieldFlags.None, "F8 (Master Toggle)"),
             new ModRule("com.er2.modmanager", "ER2 Mod Manager", CompatModTier.CleanCompanion, CompatYieldFlags.None),
-            new ModRule("er2.modmanager", "ER2 Mod Manager", CompatModTier.CleanCompanion, CompatYieldFlags.None)
+            new ModRule("er2.modmanager", "ER2 Mod Manager", CompatModTier.CleanCompanion, CompatYieldFlags.None),
+
+            // Cochonnes Dynamic ER2 modular suite (Nexus #72)
+            new ModRule(ImmersiveHudGuid, "Immersive HUD", CompatModTier.GameplayCompanion, CompatYieldFlags.TacticalReloadAndBipodCancel, "M (Topo/Atlas Map)"),
+            new ModRule("cochonnes.er2.dynamicweather", "Dynamic Weather", CompatModTier.CleanCompanion, CompatYieldFlags.None),
+            new ModRule("cochonnes.er2.immersiveeffects", "Immersive Effects", CompatModTier.CleanCompanion, CompatYieldFlags.None),
+            new ModRule("cochonnes.er2.advancedmedic", "Advanced Medic", CompatModTier.CleanCompanion, CompatYieldFlags.None),
+            new ModRule("cochonnes.er2.enhancedactions", "Enhanced Actions", CompatModTier.CleanCompanion, CompatYieldFlags.None),
+            new ModRule("cochonnes.er2.enhancedtps", "Enhanced TPS", CompatModTier.CleanCompanion, CompatYieldFlags.None),
+            new ModRule("cochonnes.er2.rebuild", "ER2 Rebuild", CompatModTier.CleanCompanion, CompatYieldFlags.None),
+            new ModRule("cochonnes.er2.scoretracker", "Score Tracker", CompatModTier.CleanCompanion, CompatYieldFlags.None)
         };
 
         private static readonly string[] _bitOwners = new string[BitCount];
@@ -185,6 +196,16 @@ namespace EasyRed2HumanAI
         // Live Lights-Out Death Effect bridge (zero-alloc static bool field access)
         private static bool _hasDeathScreenEffectBridge;
         private static AccessTools.FieldRef<bool> _deathScreenEffectActiveRef;
+
+        // Live Cochonnes ER2ImmersiveHUD bridge (zero-alloc static field/delegate access)
+        private static bool _hasImmersiveHudBridge;
+        private static AccessTools.FieldRef<bool> _ihFullMapIsOpenRef;
+        private static AccessTools.FieldRef<UnityEngine.RectTransform> _ihFullMapViewRtRef;
+        private static AccessTools.FieldRef<UnityEngine.RectTransform> _ihFullMapContentRtRef;
+        private static AccessTools.FieldRef<UnityEngine.Camera> _ihFullMapUiCamRef;
+        private static AccessTools.FieldRef<float> _ihFullMapZoomRef;
+        private static AccessTools.FieldRef<UnityEngine.CanvasGroup> _ihFullMapViewGroupRef;
+        private static Func<UnityEngine.Vector4> _ihGetMapRectFn;
 
         public static bool HasHeavyOverhaul { get; private set; }
         public static int DetectedOtherModCount { get; private set; }
@@ -216,6 +237,7 @@ namespace EasyRed2HumanAI
             BannerText = string.Empty;
             ResetAiRescueBridge();
             ResetDeathScreenEffectBridge();
+            ResetImmersiveHudBridge();
 
             RegisterEntryMappings();
 
@@ -225,6 +247,7 @@ namespace EasyRed2HumanAI
 
             PluginInfo aiRescuePlugin = null;
             PluginInfo deathScreenPlugin = null;
+            PluginInfo immersiveHudPlugin = null;
 
             try
             {
@@ -263,6 +286,8 @@ namespace EasyRed2HumanAI
                                 aiRescuePlugin = pInfo;
                             else if (string.Equals(guid, DeathScreenEffectGuid, StringComparison.OrdinalIgnoreCase))
                                 deathScreenPlugin = pInfo;
+                            else if (string.Equals(guid, ImmersiveHudGuid, StringComparison.OrdinalIgnoreCase))
+                                immersiveHudPlugin = pInfo;
                         }
                         else
                         {
@@ -287,6 +312,8 @@ namespace EasyRed2HumanAI
                 TryBindAiRescueBridge(aiRescuePlugin, log);
             if (deathScreenPlugin != null)
                 TryBindDeathScreenEffectBridge(deathScreenPlugin, log);
+            if (immersiveHudPlugin != null)
+                TryBindImmersiveHudBridge(immersiveHudPlugin, log);
 
             RefreshActiveMask();
             _nativeDetoursYieldedAtStartup = IsYielded(CompatYieldFlags.NativeDetours);
@@ -536,6 +563,77 @@ namespace EasyRed2HumanAI
             }
         }
 
+        private static void ResetImmersiveHudBridge()
+        {
+            _hasImmersiveHudBridge = false;
+            _ihFullMapIsOpenRef = null;
+            _ihFullMapViewRtRef = null;
+            _ihFullMapContentRtRef = null;
+            _ihFullMapUiCamRef = null;
+            _ihFullMapZoomRef = null;
+            _ihFullMapViewGroupRef = null;
+            _ihGetMapRectFn = null;
+        }
+
+        private static void TryBindImmersiveHudBridge(PluginInfo ihPlugin, ManualLogSource log)
+        {
+            try
+            {
+                Assembly ihAsm = ResolvePluginAssembly(ihPlugin, "ER2ImmersiveHUD");
+                if (ihAsm == null)
+                {
+                    log?.LogWarning("[ModCompat] ER2ImmersiveHUD detected, but assembly could not be resolved for live map bridge.");
+                    return;
+                }
+
+                const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
+                Type fullMapType = ihAsm.GetType("ImmersiveHUD.TacticalMap.FullMap", false);
+                Type apiType = ihAsm.GetType("ImmersiveHUD.TacticalMap.TacticalMapApi", false);
+                FieldInfo isOpenFi = fullMapType?.GetField("IsOpen", flags);
+                FieldInfo viewRtFi = fullMapType?.GetField("viewRt", flags);
+                FieldInfo contentRtFi = fullMapType?.GetField("contentRt", flags);
+                FieldInfo uiCamFi = fullMapType?.GetField("uiCam", flags);
+                FieldInfo zoomFi = fullMapType?.GetField("zoom", flags);
+                FieldInfo viewGroupFi = fullMapType?.GetField("viewGroup", flags);
+                MethodInfo mapRectMi = apiType?.GetMethod("get_MapRect", flags);
+
+                if (isOpenFi == null || isOpenFi.FieldType != typeof(bool) ||
+                    viewRtFi == null || viewRtFi.FieldType != typeof(UnityEngine.RectTransform) ||
+                    contentRtFi == null || contentRtFi.FieldType != typeof(UnityEngine.RectTransform) ||
+                    uiCamFi == null || uiCamFi.FieldType != typeof(UnityEngine.Camera) ||
+                    zoomFi == null || zoomFi.FieldType != typeof(float) ||
+                    mapRectMi == null || mapRectMi.ReturnType != typeof(UnityEngine.Vector4))
+                {
+                    log?.LogWarning("[ModCompat] ER2ImmersiveHUD TacticalMap API layout mismatch; Topographic Map HQ overlay bridge inactive.");
+                    return;
+                }
+
+                _ihFullMapIsOpenRef = AccessTools.StaticFieldRefAccess<bool>(isOpenFi);
+                _ihFullMapViewRtRef = AccessTools.StaticFieldRefAccess<UnityEngine.RectTransform>(viewRtFi);
+                _ihFullMapContentRtRef = AccessTools.StaticFieldRefAccess<UnityEngine.RectTransform>(contentRtFi);
+                _ihFullMapUiCamRef = AccessTools.StaticFieldRefAccess<UnityEngine.Camera>(uiCamFi);
+                _ihFullMapZoomRef = AccessTools.StaticFieldRefAccess<float>(zoomFi);
+                if (viewGroupFi != null && viewGroupFi.FieldType == typeof(UnityEngine.CanvasGroup))
+                    _ihFullMapViewGroupRef = AccessTools.StaticFieldRefAccess<UnityEngine.CanvasGroup>(viewGroupFi);
+                _ihGetMapRectFn = (Func<UnityEngine.Vector4>)Delegate.CreateDelegate(typeof(Func<UnityEngine.Vector4>), mapRectMi);
+
+                _hasImmersiveHudBridge = _ihFullMapIsOpenRef != null &&
+                                         _ihFullMapViewRtRef != null &&
+                                         _ihFullMapContentRtRef != null &&
+                                         _ihFullMapUiCamRef != null &&
+                                         _ihFullMapZoomRef != null &&
+                                         _ihGetMapRectFn != null;
+
+                if (_hasImmersiveHudBridge)
+                    log?.LogInfo("[ModCompat] Immersive HUD Topographic Map live bridge: ACTIVE (HQ Radio Net overlay tracks Topo/Atlas map)");
+            }
+            catch (Exception ex)
+            {
+                ResetImmersiveHudBridge();
+                log?.LogWarning($"[ModCompat] Immersive HUD live map bridge skipped: {ex.Message}");
+            }
+        }
+
         private static void TryBindAiRescueBridge(PluginInfo aiRescuePlugin, ManualLogSource log)
         {
             try
@@ -624,6 +722,72 @@ namespace EasyRed2HumanAI
             try
             {
                 return _deathScreenEffectActiveRef();
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Zero-alloc read of Cochonnes ER2ImmersiveHUD FullMap (Topographic / Atlas) visibility.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool IsImmersiveHudMapOpen()
+        {
+            if (!_hasImmersiveHudBridge || _ihFullMapIsOpenRef == null)
+                return false;
+            try
+            {
+                if (!_ihFullMapIsOpenRef())
+                    return false;
+                if (_ihFullMapViewGroupRef != null)
+                {
+                    UnityEngine.CanvasGroup vg = _ihFullMapViewGroupRef();
+                    if (vg != null && vg.Pointer != IntPtr.Zero && vg.alpha < 0.35f)
+                        return false;
+                }
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Zero-alloc snapshot of Cochonnes ER2ImmersiveHUD FullMap transforms, camera, zoom, and world bounds.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool TryGetImmersiveHudFullMap(
+            out UnityEngine.RectTransform viewRt,
+            out UnityEngine.RectTransform contentRt,
+            out UnityEngine.Camera uiCam,
+            out float zoom,
+            out UnityEngine.Vector4 mapRect)
+        {
+            viewRt = null;
+            contentRt = null;
+            uiCam = null;
+            zoom = 1f;
+            mapRect = default;
+            if (!IsImmersiveHudMapOpen())
+                return false;
+            try
+            {
+                viewRt = _ihFullMapViewRtRef();
+                contentRt = _ihFullMapContentRtRef();
+                if (!AiCore.IsUnityAlive(viewRt) || !AiCore.IsUnityAlive(contentRt))
+                    return false;
+
+                mapRect = _ihGetMapRectFn();
+                if (mapRect.z <= 0.001f || mapRect.w <= 0.001f)
+                    return false;
+
+                uiCam = _ihFullMapUiCamRef();
+                float z = _ihFullMapZoomRef();
+                zoom = z > 1f ? z : 1f;
+                return true;
             }
             catch
             {

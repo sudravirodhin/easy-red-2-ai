@@ -5,6 +5,32 @@ For pre-compiled downloads, see **[GitHub Releases](https://github.com/sudraviro
 
 ---
 
+## `v1.1.5` — Cochonnes Topographic Map Bridge, Extended WWII Map Symbols, 30 FPS Anti-Starvation Pacing, Broken-Wheel Repair & Official BloodWorks v2.0.0
+
+### 1. Cochonnes Dynamic ER2 Full Suite Compatibility & Live Topographic Map Bridge (`Plugin.cs`, `ModCompat.cs`, `SquadMapAndWorldMarkers.cs`, `ConfigMenuAndHud.cs` — `Ineloquent Reverie`)
+* Registered all 8 **Cochonnes Dynamic ER2** (`nexusmods.com/easyred2/mods/72`) plugins: **`ER2ImmersiveHUD`** (`cochonnes.er2.immersivehud`) as `GameplayCompanion` yielding only overlapping human reload-cancel while preserving `20/20` Win64 `NativeDetours`, plus **`DynamicWeather`**, **`ImmersiveEffects`**, **`AdvancedMedic`**, **`EnhancedActions`**, **`EnhancedTPS`**, **`Rebuild`**, and **`ScoreTracker`** as `CleanCompanion` (`0` yields needed).
+* Connected a zero-alloc static bridge (`ModCompat.IsImmersiveHudMapOpen` / `TryGetImmersiveHudFullMap`) reading `ImmersiveHUD.TacticalMap.FullMap` (`IsOpen`, `viewRt`, `contentRt`, `uiCam`, `zoom`, `viewGroup`) and `TacticalMapApi.MapRect` so Battle Hardened's HQ Radio Net routes, NATO icons, callsign pills, zoom-LOD (`CMD VIEW` ↔ `SQUAD VIEW`), and viewport clipping project pixel-accurately onto the Topographic / Atlas Map (`Anzio` verified live: `134.8–170.8 FPS` avg, `0.64–0.76 ms/f`, `PatchErrs: 0`).
+
+### 2. Extended WWII Tactical Map Symbols (`SquadMapAndWorldMarkers.cs`, `EmergentRuntimeBridge.cs`, `AiCore.WorldQuery.cs`, `VisionRangeAndCamo.cs` — `2ndarium`)
+* Added **Curved Crimson Front Line Seam (`#1/#3`)** with enemy-facing ticks (`TryComputeFrontLineSeam` / `DrawMapFrontLineSeam` — strictly sensory-honest from known friendly/threat/acoustic positions for players, with dual-side fallback in Spectator view).
+* Added zoom-scaled **Hatched Danger Hotspots (`#33`)**, **Crosshatched Artillery/Shelling Zones (`#35`)**, and **Dashed Smoke Screens (`#27`)** sliced directly from 2ndarium's embedded `MapIconsAtlas.bin` (`0` binary asset bloat).
+* Added sensory-honest **Unconfirmed Acoustic Contacts (`#42 ?`)** filtered by friendly hearing radii (`CopyRecentEnemyAcousticContacts`) and **Pinned Squad Alerts (`#43 !`)** on heavily suppressed (`>= 42`), casualty-shocked, or barrage-holding squads/clusters, all synced via backwards-compatible `v1|` Co-op Photon room properties (`Suite 11W` verified).
+
+### 3. Rolling-Baseline 30 FPS Anti-Starvation & Hitch-Profiler Pacing (`AiCore.cs`, `AiCore.WorldQuery.cs`, `HitchProfiler.cs`, `MacroObjectiveDirector.cs`, `EmergentRuntimeBridge.cs`, `StanceAndCoverTactics.cs`)
+* Replaced hardcoded `20.5ms–32ms` frame-time cutoffs across 7 subsystems (which treated steady 30–45 FPS PCs as perpetual hitches) with a rolling EMA baseline (`ComputeRelativeSpikeThreshold` / `IsFrameSpike`) + 3-frame consecutive `PingSkip` cap and relative `HitchProfiler` PerfPill/autopsy thresholds — preserving identical `>= 60 FPS` behavior while eliminating false hitches and AI starvation on locked 30 FPS.
+* Verified across **both low FPS (`30 FPS` `Shanghai`: `0.85 ms/f`, `0` false hitches post-warmup, `PatchErrs: 0`) and high FPS (`134.8–186.2 FPS` `Anzio`/`Shanghai`, `PatchErrs: 0`)**.
+
+### 4. Broken-Wheel & Track Mobility Repair Trigger (`GroundVehicleTactics.cs`, `AiCore.cs`, `Plugin.cs` — `Monsieur`)
+* Added zero-alloc cached wheel/track checks (`MovableVehicle_CanBeRepaired_Patch` + `VehicleFastHandles.CachedWheelParts` / `CachedTrackParts`): vanilla `MovableVehicle.CanBeRepaired()` only checked `engineLife == 0 || tracksLife == 0`, ignoring destroyed/flattened wheels (`VehicleDamageableWheelPart.WheelIsFlat`). Active movable vehicles with flat wheels or broken tracks now properly trigger crew `Squad.OrderRepairVehicle` and repair-station repairs (which invoke `VehicleDamageableWheelPart.OnRepaired()` to restore the wheel).
+
+### 5. Spectator `M`-Map Inspector Card Overlap Fix (`ConfigMenuAndHud.cs`)
+* Hid the Free-Camera hovered-bot inspector banner and reticle pip cleanly whenever vanilla `MiniMapGUI.MiniMapOpened` or Cochonnes `ER2ImmersiveHUD` `FullMap` is open so zoomed map titles and the top-left `HQ RADIO NET` legend stay completely unobstructed.
+
+### 6. Official BloodWorks v2.0.0 Live Stack Verification (`Anzio` & `Shanghai`)
+* Confirmed all 6 official **BloodWorks v2.0.0** plugins (*ImpactFX*, *Flesh Wounds*, *Gore*, *Death Animations* [462 clips], *Reactive Ragdoll*, *Remove Stains 1.1.2*) run cleanly on ER2 Build `921` alongside Battle Hardened + SSM v2.0.0 + *Lights-Out Death Effect 1.6.4* (`0` pre-quit errors, `PatchErrs: 0`, **`186.2 FPS`** Anzio / **`164.5 FPS`** Shanghai with tuned `ER2_FleshWounds.cfg` budgets).
+
+---
+
 ## `v1.1.4` — Death Screen / Lights-Out Sync, Doorway Peek Tuning, Modular `M`-Map Arrows & Armor Suppression/Escort
 
 ### 1. Death Screen Spacebar-Skip Cursor Fix & First-Person Grenade Guard (`DeathScreenAndAttribution.cs`, `CloseCombatAndSupport.cs`, `Plugin.cs` — `TheCalcMan`)

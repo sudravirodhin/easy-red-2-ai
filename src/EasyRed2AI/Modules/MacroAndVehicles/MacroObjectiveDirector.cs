@@ -1349,7 +1349,7 @@ namespace EasyRed2HumanAI
             if (_pendingMacroSquadOrders.Count == 0 ||
                 Time.frameCount == _lastMacroImmediateOrderFrame ||
                 AiCore.IsHeavyWorkFrame() ||
-                Time.unscaledDeltaTime > 0.026f ||
+                AiCore.IsFrameSpike(0.026f) ||
                 !AiCore.IsMasterClient())
             {
                 return;

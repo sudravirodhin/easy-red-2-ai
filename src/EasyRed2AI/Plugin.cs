@@ -37,11 +37,19 @@ namespace EasyRed2HumanAI
     [BepInDependency("er2.deathscreen.effect", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("com.er2.modmanager", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("er2.modmanager", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("cochonnes.er2.immersivehud", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("cochonnes.er2.dynamicweather", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("cochonnes.er2.immersiveeffects", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("cochonnes.er2.advancedmedic", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("cochonnes.er2.enhancedactions", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("cochonnes.er2.enhancedtps", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("cochonnes.er2.rebuild", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("cochonnes.er2.scoretracker", BepInDependency.DependencyFlags.SoftDependency)]
     public class Plugin : BasePlugin
     {
         public const string PluginGuid = "com.antigravity.easyred2.humanai";
         public const string PluginName = "Easy Red 2 - Battle Hardened";
-        public const string PluginVersion = "1.1.4";
+        public const string PluginVersion = "1.1.5";
 
         internal static Plugin Instance;
         internal static new ManualLogSource Log;
@@ -170,6 +178,7 @@ namespace EasyRed2HumanAI
             SafePatch(typeof(VeteranAndTacticsPatches.SquadSoldierLabel_RefreshVisual_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.VehicleRepairTask_GetCoverPosition_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.VehicleRepairTask_IsReached_Patch));
+            SafePatch(typeof(VeteranAndTacticsPatches.MovableVehicle_CanBeRepaired_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.VehicleRepairTask_OnCoverReached_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Soldier_CoverPosition_Patch));
             if (ShouldUseSmartNativeDetour(allowNativeDetours, typeof(VeteranAndTacticsPatches.CombatCover_IsCoverAvailable_Patch)) &&

@@ -598,7 +598,7 @@ namespace EasyRed2HumanAI
                     bool hasHqMap = !menuOpen &&
                                     VisionConfig.EnableMod.Value &&
                                     VisionConfig.EnableRadioMapHqOverlay.Value &&
-                                    MiniMapGUI.MiniMapOpened;
+                                    (MiniMapGUI.MiniMapOpened || ModCompat.IsImmersiveHudMapOpen());
 
                     if (!menuOpen && !hasToast && !hasDeathBanner && !hasSpecHud && !hasPerfOverlay && !hasHqMap)
                     {
@@ -1766,6 +1766,7 @@ namespace EasyRed2HumanAI
 
             if (!VisionConfig.EnableSpectatorBotInspector.Value ||
                 !_specIsFreeCamera ||
+                (MiniMapGUI.MiniMapOpened || ModCompat.IsImmersiveHudMapOpen()) ||
                 ActiveSpectatorHudMode != SpectatorTacticalHudMode.FullTactical)
             {
                 return;
@@ -2365,7 +2366,7 @@ namespace EasyRed2HumanAI
                 if (!AiCore.IsUnityAlive(pc))
                     return;
 
-                if (Pause.isPaused || InventoryPanel.isOpen || MiniMapGUI.MiniMapOpened || Corvostudio.GUI.RadioMenu.isOpened)
+                if (Pause.isPaused || InventoryPanel.isOpen || MiniMapGUI.MiniMapOpened || ModCompat.IsImmersiveHudMapOpen() || Corvostudio.GUI.RadioMenu.isOpened)
                     return;
 
                 if (pc.IsAiming || pc.IsLimitedAiming)

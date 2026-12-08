@@ -43,6 +43,7 @@ function Slice-LinesBetween {
 
 $aiLines = Get-Content $aiCoreFile
 $aiFovPart = Slice-LinesBetween $aiLines '^\s*public static float EvaluateHumanSquintHalfFov\(' '^\s*return Lerp\(Min\(midHalfFov, 64\.0f\)' 1
+$aiRelThresholdPart = Slice-LinesBetween $aiLines '^\s*internal static float ComputeRelativeSpikeThreshold\(' '^\s*return scaled > minFloor \? scaled : minFloor;' 1
 
 $visLines = Get-Content $visFile
 $visPartA = Slice-LinesBetween $visLines '^\s*private struct RecentGunfireEntry' '_explosionSeqCounter = 1;' 0
@@ -66,6 +67,7 @@ $hqStructPart = Slice-LinesBetween $sqMapLines '^\s*internal const int HqMapNetM
 $hqCleanCallsignPart = Slice-LinesBetween $sqMapLines '^\s*internal static string CleanHqCallsign\(' '^\s*internal struct HqMacroCluster\b' -2
 $hqMacroStructPart = Slice-LinesBetween $sqMapLines '^\s*internal struct HqMacroCluster\b' '^\s*internal static void ClearHqMapNetCache\(' -2
 $hqPayloadPart = Slice-LinesBetween $sqMapLines '^\s*internal static string SerializeHqSnapshotPayload\(' '^\s*private static bool TryParseIntoExistingHqSnapshot\(' -2
+$hqTopoPosPart = Slice-LinesBetween $sqMapLines '^\s*internal static bool ComputeImmersiveHudContentLocalPos\(' '^\s*private static bool TryProjectWorldPosToImmersiveHudMap\(' -2
 $hqMacroFnPart = Slice-LinesBetween $sqMapLines '^\s*internal static bool IsOffensiveMapRole\(' '^\s*private static Texture2D SliceAlphaTexture\(' -2
 
 $goapLines = Get-Content $goapFile
@@ -82,6 +84,7 @@ $turArmorScorePart = Slice-LinesBetween $turLines '^\s*internal static float Sco
 $gvLines = Get-Content $gvFile
 $gvAtSelPart = Slice-LinesBetween $gvLines '^\s*internal enum AtWeaponSwitchAction' '^\s*// Vanilla AI Fix: Handheld AT' -3
 $gvEscortCapPart = Slice-LinesBetween $gvLines '^\s*internal static float ComputeInfantryEscortTankSpeedCapKmh\(' '^\s*private static void ApplyTankMobilityAndEscortPacing\(' -2
+$gvRepairHelperPart = Slice-LinesBetween $gvLines '^\s*internal static bool ShouldTriggerWheelOrTrackRepair\(' '^\s*private static void CheckBrokenWheelsOrTracks\(' -2
 
 $caLines = Get-Content $caFile
 $caTurretWallPart = Slice-LinesBetween $caLines '^\s*internal static bool IsTurretDirectFireBlockedByWall\(' '^\s*internal static bool ShouldBlockTurretFriendlyFire\(' -2
@@ -246,15 +249,43 @@ if ($cqbText -notmatch 'ItemGrenade_ActivateGrenade_Patch[\s\S]{0,1200}!AiCore\.
     throw "Regression: CloseCombatAndSupport.cs ItemGrenade_ActivateGrenade_Patch must skip wall-pullback for human players!"
 }
 if ($stRaw -notmatch '_microCoverFanAngles' -or
-    $stRaw -notmatch 'TryFindProceduralMicroCoverSpot[\s\S]{0,800}FastDeltaTime\s*>\s*0\.032f' -or
+    $stRaw -notmatch 'TryFindProceduralMicroCoverSpot[\s\S]{0,800}IsFrameSpike\(0\.032f\)' -or
     $stRaw -notmatch 'TryFindProceduralMicroCoverSpot[\s\S]{0,1000}_microCoverCallsThisFrame\s*>=\s*2') {
-    throw "Regression: StanceAndCoverTactics.cs TryFindProceduralMicroCoverSpot must use cached _microCoverFanAngles, dt guard, and per-frame cap!"
+    throw "Regression: StanceAndCoverTactics.cs TryFindProceduralMicroCoverSpot must use cached _microCoverFanAngles, rolling IsFrameSpike(0.032f) guard, and per-frame cap!"
 }
 $sqMapRaw = Get-Content $sqMapFile -Raw
 if ($sqMapRaw -match 'DrawMapAtlasStrip' -or
     $sqMapRaw -notmatch 'DrawMapRouteGraphic[\s\S]{0,400}ClipSegmentToRect' -or
-    $sqMapRaw -notmatch 'CleanHqCallsign\(') {
-    throw "Regression: SquadMapAndWorldMarkers.cs must use modular clipped DrawMapRouteGraphic (without DrawMapAtlasStrip) and CleanHqCallsign!"
+    $sqMapRaw -notmatch 'CleanHqCallsign\(' -or
+    $sqMapRaw -notmatch 'TryProjectWorldPosToImmersiveHudMap\(' -or
+    $sqMapRaw -notmatch 'TexIdxDangerHatched' -or
+    $sqMapRaw -notmatch 'TexIdxDashedCircle' -or
+    $sqMapRaw -notmatch 'TryComputeFrontLineSeam\(') {
+    throw "Regression: SquadMapAndWorldMarkers.cs must use modular clipped DrawMapRouteGraphic (without DrawMapAtlasStrip), CleanHqCallsign, TryProjectWorldPosToImmersiveHudMap, hatched/dashed zones, and TryComputeFrontLineSeam!"
+}
+$gvRaw = Get-Content $gvFile -Raw
+if ($gvRaw -notmatch 'MovableVehicle_CanBeRepaired_Patch[\s\S]{0,900}IsActive\(\)' -or
+    $gvRaw -notmatch 'CachedWheelParts' -or
+    $pluginRaw -notmatch 'SafePatch\(typeof\(VeteranAndTacticsPatches\.MovableVehicle_CanBeRepaired_Patch\)\)') {
+    throw "Regression: MovableVehicle_CanBeRepaired_Patch must guard IsActive(), use cached CachedWheelParts, and be registered via SafePatch in Plugin.cs!"
+}
+$modCompatRaw = Get-Content (Join-Path $workspace "src\EasyRed2AI\Core\ModCompat.cs") -Raw
+foreach ($cochGuid in @(
+    'cochonnes.er2.immersivehud', 'cochonnes.er2.dynamicweather', 'cochonnes.er2.immersiveeffects',
+    'cochonnes.er2.advancedmedic', 'cochonnes.er2.enhancedactions', 'cochonnes.er2.enhancedtps',
+    'cochonnes.er2.rebuild', 'cochonnes.er2.scoretracker')) {
+    if ($modCompatRaw -notmatch [regex]::Escape($cochGuid)) {
+        throw "Regression: ModCompat.cs must declare rule for Cochonnes plugin '$cochGuid'!"
+    }
+}
+if ($modCompatRaw -notmatch 'IsImmersiveHudMapOpen\(' -or $modCompatRaw -notmatch 'TryGetImmersiveHudFullMap\(') {
+    throw "Regression: ModCompat.cs must expose IsImmersiveHudMapOpen and TryGetImmersiveHudFullMap bridges!"
+}
+if ($aiCoreRaw -notmatch '_consecutivePingSkips\s*<\s*3' -or $aiCoreRaw -notmatch 'internal static bool IsFrameSpike\(') {
+    throw "Regression: AiCore.cs must enforce rolling-baseline IsFrameSpike and _consecutivePingSkips < 3 anti-starvation guard!"
+}
+if ($cfgHudRaw -notmatch 'DrawSpectatorBotInspectorGui[\s\S]{0,600}MiniMapGUI\.MiniMapOpened') {
+    throw "Regression: ConfigMenuAndHud.cs DrawSpectatorBotInspectorGui must hide while MiniMapGUI.MiniMapOpened is active!"
 }
 if ($wqRaw -match 'EnsureWorldSnapshot[\s\S]*?(?:IsPlayer\s*=\s*u\.IsPlayer\(\)|bool\s+isHuman\s*=\s*u\.IsPlayer\(\))') {
     throw "Regression: AiCore.WorldQuery.cs EnsureWorldSnapshot must use IsAnyHumanPlayerSoldier(...) instead of raw u.IsPlayer()!"
@@ -1080,6 +1111,7 @@ $wqSmokeRiskPart
 $wqSmokeDedupPart
 $wqProxWakePart
 $wqCoverResvPart
+$aiRelThresholdPart
     }
 
     internal static class EmergentEngine
@@ -1131,6 +1163,7 @@ $balArmorModPart
 $turArmorScorePart
 $gvAtSelPart
 $gvEscortCapPart
+$gvRepairHelperPart
 $caTurretWallPart
 $caMgSweepPart
 $caTurretFfPart
@@ -1155,6 +1188,7 @@ $hqCleanCallsignPart
 $hqMacroStructPart
         private static readonly StringBuilder _hqNetSb = new StringBuilder(512);
 $hqPayloadPart
+$hqTopoPosPart
 $hqMacroFnPart
 
         public static bool TestIsMuzzleBlockedByWall(Soldier shooter, Vector3 targetPos, float dist, bool targetIsVehicle = false) =>
@@ -3136,6 +3170,100 @@ $hqMacroFnPart
                            deEscort2 == 0f && deEscort3 > usEscort &&
                            jpEscort == 0f,
                         $"11T ComputeInfantryEscortTankSpeedCapKmh doctrine mismatch (us={usEscort:F1}, de2={deEscort2:F1}, de3={deEscort3:F1}, jp={jpEscort:F1})!");
+
+                    // 11U. v1.1.5 Broken-Wheel/Track Crew Repair Trigger Truth Table
+                    Assert(VeteranAndTacticsPatches.ShouldTriggerWheelOrTrackRepair(true, false, false, false),
+                        "11U ShouldTriggerWheelOrTrackRepair must preserve vanillaCanBeRepaired=true!");
+                    Assert(!VeteranAndTacticsPatches.ShouldTriggerWheelOrTrackRepair(false, false, true, true),
+                        "11U ShouldTriggerWheelOrTrackRepair must reject inactive/wrecked vehicles!");
+                    Assert(VeteranAndTacticsPatches.ShouldTriggerWheelOrTrackRepair(false, true, true, false),
+                        "11U ShouldTriggerWheelOrTrackRepair failed to trigger repair for active flat-wheel vehicle!");
+                    Assert(VeteranAndTacticsPatches.ShouldTriggerWheelOrTrackRepair(false, true, false, true),
+                        "11U ShouldTriggerWheelOrTrackRepair failed to trigger repair for active broken-track vehicle!");
+                    Assert(!VeteranAndTacticsPatches.ShouldTriggerWheelOrTrackRepair(false, true, false, false),
+                        "11U ShouldTriggerWheelOrTrackRepair falsely triggered repair on undamaged active vehicle!");
+
+                    // Suite 11V: 30 FPS Rolling-Baseline Pacing & ER2ImmersiveHUD Topographic Map Projection
+                    Assert(MathF.Abs(AiCore.ComputeRelativeSpikeThreshold(0.0167f, 0.0265f, 1.48f) - 0.0265f) < 1e-5f,
+                        "11V 60 FPS baseline should preserve minimumPingFloor!");
+                    Assert(AiCore.ComputeRelativeSpikeThreshold(0.0333f, 0.0265f, 1.48f) > 0.048f,
+                        "11V 30 FPS baseline must raise PingSkip threshold above 33.3ms steady frame budget!");
+                    Assert(MathF.Abs(AiCore.ComputeRelativeSpikeThreshold(0f, 0.032f, 1.45f) - 0.032f) < 1e-5f,
+                        "11V zero baseline must safely fall back to 60Hz floor!");
+
+                    Assert(VeteranAndTacticsPatches.ComputeImmersiveHudContentLocalPos(300f, 400f, 100f, 200f, 400f, 400f, 800f, 600f, out float cx, out float cy) &&
+                           MathF.Abs(cx) < 0.01f && MathF.Abs(cy) < 0.01f,
+                        "11V Topo map projection at map center must yield (0, 0)!");
+                    Assert(VeteranAndTacticsPatches.ComputeImmersiveHudContentLocalPos(500f, 600f, 100f, 200f, 400f, 400f, 800f, 600f, out float mx, out float my) &&
+                           MathF.Abs(mx - 400f) < 0.01f && MathF.Abs(my - 300f) < 0.01f,
+                        "11V Topo map projection at NE corner must yield (+W/2, +H/2)!");
+                    Assert(!VeteranAndTacticsPatches.ComputeImmersiveHudContentLocalPos(100f, 200f, 100f, 200f, 0f, 400f, 800f, 600f, out _, out _),
+                        "11V Topo map projection must reject invalid zero MapRect bounds!");
+
+                    // Suite 11W: Extended WWII Map Symbols (Front Line Seam, Pinned Alert, Danger/Smoke Zones & Sound Contacts)
+                    Assert(VeteranAndTacticsPatches.EvaluateSquadPinnedAlert(42f, 0f, false, false), "11W suppression >= 42 must trigger pinned alert!");
+                    Assert(VeteranAndTacticsPatches.EvaluateSquadPinnedAlert(10f, 1.5f, false, false), "11W high recent deaths must trigger pinned alert!");
+                    Assert(VeteranAndTacticsPatches.EvaluateSquadPinnedAlert(0f, 0f, true, false), "11W leader shock must trigger pinned alert!");
+                    Assert(VeteranAndTacticsPatches.EvaluateSquadPinnedAlert(0f, 0f, false, true), "11W holdingForBarrage must trigger pinned alert!");
+                    Assert(!VeteranAndTacticsPatches.EvaluateSquadPinnedAlert(20f, 0.4f, false, false), "11W calm squad must not trigger pinned alert!");
+
+                    var fPts = new[] { new Vector3(-40f, 0f, -100f), new Vector3(40f, 0f, -100f) };
+                    var ePts = new[] { new Vector3(0f, 0f, 100f) };
+                    Assert(VeteranAndTacticsPatches.TryComputeFrontLineSeam(fPts, 2, ePts, 1, out float fx0, out float fz0, out float fx1, out float fz1, out float fdx, out float fdz) &&
+                           MathF.Abs(fdz - 1f) < 0.08f && MathF.Abs((fz0 + fz1) * 0.5f) < 12f &&
+                           MathF.Sqrt((fx1 - fx0) * (fx1 - fx0) + (fz1 - fz0) * (fz1 - fz0)) >= 75f,
+                        "11W TryComputeFrontLineSeam failed midpoint/normal/span check!");
+                    var farPts = new[] { new Vector3(0f, 0f, 500f) };
+                    Assert(!VeteranAndTacticsPatches.TryComputeFrontLineSeam(fPts, 2, farPts, 1, out _, out _, out _, out _, out _, out _),
+                        "11W TryComputeFrontLineSeam must return false when contacts exceed 320m!");
+
+                    var extSnap = new VeteranAndTacticsPatches.HqMapNetSnapshot
+                    {
+                        HasData = true,
+                        SideIdx = 0,
+                        ActiveLever = EmergentEngine.Tier3NetLever.ArtilleryHE,
+                        SquadCount = 2,
+                        Squads = new VeteranAndTacticsPatches.HqMapNetSquadEntry[]
+                        {
+                            new VeteranAndTacticsPatches.HqMapNetSquadEntry { Callsign = "Able", Role = VeteranAndTacticsPatches.HqMapNetRoleCode.Anvil, X = -20f, Z = -80f, TargetX = 0f, TargetZ = 40f, IsPinned = true },
+                            new VeteranAndTacticsPatches.HqMapNetSquadEntry { Callsign = "Baker", Role = VeteranAndTacticsPatches.HqMapNetRoleCode.Flank, X = 60f, Z = -90f, TargetX = 90f, TargetZ = 80f, IsPinned = false }
+                        },
+                        HasFrontLine = true,
+                        FrontX0 = -60f, FrontZ0 = 0f, FrontX1 = 60f, FrontZ1 = 0f, FrontDirX = 0f, FrontDirZ = 1f,
+                        ZoneCount = 3,
+                        Zones = new VeteranAndTacticsPatches.HqMapZoneEntry[]
+                        {
+                            new VeteranAndTacticsPatches.HqMapZoneEntry { Kind = VeteranAndTacticsPatches.HqMapZoneKind.ArtilleryBarrage, X = 10f, Z = 70f, Radius = 35f },
+                            new VeteranAndTacticsPatches.HqMapZoneEntry { Kind = VeteranAndTacticsPatches.HqMapZoneKind.DangerHotspot, X = -45f, Z = 35f, Radius = 24f },
+                            new VeteranAndTacticsPatches.HqMapZoneEntry { Kind = VeteranAndTacticsPatches.HqMapZoneKind.SmokeScreen, X = 30f, Z = -10f, Radius = 18f }
+                        },
+                        ContactCount = 2,
+                        Contacts = new VeteranAndTacticsPatches.HqMapContactEntry[]
+                        {
+                            new VeteranAndTacticsPatches.HqMapContactEntry { X = 15f, Z = 25f },
+                            new VeteranAndTacticsPatches.HqMapContactEntry { X = -40f, Z = 12f }
+                        }
+                    };
+                    string extWire = VeteranAndTacticsPatches.SerializeHqSnapshotPayload(in extSnap);
+                    Assert(VeteranAndTacticsPatches.TryParseHqSnapshotPayload(extWire, out var parsedExt) &&
+                           parsedExt.SquadCount == 2 &&
+                           parsedExt.Squads[0].IsPinned &&
+                           !parsedExt.Squads[1].IsPinned &&
+                           parsedExt.HasFrontLine &&
+                           MathF.Abs(parsedExt.FrontDirZ - 1f) < 0.05f &&
+                           parsedExt.ZoneCount == 3 &&
+                           parsedExt.Zones[0].Kind == VeteranAndTacticsPatches.HqMapZoneKind.ArtilleryBarrage &&
+                           parsedExt.Zones[2].Kind == VeteranAndTacticsPatches.HqMapZoneKind.SmokeScreen &&
+                           parsedExt.ContactCount == 2 &&
+                           MathF.Abs(parsedExt.Contacts[0].X - 15f) < 1f,
+                        "11W Extended HQ payload round-trip failed!");
+                    Assert(VeteranAndTacticsPatches.TryParseHqSnapshotPayload("v1|0|1|1|Able,0,10,20,30,40", out var legacySnap) &&
+                           legacySnap.SquadCount == 1 &&
+                           !legacySnap.Squads[0].IsPinned &&
+                           !legacySnap.HasFrontLine &&
+                           legacySnap.ZoneCount == 0 &&
+                           legacySnap.ContactCount == 0,
+                        "11W Legacy 5-part HQ payload compatibility failed!");
                 }
                 finally
                 {

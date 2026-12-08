@@ -1020,7 +1020,7 @@ namespace EasyRed2HumanAI
             out Vector3 bestSpot)
         {
             bestSpot = myPos;
-            if (AiCore.FastDeltaTime > 0.032f)
+            if (AiCore.IsFrameSpike(0.032f))
                 return false;
 
             int frame = AiCore.FastFrameCount;
@@ -1266,7 +1266,7 @@ namespace EasyRed2HumanAI
             if (now < board.NextBuildingScanTime)
                 return;
 
-            if (AiCore.IsHeavyWorkFrame() || AiCore.FastUnscaledDeltaTime > 0.030f)
+            if (AiCore.IsHeavyWorkFrame() || AiCore.IsFrameSpike(0.030f))
             {
                 board.NextBuildingScanTime = now + 0.50f;
                 return;
@@ -3309,7 +3309,7 @@ namespace EasyRed2HumanAI
                     {
                         __state.SkippedForPing = true;
                         if (AiCore.IsMultiplayerWithRemotePlayers() &&
-                            Time.unscaledDeltaTime > 0.0205f &&
+                            AiCore.IsFrameSpike(0.0205f) &&
                             (seqVisPtr == IntPtr.Zero || __instance.distFromTarget > 35f))
                         {
                             // Also skip native SoldierAI.SequentialUpdate (pathfinding/octree cover queries)

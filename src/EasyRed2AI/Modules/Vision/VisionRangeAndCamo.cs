@@ -834,6 +834,67 @@ namespace EasyRed2HumanAI
             return false;
         }
 
+        internal static int CopyRecentEnemyAcousticContacts(
+            int sideIdx,
+            float now,
+            Vector3[] friendlyPts,
+            int friendlyCount,
+            Vector3[] outPos,
+            int maxCount)
+        {
+            if (outPos == null || maxCount <= 0 || friendlyPts == null || friendlyCount <= 0)
+                return 0;
+
+            int limit = Math.Min(maxCount, outPos.Length);
+            int fLimit = Math.Min(friendlyCount, friendlyPts.Length);
+            int count = 0;
+
+            for (int i = 0; i < GunfireRingSize && count < limit; i++)
+            {
+                ref RecentGunfireEntry e = ref _gunfireRing[i];
+                float age = now - e.FiredTime;
+                if (age < 0f || age > 9.0f || string.IsNullOrEmpty(e.Faction))
+                    continue;
+                if (EmergentRuntimeBridge.ResolveSideIndex(e.Faction) == sideIdx)
+                    continue;
+                if ((e.Pos.x * e.Pos.x + e.Pos.z * e.Pos.z) <= 1f || float.IsNaN(e.Pos.x) || float.IsNaN(e.Pos.z))
+                    continue;
+
+                float hearR = Mathf.Min(145f, Mathf.Max(55f, e.MaxAudibleRadius));
+                float hearSq = hearR * hearR;
+                bool audible = false;
+                for (int f = 0; f < fLimit; f++)
+                {
+                    float dx = friendlyPts[f].x - e.Pos.x;
+                    float dz = friendlyPts[f].z - e.Pos.z;
+                    if (dx * dx + dz * dz <= hearSq)
+                    {
+                        audible = true;
+                        break;
+                    }
+                }
+                if (!audible)
+                    continue;
+
+                bool dup = false;
+                for (int k = 0; k < count; k++)
+                {
+                    float dx = outPos[k].x - e.Pos.x;
+                    float dz = outPos[k].z - e.Pos.z;
+                    if (dx * dx + dz * dz <= 32f * 32f)
+                    {
+                        dup = true;
+                        break;
+                    }
+                }
+
+                if (!dup)
+                    outPos[count++] = new Vector3(e.Pos.x, 0f, e.Pos.z);
+            }
+
+            return count;
+        }
+
         public static float GetFiringVisibilityBonus(Soldier s)
         {
             AiCore.SoldierFastHandles h = AiCore.GetOrCreateSoldierHandles(s);

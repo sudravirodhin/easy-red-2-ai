@@ -966,6 +966,137 @@ namespace EasyRed2HumanAI
             }
         }
 
+        /// <summary>
+        /// Decides whether a movable vehicle needs crew/station mobility repair from vanilla status plus wheel/track state.
+        /// </summary>
+        internal static bool ShouldTriggerWheelOrTrackRepair(
+            bool vanillaCanBeRepaired,
+            bool vehicleIsActive,
+            bool hasFlatWheel,
+            bool hasBrokenTrack)
+        {
+            if (vanillaCanBeRepaired)
+                return true;
+            if (!vehicleIsActive)
+                return false;
+            return hasFlatWheel || hasBrokenTrack;
+        }
+
+        private static void CheckBrokenWheelsOrTracks(
+            Vehicle veh,
+            AiCore.VehicleFastHandles vh,
+            out bool hasFlatWheel,
+            out bool hasBrokenTrack)
+        {
+            hasFlatWheel = false;
+            hasBrokenTrack = false;
+
+            if (!vh.MobilityPartsChecked)
+            {
+                vh.MobilityPartsChecked = true;
+                var parts = veh.damageableParts;
+                int count = parts != null ? parts.Count : 0;
+                if (count > 0)
+                {
+                    List<VehicleDamageableWheelPart> wheels = null;
+                    List<VehicleDamageableTrackPart> tracks = null;
+                    for (int i = 0; i < count; i++)
+                    {
+                        VehicleDamagablePart part = parts[i];
+                        if (part == null || part.Pointer == IntPtr.Zero)
+                            continue;
+
+                        VehicleDamageableWheelPart wp = part.TryCast<VehicleDamageableWheelPart>();
+                        if (wp != null)
+                        {
+                            if (wheels == null)
+                                wheels = new List<VehicleDamageableWheelPart>(4);
+                            wheels.Add(wp);
+                            continue;
+                        }
+
+                        VehicleDamageableTrackPart tp = part.TryCast<VehicleDamageableTrackPart>();
+                        if (tp != null)
+                        {
+                            if (tracks == null)
+                                tracks = new List<VehicleDamageableTrackPart>(2);
+                            tracks.Add(tp);
+                        }
+                    }
+
+                    vh.CachedWheelParts = wheels != null ? wheels.ToArray() : null;
+                    vh.CachedTrackParts = tracks != null ? tracks.ToArray() : null;
+                }
+            }
+
+            VehicleDamageableWheelPart[] cachedWheels = vh.CachedWheelParts;
+            if (cachedWheels != null)
+            {
+                for (int i = 0; i < cachedWheels.Length; i++)
+                {
+                    VehicleDamageableWheelPart w = cachedWheels[i];
+                    if (w != null && w.Pointer != IntPtr.Zero && w.WheelIsFlat)
+                    {
+                        hasFlatWheel = true;
+                        break;
+                    }
+                }
+            }
+
+            VehicleDamageableTrackPart[] cachedTracks = vh.CachedTrackParts;
+            if (cachedTracks != null)
+            {
+                for (int i = 0; i < cachedTracks.Length; i++)
+                {
+                    VehicleDamageableTrackPart t = cachedTracks[i];
+                    if (t != null && t.Pointer != IntPtr.Zero && t.TrackIsBroken)
+                    {
+                        hasBrokenTrack = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Vanilla <c>MovableVehicle.CanBeRepaired</c> only checks <c>engineLife == 0 || tracksLife == 0</c>,
+        /// leaving vehicles with destroyed/flat wheels (<c>WheelIsFlat</c>) unrepairable by crew AI
+        /// even though <c>VehicleDamageableWheelPart.OnRepaired</c> restores them when repaired.
+        /// </summary>
+        [HarmonyPatch(typeof(MovableVehicle), nameof(MovableVehicle.CanBeRepaired))]
+        public static class MovableVehicle_CanBeRepaired_Patch
+        {
+            public static void Postfix(MovableVehicle __instance, ref bool __result)
+            {
+                try
+                {
+                    if (__result)
+                        return;
+
+                    if (!VisionConfig.EnableMod.Value ||
+                        !ModCompat.IsEnabled(VisionConfig.EnableSmartTankCrewRepair, CompatYieldFlags.SmartTankCrewRepair) ||
+                        __instance == null ||
+                        __instance.Pointer == IntPtr.Zero ||
+                        __instance.vehicleDisabled ||
+                        __instance.life <= 0)
+                    {
+                        return;
+                    }
+
+                    if (!__instance.IsActive())
+                        return;
+
+                    AiCore.VehicleFastHandles vh = AiCore.GetOrCreateVehicleHandles(__instance);
+                    if (vh == null)
+                        return;
+
+                    CheckBrokenWheelsOrTracks(__instance, vh, out bool flatWheel, out bool brokenTrack);
+                    __result = ShouldTriggerWheelOrTrackRepair(__result, true, flatWheel, brokenTrack);
+                }
+                catch { }
+            }
+        }
+
         [HarmonyPatch(typeof(VehicleRepairTask), nameof(VehicleRepairTask.OnCoverReached))]
         public static class VehicleRepairTask_OnCoverReached_Patch
         {

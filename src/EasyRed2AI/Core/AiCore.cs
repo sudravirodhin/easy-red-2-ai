@@ -1127,6 +1127,9 @@ namespace EasyRed2HumanAI
             public IntPtr LastMgSweepTargetPtr;
             public float NextInfantryEscortScanTime;
             public int CachedTrailingEscortCount;
+            public VehicleDamageableWheelPart[] CachedWheelParts;
+            public VehicleDamageableTrackPart[] CachedTrackParts;
+            public bool MobilityPartsChecked;
             public bool CreditedDestroyed;
             public RepairStation SeekingRepairStation;
             public bool AnsweringTankSupport;
@@ -4265,6 +4268,12 @@ namespace EasyRed2HumanAI
         public static int TotalHitchesOver28ms;
 
         public static int TotalPingGovernorSkippedCycles;
+        private static float _baselineFrameDt = 0.0167f;
+        internal static float BaselineFrameDt => _baselineFrameDt;
+        private static int _lastBaselineFrame = -1;
+        private static int _consecutivePingSkips;
+        private static int _lastPingSkipEvalFrame = -1;
+        private static bool _lastPingSkipEvalResult;
 
         // Alt-Tab Background FPS Cap & Two-Stage .NET 6 Nursery GC Pacing
         [DllImport("user32.dll")]
@@ -4394,6 +4403,8 @@ namespace EasyRed2HumanAI
             float dtMs = dt * 1000.0f;
             if (!_isGameWindowFocused)
                 return;
+
+            UpdateBaselineFrameDtIfNewFrame(FastFrameCount, dt);
 
             if (dtMs > _currentWindowMaxFrameMs)
                 _currentWindowMaxFrameMs = dtMs;
@@ -4634,29 +4645,79 @@ namespace EasyRed2HumanAI
             return GetConnectedPlayerCount() > 1;
         }
 
+        internal static float ComputeRelativeSpikeThreshold(float baselineDt, float minFloor, float spikeScale)
+        {
+            float safeBase = baselineDt > 0.004f ? baselineDt : 0.0167f;
+            float scaled = safeBase * spikeScale;
+            return scaled > minFloor ? scaled : minFloor;
+        }
+
+        private static void UpdateBaselineFrameDtIfNewFrame(int frame, float rawDt)
+        {
+            if (frame == _lastBaselineFrame || rawDt <= 0.001f || rawDt > 0.50f)
+                return;
+
+            _lastBaselineFrame = frame;
+            float clamped = rawDt < 0.004f ? 0.004f : (rawDt > 0.055f ? 0.055f : rawDt);
+            _baselineFrameDt += (clamped - _baselineFrameDt) * 0.06f;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool IsFrameSpike(float minFloor, float rawDt = -1f)
+        {
+            float dt = rawDt > 0f ? rawDt : FastUnscaledDeltaTime;
+            UpdateBaselineFrameDtIfNewFrame(FastFrameCount, dt);
+            float spikeScale = minFloor <= 0.022f ? 1.32f : (minFloor >= 0.035f ? 1.65f : 1.45f);
+            return dt > ComputeRelativeSpikeThreshold(_baselineFrameDt, minFloor, spikeScale);
+        }
+
         /// <summary>
-        /// Returns true when the current frame time is elevated and bot brain cycles should
-        /// yield/coast for a cycle so human player ping and Photon packet delivery never spike.
+        /// Returns true when the current frame time spikes well above the rolling frame-time baseline
+        /// and bot brain cycles should briefly coast so human player ping stays low — without starving
+        /// steady 30-45 FPS setups. Caps consecutive skips at 3 frames.
         /// </summary>
         public static bool ShouldSkipBotCycleForNetworkPing()
         {
+            int frame = FastFrameCount;
+            if (frame == _lastPingSkipEvalFrame)
+                return _lastPingSkipEvalResult;
+
             float dt = FastUnscaledDeltaTime;
+            UpdateBaselineFrameDtIfNewFrame(frame, dt);
+
             int players = GetConnectedPlayerCount();
-            // Keep thresholds safely above normal 60Hz VSync jitter (16.67ms-17.4ms) so locked 60 FPS lobbies
-            // never false-trigger PingSkip or starve global squad/macro directors.
-            float threshold = players >= 6 ? 0.0208f : (players > 1 ? 0.0222f : 0.0265f);
+            float minFloor = players >= 6 ? 0.0208f : (players > 1 ? 0.0222f : 0.0265f);
+            float relScale = players >= 6 ? 1.25f : (players > 1 ? 1.32f : 1.48f);
+            float threshold = ComputeRelativeSpikeThreshold(_baselineFrameDt, minFloor, relScale);
             if (_backgroundFpsCapActive)
             {
                 float bgFrameBudget = (1.0f / MaxInt(20, _backgroundFpsCapTarget)) + 0.008f;
                 if (threshold < bgFrameBudget)
                     threshold = bgFrameBudget;
             }
+
+            bool shouldSkip = false;
             if (dt > threshold)
             {
-                TotalPingGovernorSkippedCycles++;
-                return true;
+                if (_consecutivePingSkips < 3)
+                {
+                    _consecutivePingSkips++;
+                    TotalPingGovernorSkippedCycles++;
+                    shouldSkip = true;
+                }
+                else
+                {
+                    _consecutivePingSkips = 0;
+                }
             }
-            return false;
+            else
+            {
+                _consecutivePingSkips = 0;
+            }
+
+            _lastPingSkipEvalFrame = frame;
+            _lastPingSkipEvalResult = shouldSkip;
+            return shouldSkip;
         }
 
         /// <summary>
@@ -6324,6 +6385,11 @@ namespace EasyRed2HumanAI
             CoverStackAuditTicks = 0;
             _matchStartUnscaledTime = Time.unscaledTime;
             _matchEndSummaryEmitted = false;
+            _baselineFrameDt = 0.0167f;
+            _lastBaselineFrame = -1;
+            _consecutivePingSkips = 0;
+            _lastPingSkipEvalFrame = -1;
+            _lastPingSkipEvalResult = false;
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -7329,9 +7395,12 @@ namespace EasyRed2HumanAI
                     return;
 
                 float dt = FastUnscaledDeltaTime;
+                UpdateBaselineFrameDtIfNewFrame(FastFrameCount, dt);
                 int players = GetConnectedPlayerCount();
                 bool hasUrgentWake = ShouldProcessUrgentWakeFrame(_urgentUnderFireWakeCount, players, dt);
-                if (dt > 0.042f || (dt > 0.025f && !hasUrgentWake))
+                float hardCeiling = ComputeRelativeSpikeThreshold(_baselineFrameDt, 0.042f, 2.0f);
+                float softCeiling = ComputeRelativeSpikeThreshold(_baselineFrameDt, 0.025f, 1.40f);
+                if (dt > hardCeiling || (dt > softCeiling && !hasUrgentWake))
                     return;
 
                 long extraProfStart = HitchProfiler.BeginModScope();

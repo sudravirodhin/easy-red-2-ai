@@ -1386,6 +1386,39 @@ namespace EasyRed2HumanAI
             return false;
         }
 
+        internal static int CopyActiveSmokeZones(int sideIdx, float now, Vector3[] outPos, int maxCount)
+        {
+            if (outPos == null || maxCount <= 0)
+                return 0;
+
+            int limit = Math.Min(maxCount, outPos.Length);
+            int count = 0;
+            for (int i = 0; i < _recentSmokeThrows.Length && count < limit; i++)
+            {
+                ref RecentSmokeThrowEntry e = ref _recentSmokeThrows[i];
+                if (e.ExpireTime <= now)
+                    continue;
+                if (e.SideIdx >= 0 && sideIdx >= 0 && e.SideIdx != sideIdx)
+                    continue;
+
+                bool dup = false;
+                for (int k = 0; k < count; k++)
+                {
+                    float dx = outPos[k].x - e.Pos.x;
+                    float dz = outPos[k].z - e.Pos.z;
+                    if (dx * dx + dz * dz <= 26.0f * 26.0f)
+                    {
+                        dup = true;
+                        break;
+                    }
+                }
+
+                if (!dup)
+                    outPos[count++] = new Vector3(e.Pos.x, 0f, e.Pos.z);
+            }
+            return count;
+        }
+
         public static bool IsPointInsideSmoke(Vector3 pos)
         {
             int smokeMask = GetSmokeOcclusionMask();
@@ -3078,7 +3111,7 @@ namespace EasyRed2HumanAI
 
         public static void WarmWorldSnapshotIfDue()
         {
-            if (!VisionConfig.EnableMod.Value || Time.timeSinceLevelLoad < 2.0f || IsHeavyWorkFrame() || Time.unscaledDeltaTime > 0.026f)
+            if (!VisionConfig.EnableMod.Value || Time.timeSinceLevelLoad < 2.0f || IsHeavyWorkFrame() || IsFrameSpike(0.026f))
                 return;
 
             float now = Time.time;
@@ -3092,7 +3125,7 @@ namespace EasyRed2HumanAI
         {
             float now = FastTime;
             int frame = FastFrameCount;
-            float effMaxAge = FastUnscaledDeltaTime > 0.025f ? Max(maxAge, 0.55f) : maxAge;
+            float effMaxAge = IsFrameSpike(0.025f) ? Max(maxAge, 0.55f) : maxAge;
             if (now >= _lastWorldSnapshotTime && _lastWorldSnapshotTime > 0f)
             {
                 float age = now - _lastWorldSnapshotTime;
@@ -3102,7 +3135,7 @@ namespace EasyRed2HumanAI
                 // If heavy spatial/octree work already ran on this frame OR the previous frame just hitched (> 35ms),
                 // reuse the slightly older snapshot so the O(N) snapshot rebuild lands on a clean frame!
                 if ((IsHeavyWorkFrame() && age < effMaxAge + 0.30f) ||
-                    (FastUnscaledDeltaTime > 0.035f && age < effMaxAge + 0.55f))
+                    (IsFrameSpike(0.035f) && age < effMaxAge + 0.55f))
                 {
                     return;
                 }
@@ -3490,7 +3523,7 @@ namespace EasyRed2HumanAI
                 EnqueueCloseProximityUrgentWakes(now, frame);
             }
             PruneAndRefreshCoverReservations(now);
-            if (!ranDetachedScanThisCall && FastUnscaledDeltaTime <= 0.028f)
+            if (!ranDetachedScanThisCall && !IsFrameSpike(0.028f))
                 AuditWorldSoldiersForAnomalies(now);
             HitchProfiler.End(HitchBucket.WorldSnapshot, profSnapStart);
         }
@@ -3640,7 +3673,7 @@ namespace EasyRed2HumanAI
                 }
             }
 
-            bool slowWakeFrame = FastUnscaledDeltaTime > 0.028f;
+            bool slowWakeFrame = IsFrameSpike(0.028f);
             int maxSampledBots = slowWakeFrame ? 24 : 48;
             int maxBotWoken = slowWakeFrame ? 4 : 8;
             int botWoken = 0;

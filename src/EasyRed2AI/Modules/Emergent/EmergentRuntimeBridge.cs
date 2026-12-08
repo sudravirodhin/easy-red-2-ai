@@ -337,6 +337,103 @@ namespace EasyRed2HumanAI
             return found;
         }
 
+        internal static int CopyTopActiveDangerZones(int sideIdx, float now, Vector3[] outPos, float[] outRad, int maxCount)
+        {
+            if (outPos == null || outRad == null || maxCount <= 0)
+                return 0;
+
+            int limit = Math.Min(maxCount, Math.Min(outPos.Length, outRad.Length));
+            EmergentEngine.DangerStampRing ring = GetRing(sideIdx);
+            int count = 0;
+
+            for (int pass = 0; pass < 2 && count < limit; pass++)
+            {
+                float minSev = pass == 0 ? 0.65f : 0.42f;
+                float maxSev = pass == 0 ? 999f : 0.65f;
+                for (int i = 0; i < EmergentEngine.DangerStampRing.Capacity && count < limit; i++)
+                {
+                    EmergentEngine.DangerStamp s = ring.GetSlotCopy(i);
+                    if (!s.Active || s.IsEnemyRelief || !s.ReportedToNet)
+                        continue;
+                    if (s.Severity < minSev || s.Severity >= maxSev)
+                        continue;
+
+                    float age = now - s.Time;
+                    if (age < 0f || age > s.DecaySec)
+                        continue;
+
+                    float rad = Mathf.Clamp(s.Radius, 14f, 42f);
+                    bool merged = false;
+                    for (int k = 0; k < count; k++)
+                    {
+                        float dx = outPos[k].x - s.Pos.x;
+                        float dz = outPos[k].z - s.Pos.z;
+                        if (dx * dx + dz * dz <= 32f * 32f)
+                        {
+                            outPos[k] = new Vector3((outPos[k].x + s.Pos.x) * 0.5f, 0f, (outPos[k].z + s.Pos.z) * 0.5f);
+                            if (rad > outRad[k])
+                                outRad[k] = rad;
+                            merged = true;
+                            break;
+                        }
+                    }
+
+                    if (!merged)
+                    {
+                        outPos[count] = new Vector3(s.Pos.x, 0f, s.Pos.z);
+                        outRad[count] = rad;
+                        count++;
+                    }
+                }
+            }
+
+            return count;
+        }
+
+        internal static int CopyKnownEnemyThreatPositions(int sideIdx, float now, Vector3[] outPos, int maxCount)
+        {
+            if (outPos == null || maxCount <= 0)
+                return 0;
+
+            int limit = Math.Min(maxCount, outPos.Length);
+            EmergentEngine.DangerStampRing ring = GetRing(sideIdx);
+            int count = 0;
+
+            for (int i = 0; i < EmergentEngine.DangerStampRing.Capacity && count < limit; i++)
+            {
+                EmergentEngine.DangerStamp s = ring.GetSlotCopy(i);
+                if (!s.Active || s.IsEnemyRelief || !s.ReportedToNet || s.Severity < 0.30f)
+                    continue;
+
+                float age = now - s.Time;
+                if (age < 0f || age > s.DecaySec)
+                    continue;
+
+                Vector3 pt = (s.SourcePos.x * s.SourcePos.x + s.SourcePos.z * s.SourcePos.z > 1f)
+                    ? s.SourcePos
+                    : s.Pos;
+                if ((pt.x * pt.x + pt.z * pt.z) <= 1f || float.IsNaN(pt.x) || float.IsNaN(pt.z))
+                    continue;
+
+                bool dup = false;
+                for (int k = 0; k < count; k++)
+                {
+                    float dx = outPos[k].x - pt.x;
+                    float dz = outPos[k].z - pt.z;
+                    if (dx * dx + dz * dz <= 28f * 28f)
+                    {
+                        dup = true;
+                        break;
+                    }
+                }
+
+                if (!dup)
+                    outPos[count++] = new Vector3(pt.x, 0f, pt.z);
+            }
+
+            return count;
+        }
+
         private static long PtrToKey(IntPtr p) => p.ToInt64();
 
         public static bool GetSquadDirectiveForSpectator(
@@ -2446,7 +2543,7 @@ namespace EasyRed2HumanAI
             Array.Clear(sideTankNeedsScreen, 0, 2);
             sideFaction[0] = null;
             sideFaction[1] = null;
-            bool issuedSquadCoverOrderThisTick = AiCore.FastUnscaledDeltaTime > 0.032f;
+            bool issuedSquadCoverOrderThisTick = AiCore.IsFrameSpike(0.032f);
 
             _reusableConnectedInfSquads.Clear();
             _reusableActiveVehAnvils.Clear();

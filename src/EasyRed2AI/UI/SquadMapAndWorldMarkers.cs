@@ -1066,6 +1066,8 @@ namespace EasyRed2HumanAI
         // PILLAR 2 (#8): RADIO-GATED M-MAP HQ COMMAND NET OVERLAY
         // =====================================================================
         internal const int HqMapNetMaxSquads = 12;
+        internal const int HqMapNetMaxZones = 4;
+        internal const int HqMapNetMaxContacts = 3;
 
         internal enum HqMapNetRoleCode : byte
         {
@@ -1077,6 +1079,27 @@ namespace EasyRed2HumanAI
             Withdraw = 5
         }
 
+        internal enum HqMapZoneKind : byte
+        {
+            DangerHotspot = 0,
+            ArtilleryBarrage = 1,
+            SmokeScreen = 2
+        }
+
+        internal struct HqMapZoneEntry
+        {
+            public HqMapZoneKind Kind;
+            public float X;
+            public float Z;
+            public float Radius;
+        }
+
+        internal struct HqMapContactEntry
+        {
+            public float X;
+            public float Z;
+        }
+
         internal struct HqMapNetSquadEntry
         {
             public string Callsign;
@@ -1085,6 +1108,7 @@ namespace EasyRed2HumanAI
             public float Z;
             public float TargetX;
             public float TargetZ;
+            public bool IsPinned;
         }
 
         internal struct HqMapNetSnapshot
@@ -1095,9 +1119,25 @@ namespace EasyRed2HumanAI
             public float UpdatedAt;
             public int SquadCount;
             public HqMapNetSquadEntry[] Squads;
+            public bool HasFrontLine;
+            public float FrontX0;
+            public float FrontZ0;
+            public float FrontX1;
+            public float FrontZ1;
+            public float FrontDirX;
+            public float FrontDirZ;
+            public int ZoneCount;
+            public HqMapZoneEntry[] Zones;
+            public int ContactCount;
+            public HqMapContactEntry[] Contacts;
         }
 
         private static HqMapNetSnapshot _hqNetSide0;
+        private static readonly Vector3[] _hqScratchFriendlyPos = new Vector3[HqMapNetMaxSquads];
+        private static readonly Vector3[] _hqScratchEnemyPos = new Vector3[24];
+        private static readonly Vector3[] _hqScratchZonePos = new Vector3[8];
+        private static readonly float[] _hqScratchZoneRad = new float[8];
+        private static readonly Vector3[] _hqScratchContactPos = new Vector3[HqMapNetMaxContacts];
         private static HqMapNetSnapshot _hqNetSide1;
         private static readonly StringBuilder _hqNetSb = new StringBuilder(512);
         private static readonly string[] _hqCardCache = new string[3];
@@ -1136,6 +1176,12 @@ namespace EasyRed2HumanAI
         private static readonly Color HqColBuilding = new Color(0.13f, 0.42f, 0.21f, 0.96f);
         private static readonly Color HqColWithdraw = new Color(0.24f, 0.22f, 0.21f, 0.94f);
         private static readonly Color HqColHalo = new Color(0.97f, 0.95f, 0.89f, 0.78f);
+        private static readonly Color HqColFrontLine = new Color(0.68f, 0.11f, 0.14f, 0.90f);
+        private static readonly Color HqColDangerZone = new Color(0.76f, 0.22f, 0.10f, 0.72f);
+        private static readonly Color HqColArtyZone = new Color(0.78f, 0.08f, 0.10f, 0.82f);
+        private static readonly Color HqColSmokeZone = new Color(0.26f, 0.34f, 0.42f, 0.70f);
+        private static readonly Color HqColContactQ = new Color(0.66f, 0.40f, 0.05f, 0.95f);
+        private static readonly Color HqColPinnedAlert = new Color(0.84f, 0.11f, 0.09f, 0.98f);
 
         private const int HqAtlasW = 512;
         private const int HqAtlasH = 768;
@@ -1146,6 +1192,8 @@ namespace EasyRed2HumanAI
         private const int TexIdxInfantryBox = 3;
         private const int TexIdxBuilding = 4;
         private const int TexIdxAnvilArch = 5;
+        private const int TexIdxDangerHatched = 6;
+        private const int TexIdxDashedCircle = 7;
         internal const float HqMapZoomInScaleThreshold = 1.65f;
 
         internal static string CleanHqCallsign(string raw)
@@ -1178,14 +1226,21 @@ namespace EasyRed2HumanAI
             public float AvgZ;
             public float AvgTargetX;
             public float AvgTargetZ;
+            public bool HasPinned;
         }
 
         internal static void ClearHqMapNetCache()
         {
             _hqNetSide0.HasData = false;
             _hqNetSide0.SquadCount = 0;
+            _hqNetSide0.HasFrontLine = false;
+            _hqNetSide0.ZoneCount = 0;
+            _hqNetSide0.ContactCount = 0;
             _hqNetSide1.HasData = false;
             _hqNetSide1.SquadCount = 0;
+            _hqNetSide1.HasFrontLine = false;
+            _hqNetSide1.ZoneCount = 0;
+            _hqNetSide1.ContactCount = 0;
             _hqNetLastPublished0 = string.Empty;
             _hqNetLastPublished1 = string.Empty;
             _hqNetLastReceived0 = string.Empty;
@@ -1212,6 +1267,10 @@ namespace EasyRed2HumanAI
             snap.SideIdx = sideIdx;
             if (snap.Squads == null || snap.Squads.Length < HqMapNetMaxSquads)
                 snap.Squads = new HqMapNetSquadEntry[HqMapNetMaxSquads];
+            if (snap.Zones == null || snap.Zones.Length < HqMapNetMaxZones)
+                snap.Zones = new HqMapZoneEntry[HqMapNetMaxZones];
+            if (snap.Contacts == null || snap.Contacts.Length < HqMapNetMaxContacts)
+                snap.Contacts = new HqMapContactEntry[HqMapNetMaxContacts];
         }
 
         internal static string SerializeHqSnapshotPayload(in HqMapNetSnapshot snap)
@@ -1249,6 +1308,46 @@ namespace EasyRed2HumanAI
                         .Append(Mathf.RoundToInt(e.TargetX).ToString(CultureInfo.InvariantCulture))
                         .Append(',')
                         .Append(Mathf.RoundToInt(e.TargetZ).ToString(CultureInfo.InvariantCulture));
+                if (e.IsPinned)
+                    _hqNetSb.Append(",1");
+            }
+
+            int zCount = snap.Zones != null ? Math.Min(snap.ZoneCount, Math.Min(snap.Zones.Length, HqMapNetMaxZones)) : 0;
+            int cCount = snap.Contacts != null ? Math.Min(snap.ContactCount, Math.Min(snap.Contacts.Length, HqMapNetMaxContacts)) : 0;
+            if (snap.HasFrontLine || zCount > 0 || cCount > 0)
+            {
+                _hqNetSb.Append('|');
+                if (snap.HasFrontLine)
+                {
+                    _hqNetSb.Append(Mathf.RoundToInt(snap.FrontX0).ToString(CultureInfo.InvariantCulture)).Append(',')
+                            .Append(Mathf.RoundToInt(snap.FrontZ0).ToString(CultureInfo.InvariantCulture)).Append(',')
+                            .Append(Mathf.RoundToInt(snap.FrontX1).ToString(CultureInfo.InvariantCulture)).Append(',')
+                            .Append(Mathf.RoundToInt(snap.FrontZ1).ToString(CultureInfo.InvariantCulture)).Append(',')
+                            .Append(Mathf.RoundToInt(snap.FrontDirX * 100f).ToString(CultureInfo.InvariantCulture)).Append(',')
+                            .Append(Mathf.RoundToInt(snap.FrontDirZ * 100f).ToString(CultureInfo.InvariantCulture));
+                }
+
+                _hqNetSb.Append('|');
+                for (int i = 0; i < zCount; i++)
+                {
+                    ref readonly HqMapZoneEntry z = ref snap.Zones[i];
+                    if (i > 0)
+                        _hqNetSb.Append(';');
+                    _hqNetSb.Append((int)z.Kind).Append(',')
+                            .Append(Mathf.RoundToInt(z.X).ToString(CultureInfo.InvariantCulture)).Append(',')
+                            .Append(Mathf.RoundToInt(z.Z).ToString(CultureInfo.InvariantCulture)).Append(',')
+                            .Append(Mathf.RoundToInt(z.Radius).ToString(CultureInfo.InvariantCulture));
+                }
+
+                _hqNetSb.Append('|');
+                for (int i = 0; i < cCount; i++)
+                {
+                    ref readonly HqMapContactEntry ct = ref snap.Contacts[i];
+                    if (i > 0)
+                        _hqNetSb.Append(';');
+                    _hqNetSb.Append(Mathf.RoundToInt(ct.X).ToString(CultureInfo.InvariantCulture)).Append(',')
+                            .Append(Mathf.RoundToInt(ct.Z).ToString(CultureInfo.InvariantCulture));
+                }
             }
             return _hqNetSb.ToString();
         }
@@ -1275,6 +1374,8 @@ namespace EasyRed2HumanAI
                 ? (EmergentEngine.Tier3NetLever)(byte)leverInt
                 : EmergentEngine.Tier3NetLever.None;
             snap.Squads = new HqMapNetSquadEntry[HqMapNetMaxSquads];
+            snap.Zones = new HqMapZoneEntry[HqMapNetMaxZones];
+            snap.Contacts = new HqMapContactEntry[HqMapNetMaxContacts];
 
             int parsedCount = 0;
             string body = header[4];
@@ -1305,8 +1406,74 @@ namespace EasyRed2HumanAI
                         X = x,
                         Z = z,
                         TargetX = tx,
-                        TargetZ = tz
+                        TargetZ = tz,
+                        IsPinned = cols.Length >= 7 && cols[6] == "1"
                     };
+                }
+            }
+
+            if (header.Length > 5 && !string.IsNullOrEmpty(header[5]))
+            {
+                string[] fc = header[5].Split(',');
+                if (fc.Length >= 6 &&
+                    float.TryParse(fc[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float fx0) &&
+                    float.TryParse(fc[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float fz0) &&
+                    float.TryParse(fc[2], NumberStyles.Float, CultureInfo.InvariantCulture, out float fx1) &&
+                    float.TryParse(fc[3], NumberStyles.Float, CultureInfo.InvariantCulture, out float fz1) &&
+                    float.TryParse(fc[4], NumberStyles.Float, CultureInfo.InvariantCulture, out float dx100) &&
+                    float.TryParse(fc[5], NumberStyles.Float, CultureInfo.InvariantCulture, out float dz100))
+                {
+                    snap.HasFrontLine = true;
+                    snap.FrontX0 = fx0;
+                    snap.FrontZ0 = fz0;
+                    snap.FrontX1 = fx1;
+                    snap.FrontZ1 = fz1;
+                    snap.FrontDirX = dx100 * 0.01f;
+                    snap.FrontDirZ = dz100 * 0.01f;
+                }
+            }
+
+            if (header.Length > 6 && !string.IsNullOrEmpty(header[6]))
+            {
+                string[] zRows = header[6].Split(';');
+                int zLim = Math.Min(zRows.Length, HqMapNetMaxZones);
+                for (int i = 0; i < zLim; i++)
+                {
+                    string[] zc = zRows[i].Split(',');
+                    if (zc.Length < 4 ||
+                        !int.TryParse(zc[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int kInt) ||
+                        !float.TryParse(zc[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float zx) ||
+                        !float.TryParse(zc[2], NumberStyles.Float, CultureInfo.InvariantCulture, out float zz) ||
+                        !float.TryParse(zc[3], NumberStyles.Float, CultureInfo.InvariantCulture, out float zrad))
+                    {
+                        continue;
+                    }
+
+                    snap.Zones[snap.ZoneCount++] = new HqMapZoneEntry
+                    {
+                        Kind = (kInt >= 0 && kInt <= (int)HqMapZoneKind.SmokeScreen) ? (HqMapZoneKind)(byte)kInt : HqMapZoneKind.DangerHotspot,
+                        X = zx,
+                        Z = zz,
+                        Radius = Mathf.Clamp(zrad, 10f, 65f)
+                    };
+                }
+            }
+
+            if (header.Length > 7 && !string.IsNullOrEmpty(header[7]))
+            {
+                string[] cRows = header[7].Split(';');
+                int cLim = Math.Min(cRows.Length, HqMapNetMaxContacts);
+                for (int i = 0; i < cLim; i++)
+                {
+                    string[] cc = cRows[i].Split(',');
+                    if (cc.Length < 2 ||
+                        !float.TryParse(cc[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float cx) ||
+                        !float.TryParse(cc[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float cz))
+                    {
+                        continue;
+                    }
+
+                    snap.Contacts[snap.ContactCount++] = new HqMapContactEntry { X = cx, Z = cz };
                 }
             }
 
@@ -1330,7 +1497,38 @@ namespace EasyRed2HumanAI
                 for (int i = 0; i < parsed.SquadCount; i++)
                     target.Squads[i] = parsed.Squads[i];
             }
+            target.HasFrontLine = parsed.HasFrontLine;
+            target.FrontX0 = parsed.FrontX0;
+            target.FrontZ0 = parsed.FrontZ0;
+            target.FrontX1 = parsed.FrontX1;
+            target.FrontZ1 = parsed.FrontZ1;
+            target.FrontDirX = parsed.FrontDirX;
+            target.FrontDirZ = parsed.FrontDirZ;
+            target.ZoneCount = parsed.ZoneCount;
+            if (parsed.Zones != null)
+            {
+                for (int i = 0; i < parsed.ZoneCount; i++)
+                    target.Zones[i] = parsed.Zones[i];
+            }
+            target.ContactCount = parsed.ContactCount;
+            if (parsed.Contacts != null)
+            {
+                for (int i = 0; i < parsed.ContactCount; i++)
+                    target.Contacts[i] = parsed.Contacts[i];
+            }
             return true;
+        }
+
+        private static bool HasZoneNear(ref HqMapNetSnapshot snap, float x, float z, float minDistSq)
+        {
+            for (int i = 0; i < snap.ZoneCount; i++)
+            {
+                float dx = snap.Zones[i].X - x;
+                float dz = snap.Zones[i].Z - z;
+                if (dx * dx + dz * dz <= minDistSq)
+                    return true;
+            }
+            return false;
         }
 
         private static void PopulateLocalSideHqSnapshot(ref HqMapNetSnapshot snap, int sideIdx, float now)
@@ -1340,10 +1538,16 @@ namespace EasyRed2HumanAI
             snap.ActiveLever = EmergentRuntimeBridge.GetActiveTier3LeverForSide(sideIdx);
             snap.UpdatedAt = now;
             snap.SquadCount = 0;
+            snap.HasFrontLine = false;
+            snap.ZoneCount = 0;
+            snap.ContactCount = 0;
 
             AiCore.EnsureWorldSnapshot();
             int sqTotal = AiCore.WorldSquadCount;
             var worldSquads = AiCore.WorldSquads;
+            var worldSoldiers = AiCore.WorldSoldiers;
+            int enemyPtCount = 0;
+
             for (int i = 0; i < sqTotal && snap.SquadCount < HqMapNetMaxSquads; i++)
             {
                 ref AiCore.SquadSnapshot sqSnap = ref worldSquads[i];
@@ -1410,17 +1614,169 @@ namespace EasyRed2HumanAI
                     tgt = candTgt;
                 }
 
-                string cs = CleanHqCallsign(AiCore.FormatSquadPhoneticCallsign(sqSnap.Ref));
+                float suppSum = 0f;
+                int suppN = 0;
+                int uStart = Math.Max(0, sqSnap.UnitStartIndex);
+                int uEnd = Math.Min(AiCore.WorldSoldierCount, uStart + sqSnap.UnitCount);
+                for (int u = uStart; u < uEnd; u++)
+                {
+                    ref AiCore.SoldierSnapshot uSnap = ref worldSoldiers[u];
+                    if (uSnap.IsInjured || !AiCore.IsUnityAlive(uSnap.Ref))
+                        continue;
+                    suppSum += AiCore.GetSuppressionFast(uSnap.Ref);
+                    suppN++;
+                }
+                float avgSupp = suppN > 0 ? (suppSum / suppN) : 0f;
+                bool isPinned = EvaluateSquadPinnedAlert(
+                    avgSupp,
+                    hasBoard ? b.DecayedRecentDeaths : 0f,
+                    hasBoard && now < b.LeaderShockUntil,
+                    hasBoard && b.WasHoldingForFriendlyBarrage);
 
-                snap.Squads[snap.SquadCount++] = new HqMapNetSquadEntry
+                string cs = CleanHqCallsign(AiCore.FormatSquadPhoneticCallsign(sqSnap.Ref));
+                int sqIdx = snap.SquadCount++;
+                snap.Squads[sqIdx] = new HqMapNetSquadEntry
                 {
                     Callsign = cs,
                     Role = role,
                     X = sqSnap.RefPos.x,
                     Z = sqSnap.RefPos.z,
                     TargetX = tgt.x,
-                    TargetZ = tgt.z
+                    TargetZ = tgt.z,
+                    IsPinned = isPinned
                 };
+                _hqScratchFriendlyPos[sqIdx] = new Vector3(sqSnap.RefPos.x, 0f, sqSnap.RefPos.z);
+
+                if (hasBoard &&
+                    b.HasActiveThreat &&
+                    now - b.LastKnownThreatTime <= 25f &&
+                    enemyPtCount < _hqScratchEnemyPos.Length &&
+                    (b.LastKnownThreatPos.x * b.LastKnownThreatPos.x + b.LastKnownThreatPos.z * b.LastKnownThreatPos.z) > 1f)
+                {
+                    _hqScratchEnemyPos[enemyPtCount++] = new Vector3(b.LastKnownThreatPos.x, 0f, b.LastKnownThreatPos.z);
+                }
+            }
+
+            // 1. Active Artillery & Shelling Pockets (Crosshatched danger circles)
+            for (int i = 0; i < _friendlyArtilleryZoneCount && snap.ZoneCount < HqMapNetMaxZones; i++)
+            {
+                ref ActiveBarragePocket az = ref _friendlyArtilleryZones[i];
+                if (now >= az.ExpireTime || (!string.IsNullOrEmpty(az.Faction) && EmergentRuntimeBridge.ResolveSideIndex(az.Faction) != sideIdx))
+                    continue;
+                if (!HasZoneNear(ref snap, az.Position.x, az.Position.z, 28f * 28f))
+                {
+                    snap.Zones[snap.ZoneCount++] = new HqMapZoneEntry
+                    {
+                        Kind = HqMapZoneKind.ArtilleryBarrage,
+                        X = az.Position.x,
+                        Z = az.Position.z,
+                        Radius = Mathf.Clamp(az.Radius, 18f, 55f)
+                    };
+                }
+            }
+            for (int i = 0; i < _activeShellingPockets.Length && snap.ZoneCount < HqMapNetMaxZones; i++)
+            {
+                ref ActiveBarragePocket sp = ref _activeShellingPockets[i];
+                if (now >= sp.ExpireTime || sp.Radius <= 1f || (!string.IsNullOrEmpty(sp.Faction) && EmergentRuntimeBridge.ResolveSideIndex(sp.Faction) != sideIdx))
+                    continue;
+                if (!HasZoneNear(ref snap, sp.Position.x, sp.Position.z, 28f * 28f))
+                {
+                    snap.Zones[snap.ZoneCount++] = new HqMapZoneEntry
+                    {
+                        Kind = HqMapZoneKind.ArtilleryBarrage,
+                        X = sp.Position.x,
+                        Z = sp.Position.z,
+                        Radius = Mathf.Clamp(sp.Radius, 16f, 50f)
+                    };
+                }
+            }
+
+            // 2. Danger Memory Hotspots (Hatched danger circles)
+            if (snap.ZoneCount < HqMapNetMaxZones)
+            {
+                int dzCount = EmergentRuntimeBridge.CopyTopActiveDangerZones(sideIdx, now, _hqScratchZonePos, _hqScratchZoneRad, HqMapNetMaxZones);
+                for (int i = 0; i < dzCount && snap.ZoneCount < HqMapNetMaxZones; i++)
+                {
+                    if (!HasZoneNear(ref snap, _hqScratchZonePos[i].x, _hqScratchZonePos[i].z, 28f * 28f))
+                    {
+                        snap.Zones[snap.ZoneCount++] = new HqMapZoneEntry
+                        {
+                            Kind = HqMapZoneKind.DangerHotspot,
+                            X = _hqScratchZonePos[i].x,
+                            Z = _hqScratchZonePos[i].z,
+                            Radius = _hqScratchZoneRad[i]
+                        };
+                    }
+                }
+            }
+
+            // 3. Active Smoke Screens (Dashed grey circles)
+            if (snap.ZoneCount < HqMapNetMaxZones)
+            {
+                int smkCount = AiCore.CopyActiveSmokeZones(sideIdx, now, _hqScratchZonePos, 3);
+                for (int i = 0; i < smkCount && snap.ZoneCount < HqMapNetMaxZones; i++)
+                {
+                    if (!HasZoneNear(ref snap, _hqScratchZonePos[i].x, _hqScratchZonePos[i].z, 28f * 28f))
+                    {
+                        snap.Zones[snap.ZoneCount++] = new HqMapZoneEntry
+                        {
+                            Kind = HqMapZoneKind.SmokeScreen,
+                            X = _hqScratchZonePos[i].x,
+                            Z = _hqScratchZonePos[i].z,
+                            Radius = 18f
+                        };
+                    }
+                }
+            }
+
+            // 4. Unconfirmed Acoustic Contacts (? markers within friendly hearing radius)
+            if (snap.SquadCount > 0)
+            {
+                int acCount = VisionPatches.CopyRecentEnemyAcousticContacts(sideIdx, now, _hqScratchFriendlyPos, snap.SquadCount, _hqScratchContactPos, HqMapNetMaxContacts);
+                for (int i = 0; i < acCount && snap.ContactCount < HqMapNetMaxContacts; i++)
+                {
+                    if (!HasZoneNear(ref snap, _hqScratchContactPos[i].x, _hqScratchContactPos[i].z, 28f * 28f))
+                    {
+                        snap.Contacts[snap.ContactCount++] = new HqMapContactEntry
+                        {
+                            X = _hqScratchContactPos[i].x,
+                            Z = _hqScratchContactPos[i].z
+                        };
+                    }
+                }
+            }
+
+            // 5. Known Enemy Positions -> Front Line Seam
+            int remEnemySlots = _hqScratchEnemyPos.Length - enemyPtCount;
+            if (remEnemySlots > 0)
+            {
+                int knownCount = EmergentRuntimeBridge.CopyKnownEnemyThreatPositions(sideIdx, now, _hqScratchZonePos, Math.Min(remEnemySlots, _hqScratchZonePos.Length));
+                for (int i = 0; i < knownCount && enemyPtCount < _hqScratchEnemyPos.Length; i++)
+                    _hqScratchEnemyPos[enemyPtCount++] = _hqScratchZonePos[i];
+            }
+            for (int i = 0; i < snap.ContactCount && enemyPtCount < _hqScratchEnemyPos.Length; i++)
+                _hqScratchEnemyPos[enemyPtCount++] = new Vector3(snap.Contacts[i].X, 0f, snap.Contacts[i].Z);
+
+            if (snap.SquadCount > 0 && enemyPtCount > 0 &&
+                TryComputeFrontLineSeam(
+                    _hqScratchFriendlyPos,
+                    snap.SquadCount,
+                    _hqScratchEnemyPos,
+                    enemyPtCount,
+                    out float fx0,
+                    out float fz0,
+                    out float fx1,
+                    out float fz1,
+                    out float fdx,
+                    out float fdz))
+            {
+                snap.HasFrontLine = true;
+                snap.FrontX0 = fx0;
+                snap.FrontZ0 = fz0;
+                snap.FrontX1 = fx1;
+                snap.FrontZ1 = fz1;
+                snap.FrontDirX = fdx;
+                snap.FrontDirZ = fdz;
             }
         }
 
@@ -1452,7 +1808,7 @@ namespace EasyRed2HumanAI
                 if (uNow < _nextHqNetUpdateTime)
                     return;
 
-                bool mapOpen = MiniMapGUI.MiniMapOpened;
+                bool mapOpen = MiniMapGUI.MiniMapOpened || ModCompat.IsImmersiveHudMapOpen();
                 _nextHqNetUpdateTime = uNow + (mapOpen ? 0.85f : 1.50f);
 
                 bool inOnlineRoom = Photon.Pun.PhotonNetwork.InRoom &&
@@ -1557,6 +1913,80 @@ namespace EasyRed2HumanAI
             }
         }
 
+        internal static bool ComputeImmersiveHudContentLocalPos(
+            float worldX,
+            float worldZ,
+            float originX,
+            float originZ,
+            float sizeX,
+            float sizeZ,
+            float contentW,
+            float contentH,
+            out float localX,
+            out float localY)
+        {
+            localX = 0f;
+            localY = 0f;
+            if (sizeX <= 0.001f || sizeZ <= 0.001f || contentW <= 1f || contentH <= 1f)
+                return false;
+
+            // Matches ImmersiveHUD.TacticalMap.FullMap.W(MapData d, float wx, float wz, float cw, float ch)
+            localX = (((worldX - originX) / sizeX) - 0.5f) * contentW;
+            localY = (((worldZ - originZ) / sizeZ) - 0.5f) * contentH;
+            return !float.IsNaN(localX) && !float.IsNaN(localY);
+        }
+
+        private static bool TryProjectWorldPosToImmersiveHudMap(
+            RectTransform contentRt,
+            Camera uiCam,
+            Vector4 mapRect,
+            Vector3 worldPos,
+            float uiScale,
+            out Vector2 guiPos)
+        {
+            guiPos = default;
+            if (!AiCore.IsUnityAlive(contentRt))
+                return false;
+
+            Rect r = contentRt.rect;
+            if (!ComputeImmersiveHudContentLocalPos(
+                worldPos.x,
+                worldPos.z,
+                mapRect.x,
+                mapRect.y,
+                mapRect.z,
+                mapRect.w,
+                r.width,
+                r.height,
+                out float localX,
+                out float localY))
+            {
+                return false;
+            }
+
+            Vector3 local3d = new Vector3(r.center.x + localX, r.center.y + localY, 0f);
+            Vector3 worldUiPt = contentRt.TransformPoint(local3d);
+            Vector2 screenPt = RectTransformUtility.WorldToScreenPoint(uiCam, worldUiPt);
+            float invScale = uiScale > 0.001f ? (1f / uiScale) : 1f;
+            guiPos = new Vector2(screenPt.x * invScale, (Screen.height - screenPt.y) * invScale);
+            return !float.IsNaN(guiPos.x) && !float.IsNaN(guiPos.y);
+        }
+
+        private static bool TryProjectWorldPosToActiveMap(
+            bool useTopoMap,
+            MiniMapGUI mm,
+            RectTransform topoContentRt,
+            Camera topoUiCam,
+            Vector4 topoMapRect,
+            Vector3 worldPos,
+            float uiScale,
+            out Vector2 guiPos)
+        {
+            return useTopoMap
+                ? TryProjectWorldPosToImmersiveHudMap(topoContentRt, topoUiCam, topoMapRect, worldPos, uiScale, out guiPos)
+                : TryProjectWorldPosToMinimapGui(mm, worldPos, uiScale, out guiPos);
+        }
+
         private static bool TryProjectWorldPosToMinimapGui(
             MiniMapGUI mm,
             Vector3 worldPos,
@@ -1587,6 +2017,123 @@ namespace EasyRed2HumanAI
 
         internal static bool IsOffensiveMapRole(HqMapNetRoleCode role)
             => role == HqMapNetRoleCode.Advance || role == HqMapNetRoleCode.Flank;
+
+        internal static bool EvaluateSquadPinnedAlert(
+            float avgSuppression,
+            float decayedRecentDeaths,
+            bool leaderShocked,
+            bool holdingForBarrage)
+        {
+            return avgSuppression >= 42.0f ||
+                   decayedRecentDeaths >= 1.4f ||
+                   leaderShocked ||
+                   holdingForBarrage;
+        }
+
+        internal static bool TryComputeFrontLineSeam(
+            Vector3[] friendlyPts,
+            int friendlyCount,
+            Vector3[] enemyPts,
+            int enemyCount,
+            out float x0,
+            out float z0,
+            out float x1,
+            out float z1,
+            out float dirX,
+            out float dirZ)
+        {
+            x0 = 0f;
+            z0 = 0f;
+            x1 = 0f;
+            z1 = 0f;
+            dirX = 0f;
+            dirZ = 1f;
+            if (friendlyPts == null || enemyPts == null || friendlyCount <= 0 || enemyCount <= 0)
+                return false;
+
+            int fN = Math.Min(friendlyCount, friendlyPts.Length);
+            int eN = Math.Min(enemyCount, enemyPts.Length);
+            const float maxContactRangeSq = 320f * 320f;
+            float fWx = 0f, fWz = 0f, eWx = 0f, eWz = 0f, wSum = 0f;
+
+            for (int i = 0; i < fN; i++)
+            {
+                float fx = friendlyPts[i].x;
+                float fz = friendlyPts[i].z;
+                for (int j = 0; j < eN; j++)
+                {
+                    float ex = enemyPts[j].x;
+                    float ez = enemyPts[j].z;
+                    float dx = ex - fx;
+                    float dz = ez - fz;
+                    float dSq = dx * dx + dz * dz;
+                    if (dSq > maxContactRangeSq)
+                        continue;
+
+                    float dist = Mathf.Sqrt(dSq);
+                    float w = 1f / (30f + dist);
+                    fWx += fx * w;
+                    fWz += fz * w;
+                    eWx += ex * w;
+                    eWz += ez * w;
+                    wSum += w;
+                }
+            }
+
+            if (wSum <= 1e-5f)
+                return false;
+
+            float fcX = fWx / wSum;
+            float fcZ = fWz / wSum;
+            float ecX = eWx / wSum;
+            float ecZ = eWz / wSum;
+            float ax = ecX - fcX;
+            float az = ecZ - fcZ;
+            float axisLen = Mathf.Sqrt(ax * ax + az * az);
+            if (axisLen < 1f)
+                return false;
+
+            dirX = ax / axisLen;
+            dirZ = az / axisLen;
+            float tanX = -dirZ;
+            float tanZ = dirX;
+            float midX = (fcX + ecX) * 0.5f;
+            float midZ = (fcZ + ecZ) * 0.5f;
+
+            float minProj = 0f;
+            float maxProj = 0f;
+            const float lateralRangeSq = 220f * 220f;
+            for (int i = 0; i < fN; i++)
+            {
+                float rx = friendlyPts[i].x - midX;
+                float rz = friendlyPts[i].z - midZ;
+                if (rx * rx + rz * rz <= lateralRangeSq)
+                {
+                    float p = rx * tanX + rz * tanZ;
+                    if (p < minProj) minProj = p;
+                    if (p > maxProj) maxProj = p;
+                }
+            }
+            for (int j = 0; j < eN; j++)
+            {
+                float rx = enemyPts[j].x - midX;
+                float rz = enemyPts[j].z - midZ;
+                if (rx * rx + rz * rz <= lateralRangeSq)
+                {
+                    float p = rx * tanX + rz * tanZ;
+                    if (p < minProj) minProj = p;
+                    if (p > maxProj) maxProj = p;
+                }
+            }
+
+            float halfL = Mathf.Clamp(-minProj + 24f, 38f, 140f);
+            float halfR = Mathf.Clamp(maxProj + 24f, 38f, 140f);
+            x0 = midX - tanX * halfL;
+            z0 = midZ - tanZ * halfL;
+            x1 = midX + tanX * halfR;
+            z1 = midZ + tanZ * halfR;
+            return true;
+        }
 
         internal static int BuildMacroCommanderClusters(
             HqMapNetSquadEntry[] squads,
@@ -1657,6 +2204,7 @@ namespace EasyRed2HumanAI
                     mc.AvgTargetX = (mc.AvgTargetX * prevN + e.TargetX) * invN;
                     mc.AvgTargetZ = (mc.AvgTargetZ * prevN + e.TargetZ) * invN;
                     mc.MemberCount = nextN;
+                    mc.HasPinned |= e.IsPinned;
                 }
                 else if (outCount < maxOut)
                 {
@@ -1668,7 +2216,8 @@ namespace EasyRed2HumanAI
                         AvgX = e.X,
                         AvgZ = e.Z,
                         AvgTargetX = e.TargetX,
-                        AvgTargetZ = e.TargetZ
+                        AvgTargetZ = e.TargetZ,
+                        HasPinned = e.IsPinned
                     };
                 }
             }
@@ -1806,7 +2355,7 @@ namespace EasyRed2HumanAI
                             return null;
                     }
 
-                    var textures = new Texture2D[6];
+                    var textures = new Texture2D[8];
                     // Top 4x4 grid (row 0 = top-down, converted to Unity bottom-up Y)
                     textures[TexIdxArrowSolid] = SliceAlphaTexture(raw, 0 * HqAtlasIconSize, HqAtlasH - 1 * HqAtlasIconSize, HqAtlasIconSize, HqAtlasIconSize);
                     textures[TexIdxArrowDotted] = SliceAlphaTexture(raw, 1 * HqAtlasIconSize, HqAtlasH - 1 * HqAtlasIconSize, HqAtlasIconSize, HqAtlasIconSize);
@@ -1814,6 +2363,8 @@ namespace EasyRed2HumanAI
                     textures[TexIdxInfantryBox] = SliceAlphaTexture(raw, 1 * HqAtlasIconSize, HqAtlasH - 2 * HqAtlasIconSize, HqAtlasIconSize, HqAtlasIconSize);
                     textures[TexIdxBuilding] = SliceAlphaTexture(raw, 2 * HqAtlasIconSize, HqAtlasH - 2 * HqAtlasIconSize, HqAtlasIconSize, HqAtlasIconSize);
                     textures[TexIdxAnvilArch] = SliceAlphaTexture(raw, 3 * HqAtlasIconSize, HqAtlasH - 2 * HqAtlasIconSize, HqAtlasIconSize, HqAtlasIconSize);
+                    textures[TexIdxDangerHatched] = SliceAlphaTexture(raw, 1 * HqAtlasIconSize, HqAtlasH - 3 * HqAtlasIconSize, HqAtlasIconSize, HqAtlasIconSize);
+                    textures[TexIdxDashedCircle] = SliceAlphaTexture(raw, 1 * HqAtlasIconSize, HqAtlasH - 4 * HqAtlasIconSize, HqAtlasIconSize, HqAtlasIconSize);
                     _mapIconTextures = textures;
                 }
             }
@@ -2057,19 +2608,126 @@ namespace EasyRed2HumanAI
             GUI.Label(new Rect(x - 2f, y - 2f, w + 4f, 19f), text);
         }
 
+        private static void DrawMapAlertGlyph(Vector2 centerLocal, Rect localBounds, string glyph, Color badgeColor, float boxSize)
+        {
+            if (string.IsNullOrEmpty(glyph) || !localBounds.Contains(centerLocal))
+                return;
+
+            float half = boxSize * 0.5f;
+            float x = Mathf.Clamp(centerLocal.x - half, localBounds.xMin + 1f, localBounds.xMax - boxSize - 1f);
+            float y = Mathf.Clamp(centerLocal.y - half, localBounds.yMin + 1f, localBounds.yMax - boxSize - 1f);
+            Rect r = new Rect(x, y, boxSize, boxSize);
+            GUI.color = new Color(0.97f, 0.94f, 0.86f, 0.92f);
+            GUI.DrawTexture(r, Texture2D.whiteTexture);
+            GUI.color = badgeColor;
+            GUI.Box(r, "");
+            GUI.Label(new Rect(x - 2f, y - 2f, boxSize + 4f, boxSize + 4f), glyph);
+        }
+
+        private static void DrawMapFrontLineSeam(
+            bool useTopoMap,
+            MiniMapGUI mm,
+            RectTransform topoContentRt,
+            Camera topoUiCam,
+            Vector4 topoMapRect,
+            float uiScale,
+            Vector2 clipOrigin,
+            Rect localBounds,
+            float fx0,
+            float fz0,
+            float fx1,
+            float fz1,
+            float dirX,
+            float dirZ,
+            bool isZoomedIn)
+        {
+            float dx = fx1 - fx0;
+            float dz = fz1 - fz0;
+            float worldSpan = Mathf.Sqrt(dx * dx + dz * dz);
+            if (worldSpan < 10f)
+                return;
+
+            float bowWorld = Mathf.Clamp(worldSpan * 0.08f, 6f, 22f);
+            float mx = (fx0 + fx1) * 0.5f + dirX * bowWorld;
+            float mz = (fz0 + fz1) * 0.5f + dirZ * bowWorld;
+
+            if (!TryProjectWorldPosToActiveMap(useTopoMap, mm, topoContentRt, topoUiCam, topoMapRect, new Vector3(fx0, 0f, fz0), uiScale, out Vector2 gui0) ||
+                !TryProjectWorldPosToActiveMap(useTopoMap, mm, topoContentRt, topoUiCam, topoMapRect, new Vector3(fx1, 0f, fz1), uiScale, out Vector2 gui1) ||
+                !TryProjectWorldPosToActiveMap(useTopoMap, mm, topoContentRt, topoUiCam, topoMapRect, new Vector3(mx, 0f, mz), uiScale, out Vector2 guiMid) ||
+                !TryProjectWorldPosToActiveMap(useTopoMap, mm, topoContentRt, topoUiCam, topoMapRect, new Vector3(mx + dirX * 25f, 0f, mz + dirZ * 25f), uiScale, out Vector2 guiDirTip))
+            {
+                return;
+            }
+
+            Vector2 lp0 = gui0 - clipOrigin;
+            Vector2 lp1 = gui1 - clipOrigin;
+            Vector2 lpMid = guiMid - clipOrigin;
+            Vector2 ctrl = 2.0f * lpMid - 0.5f * (lp0 + lp1);
+            Vector2 enemyScreenDir = guiDirTip - guiMid;
+            if (enemyScreenDir.sqrMagnitude < 1f)
+                return;
+            enemyScreenDir.Normalize();
+
+            float lineW = isZoomedIn ? 2.5f : 2.1f;
+            Color haloCol = new Color(HqColHalo.r, HqColHalo.g, HqColHalo.b, HqColHalo.a * 0.88f);
+            Vector2 prev = lp0;
+            for (int seg = 1; seg <= 3; seg++)
+            {
+                float t = seg / 3.0f;
+                float omt = 1.0f - t;
+                Vector2 pt = (omt * omt) * lp0 + (2.0f * omt * t) * ctrl + (t * t) * lp1;
+                DrawClippedGreaseLine(prev, pt, localBounds, lineW, HqColFrontLine, dashed: false);
+
+                Vector2 c0 = prev;
+                Vector2 c1 = pt;
+                if (ClipSegmentToRect(ref c0, ref c1, localBounds))
+                {
+                    Vector2 segVec = c1 - c0;
+                    float segLen = segVec.magnitude;
+                    if (segLen >= 10f)
+                    {
+                        Vector2 segDir = segVec / segLen;
+                        Vector2 nrm = new Vector2(-segDir.y, segDir.x);
+                        if (Vector2.Dot(nrm, enemyScreenDir) < 0f)
+                            nrm = -nrm;
+
+                        float tickLen = isZoomedIn ? 6.5f : 5.5f;
+                        for (float d = 8f; d <= segLen - 4f; d += 17f)
+                        {
+                            Vector2 tp0 = c0 + segDir * d;
+                            Vector2 tp1 = tp0 + nrm * tickLen;
+                            if (localBounds.Contains(tp0))
+                            {
+                                DrawScreenLine(tp0, tp1, lineW + 1.1f, haloCol);
+                                DrawScreenLine(tp0, tp1, lineW * 0.85f, HqColFrontLine);
+                            }
+                        }
+                    }
+                }
+                prev = pt;
+            }
+        }
+
         internal static void DrawRadioMapHqOverlay(float virtualW, float virtualH)
         {
             try
             {
+                bool useTopoMap = ModCompat.TryGetImmersiveHudFullMap(
+                    out RectTransform topoViewRt,
+                    out RectTransform topoContentRt,
+                    out Camera topoUiCam,
+                    out float topoZoom,
+                    out Vector4 topoMapRect);
+                MiniMapGUI mm = !useTopoMap ? MiniMapGUI.Instance : null;
+
                 if (!VisionConfig.EnableMod.Value ||
                     !VisionConfig.EnableRadioMapHqOverlay.Value ||
-                    !MiniMapGUI.MiniMapOpened)
+                    (!useTopoMap && !MiniMapGUI.MiniMapOpened))
                 {
                     return;
                 }
 
-                MiniMapGUI mm = MiniMapGUI.Instance;
-                if (!AiCore.IsUnityAlive(mm) || MiniMapGUI.ShowingPlayerList())
+                if (!useTopoMap && (!AiCore.IsUnityAlive(mm) || MiniMapGUI.ShowingPlayerList()))
                     return;
 
                 Soldier lpSol = Soldier.CurrentControlledSoldierOrNull();
@@ -2108,7 +2766,9 @@ namespace EasyRed2HumanAI
                 if (!snap.HasData && sideIdx == 0 && _hqNetSide1.HasData)
                     snap = ref _hqNetSide1;
 
-                float mapZoom = AiCore.IsUnityAlive(mm.miniMap) ? Mathf.Max(1f, mm.miniMap.localScale.x) : 1f;
+                float mapZoom = useTopoMap
+                    ? Mathf.Max(1f, topoZoom)
+                    : (AiCore.IsUnityAlive(mm.miniMap) ? Mathf.Max(1f, mm.miniMap.localScale.x) : 1f);
                 bool isZoomedIn = mapZoom >= HqMapZoomInScaleThreshold;
 
                 float uiScale = virtualW > 1f ? (Screen.width / virtualW) : 1f;
@@ -2138,7 +2798,7 @@ namespace EasyRed2HumanAI
                     string viewTag = isZoomedIn ? "SQUAD VIEW" : "CMD VIEW (Zoom in)";
                     _hqCardCache[0] = $"HQ RADIO NET  •  {signalTag}  •  {GetHqAtmosphereShortName(theater.Atmosphere)}";
                     _hqCardCache[1] = $"Tier-3 Directive: {DescribeTier3LeverForRadio(snap.ActiveLever)}";
-                    _hqCardCache[2] = $"{viewTag} ({snap.SquadCount})  |  Navy=Push  Ochre=Anvil  Crim=Flank  Slate=Garr  Olive=Bldg";
+                    _hqCardCache[2] = $"{viewTag} ({snap.SquadCount}) | Push/Anvil/Flank/Garr/Bldg | Hatch=Hazard ?=Sound !=Pin";
                 }
 
                 float cardW = Mathf.Min(virtualW - 36f, 560f);
@@ -2154,29 +2814,40 @@ namespace EasyRed2HumanAI
                 GUI.color = new Color(0.84f, 0.88f, 0.92f, 1.0f);
                 GUI.Label(new Rect(28f, 63f, cardW - 20f, 20f), _hqCardCache[2]);
 
-                if (!snap.HasData || snap.SquadCount <= 0 || snap.Squads == null || !AiCore.IsUnityAlive(mm.unitsContainer))
+                if (!snap.HasData || snap.SquadCount <= 0 || snap.Squads == null || (!useTopoMap && !AiCore.IsUnityAlive(mm.unitsContainer)))
                 {
                     GUI.color = Color.white;
                     return;
                 }
 
-                if (mm.Pointer != _hqMapCanvasCheckedPtr)
+                Camera activeCam;
+                RectTransform viewportRt;
+                if (useTopoMap)
                 {
-                    _hqMapCanvasCheckedPtr = mm.Pointer;
-                    Canvas c = mm.GetComponentInParent(Il2CppType.Of<Canvas>())?.TryCast<Canvas>();
-                    _hqMapCanvasCam = (c != null && c.renderMode != RenderMode.ScreenSpaceOverlay) ? c.worldCamera : null;
+                    activeCam = topoUiCam;
+                    viewportRt = topoViewRt;
+                }
+                else
+                {
+                    if (mm.Pointer != _hqMapCanvasCheckedPtr)
+                    {
+                        _hqMapCanvasCheckedPtr = mm.Pointer;
+                        Canvas c = mm.GetComponentInParent(Il2CppType.Of<Canvas>())?.TryCast<Canvas>();
+                        _hqMapCanvasCam = (c != null && c.renderMode != RenderMode.ScreenSpaceOverlay) ? c.worldCamera : null;
+                    }
+                    activeCam = _hqMapCanvasCam;
+                    viewportRt = ResolveMinimapViewportRectTransform(mm);
                 }
 
                 Rect clipRect = new Rect(0f, 0f, virtualW, virtualH);
-                RectTransform viewportRt = ResolveMinimapViewportRectTransform(mm);
                 if (AiCore.IsUnityAlive(viewportRt))
                 {
                     if (_hqMapCorners == null || _hqMapCorners.Length < 4)
                         _hqMapCorners = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<Vector3>(4);
                     viewportRt.GetWorldCorners(_hqMapCorners);
                     float invS = uiScale > 0.001f ? (1f / uiScale) : 1f;
-                    Vector2 s0 = RectTransformUtility.WorldToScreenPoint(_hqMapCanvasCam, _hqMapCorners[0]);
-                    Vector2 s2 = RectTransformUtility.WorldToScreenPoint(_hqMapCanvasCam, _hqMapCorners[2]);
+                    Vector2 s0 = RectTransformUtility.WorldToScreenPoint(activeCam, _hqMapCorners[0]);
+                    Vector2 s2 = RectTransformUtility.WorldToScreenPoint(activeCam, _hqMapCorners[2]);
                     float gx0 = s0.x * invS;
                     float gy0 = (Screen.height - s2.y) * invS;
                     float gx1 = s2.x * invS;
@@ -2215,13 +2886,97 @@ namespace EasyRed2HumanAI
                         lbl.wordWrap = false;
                     }
 
+                    // Underlayer 1: Front Line Seam (#1/#3 curved crimson frontline with enemy-facing ticks)
+                    bool hasFront = snap.HasFrontLine;
+                    float fx0 = snap.FrontX0, fz0 = snap.FrontZ0, fx1 = snap.FrontX1, fz1 = snap.FrontZ1, fdx = snap.FrontDirX, fdz = snap.FrontDirZ;
+                    if (!hasFront && isSpectator && _hqNetSide0.HasData && _hqNetSide1.HasData && _hqNetSide0.SquadCount > 0 && _hqNetSide1.SquadCount > 0)
+                    {
+                        int n0 = Math.Min(_hqNetSide0.SquadCount, _hqScratchFriendlyPos.Length);
+                        for (int i = 0; i < n0; i++)
+                            _hqScratchFriendlyPos[i] = new Vector3(_hqNetSide0.Squads[i].X, 0f, _hqNetSide0.Squads[i].Z);
+                        int n1 = Math.Min(_hqNetSide1.SquadCount, _hqScratchEnemyPos.Length);
+                        for (int i = 0; i < n1; i++)
+                            _hqScratchEnemyPos[i] = new Vector3(_hqNetSide1.Squads[i].X, 0f, _hqNetSide1.Squads[i].Z);
+                        if (sideIdx != 0)
+                            hasFront = TryComputeFrontLineSeam(_hqScratchEnemyPos, n1, _hqScratchFriendlyPos, n0, out fx0, out fz0, out fx1, out fz1, out fdx, out fdz);
+                        else
+                            hasFront = TryComputeFrontLineSeam(_hqScratchFriendlyPos, n0, _hqScratchEnemyPos, n1, out fx0, out fz0, out fx1, out fz1, out fdx, out fdz);
+                    }
+                    if (hasFront)
+                    {
+                        DrawMapFrontLineSeam(useTopoMap, mm, topoContentRt, topoUiCam, topoMapRect, uiScale, clipOrigin, localBounds, fx0, fz0, fx1, fz1, fdx, fdz, isZoomedIn);
+                    }
+
+                    // Underlayer 2: Hatched / Crosshatched Danger & Smoke Zones (#33/#35)
+                    if (iconTexs != null && snap.Zones != null && snap.ZoneCount > 0)
+                    {
+                        int zCount = Math.Min(snap.ZoneCount, snap.Zones.Length);
+                        for (int i = 0; i < zCount; i++)
+                        {
+                            ref readonly HqMapZoneEntry z = ref snap.Zones[i];
+                            if (!TryProjectWorldPosToActiveMap(useTopoMap, mm, topoContentRt, topoUiCam, topoMapRect, new Vector3(z.X, 0f, z.Z), uiScale, out Vector2 zGui))
+                                continue;
+
+                            Vector2 zLocal = zGui - clipOrigin;
+                            float worldR = Mathf.Clamp(z.Radius, 12f, 55f);
+                            float screenRad = 22f;
+                            if (TryProjectWorldPosToActiveMap(useTopoMap, mm, topoContentRt, topoUiCam, topoMapRect, new Vector3(z.X + worldR, 0f, z.Z), uiScale, out Vector2 rGui))
+                                screenRad = Mathf.Clamp((rGui - zGui).magnitude, 15f, 62f);
+
+                            float sizePx = screenRad * 2.0f;
+                            if (zLocal.x + screenRad < localBounds.xMin || zLocal.x - screenRad > localBounds.xMax ||
+                                zLocal.y + screenRad < localBounds.yMin || zLocal.y - screenRad > localBounds.yMax)
+                            {
+                                continue;
+                            }
+
+                            if (z.Kind == HqMapZoneKind.ArtilleryBarrage)
+                            {
+                                DrawMapAtlasSprite(iconTexs, zLocal, sizePx, 0f, TexIdxDangerHatched, HqColArtyZone);
+                                DrawMapAtlasSprite(iconTexs, zLocal, sizePx, 90f, TexIdxDangerHatched, HqColArtyZone);
+                                if (isZoomedIn && localBounds.Contains(zLocal))
+                                    DrawMapBadge(new Vector2(zLocal.x, zLocal.y - screenRad * 0.25f), localBounds, "ARTY", HqColArtyZone, 42f);
+                            }
+                            else if (z.Kind == HqMapZoneKind.DangerHotspot)
+                            {
+                                DrawMapAtlasSprite(iconTexs, zLocal, sizePx, 0f, TexIdxDangerHatched, HqColDangerZone);
+                            }
+                            else
+                            {
+                                DrawMapAtlasSprite(iconTexs, zLocal, sizePx, 0f, TexIdxDashedCircle, HqColSmokeZone);
+                                if (isZoomedIn && localBounds.Contains(zLocal))
+                                    DrawMapBadge(new Vector2(zLocal.x, zLocal.y - screenRad * 0.25f), localBounds, "SMK", HqColSmokeZone, 38f);
+                            }
+                        }
+                    }
+
+                    // Underlayer 3: Unconfirmed Enemy Acoustic Contacts (#42 ?)
+                    if (snap.Contacts != null && snap.ContactCount > 0)
+                    {
+                        int cCount = Math.Min(snap.ContactCount, snap.Contacts.Length);
+                        for (int i = 0; i < cCount; i++)
+                        {
+                            ref readonly HqMapContactEntry ct = ref snap.Contacts[i];
+                            if (!TryProjectWorldPosToActiveMap(useTopoMap, mm, topoContentRt, topoUiCam, topoMapRect, new Vector3(ct.X, 0f, ct.Z), uiScale, out Vector2 cGui))
+                                continue;
+
+                            Vector2 cLocal = cGui - clipOrigin;
+                            if (!localBounds.Contains(cLocal))
+                                continue;
+
+                            if (iconTexs != null)
+                                DrawMapAtlasSprite(iconTexs, cLocal, isZoomedIn ? 24f : 20f, 0f, TexIdxDashedCircle, HqColContactQ);
+                            DrawMapAlertGlyph(cLocal, localBounds, "?", HqColContactQ, 14f);
+                        }
+                    }
+
                     if (!isZoomedIn)
                     {
                         int clusterCount = BuildMacroCommanderClusters(snap.Squads, snap.SquadCount, _hqMacroClusters);
                         for (int i = 0; i < clusterCount; i++)
                         {
                             ref readonly HqMacroCluster mc = ref _hqMacroClusters[i];
-                            if (!TryProjectWorldPosToMinimapGui(mm, new Vector3(mc.AvgX, 0f, mc.AvgZ), uiScale, out Vector2 fromGui))
+                            if (!TryProjectWorldPosToActiveMap(useTopoMap, mm, topoContentRt, topoUiCam, topoMapRect, new Vector3(mc.AvgX, 0f, mc.AvgZ), uiScale, out Vector2 fromGui))
                                 continue;
 
                             Vector2 localFrom = fromGui - clipOrigin;
@@ -2230,7 +2985,7 @@ namespace EasyRed2HumanAI
                             float dz = mc.AvgTargetZ - mc.AvgZ;
                             Vector2 toGui = default;
                             bool hasRoute = (dx * dx + dz * dz) >= 100f &&
-                                TryProjectWorldPosToMinimapGui(mm, new Vector3(mc.AvgTargetX, 0f, mc.AvgTargetZ), uiScale, out toGui);
+                                TryProjectWorldPosToActiveMap(useTopoMap, mm, topoContentRt, topoUiCam, topoMapRect, new Vector3(mc.AvgTargetX, 0f, mc.AvgTargetZ), uiScale, out toGui);
 
                             if (hasRoute)
                             {
@@ -2265,6 +3020,8 @@ namespace EasyRed2HumanAI
                                     ? $"{mc.MemberCount}x {roleWord}"
                                     : roleWord;
                                 DrawMapBadge(new Vector2(localFrom.x, localFrom.y + 11f), localBounds, badge, roleCol, mc.MemberCount >= 2 ? 58f : 48f);
+                                if (mc.HasPinned)
+                                    DrawMapAlertGlyph(new Vector2(localFrom.x + 11f, localFrom.y - 11f), localBounds, "!", HqColPinnedAlert, 14f);
                             }
                         }
                     }
@@ -2274,7 +3031,7 @@ namespace EasyRed2HumanAI
                         for (int i = 0; i < drawCount; i++)
                         {
                             ref readonly HqMapNetSquadEntry e = ref snap.Squads[i];
-                            if (!TryProjectWorldPosToMinimapGui(mm, new Vector3(e.X, 0f, e.Z), uiScale, out Vector2 fromGui))
+                            if (!TryProjectWorldPosToActiveMap(useTopoMap, mm, topoContentRt, topoUiCam, topoMapRect, new Vector3(e.X, 0f, e.Z), uiScale, out Vector2 fromGui))
                                 continue;
 
                             Vector2 localFrom = fromGui - clipOrigin;
@@ -2283,7 +3040,7 @@ namespace EasyRed2HumanAI
                             float dz = e.TargetZ - e.Z;
                             Vector2 toGui = default;
                             bool hasRoute = (dx * dx + dz * dz) >= 100f &&
-                                TryProjectWorldPosToMinimapGui(mm, new Vector3(e.TargetX, 0f, e.TargetZ), uiScale, out toGui);
+                                TryProjectWorldPosToActiveMap(useTopoMap, mm, topoContentRt, topoUiCam, topoMapRect, new Vector3(e.TargetX, 0f, e.TargetZ), uiScale, out toGui);
 
                             if (hasRoute)
                             {
@@ -2318,6 +3075,8 @@ namespace EasyRed2HumanAI
                                     ? $"{e.Callsign}:{roleWord}"
                                     : roleWord;
                                 DrawMapBadge(new Vector2(localFrom.x, localFrom.y + 10f), localBounds, badge, roleCol, badge.Length > 7 ? 74f : 52f);
+                                if (e.IsPinned)
+                                    DrawMapAlertGlyph(new Vector2(localFrom.x + 11f, localFrom.y - 11f), localBounds, "!", HqColPinnedAlert, 14f);
                             }
                         }
                     }

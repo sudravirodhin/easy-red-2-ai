@@ -910,6 +910,7 @@ namespace EasyRed2HumanAI
                               dtMs > 0.05f &&
                               dtMs < 500.0f;
             bool pastToggleSettle = unscaledNow >= _ignoreBenchUntilUnscaledTime;
+            float focusedHitchThresholdMs = AiCore.ComputeRelativeSpikeThreshold(AiCore.BaselineFrameDt, HitchThresholdMs * 0.001f, 1.45f) * 1000f;
 
             if (_perfOverlayActive && inGameplay && _bmWasFocused && pastToggleSettle)
             {
@@ -918,7 +919,7 @@ namespace EasyRed2HumanAI
                 if (dtMs > _hudMaxDtMs)
                     _hudMaxDtMs = dtMs;
                 _hudModCpuTicks += _frameModCpuTicks;
-                if (dtMs > HitchThresholdMs)
+                if (dtMs > focusedHitchThresholdMs)
                     _hudHitches++;
                 for (int i = 0; i < BucketCount; i++)
                     _hudBucketTicks[i] += _ticks[i];
@@ -1026,7 +1027,7 @@ namespace EasyRed2HumanAI
                 }
             }
 
-            float effectiveThresholdMs = _bmWasFocused ? HitchThresholdMs : 80.0f;
+            float effectiveThresholdMs = _bmWasFocused ? focusedHitchThresholdMs : 80.0f;
             if (inGameplay && pastToggleSettle && dtMs > effectiveThresholdMs)
             {
                 _totalAutopsyHitches++;
