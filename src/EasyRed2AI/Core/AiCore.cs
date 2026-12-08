@@ -806,6 +806,12 @@ namespace EasyRed2HumanAI
             public float NextBlastMaskCheckTime;
             public float CachedBlastDeafening01;
             public bool WasMovingLastWatchTick;
+            public bool LearnedUniformRegistered;
+            public bool IsDisguisedInEnemyUniform;
+            public int DisguisedAsSide;
+            public bool DisguiseBlown;
+            public float DisguiseClearSince;
+            public float NextDisguiseResetProbeTime;
         }
 
         internal struct SoldierStanceState
@@ -827,6 +833,7 @@ namespace EasyRed2HumanAI
             public float NextLocalCoverSeekTime;
             public float NextMicroCoverProbeTime;
             public float CoverSettledUntil;
+            public float CoverArrivedTime;
             public IntPtr SettledCoverPtr;
             public float LastCoverEngageTime;
             public float NextStandCrouchLofCheckTime;
@@ -5547,7 +5554,59 @@ namespace EasyRed2HumanAI
         private static float _nextNightSnapshotTime;
         public static float NightDarkness01 { get; private set; }
         public static float VanillaNightFactor { get; private set; } = 1.0f;
+        public static float NightLightSliderMultiplier { get; private set; } = 1.0f;
+        public static float NightSilentSightFloorMult { get; private set; } = 0.30f;
         public static float RainIntensity01 { get; private set; }
+
+        internal static void ComputeNightDarknessAndSightFloor(
+            float dayMult,
+            float nvMult,
+            float clouds,
+            float lightning,
+            float nightSliderMult,
+            out float darkness01,
+            out float silentFloorMult)
+        {
+            float clampedSlider = Clamp(nightSliderMult > 0.01f ? nightSliderMult : 1.0f, 0.35f, 2.0f);
+            float clampedDay = Clamp01(dayMult);
+            float clampedNv = Clamp(nvMult, 0.10f, 1.0f);
+
+            // Scale silent-stealth night sight floor directly from vanilla's Night Light difficulty slider:
+            // 0.5x (Realistic pitch dark) -> ~0.18x (floor 0.17x), 1.0x (Normal) -> 0.30x, 1.3x+ (Bright/Easy) -> up to 0.42x.
+            if (clampedSlider < 1.0f)
+                silentFloorMult = Clamp(Lerp(0.17f, 0.30f, InverseLerp(0.35f, 1.0f, clampedSlider)), 0.17f, 0.30f);
+            else
+                silentFloorMult = Clamp(Lerp(0.30f, 0.42f, InverseLerp(1.0f, 1.50f, clampedSlider)), 0.30f, 0.42f);
+
+            if (clampedDay >= 0.78f && clampedNv >= 0.92f)
+            {
+                darkness01 = 0f;
+                return;
+            }
+
+            float darkFromDay = 1.0f - InverseLerp(0.05f, 0.78f, clampedDay);
+            float darkFromNv = 1.0f - InverseLerp(0.16f, 0.92f, clampedNv);
+            float darkness = Clamp01(darkFromDay * 0.68f + darkFromNv * 0.32f);
+            darkness = Clamp01(darkness * (1.0f + 0.18f * Clamp01(clouds)));
+
+            if (clampedSlider < 1.0f)
+            {
+                // Darker night slider boosts effective darkness slightly without washing out bright clearings.
+                float deepen = 1.0f + 0.25f * InverseLerp(1.0f, 0.35f, clampedSlider);
+                darkness = Clamp01(darkness * deepen);
+            }
+            else if (clampedSlider > 1.0f)
+            {
+                float ease = 1.0f - 0.28f * InverseLerp(1.0f, 1.60f, clampedSlider);
+                darkness = Clamp01(darkness * ease);
+            }
+
+            float clampedLightning = Clamp01(lightning);
+            if (clampedLightning > 0.12f)
+                darkness *= Clamp01(1.0f - 0.75f * clampedLightning);
+
+            darkness01 = darkness;
+        }
 
         public static void UpdateNightVisionSnapshotIfDue()
         {
@@ -5563,6 +5622,8 @@ namespace EasyRed2HumanAI
                 {
                     NightDarkness01 = 0f;
                     VanillaNightFactor = 1.0f;
+                    NightLightSliderMultiplier = 1.0f;
+                    NightSilentSightFloorMult = 0.30f;
                     RainIntensity01 = 0f;
                     return;
                 }
@@ -5575,31 +5636,33 @@ namespace EasyRed2HumanAI
                 float nv = Clamp(Corvostudio.SuperDayNightCycle.DayNightCycle.NightVisionMultiplier, 0.10f, 1.0f);
                 VanillaNightFactor = 0.20f + 0.80f * nv;
 
-                float dayMult = Clamp01(dnc.currentDayMultiplier);
-                if (dayMult >= 0.78f && nv >= 0.92f)
+                float sliderMult = dnc.nightIntensityMultiplier;
+                if (sliderMult <= 0.01f)
                 {
-                    NightDarkness01 = 0f;
-                    return;
+                    MatchDifficultySettings diff = MatchData.Difficulty;
+                    sliderMult = diff != null && diff.nighLightMultiplier > 0.01f ? diff.nighLightMultiplier : 1.0f;
                 }
+                sliderMult = Clamp(sliderMult, 0.35f, 2.0f);
+                NightLightSliderMultiplier = sliderMult;
 
-                float darkFromDay = 1.0f - InverseLerp(0.05f, 0.78f, dayMult);
-                float darkFromNv = 1.0f - InverseLerp(0.16f, 0.92f, nv);
-                float darkness = Clamp01(darkFromDay * 0.68f + darkFromNv * 0.32f);
-                float clouds = Clamp01(dnc.cloudsAmount);
-                darkness = Clamp01(darkness * (1.0f + 0.18f * clouds));
-
-                float lightning = Clamp01(Corvostudio.SuperDayNightCycle.DayNightCycle.lightningStrength);
-                if (lightning > 0.12f)
-                {
-                    darkness *= Clamp01(1.0f - 0.75f * lightning);
-                }
+                ComputeNightDarknessAndSightFloor(
+                    dnc.currentDayMultiplier,
+                    nv,
+                    dnc.cloudsAmount,
+                    Corvostudio.SuperDayNightCycle.DayNightCycle.lightningStrength,
+                    sliderMult,
+                    out float darkness,
+                    out float silentFloorMult);
 
                 NightDarkness01 = darkness;
+                NightSilentSightFloorMult = silentFloorMult;
             }
             catch
             {
                 NightDarkness01 = 0f;
                 VanillaNightFactor = 1.0f;
+                NightLightSliderMultiplier = 1.0f;
+                NightSilentSightFloorMult = 0.30f;
                 RainIntensity01 = 0f;
             }
         }
@@ -7594,6 +7657,404 @@ namespace EasyRed2HumanAI
                     HitchProfiler.EndModScope(HitchBucket.ModExtraSeqTicks, extraProfStart);
                 }
             }
+        }
+
+        // =====================================================================
+        // Enemy Uniform Disguise & Blue-on-Blue Stealth (Player Only)
+        // =====================================================================
+        private static readonly Dictionary<string, byte> _learnedUniformSideMask =
+            new Dictionary<string, byte>(64, StringComparer.OrdinalIgnoreCase);
+        private static readonly List<SoldierFastHandles> _disguisedHumanHandles = new List<SoldierFastHandles>(4);
+        public static bool HasAnyDisguisedHuman { get; private set; }
+        public static int DisguisedHumanCount => _disguisedHumanHandles.Count;
+        public static SoldierFastHandles GetDisguisedHumanHandlesAt(int index) => _disguisedHumanHandles[index];
+        public static bool SuppressDisguiseInCanSeeProbe;
+        public static bool AllowDisguisedFriendlyFireDamage;
+
+        public static void ClearDisguiseCaches()
+        {
+            _learnedUniformSideMask.Clear();
+            _disguisedHumanHandles.Clear();
+            HasAnyDisguisedHuman = false;
+            SuppressDisguiseInCanSeeProbe = false;
+            AllowDisguisedFriendlyFireDamage = false;
+        }
+
+        public static void RecordBotUniformForSide(string itemId, string faction)
+        {
+            if (string.IsNullOrEmpty(itemId) || string.IsNullOrEmpty(faction))
+                return;
+            int sideIdx = EmergentRuntimeBridge.ResolveSideIndex(faction);
+            if (sideIdx != 0 && sideIdx != 1)
+                return;
+            byte bit = (byte)(1 << sideIdx);
+            if (_learnedUniformSideMask.TryGetValue(itemId, out byte curMask))
+                _learnedUniformSideMask[itemId] = (byte)(curMask | bit);
+            else
+                _learnedUniformSideMask[itemId] = bit;
+        }
+
+        public static bool EvaluateDisguiseStateStep(
+            bool wearingEnemyUniform,
+            bool harmedEnemyThisTick,
+            bool anyEnemyWithin35m,
+            bool anyEnemyHasLos,
+            float now,
+            float clearSince,
+            bool prevBlown,
+            out bool newBlown,
+            out float newClearSince,
+            out float clearProgressSec)
+        {
+            if (!wearingEnemyUniform)
+            {
+                newBlown = false;
+                newClearSince = -1f;
+                clearProgressSec = 0f;
+                return false;
+            }
+
+            if (harmedEnemyThisTick)
+            {
+                newBlown = true;
+                newClearSince = -1f;
+                clearProgressSec = 0f;
+                return true;
+            }
+
+            if (!prevBlown)
+            {
+                newBlown = false;
+                newClearSince = -1f;
+                clearProgressSec = 0f;
+                return true;
+            }
+
+            if (anyEnemyWithin35m || anyEnemyHasLos)
+            {
+                newBlown = true;
+                newClearSince = -1f;
+                clearProgressSec = 0f;
+                return true;
+            }
+
+            float start = clearSince > 0f ? clearSince : now;
+            float elapsed = now >= start ? (now - start) : 0f;
+            if (elapsed >= 20.0f)
+            {
+                newBlown = false;
+                newClearSince = -1f;
+                clearProgressSec = 0f;
+                return true;
+            }
+
+            newBlown = true;
+            newClearSince = start;
+            clearProgressSec = elapsed;
+            return true;
+        }
+
+        public static bool IsWearingLearnedEnemyUniform(Soldier s, out int enemySide)
+        {
+            enemySide = -1;
+            if (!IsUnityAlive(s) || !IsAnyHumanPlayerSoldier(s))
+                return false;
+
+            VirtualClothing uni = s.uniform_ref;
+            if (uni == null || uni.Pointer == IntPtr.Zero)
+                return false;
+
+            string itemId = uni.item_id;
+            if (string.IsNullOrEmpty(itemId))
+                return false;
+
+            if (!_learnedUniformSideMask.TryGetValue(itemId, out byte mask) || mask == 0)
+                return false;
+
+            string myFaction = GetCachedFaction(s);
+            if (string.IsNullOrEmpty(myFaction))
+                return false;
+
+            int mySide = EmergentRuntimeBridge.ResolveSideIndex(myFaction);
+            if (mySide != 0 && mySide != 1)
+                return false;
+
+            int oppSide = 1 - mySide;
+            byte enemyExclusiveBit = (byte)(1 << oppSide);
+            if (mask == enemyExclusiveBit)
+            {
+                enemySide = oppSide;
+                return true;
+            }
+
+            return false;
+        }
+
+        private static void CheckEnemyPresenceAndLosAroundPlayer(
+            Soldier player,
+            SoldierFastHandles h,
+            float now,
+            out bool anyEnemyWithin35m,
+            out bool anyEnemyHasLos)
+        {
+            anyEnemyWithin35m = false;
+            anyEnemyHasLos = false;
+            if (player == null || h == null || h.Tr == null)
+                return;
+
+            string myFac = GetCachedFaction(h, now);
+            if (string.IsNullOrEmpty(myFac))
+                return;
+
+            Vector3 pPos = h.Tr.position;
+            const float NearRangeSq = 35.0f * 35.0f;
+            const float LosProbeRangeSq = 180.0f * 180.0f;
+
+            for (int i = 0; i < WorldSoldierCount; i++)
+            {
+                ref SoldierSnapshot ws = ref WorldSoldiers[i];
+                if (ws.Ref == null || ws.IsInjured || ws.HasSurrendered || string.IsNullOrEmpty(ws.Faction))
+                    continue;
+                if (AreSameSideFactions(myFac, ws.Faction))
+                    continue;
+
+                Vector3 d = ws.Pos - pPos;
+                float horizSq = d.x * d.x + d.z * d.z;
+                if (horizSq <= NearRangeSq && Mathf.Abs(d.y) <= 18.0f)
+                {
+                    anyEnemyWithin35m = true;
+                    return;
+                }
+            }
+
+            bool prevSuppress = SuppressDisguiseInCanSeeProbe;
+            try
+            {
+                SuppressDisguiseInCanSeeProbe = true;
+                for (int i = 0; i < WorldSoldierCount; i++)
+                {
+                    ref SoldierSnapshot ws = ref WorldSoldiers[i];
+                    if (ws.Ref == null || ws.IsPlayer || ws.IsInjured || ws.HasSurrendered || string.IsNullOrEmpty(ws.Faction))
+                        continue;
+                    if (AreSameSideFactions(myFac, ws.Faction))
+                        continue;
+
+                    Vector3 d = ws.Pos - pPos;
+                    if (d.x * d.x + d.z * d.z > LosProbeRangeSq)
+                        continue;
+
+                    if (ws.Ref.IsAlive && ws.Ref.CanSee(player.Cast<Spottable>()))
+                    {
+                        anyEnemyHasLos = true;
+                        return;
+                    }
+                }
+            }
+            catch { }
+            finally
+            {
+                SuppressDisguiseInCanSeeProbe = prevSuppress;
+            }
+        }
+
+        private static void UpdateHumanHandleDisguise(SoldierFastHandles h, float now, bool forceProbe)
+        {
+            if (h == null || h.Ref == null || !IsUnityNativePtrAlive(h.Ptr) || !h.Ref.IsAlive || !IsAnyHumanPlayerSoldier(h))
+            {
+                if (h != null)
+                {
+                    h.Vision.IsDisguisedInEnemyUniform = false;
+                    h.Vision.DisguisedAsSide = -1;
+                    h.Vision.DisguiseBlown = false;
+                    h.Vision.DisguiseClearSince = -1f;
+                }
+                return;
+            }
+
+            bool enabled = VisionConfig.EnableEnemyUniformDisguise != null && VisionConfig.EnableEnemyUniformDisguise.Value;
+            int enemySide = -1;
+            bool wearingEnemy = enabled && IsWearingLearnedEnemyUniform(h.Ref, out enemySide);
+            if (!wearingEnemy)
+            {
+                EvaluateDisguiseStateStep(
+                    wearingEnemyUniform: false,
+                    harmedEnemyThisTick: false,
+                    anyEnemyWithin35m: false,
+                    anyEnemyHasLos: false,
+                    now: now,
+                    clearSince: -1f,
+                    prevBlown: false,
+                    out bool blown,
+                    out float clearSince,
+                    out _);
+                h.Vision.IsDisguisedInEnemyUniform = false;
+                h.Vision.DisguisedAsSide = -1;
+                h.Vision.DisguiseBlown = blown;
+                h.Vision.DisguiseClearSince = clearSince;
+                return;
+            }
+
+            h.Vision.IsDisguisedInEnemyUniform = true;
+            h.Vision.DisguisedAsSide = enemySide;
+
+            if (h.Vision.DisguiseBlown && (forceProbe || now >= h.Vision.NextDisguiseResetProbeTime))
+            {
+                h.Vision.NextDisguiseResetProbeTime = now + 0.50f;
+                CheckEnemyPresenceAndLosAroundPlayer(h.Ref, h, now, out bool near35m, out bool hasLos);
+                EvaluateDisguiseStateStep(
+                    wearingEnemyUniform: true,
+                    harmedEnemyThisTick: false,
+                    anyEnemyWithin35m: near35m,
+                    anyEnemyHasLos: hasLos,
+                    now: now,
+                    clearSince: h.Vision.DisguiseClearSince,
+                    prevBlown: true,
+                    out bool newBlown,
+                    out float newClearSince,
+                    out _);
+                h.Vision.DisguiseBlown = newBlown;
+                h.Vision.DisguiseClearSince = newClearSince;
+            }
+        }
+
+        public static void RefreshHumanDisguiseStates(float now)
+        {
+            _disguisedHumanHandles.Clear();
+            HasAnyDisguisedHuman = false;
+
+            if (VisionConfig.EnableEnemyUniformDisguise == null || !VisionConfig.EnableEnemyUniformDisguise.Value)
+                return;
+
+            for (int i = 0; i < WorldSoldierCount; i++)
+            {
+                ref SoldierSnapshot ws = ref WorldSoldiers[i];
+                if (!ws.IsPlayer || ws.Handles == null || ws.Ref == null)
+                    continue;
+
+                UpdateHumanHandleDisguise(ws.Handles, now, forceProbe: false);
+                if (ws.Handles.Vision.IsDisguisedInEnemyUniform)
+                    _disguisedHumanHandles.Add(ws.Handles);
+            }
+
+            HasAnyDisguisedHuman = _disguisedHumanHandles.Count > 0;
+        }
+
+        public static void RefreshSingleHumanDisguiseNow(Soldier s, float now)
+        {
+            if (!IsUnityAlive(s) || !TryGetSoldierHandlesByPtr(s.Pointer, out SoldierFastHandles h))
+                return;
+
+            UpdateHumanHandleDisguise(h, now, forceProbe: false);
+            bool present = false;
+            for (int i = _disguisedHumanHandles.Count - 1; i >= 0; i--)
+            {
+                SoldierFastHandles cur = _disguisedHumanHandles[i];
+                if (cur == null || !IsUnityNativePtrAlive(cur.Ptr) || !cur.Vision.IsDisguisedInEnemyUniform)
+                {
+                    _disguisedHumanHandles.RemoveAt(i);
+                    continue;
+                }
+                if (cur.Ptr == h.Ptr)
+                    present = true;
+            }
+            if (h.Vision.IsDisguisedInEnemyUniform && !present)
+                _disguisedHumanHandles.Add(h);
+            HasAnyDisguisedHuman = _disguisedHumanHandles.Count > 0;
+        }
+
+        public static bool ShouldEnemyIgnoreDisguisedTarget(Soldier observer, SoldierFastHandles obsH, Soldier target, float now)
+        {
+            if (!HasAnyDisguisedHuman || observer == null || obsH == null || target == null || !observer.IsAI())
+                return false;
+            if (!TryGetSoldierHandlesByPtr(target.Pointer, out SoldierFastHandles tgtH) ||
+                !tgtH.Vision.IsDisguisedInEnemyUniform ||
+                tgtH.Vision.DisguiseBlown)
+            {
+                return false;
+            }
+
+            string obsFac = GetCachedFaction(obsH, now);
+            string tgtFac = GetCachedFaction(tgtH, now);
+            return !string.IsNullOrEmpty(obsFac) && !string.IsNullOrEmpty(tgtFac) && !AreSameSideFactions(obsFac, tgtFac);
+        }
+
+        public static bool IsDisguisedHumanSoldier(Soldier s)
+        {
+            if (!HasAnyDisguisedHuman || s == null || s.Pointer == IntPtr.Zero)
+                return false;
+            return TryGetSoldierHandlesByPtr(s.Pointer, out SoldierFastHandles h) && h.Vision.IsDisguisedInEnemyUniform;
+        }
+
+        public static bool IsNonSquadSameFactionAttackingDisguisedHuman(Soldier attacker, Soldier victim)
+        {
+            if (!HasAnyDisguisedHuman || attacker == null || victim == null || attacker.Pointer == victim.Pointer)
+                return false;
+            if (!IsDisguisedHumanSoldier(victim))
+                return false;
+
+            string attFac = GetCachedFaction(attacker);
+            string vicFac = GetCachedFaction(victim);
+            if (string.IsNullOrEmpty(attFac) || string.IsNullOrEmpty(vicFac) || !AreSameSideFactions(attFac, vicFac))
+                return false;
+
+            Squad aSq = attacker.joinedSquad;
+            Squad vSq = victim.joinedSquad;
+            return aSq == null || vSq == null || aSq.Pointer != vSq.Pointer;
+        }
+
+        public static void NotifyDisguisedPlayerHarmedEnemy(Soldier attacker, float now)
+        {
+            if (!HasAnyDisguisedHuman || attacker == null || attacker.Pointer == IntPtr.Zero)
+                return;
+            if (!TryGetSoldierHandlesByPtr(attacker.Pointer, out SoldierFastHandles h) || !h.Vision.IsDisguisedInEnemyUniform)
+                return;
+
+            h.Vision.DisguiseBlown = true;
+            h.Vision.DisguiseClearSince = -1f;
+            h.Vision.NextDisguiseResetProbeTime = now + 0.50f;
+        }
+
+        public static void NotifyDisguisedMeleeHitOnEnemy(Soldier victim, float now)
+        {
+            if (!HasAnyDisguisedHuman || !IsUnityAlive(victim) || victim.transform == null)
+                return;
+
+            Vector3 vPos = victim.transform.position;
+            string vicFac = GetCachedFaction(victim);
+            for (int i = 0; i < _disguisedHumanHandles.Count; i++)
+            {
+                SoldierFastHandles h = _disguisedHumanHandles[i];
+                if (h == null || h.Ref == null || h.Tr == null || !h.Vision.IsDisguisedInEnemyUniform)
+                    continue;
+                string pFac = GetCachedFaction(h, now);
+                if (!string.IsNullOrEmpty(pFac) && !string.IsNullOrEmpty(vicFac) && !AreSameSideFactions(pFac, vicFac))
+                {
+                    if ((h.Tr.position - vPos).sqrMagnitude <= 3.5f * 3.5f && h.Ref.DoingMelee())
+                        NotifyDisguisedPlayerHarmedEnemy(h.Ref, now);
+                }
+            }
+        }
+
+        public static bool TryGetLocalPlayerDisguiseHudStatus(out bool isBlown, out float clearCountdownSec)
+        {
+            isBlown = false;
+            clearCountdownSec = -1f;
+            if (!HasAnyDisguisedHuman)
+                return false;
+
+            LocalPlayerFastHandles lp = GetCachedLocalPlayerHandles();
+            SoldierFastHandles h = lp.SoldierHandles;
+            if (h == null || !h.Vision.IsDisguisedInEnemyUniform)
+                return false;
+
+            isBlown = h.Vision.DisguiseBlown;
+            if (isBlown && h.Vision.DisguiseClearSince > 0f)
+            {
+                float elapsed = FastTime - h.Vision.DisguiseClearSince;
+                if (elapsed >= 0f && elapsed < 20.0f)
+                    clearCountdownSec = 20.0f - elapsed;
+            }
+            return true;
         }
     }
 }

@@ -1050,7 +1050,8 @@ namespace EasyRed2HumanAI
             float sinceShot,
             float firingBonus,
             float camoMultiplier,
-            float opticMultiplier)
+            float opticMultiplier,
+            float silentFloorMult = 0.30f)
         {
             float baseDist;
             if (!aware || preserveStanceInCombat)
@@ -1082,7 +1083,8 @@ namespace EasyRed2HumanAI
             if (night01 > 0.05f)
             {
                 float denom = AiCore.Max(0.25f, vanillaNightDenom);
-                float silentNightDist = baseDist * AiCore.Lerp(1.0f, 0.30f, night01);
+                float floorMult = AiCore.Clamp(silentFloorMult, 0.15f, 0.55f);
+                float silentNightDist = baseDist * AiCore.Lerp(1.0f, floorMult, night01);
                 if (sinceShot >= 0f && sinceShot <= 1.85f)
                 {
                     // Active muzzle flare in darkness: pops starkly against night sky/ground (155m-215m in FOV cone),
@@ -1187,7 +1189,8 @@ namespace EasyRed2HumanAI
                     sinceShot,
                     firingBonus,
                     camoMultiplier,
-                    GetObserverOpticMultiplier());
+                    GetObserverOpticMultiplier(),
+                    AiCore.NightSilentSightFloorMult);
             }
 
             public static bool Prefix(Soldier __instance, bool __0, ref float __result)
@@ -1420,6 +1423,18 @@ namespace EasyRed2HumanAI
                                               (targetVehH != null && targetVehH.LastTurretFiredTime > 0f && (now - targetVehH.LastTurretFiredTime) <= 2.20f));
 
                     Soldier observer = obsH.Ref;
+                    if (AiCore.HasAnyDisguisedHuman &&
+                        !AiCore.SuppressDisguiseInCanSeeProbe &&
+                        VisionConfig.EnableEnemyUniformDisguise != null &&
+                        VisionConfig.EnableEnemyUniformDisguise.Value &&
+                        !ReferenceEquals(targetSoldier, null) &&
+                        AiCore.ShouldEnemyIgnoreDisguisedTarget(observer, obsH, targetSoldier, now))
+                    {
+                        forcedResult = false;
+                        runVanillaLinecast = false;
+                        return false;
+                    }
+
                     Vector3 observerPos = AiCore.GetCachedFacePosition(obsH, frameCount);
                     Spottable lazyNonUnitSpot = null;
                     Vector3 targetPos;
@@ -2336,6 +2351,71 @@ namespace EasyRed2HumanAI
                     if (postCandPtr != preCandPtr)
                         resPtr = postCandPtr;
                 }
+            }
+        }
+
+        // Non-squad friendly AI acquire a human wearing a learned enemy uniform as an active target (blue-on-blue).
+        [HarmonyPatch(typeof(Soldier), nameof(Soldier.GetBestVisibleEnemy))]
+        public static class Soldier_GetBestVisibleEnemy_Patch
+        {
+            public static void Postfix(Soldier __instance, ref float __0, ref Spottable __result)
+            {
+                try
+                {
+                    if (!AiCore.HasAnyDisguisedHuman ||
+                        VisionConfig.EnableEnemyUniformDisguise == null ||
+                        !VisionConfig.EnableEnemyUniformDisguise.Value ||
+                        !VisionConfig.EnableMod.Value ||
+                        ReferenceEquals(__instance, null) ||
+                        __instance.Pointer == IntPtr.Zero ||
+                        !__instance.IsAlive ||
+                        !__instance.IsAI())
+                    {
+                        return;
+                    }
+
+                    string obsFac = AiCore.GetCachedFaction(__instance);
+                    if (string.IsNullOrEmpty(obsFac) || __instance.transform == null)
+                        return;
+
+                    Vector3 obsPos = __instance.transform.position;
+                    Squad obsSq = __instance.joinedSquad;
+                    IntPtr obsSqPtr = obsSq != null ? obsSq.Pointer : IntPtr.Zero;
+                    int count = AiCore.DisguisedHumanCount;
+                    for (int i = 0; i < count; i++)
+                    {
+                        AiCore.SoldierFastHandles dh = AiCore.GetDisguisedHumanHandlesAt(i);
+                        if (dh == null || dh.Ref == null || dh.Tr == null || dh.Ptr == __instance.Pointer)
+                            continue;
+
+                        Soldier dp = dh.Ref;
+                        if (!dp.IsAlive)
+                            continue;
+
+                        string dpFac = AiCore.GetCachedFaction(dh, AiCore.FastTime);
+                        if (string.IsNullOrEmpty(dpFac) || !AiCore.AreSameSideFactions(obsFac, dpFac))
+                            continue;
+
+                        // Own squadmates recognize you and do not engage blue-on-blue.
+                        Squad dpSq = dp.joinedSquad;
+                        if (obsSqPtr != IntPtr.Zero && dpSq != null && dpSq.Pointer == obsSqPtr)
+                            continue;
+
+                        float d = Vector3.Distance(obsPos, dh.Tr.position);
+                        if (d > 180.0f)
+                            continue;
+
+                        if (__result != null && __result.Pointer != IntPtr.Zero && d >= __0)
+                            continue;
+
+                        if (__instance.CanSee(dp.Cast<Spottable>()))
+                        {
+                            __result = dp.Cast<Spottable>();
+                            __0 = d;
+                        }
+                    }
+                }
+                catch { }
             }
         }
     }

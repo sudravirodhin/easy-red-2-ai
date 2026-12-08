@@ -1140,7 +1140,18 @@ namespace EasyRed2HumanAI
         private static readonly Vector3[] _hqScratchContactPos = new Vector3[HqMapNetMaxContacts];
         private static HqMapNetSnapshot _hqNetSide1;
         private static readonly StringBuilder _hqNetSb = new StringBuilder(512);
-        private static readonly string[] _hqCardCache = new string[3];
+        private static readonly string[] _hqCardCache = new string[4];
+        private static Color _hqCardArtyColor = new Color(0.84f, 0.88f, 0.92f, 1.0f);
+        private static readonly HashSet<IntPtr> _artyCountedVehPtrs = new HashSet<IntPtr>(8);
+        private static float _artyCacheNextTime = -99f;
+        private static int _artyCacheSide = -1;
+        private static int _artyCacheReadyGuns;
+        private static int _artyCacheTotalGuns;
+        private static bool _artyCacheBusy;
+        private static bool _artyCacheHasHe;
+        private static bool _artyCacheHasSmoke;
+        private static string _artyCacheLine = string.Empty;
+        private static Color _artyCacheColor = Color.white;
         private static string _hqNetLastPublished0 = string.Empty;
         private static string _hqNetLastPublished1 = string.Empty;
         private static string _hqNetLastReceived0 = string.Empty;
@@ -1260,6 +1271,10 @@ namespace EasyRed2HumanAI
             _hqCardCache[0] = null;
             _hqCardCache[1] = null;
             _hqCardCache[2] = null;
+            _hqCardCache[3] = null;
+            _artyCacheNextTime = -99f;
+            _artyCacheSide = -1;
+            _artyCacheLine = string.Empty;
         }
 
         private static void EnsureHqSnapshotBuffer(ref HqMapNetSnapshot snap, int sideIdx)
@@ -2708,6 +2723,217 @@ namespace EasyRed2HumanAI
             }
         }
 
+        internal static string FormatArtilleryStatusLine(
+            int readyGuns,
+            int totalArtilleryGuns,
+            bool anyBusy,
+            bool hasHe,
+            bool hasSmoke,
+            out Color textColor)
+        {
+            if (readyGuns <= 0)
+            {
+                textColor = new Color(1.0f, 0.45f, 0.40f, 1.0f);
+                return totalArtilleryGuns <= 0
+                    ? "Artillery: UNAVAILABLE (no friendly artillery in sector)"
+                    : "Artillery: UNAVAILABLE (no crewed gun near a live radio)";
+            }
+
+            string ammoTag;
+            if (hasHe && hasSmoke)
+                ammoTag = " | HE + Smoke";
+            else if (hasHe)
+                ammoTag = " | HE";
+            else if (hasSmoke)
+                ammoTag = " | Smoke";
+            else
+                ammoTag = string.Empty;
+
+            if (anyBusy)
+            {
+                textColor = new Color(1.0f, 0.78f, 0.30f, 1.0f);
+                return $"Artillery: BUSY (fire mission active | {readyGuns} crewed{ammoTag})";
+            }
+
+            textColor = new Color(0.45f, 0.96f, 0.56f, 1.0f);
+            string unitWord = readyGuns == 1 ? "battery" : "batteries";
+            return $"Artillery: READY ({readyGuns} {unitWord} on radio{ammoTag})";
+        }
+
+        private static string GetCachedArtilleryStatus(int sideIdx, out Color statusColor)
+        {
+            float uNow = AiCore.FastUnscaledTime;
+            if (uNow < _artyCacheNextTime && _artyCacheSide == sideIdx && !string.IsNullOrEmpty(_artyCacheLine))
+            {
+                statusColor = _artyCacheColor;
+                return _artyCacheLine;
+            }
+
+            _artyCacheNextTime = uNow + 0.5f;
+            _artyCacheSide = sideIdx;
+            _artyCacheReadyGuns = 0;
+            _artyCacheTotalGuns = 0;
+            _artyCacheBusy = false;
+            _artyCacheHasHe = false;
+            _artyCacheHasSmoke = false;
+
+            try
+            {
+                AiCore.EnsureWorldSnapshot();
+                _artyCountedVehPtrs.Clear();
+
+                for (int i = 0; i < AiCore.WorldSoldierCount; i++)
+                {
+                    ref AiCore.SoldierSnapshot sSnap = ref AiCore.WorldSoldiers[i];
+                    if (!sSnap.IsOnVehicle || sSnap.Ref == null || string.IsNullOrEmpty(sSnap.Faction))
+                        continue;
+                    if (EmergentRuntimeBridge.ResolveSideIndex(sSnap.Faction) != sideIdx)
+                        continue;
+
+                    Vehicle veh = sSnap.Ref.GetCurrentVehicle();
+                    if (veh == null || veh.Pointer == IntPtr.Zero || !veh.IsArtillery())
+                        continue;
+
+                    if (!_artyCountedVehPtrs.Add(veh.Pointer))
+                        continue;
+
+                    _artyCacheTotalGuns++;
+                    if (!RadioManager.IsNearRadio(sSnap.Pos))
+                        continue;
+
+                    bool hasAnyAmmo = true;
+                    Turret mainTurret = veh.GetMainTurret(true);
+                    TurretGun tg = mainTurret != null ? mainTurret.TryCast<TurretGun>() : null;
+                    if (tg != null && tg.Pointer != IntPtr.Zero)
+                    {
+                        hasAnyAmmo = tg.HasAnyAmmo();
+                        if (hasAnyAmmo && tg.weapons != null)
+                        {
+                            var weapons = tg.weapons;
+                            for (int wi = 0; wi < weapons.Length; wi++)
+                            {
+                                TurretWeapon tw = weapons[wi];
+                                if (tw == null || tw.ammos == null)
+                                    continue;
+                                var ammos = tw.ammos;
+                                for (int ai = 0; ai < ammos.Length; ai++)
+                                {
+                                    TurretWeaponBullet ab = ammos[ai];
+                                    if (ab == null || (ab.totalStoredAmmo <= 0 && tw.loadedAmmoCount <= 0))
+                                        continue;
+                                    BulletData bd = ab.usedBulletData_cache ?? ab.GetBulletData();
+                                    if (bd == null)
+                                        continue;
+                                    if (bd.IsSmoke())
+                                        _artyCacheHasSmoke = true;
+                                    else if (bd.IsHe() || bd.explosionDamage > 0f)
+                                        _artyCacheHasHe = true;
+                                }
+                            }
+                        }
+                    }
+
+                    if (hasAnyAmmo)
+                        _artyCacheReadyGuns++;
+                }
+
+                float now = Time.time;
+                for (int s = 0; s < AiCore.WorldSquadCount; s++)
+                {
+                    ref AiCore.SquadSnapshot sqSnap = ref AiCore.WorldSquads[s];
+                    if (sqSnap.Ref == null || string.IsNullOrEmpty(sqSnap.Faction))
+                        continue;
+                    if (EmergentRuntimeBridge.ResolveSideIndex(sqSnap.Faction) != sideIdx)
+                        continue;
+
+                    Squad sq = sqSnap.Ref;
+                    RadioRequest req = sq.radioRequest;
+                    if (sq.radioRequestEnd > now &&
+                        (req == RadioRequest.artilleryHE ||
+                         req == RadioRequest.artilleryAPHE ||
+                         req == RadioRequest.artillerySmoke))
+                    {
+                        _artyCacheBusy = true;
+                        break;
+                    }
+                }
+            }
+            catch { }
+
+            _artyCacheLine = FormatArtilleryStatusLine(
+                _artyCacheReadyGuns,
+                _artyCacheTotalGuns,
+                _artyCacheBusy,
+                _artyCacheHasHe,
+                _artyCacheHasSmoke,
+                out _artyCacheColor);
+            statusColor = _artyCacheColor;
+            return _artyCacheLine;
+        }
+
+        private static Camera ResolveMiniMapCanvasCamera(MiniMapGUI mm)
+        {
+            if (!AiCore.IsUnityAlive(mm))
+                return null;
+            if (mm.Pointer != _hqMapCanvasCheckedPtr)
+            {
+                _hqMapCanvasCheckedPtr = mm.Pointer;
+                Canvas c = mm.GetComponentInParent(Il2CppType.Of<Canvas>())?.TryCast<Canvas>();
+                _hqMapCanvasCam = (c != null && c.renderMode != RenderMode.ScreenSpaceOverlay) ? c.worldCamera : null;
+            }
+            return _hqMapCanvasCam;
+        }
+
+        private static Rect ComputeCardRectAvoidingPlayerList(
+            MiniMapGUI mm,
+            Camera activeCam,
+            float uiScale,
+            float virtualW,
+            float virtualH,
+            float cardW,
+            float cardH)
+        {
+            Rect card = new Rect(18f, 18f, cardW, cardH);
+            if (!AiCore.IsUnityAlive(mm) || !AiCore.IsUnityAlive(mm.playerList) || !mm.playerList.activeInHierarchy)
+                return card;
+
+            RectTransform plRt = mm.playerList.GetComponent(Il2CppType.Of<RectTransform>())?.TryCast<RectTransform>();
+            if (!AiCore.IsUnityAlive(plRt))
+                return card;
+
+            if (_hqMapCorners == null || _hqMapCorners.Length < 4)
+                _hqMapCorners = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<Vector3>(4);
+            plRt.GetWorldCorners(_hqMapCorners);
+
+            float invS = uiScale > 0.001f ? (1f / uiScale) : 1f;
+            Vector2 s0 = RectTransformUtility.WorldToScreenPoint(activeCam, _hqMapCorners[0]);
+            Vector2 s2 = RectTransformUtility.WorldToScreenPoint(activeCam, _hqMapCorners[2]);
+            float xMin = Mathf.Min(s0.x, s2.x) * invS;
+            float xMax = Mathf.Max(s0.x, s2.x) * invS;
+            float yMin = (Screen.height - Mathf.Max(s0.y, s2.y)) * invS;
+            float yMax = (Screen.height - Mathf.Min(s0.y, s2.y)) * invS;
+            Rect plRect = Rect.MinMaxRect(xMin - 4f, yMin - 4f, xMax + 4f, yMax + 4f);
+            if (plRect.width < 12f || plRect.height < 12f || !card.Overlaps(plRect))
+                return card;
+
+            float belowY = plRect.yMax + 10f;
+            if (belowY + cardH <= virtualH - 12f)
+            {
+                card.y = belowY;
+                return card;
+            }
+
+            float rightX = plRect.xMax + 12f;
+            if (rightX + cardW <= virtualW - 12f)
+            {
+                card.x = rightX;
+                return card;
+            }
+
+            card.x = Mathf.Max(18f, virtualW - cardW - 18f);
+            return card;
+        }
+
         internal static void DrawRadioMapHqOverlay(float virtualW, float virtualH)
         {
             try
@@ -2720,30 +2946,63 @@ namespace EasyRed2HumanAI
                     out Vector4 topoMapRect);
                 MiniMapGUI mm = !useTopoMap ? MiniMapGUI.Instance : null;
 
+                bool radioMenuOnly = !useTopoMap && !MiniMapGUI.MiniMapOpened && Corvostudio.GUI.RadioMenu.IsOpen();
                 if (!VisionConfig.EnableMod.Value ||
                     !VisionConfig.EnableRadioMapHqOverlay.Value ||
-                    (!useTopoMap && !MiniMapGUI.MiniMapOpened))
+                    (!useTopoMap && !MiniMapGUI.MiniMapOpened && !radioMenuOnly))
                 {
                     return;
                 }
 
-                if (!useTopoMap && (!AiCore.IsUnityAlive(mm) || MiniMapGUI.ShowingPlayerList()))
+                if (!useTopoMap && !radioMenuOnly &&
+                    (!AiCore.IsUnityAlive(mm) || !AiCore.IsUnityAlive(mm.miniMap) || !mm.miniMap.gameObject.activeInHierarchy))
+                {
                     return;
+                }
+
+                float uiScale = virtualW > 1f ? (Screen.width / virtualW) : 1f;
+                Camera activeCam = !useTopoMap ? ResolveMiniMapCanvasCamera(mm) : topoUiCam;
 
                 Soldier lpSol = Soldier.CurrentControlledSoldierOrNull();
                 Squad lpSq = (lpSol != null && lpSol.IsAlive) ? lpSol.joinedSquad : null;
                 bool isSpectator = lpSq == null || lpSq.Pointer == IntPtr.Zero;
 
+                if (radioMenuOnly)
+                {
+                    int rmSide = 0;
+                    if (!isSpectator)
+                    {
+                        string rmFac = (AiCore.TryGetSquadSnapshot(lpSq.Pointer, out AiCore.SquadSnapshot rmSqSnap) && !string.IsNullOrEmpty(rmSqSnap.Faction))
+                            ? rmSqSnap.Faction
+                            : AiCore.GetCachedFaction(AiCore.GetOrCreateSoldierHandles(lpSol), Time.time);
+                        if (!string.IsNullOrEmpty(rmFac))
+                            rmSide = EmergentRuntimeBridge.ResolveSideIndex(rmFac);
+                    }
+                    string rmArtyLine = GetCachedArtilleryStatus(rmSide, out Color rmArtyCol);
+                    float rmW = Mathf.Min(virtualW - 36f, 510f);
+                    Rect rmRect = ComputeCardRectAvoidingPlayerList(mm, activeCam, uiScale, virtualW, virtualH, rmW, 50f);
+                    GUI.color = new Color(0.03f, 0.04f, 0.06f, 0.90f);
+                    GUI.DrawTexture(rmRect, Texture2D.whiteTexture);
+                    GUI.color = new Color(0.03f, 0.05f, 0.07f, 0.92f);
+                    GUI.Box(rmRect, "");
+                    GUI.color = new Color(0.98f, 0.88f, 0.42f, 1.0f);
+                    GUI.Label(new Rect(rmRect.x + 10f, rmRect.y + 5f, rmW - 20f, 20f), "RADIO COORDINATES — FRIENDLY ARTILLERY STATUS");
+                    GUI.color = rmArtyCol;
+                    GUI.Label(new Rect(rmRect.x + 10f, rmRect.y + 25f, rmW - 20f, 20f), rmArtyLine);
+                    GUI.color = Color.white;
+                    return;
+                }
+
                 if (!isSpectator && !HasLiveRadioOrRelayLink(lpSq))
                 {
                     float noSigW = Mathf.Min(virtualW - 36f, 470f);
-                    Rect noSigRect = new Rect(18f, 18f, noSigW, 36f);
+                    Rect noSigRect = ComputeCardRectAvoidingPlayerList(mm, activeCam, uiScale, virtualW, virtualH, noSigW, 36f);
                     GUI.color = new Color(0.03f, 0.04f, 0.055f, 0.90f);
                     GUI.DrawTexture(noSigRect, Texture2D.whiteTexture);
                     GUI.color = new Color(0.05f, 0.05f, 0.06f, 0.92f);
                     GUI.Box(noSigRect, "");
                     GUI.color = new Color(1.0f, 0.45f, 0.40f, 1.0f);
-                    GUI.Label(new Rect(28f, 25f, noSigW - 20f, 22f), "HQ RADIO NET: NO SIGNAL — Radioman down / out of range");
+                    GUI.Label(new Rect(noSigRect.x + 10f, noSigRect.y + 7f, noSigW - 20f, 22f), "HQ RADIO NET: NO SIGNAL — Radioman down / out of range");
                     GUI.color = Color.white;
                     return;
                 }
@@ -2771,10 +3030,10 @@ namespace EasyRed2HumanAI
                     : (AiCore.IsUnityAlive(mm.miniMap) ? Mathf.Max(1f, mm.miniMap.localScale.x) : 1f);
                 bool isZoomedIn = mapZoom >= HqMapZoomInScaleThreshold;
 
-                float uiScale = virtualW > 1f ? (Screen.width / virtualW) : 1f;
                 float uNow = AiCore.FastUnscaledTime;
                 string callsign = !isSpectator ? (AiCore.FormatSquadPhoneticCallsign(lpSq) ?? "Squad") : "Spectator";
                 AiCore.BattleTheaterSnapshot theater = AiCore.GetBattleTheaterSnapshot();
+                string artyStatusLine = GetCachedArtilleryStatus(sideIdx, out Color artyStatusCol);
 
                 if (uNow >= _hqCardLastBuildTime + 0.5f ||
                     _hqCardLastSide != sideIdx ||
@@ -2783,7 +3042,8 @@ namespace EasyRed2HumanAI
                     _hqCardLastSpectator != isSpectator ||
                     _hqCardLastZoomedIn != isZoomedIn ||
                     _hqCardLastAtmo != theater.Atmosphere ||
-                    !string.Equals(_hqCardLastCallsign, callsign, StringComparison.Ordinal))
+                    !string.Equals(_hqCardLastCallsign, callsign, StringComparison.Ordinal) ||
+                    !string.Equals(_hqCardCache[3], artyStatusLine, StringComparison.Ordinal))
                 {
                     _hqCardLastBuildTime = uNow;
                     _hqCardLastSide = sideIdx;
@@ -2799,20 +3059,24 @@ namespace EasyRed2HumanAI
                     _hqCardCache[0] = $"HQ RADIO NET  •  {signalTag}  •  {GetHqAtmosphereShortName(theater.Atmosphere)}";
                     _hqCardCache[1] = $"Tier-3 Directive: {DescribeTier3LeverForRadio(snap.ActiveLever)}";
                     _hqCardCache[2] = $"{viewTag} ({snap.SquadCount}) | Push/Anvil/Flank/Garr/Bldg | Hatch=Hazard ?=Sound !=Pin";
+                    _hqCardCache[3] = artyStatusLine;
+                    _hqCardArtyColor = artyStatusCol;
                 }
 
                 float cardW = Mathf.Min(virtualW - 36f, 560f);
-                Rect cardRect = new Rect(18f, 18f, cardW, 74f);
+                Rect cardRect = ComputeCardRectAvoidingPlayerList(mm, activeCam, uiScale, virtualW, virtualH, cardW, 94f);
                 GUI.color = new Color(0.03f, 0.04f, 0.06f, 0.90f);
                 GUI.DrawTexture(cardRect, Texture2D.whiteTexture);
                 GUI.color = new Color(0.03f, 0.05f, 0.07f, 0.92f);
                 GUI.Box(cardRect, "");
                 GUI.color = new Color(0.98f, 0.88f, 0.42f, 1.0f);
-                GUI.Label(new Rect(28f, 23f, cardW - 20f, 20f), _hqCardCache[0]);
+                GUI.Label(new Rect(cardRect.x + 10f, cardRect.y + 5f, cardW - 20f, 20f), _hqCardCache[0]);
                 GUI.color = new Color(0.55f, 0.94f, 1.0f, 1.0f);
-                GUI.Label(new Rect(28f, 43f, cardW - 20f, 20f), _hqCardCache[1]);
+                GUI.Label(new Rect(cardRect.x + 10f, cardRect.y + 25f, cardW - 20f, 20f), _hqCardCache[1]);
                 GUI.color = new Color(0.84f, 0.88f, 0.92f, 1.0f);
-                GUI.Label(new Rect(28f, 63f, cardW - 20f, 20f), _hqCardCache[2]);
+                GUI.Label(new Rect(cardRect.x + 10f, cardRect.y + 45f, cardW - 20f, 20f), _hqCardCache[2]);
+                GUI.color = _hqCardArtyColor;
+                GUI.Label(new Rect(cardRect.x + 10f, cardRect.y + 65f, cardW - 20f, 20f), _hqCardCache[3]);
 
                 if (!snap.HasData || snap.SquadCount <= 0 || snap.Squads == null || (!useTopoMap && !AiCore.IsUnityAlive(mm.unitsContainer)))
                 {
@@ -2820,24 +3084,7 @@ namespace EasyRed2HumanAI
                     return;
                 }
 
-                Camera activeCam;
-                RectTransform viewportRt;
-                if (useTopoMap)
-                {
-                    activeCam = topoUiCam;
-                    viewportRt = topoViewRt;
-                }
-                else
-                {
-                    if (mm.Pointer != _hqMapCanvasCheckedPtr)
-                    {
-                        _hqMapCanvasCheckedPtr = mm.Pointer;
-                        Canvas c = mm.GetComponentInParent(Il2CppType.Of<Canvas>())?.TryCast<Canvas>();
-                        _hqMapCanvasCam = (c != null && c.renderMode != RenderMode.ScreenSpaceOverlay) ? c.worldCamera : null;
-                    }
-                    activeCam = _hqMapCanvasCam;
-                    viewportRt = ResolveMinimapViewportRectTransform(mm);
-                }
+                RectTransform viewportRt = useTopoMap ? topoViewRt : ResolveMinimapViewportRectTransform(mm);
 
                 Rect clipRect = new Rect(0f, 0f, virtualW, virtualH);
                 if (AiCore.IsUnityAlive(viewportRt))

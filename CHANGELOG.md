@@ -5,6 +5,42 @@ For pre-compiled downloads, see **[GitHub Releases](https://github.com/sudraviro
 
 ---
 
+## `v1.1.6` — Enemy Uniform Disguise, Artillery M-Map Status, MP Map Fix, Night Light Slider Hook, BloodWorks v2.0.0 Occlusion & Cover/Armor Polish
+
+### 1. Enemy Uniform Disguise & Blue-on-Blue Stealth (`VisionConfig.cs`, `AiCore.cs`, `AiCore.WorldQuery.cs`, `VisionRangeAndCamo.cs`, `PlayerVisualsAndReloadQoL.cs`, `DeathScreenAndAttribution.cs`, `BallisticsAndArmorRealism.cs`, `StanceAndCoverTactics.cs`, `ConfigMenuAndHud.cs`, `Plugin.cs`)
+* Added player-only **Enemy Uniform Disguise** (`EnableEnemyUniformDisguise`, default `ON` in `F6 -> Tab 3`): learns enemy vs. friendly uniforms dynamically per match across every vanilla and Workshop mission without hardcoded item tables.
+* While wearing a learned enemy uniform, enemy bots ignore you unless you **damage or kill an enemy** (firing alone does NOT blow your cover); once blown, cover stays compromised until you remain continuously clear (`> 35m` from enemies with zero enemy LOS) for **`20.0s`** (`EvaluateDisguiseStateStep`).
+* **Blue-on-Blue Stealth Hazard:** Non-squad friendly AI acquire and shoot a disguised player with live bullet damage (`Soldier_GetBestVisibleEnemy_Patch`, `Bullet_BulletDamage_Patch`, `ResourcesManager_FactionCanDamageFaction_Patch`) while **your own squadmates always recognize you**; added a **`"Take off uniform"`** inventory interaction (`VirtualClothing_GetInventoryInteractions_Patch` + `Soldier_SetWerable_Patch` + `SoldierLodManager_RefreshUniformLod_Patch` null guard) so players can strip off an enemy uniform anytime alongside an active HUD disguise status pill.
+
+### 2. Multiplayer `M`-Map Fix & Live Artillery Availability Indicator (`SquadMapAndWorldMarkers.cs`, `ConfigMenuAndHud.cs`)
+* Fixed the `HQ RADIO NET` overlay failing to render in Multiplayer (`M` opens `MiniMapGUI` alongside `playerList`, causing `MiniMapGUI.ShowingPlayerList()` to block the overlay): now checks live `mm.miniMap.gameObject.activeInHierarchy` and shifts the HQ/Radio cards via `ComputeCardRectAvoidingPlayerList` so they never overlap the MP scoreboard/player list.
+* Added `0.5s`-cached **Friendly Support Artillery Status** (`READY` / `BUSY` / `UNAVAILABLE` + crewed radio-linked batteries + `HE`/`Smoke` munition check) to the 4th line of the `M`-map `HQ RADIO NET` card and to a compact banner inside `Corvostudio.GUI.RadioMenu` so radiomen and squad leaders know whether batteries are online before calling fire missions.
+
+### 3. Official *BloodWorks v2.0.0* Smoke/Water Occlusion & Render-Queue Bridge (`ModCompat.cs`, `PlayerVisualsAndReloadQoL.cs`, `Plugin.cs`)
+* Added an optional reflection-based Harmony bridge (`ModCompat.EnsureBloodWorksV2BridgeArmed`) hooking `ER2_ImpactFX` and `ER2_Gore` v2.0.0 spray spawns, volumetric drivers, and limb leftovers so BloodWorks blood effects obey Battle Hardened's smoke/water occlusion (`IsBloodPointOccluded`) and render queues (`2910`/`2940`) cleanly without breaking standalone runs.
+
+### 4. Lee-Enfield & Stripper-Clip 20-Bullet / Reload Cancel Fix (`PlayerVisualsAndReloadQoL.cs`, `Plugin.cs`)
+* Tracked `GenericGun._SingleBulletReload_d__158` and `Type11LmgGun._SingleBulletReload_d__5` coroutines cleanly inside `TryCancelLocalPlayerReload`, fixed LMB fire-key single-round interruption, added `ClampOverrideReloadAmmo`, and guarded `GenericGun.ReplaceWithMagazineOrAmmo` so canceled stripper-clip / manual-bolt reloads can never leave phantom extra rounds (e.g., 20-bullet Lee-Enfield clips).
+
+### 5. Vanilla Night Light Slider Hook, Calmer Cover Commitment, Multi-Vehicle Fanning & Canal A\* Detours (`AiCore.cs`, `VisionRangeAndCamo.cs`, `StanceAndCoverTactics.cs`, `CombinedArmsAndTurrets.cs`, `EmergentRuntimeBridge.cs`, `SoldierGoapExecution.cs`, `GroundVehicleTactics.cs` — `vros`)
+* **Direct Night Light Slider Hook:** Reads `DayNightCycle.nightIntensityMultiplier` (with `MatchData.Difficulty.nighLightMultiplier` fallback) inside `ComputeNightDarknessAndSightFloor`, deepening `0.5x` pitch-dark silent stealth down to `~0.19x` (`0.17x` floor) and scaling `> 1.0x` bright settings smoothly.
+* **Calmer Cover Dwell & Local Directional-Threat Breaks (`vros`):** Added `CoverArrivedTime` (`4.0–7.0s` min attacker dwell on intact cover), `15–40s` defender/vantage cover holds, and `HasLocalDirectionalCoverBreakThreat` so soldiers don't abandon intact cover over distant map heat, while requiring local directional evidence (`<= 24m` acoustic/flanker/fire) before flagging `ExposedSideOfWall`.
+* **Multi-Vehicle Objective Standoff Fanning (`vros`):** Widened `TryApplyArmorObjectiveStandoff` fanning (`0°..±105°`), staggered `60–88m` distance rings, and repelled slots from all live friendly combat vehicles (`< 22m` / `22–34m`).
+* **Canal / Bridge A\* Detour Guard (`EmergentRuntimeBridge.cs`):** Added `DoesStraightLineCrossDeepWater` & `ShouldYieldBoundToAStarDetour` so straight Euclidean `EmergentRunBound` yields to vanilla A* whenever the direct line crosses deep water or active A* diverges `> 48°` toward a bridge.
+
+### 6. Deterministic Release & Doc-Drift Tooling (`tools/release_helper.py`, `tools/check_docs_drift.py`, `tools/gen_interop/Inspect.cs`)
+* Added `--inspect-plugin` to `InspectInterop.dll` (`AsmResolver.DotNet`), added deterministic ZIP packing + SHA-256 + BBCode/Discord `<URL>` linting in `tools/release_helper.py`, and added doc/count validation in `tools/check_docs_drift.py`.
+
+### Community Credits & Verification (`v1.1.6`)
+* Special thanks to **`vros`** (cover stability & multi-vehicle standoff fanning feedback alongside ongoing multi-mod stress testing), **`2ndarium`**, **`Ineloquent Reverie`**, **`Monsieur`**, **`TheCalcMan`**, **`2ndary`**, **`Animal Xavier`**, and **`lovlxshed`**.
+* **Verification Receipts (`v1.1.6`):** `230` HarmonyPatch signatures (`0` mismatches), `20` NativeDetours (`0` mismatches), `9` Animator literals (`0` mismatches), `68` static `IntPtr` dicts & `27` sets (`0` leaks), `12` Co-op bot-RPC sites (`0` unthrottled), `0` IL2CPP footguns, `0` unread config keys & `0` low-ref state fields; `VerifyEmergentEngine` **`85/85`**, `VerifyPhysicsAndAcoustics` **`775` assertions (`0` failures)**, `687` simulated battles (`8,302,579` plans, `0/8` loss counters across `7,196` audits, `99.2%` plausible deaths), `Run-EmergentPathAudit` **`CRITICAL:0 HIGH:0 MEDIUM:0`**. Live `1920x1080` Steam Public Build `921` runs (all `PatchErrs: 0`):
+  * **Locked 30 FPS (`Shanghai` / `Towards the SNLF Barracks`):** **`30.0 FPS`** (`33.36ms` avg across `899` frames, `P99 29 FPS / 33.9ms`, `Max 79.3ms`, **`0.85ms/f`** Mod CPU, `0` `.NET 6` GCs, `0` `PatchErrs`).
+  * **Uncapped FPS (`Anzio` / `Shores East of Nettuno` + `UiShowcase`):** **`223.4 FPS`** (`4.48ms` avg across `10,045` frames, `P99 95 FPS / 10.5ms`, `Max 102.5ms`, **`0.63ms/f`** Mod CPU, `0` `PatchErrs`); verified `M`-map `HQ RADIO NET` card & green `Artillery: READY (1 battery on radio | HE + Smoke)` line.
+  * **Private Multiplayer Room (`bh_test_1796712530_71f5`, `Anzio` + `UiShowcase` + open `playerList`):** **`217.4 FPS`** (`4.60ms` avg across `9,772` frames, `P99 94 FPS / 10.7ms`, `Max 81.1ms`, **`0.65ms/f`** Mod CPU, `0` `PatchErrs`); verified `HQ RADIO NET` clear alongside open `playerList` & amber `Artillery: BUSY (fire mission active | 1 crewed | HE + Smoke)` line.
+  * **Official BloodWorks v2.0.0 6-Mod Stack (`Anzio`, Uncapped FPS):** **`310.5 FPS`** (`3.22ms` avg across `9,307` frames, `P99 152 FPS / 6.6ms`, `Max 215.6ms`, **`0.34ms/f`** Mod CPU, `0` `.NET 6` GCs, `6 Clean Companions / 0 yields`, `7` BloodWorks blood smoke/water occlusion bridge hooks armed, `0` `PatchErrs`).
+
+---
+
 ## `v1.1.5` — Cochonnes Topographic Map Bridge, Extended WWII Map Symbols, 30 FPS Anti-Starvation Pacing, Broken-Wheel Repair & Official BloodWorks v2.0.0
 
 ### 1. Cochonnes Dynamic ER2 Full Suite Compatibility & Live Topographic Map Bridge (`Plugin.cs`, `ModCompat.cs`, `SquadMapAndWorldMarkers.cs`, `ConfigMenuAndHud.cs` — `Ineloquent Reverie`)

@@ -1192,7 +1192,7 @@ namespace EasyRed2HumanAI
         private static bool _loggedBloodRendererNormalization;
         private static bool _loggedBloodDecalNormalization;
 
-        private static void NormalizeSingleBloodMaterial(Material mat, int targetQueue = 2950, bool trackForRestore = true)
+        internal static void NormalizeSingleBloodMaterial(Material mat, int targetQueue = 2950, bool trackForRestore = true)
         {
             if (mat == null || mat.Pointer == IntPtr.Zero)
                 return;
@@ -1558,6 +1558,32 @@ namespace EasyRed2HumanAI
             }
         }
 
+        internal static void NormalizeLimbLeftoverBloodRenderers(LimbLeftoverManager leftover)
+        {
+            if (leftover == null || leftover.Pointer == IntPtr.Zero)
+                return;
+
+            if (leftover.blood_decal != null && leftover.blood_decal.Pointer != IntPtr.Zero)
+            {
+                NormalizeSingleBloodMaterial(
+                    leftover.blood_decal,
+                    targetQueue: 2910,
+                    trackForRestore: !IsTempMaterialInstance(leftover.blood_decal));
+            }
+
+            if (leftover.materialToClone != null && leftover.materialToClone.Pointer != IntPtr.Zero)
+            {
+                NormalizeBloodDecalRenderer(leftover.materialToClone, 2910);
+            }
+
+            var renderers = leftover.GetComponentsInChildren<Renderer>(true);
+            if (renderers != null)
+            {
+                for (int i = 0; i < renderers.Length; i++)
+                    NormalizeBloodDecalRenderer(renderers[i], 2910);
+            }
+        }
+
         [HarmonyPatch(typeof(LimbLeftoverManager), nameof(LimbLeftoverManager.Start))]
         public static class LimbLeftoverManager_Start_Patch
         {
@@ -1573,25 +1599,7 @@ namespace EasyRed2HumanAI
                         return;
                     }
 
-                    if (__instance.blood_decal != null && __instance.blood_decal.Pointer != IntPtr.Zero)
-                    {
-                        NormalizeSingleBloodMaterial(
-                            __instance.blood_decal,
-                            targetQueue: 2910,
-                            trackForRestore: !IsTempMaterialInstance(__instance.blood_decal));
-                    }
-
-                    if (__instance.materialToClone != null && __instance.materialToClone.Pointer != IntPtr.Zero)
-                    {
-                        NormalizeBloodDecalRenderer(__instance.materialToClone, 2910);
-                    }
-
-                    var renderers = __instance.GetComponentsInChildren<Renderer>(true);
-                    if (renderers != null)
-                    {
-                        for (int i = 0; i < renderers.Length; i++)
-                            NormalizeBloodDecalRenderer(renderers[i], 2910);
-                    }
+                    NormalizeLimbLeftoverBloodRenderers(__instance);
                 }
                 catch { }
             }
@@ -1653,6 +1661,12 @@ namespace EasyRed2HumanAI
         private static GenericGun._ReloadCR_d__159 _activeLocalReloadEnum;
         private static IntPtr _activeLocalReloadSoldierPtr;
         private static IntPtr _canceledReloadEnumPtr;
+        private static GenericGun._SingleBulletReload_d__158 _activeLocalSingleBulletEnum;
+        private static IntPtr _activeLocalSingleBulletSoldierPtr;
+        private static IntPtr _canceledSingleBulletEnumPtr;
+        private static Type11LmgGun._SingleBulletReload_d__5 _activeLocalType11SingleBulletEnum;
+        private static IntPtr _activeLocalType11SingleBulletSoldierPtr;
+        private static IntPtr _canceledType11SingleBulletEnumPtr;
         private static float _localSprintCancelHoldSeconds;
         private static IntPtr _sprintTrackReloadKey;
         private static bool _reloadSawSprintReleased;
@@ -1663,11 +1677,29 @@ namespace EasyRed2HumanAI
         private static int _localReloadAudioCursor;
         private static Il2CppSystem.Action<AudioSource> _cachedTrackReloadAudioCallback;
 
+        internal static int ClampOverrideReloadAmmo(int overrideLoadedAmmo, int chamberCapacity, int currentChamberAmmo)
+        {
+            if (overrideLoadedAmmo <= 0 || chamberCapacity <= 0)
+                return overrideLoadedAmmo;
+
+            int cur = currentChamberAmmo > 0 ? currentChamberAmmo : 0;
+            int maxFree = chamberCapacity - cur;
+            if (maxFree < 0)
+                maxFree = 0;
+            return overrideLoadedAmmo > maxFree ? maxFree : overrideLoadedAmmo;
+        }
+
         private static void ResetTacticalReloadCancelState()
         {
             _activeLocalReloadEnum = null;
             _activeLocalReloadSoldierPtr = IntPtr.Zero;
             _canceledReloadEnumPtr = IntPtr.Zero;
+            _activeLocalSingleBulletEnum = null;
+            _activeLocalSingleBulletSoldierPtr = IntPtr.Zero;
+            _canceledSingleBulletEnumPtr = IntPtr.Zero;
+            _activeLocalType11SingleBulletEnum = null;
+            _activeLocalType11SingleBulletSoldierPtr = IntPtr.Zero;
+            _canceledType11SingleBulletEnumPtr = IntPtr.Zero;
             _localSprintCancelHoldSeconds = 0f;
             _sprintTrackReloadKey = IntPtr.Zero;
             _reloadSawSprintReleased = false;
@@ -1746,9 +1778,16 @@ namespace EasyRed2HumanAI
                 heldGun = null;
                 return false;
             }
-            bool hasActiveEnum = _activeLocalReloadEnum != null &&
-                                 _activeLocalReloadSoldierPtr == s.Pointer &&
-                                 _activeLocalReloadEnum.__1__state >= 0;
+            bool hasActiveEnum =
+                (_activeLocalReloadEnum != null &&
+                 _activeLocalReloadSoldierPtr == s.Pointer &&
+                 _activeLocalReloadEnum.__1__state >= 0) ||
+                (_activeLocalSingleBulletEnum != null &&
+                 _activeLocalSingleBulletSoldierPtr == s.Pointer &&
+                 _activeLocalSingleBulletEnum.__1__state >= 0) ||
+                (_activeLocalType11SingleBulletEnum != null &&
+                 _activeLocalType11SingleBulletSoldierPtr == s.Pointer &&
+                 _activeLocalType11SingleBulletEnum.__1__state >= 0);
             if (!s.IsReloading && !hasActiveEnum)
             {
                 heldGun = null;
@@ -1808,6 +1847,31 @@ namespace EasyRed2HumanAI
 
             _activeLocalReloadEnum = null;
             _activeLocalReloadSoldierPtr = IntPtr.Zero;
+
+            // Cancel any nested single-bullet / stripper-clip child coroutine so a follow-up 'R'
+            // can never run two SingleBulletReload coroutines in parallel and double-load (e.g. 20/10 rounds).
+            GenericGun._SingleBulletReload_d__158 activeSingle = _activeLocalSingleBulletEnum;
+            if (activeSingle != null &&
+                activeSingle.Pointer != IntPtr.Zero &&
+                _activeLocalSingleBulletSoldierPtr == player.Pointer)
+            {
+                _canceledSingleBulletEnumPtr = activeSingle.Pointer;
+                activeSingle.__1__state = -1;
+            }
+            _activeLocalSingleBulletEnum = null;
+            _activeLocalSingleBulletSoldierPtr = IntPtr.Zero;
+
+            Type11LmgGun._SingleBulletReload_d__5 activeType11Single = _activeLocalType11SingleBulletEnum;
+            if (activeType11Single != null &&
+                activeType11Single.Pointer != IntPtr.Zero &&
+                _activeLocalType11SingleBulletSoldierPtr == player.Pointer)
+            {
+                _canceledType11SingleBulletEnumPtr = activeType11Single.Pointer;
+                activeType11Single.__1__state = -1;
+            }
+            _activeLocalType11SingleBulletEnum = null;
+            _activeLocalType11SingleBulletSoldierPtr = IntPtr.Zero;
+
             _localSprintCancelHoldSeconds = 0f;
             _sprintTrackReloadKey = IntPtr.Zero;
             _reloadSawSprintReleased = false;
@@ -1875,12 +1939,125 @@ namespace EasyRed2HumanAI
                         _activeLocalReloadEnum = cr;
                         _activeLocalReloadSoldierPtr = soldier.Pointer;
                         _canceledReloadEnumPtr = IntPtr.Zero;
+                        _activeLocalSingleBulletEnum = null;
+                        _activeLocalSingleBulletSoldierPtr = IntPtr.Zero;
+                        _canceledSingleBulletEnumPtr = IntPtr.Zero;
+                        _activeLocalType11SingleBulletEnum = null;
+                        _activeLocalType11SingleBulletSoldierPtr = IntPtr.Zero;
+                        _canceledType11SingleBulletEnumPtr = IntPtr.Zero;
                         _localSprintCancelHoldSeconds = 0f;
                         _sprintTrackReloadKey = cr.Pointer;
                         _reloadSawSprintReleased = false;
                         _activeLocalBarrelChangeEnum = null;
                         _activeLocalBarrelChangeSoldierPtr = IntPtr.Zero;
                     }
+                }
+                catch { }
+            }
+        }
+
+        [HarmonyPatch(typeof(GenericGun), nameof(GenericGun.SingleBulletReload))]
+        public static class GenericGun_SingleBulletReload_Patch
+        {
+            public static void Postfix(Soldier soldier, Il2CppSystem.Collections.IEnumerator __result)
+            {
+                try
+                {
+                    if (__result == null || !IsLocalControlledHumanSoldier(soldier))
+                        return;
+
+                    var cr = __result.TryCast<GenericGun._SingleBulletReload_d__158>();
+                    if (cr != null && cr.Pointer != IntPtr.Zero)
+                    {
+                        _activeLocalSingleBulletEnum = cr;
+                        _activeLocalSingleBulletSoldierPtr = soldier.Pointer;
+                        _canceledSingleBulletEnumPtr = IntPtr.Zero;
+                    }
+                }
+                catch { }
+            }
+        }
+
+        [HarmonyPatch(typeof(GenericGun._SingleBulletReload_d__158), nameof(GenericGun._SingleBulletReload_d__158.MoveNext))]
+        public static class GenericGun_SingleBulletReloadMoveNext_Patch
+        {
+            public static bool Prefix(GenericGun._SingleBulletReload_d__158 __instance, ref bool __result)
+            {
+                try
+                {
+                    if (__instance != null && __instance.Pointer == _canceledSingleBulletEnumPtr)
+                    {
+                        __instance.__1__state = -1;
+                        __result = false;
+                        return false;
+                    }
+                }
+                catch { }
+                return true;
+            }
+        }
+
+        [HarmonyPatch(typeof(Type11LmgGun), nameof(Type11LmgGun.SingleBulletReload))]
+        public static class Type11LmgGun_SingleBulletReload_Patch
+        {
+            public static void Postfix(Soldier soldier, Il2CppSystem.Collections.IEnumerator __result)
+            {
+                try
+                {
+                    if (__result == null || !IsLocalControlledHumanSoldier(soldier))
+                        return;
+
+                    var cr = __result.TryCast<Type11LmgGun._SingleBulletReload_d__5>();
+                    if (cr != null && cr.Pointer != IntPtr.Zero)
+                    {
+                        _activeLocalType11SingleBulletEnum = cr;
+                        _activeLocalType11SingleBulletSoldierPtr = soldier.Pointer;
+                        _canceledType11SingleBulletEnumPtr = IntPtr.Zero;
+                    }
+                }
+                catch { }
+            }
+        }
+
+        [HarmonyPatch(typeof(Type11LmgGun._SingleBulletReload_d__5), nameof(Type11LmgGun._SingleBulletReload_d__5.MoveNext))]
+        public static class Type11LmgGun_SingleBulletReloadMoveNext_Patch
+        {
+            public static bool Prefix(Type11LmgGun._SingleBulletReload_d__5 __instance, ref bool __result)
+            {
+                try
+                {
+                    if (__instance != null && __instance.Pointer == _canceledType11SingleBulletEnumPtr)
+                    {
+                        __instance.__1__state = -1;
+                        __result = false;
+                        return false;
+                    }
+                }
+                catch { }
+                return true;
+            }
+        }
+
+        [HarmonyPatch(typeof(GenericGun), nameof(GenericGun.ReplaceWithMagazineOrAmmo))]
+        public static class GenericGun_ReplaceWithMagazineOrAmmo_Patch
+        {
+            public static void Prefix(GenericGun __instance, VirtualItem newMagazineOrAmmo, ref int overrideLoadedAmmo)
+            {
+                try
+                {
+                    if (overrideLoadedAmmo <= 0 || __instance == null || __instance.Pointer == IntPtr.Zero || newMagazineOrAmmo == null)
+                        return;
+
+                    if (newMagazineOrAmmo.TryCast<VirtualAmmo>() == null)
+                        return;
+
+                    if (__instance.CanTopLoadIntoInstalledMagazine(newMagazineOrAmmo, out _))
+                        return;
+
+                    overrideLoadedAmmo = ClampOverrideReloadAmmo(
+                        overrideLoadedAmmo,
+                        __instance.chamber_capacity.Value,
+                        __instance.GetCurrentChamberedAmmoCount());
                 }
                 catch { }
             }
@@ -2173,9 +2350,18 @@ namespace EasyRed2HumanAI
                     }
 
                     // 2) Fire-key interrupt strictly for single-bullet / clip top-off reloads once >= 1 round is chambered/loaded
+                    bool inSingleBullet =
+                        (_activeLocalSingleBulletEnum != null &&
+                         _activeLocalSingleBulletSoldierPtr == player.Pointer &&
+                         _activeLocalSingleBulletEnum.__1__state >= 0) ||
+                        (_activeLocalType11SingleBulletEnum != null &&
+                         _activeLocalType11SingleBulletSoldierPtr == player.Pointer &&
+                         _activeLocalType11SingleBulletEnum.__1__state >= 0);
+
                     if (_vgpGetButtonDown(gpad, GameInput.Fire, StickPressCondition.All) &&
-                        _activeLocalReloadEnum == null &&
+                        inSingleBullet &&
                         heldGun != null &&
+                        !heldGun.interrupt_single_bullet_reload &&
                         heldGun.GetCurrentAmmoCount() > 0)
                     {
                         try { heldGun.TryInterruptReload(); } catch { }
@@ -2225,12 +2411,172 @@ namespace EasyRed2HumanAI
                             TryCancelLocalPlayerReload(player, undeployBipodIfMounted: true, restoreHoldPose: true);
                         }
                     }
-                    else
+                        else
                     {
                         _localSprintCancelHoldSeconds = 0f;
                     }
                 }
                 catch { }
+            }
+        }
+
+        // ============================================================================
+        // 8. ENEMY UNIFORM DISGUISE: "Take off uniform" INVENTORY ACTION & LOD GUARD
+        // ============================================================================
+        private static Il2CppSystem.Reflection.MethodInfo _cachedSoldierSetWerableMethod;
+
+        [HarmonyPatch(typeof(VirtualClothing), nameof(VirtualClothing.GetInventoryInteractions))]
+        public static class VirtualClothing_GetInventoryInteractions_Patch
+        {
+            public static void Postfix(
+                VirtualClothing __instance,
+                InventoryManager __0,
+                InventoryManager __1,
+                ref Il2CppSystem.Collections.Generic.List<Interaction> __result)
+            {
+                try
+                {
+                    if (!VisionConfig.EnableMod.Value ||
+                        VisionConfig.EnableEnemyUniformDisguise == null ||
+                        !VisionConfig.EnableEnemyUniformDisguise.Value ||
+                        __instance == null ||
+                        __instance.Pointer == IntPtr.Zero ||
+                        __0 == null ||
+                        __0.Pointer == IntPtr.Zero ||
+                        __result == null)
+                    {
+                        return;
+                    }
+
+                    if (__1 != null && __1.Pointer != IntPtr.Zero && __1.Pointer != __0.Pointer)
+                        return;
+
+                    ItemObject prefab = __instance.GetItemPrefab();
+                    ItemClothing clothing = prefab != null ? prefab.TryCast<ItemClothing>() : null;
+                    if (clothing == null || clothing.type != WearableType.uniform)
+                        return;
+
+                    Soldier owner = __0.GetComponent(Il2CppType.Of<Soldier>())?.TryCast<Soldier>();
+                    if (!AiCore.IsUnityAlive(owner) || !owner.IsAlive || !AiCore.IsAnyHumanPlayerSoldier(owner))
+                        return;
+
+                    if (owner.uniform_ref == null || owner.uniform_ref.Pointer != __instance.Pointer)
+                        return;
+
+                    if (_cachedSoldierSetWerableMethod == null || _cachedSoldierSetWerableMethod.Pointer == IntPtr.Zero)
+                        _cachedSoldierSetWerableMethod = Il2CppType.Of<Soldier>().GetMethod("SetWerable");
+                    if (_cachedSoldierSetWerableMethod == null)
+                        return;
+
+                    var boolArr = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<bool>(1);
+                    boolArr[0] = true;
+                    var args = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<Il2CppSystem.Object>(2);
+                    args[0] = null;
+                    args[1] = boolArr.Cast<Il2CppSystem.Array>().GetValue(0);
+                    Interaction takeOff = new Interaction(
+                        _cachedSoldierSetWerableMethod,
+                        owner.Cast<MonoBehaviour>(),
+                        args,
+                        "Take off uniform");
+                    __result.Add(takeOff);
+                }
+                catch { }
+            }
+        }
+
+        [HarmonyPatch(typeof(Soldier), nameof(Soldier.SetWerable))]
+        public static class Soldier_SetWerable_Patch
+        {
+            public static bool Prefix(Soldier __instance, VirtualItem __0, bool __1)
+            {
+                try
+                {
+                    if (!VisionConfig.EnableMod.Value ||
+                        VisionConfig.EnableEnemyUniformDisguise == null ||
+                        !VisionConfig.EnableEnemyUniformDisguise.Value ||
+                        __instance == null ||
+                        __instance.Pointer == IntPtr.Zero)
+                    {
+                        return true;
+                    }
+
+                    if ((__0 == null || __0.Pointer == IntPtr.Zero) && __1 && AiCore.IsAnyHumanPlayerSoldier(__instance))
+                    {
+                        __instance.uniform_ref = null;
+                        __instance.uniform_Obj = null;
+                        if (AiCore.IsUnityAlive(__instance.lodManager))
+                            __instance.lodManager.RefreshUniformLod(__instance);
+                        AiCore.RefreshSingleHumanDisguiseNow(__instance, AiCore.FastTime);
+                        try
+                        {
+                            if (__instance.IsPlayer() && AiCore.IsUnityAlive(ResourcesManager.instance))
+                            {
+                                var snd = ResourcesManager.LoadAndPlaySound(
+                                    ResourcesManager.instance.gameObject,
+                                    "ui_sounds_clothing_unequip-01",
+                                    30f,
+                                    1f,
+                                    0f,
+                                    false,
+                                    "er2sounds");
+                                if (snd != null)
+                                    __instance.StartCoroutine(snd);
+                            }
+                        }
+                        catch { }
+                        return false;
+                    }
+                }
+                catch { }
+                return true;
+            }
+
+            public static void Postfix(Soldier __instance, VirtualItem __0)
+            {
+                try
+                {
+                    if (VisionConfig.EnableMod.Value &&
+                        VisionConfig.EnableEnemyUniformDisguise != null &&
+                        VisionConfig.EnableEnemyUniformDisguise.Value &&
+                        __0 != null &&
+                        __0.Pointer != IntPtr.Zero &&
+                        AiCore.IsUnityAlive(__instance) &&
+                        AiCore.IsAnyHumanPlayerSoldier(__instance))
+                    {
+                        AiCore.RefreshSingleHumanDisguiseNow(__instance, AiCore.FastTime);
+                    }
+                }
+                catch { }
+            }
+        }
+
+        [HarmonyPatch(typeof(SoldierLodManager), nameof(SoldierLodManager.RefreshUniformLod))]
+        public static class SoldierLodManager_RefreshUniformLod_Patch
+        {
+            public static bool Prefix(SoldierLodManager __instance, Soldier __0)
+            {
+                try
+                {
+                    if (__instance == null || __instance.Pointer == IntPtr.Zero || __0 == null || __0.Pointer == IntPtr.Zero)
+                        return true;
+
+                    bool hasUni = AiCore.IsUnityAlive(__0.GetUniform);
+                    if (!hasUni)
+                    {
+                        if (AiCore.IsUnityAlive(__instance.uniformMesh))
+                            __instance.uniformMesh.enabled = false;
+                        if (AiCore.IsUnityAlive(__instance.uniformMesh_LOD))
+                            __instance.uniformMesh_LOD.enabled = false;
+                        return false;
+                    }
+
+                    if (AiCore.IsUnityAlive(__instance.uniformMesh))
+                        __instance.uniformMesh.enabled = true;
+                    if (AiCore.IsUnityAlive(__instance.uniformMesh_LOD))
+                        __instance.uniformMesh_LOD.enabled = true;
+                }
+                catch { }
+                return true;
             }
         }
     }

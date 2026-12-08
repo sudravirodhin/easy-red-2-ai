@@ -117,6 +117,15 @@ $tnLines = Get-Content $tnFile
 $tnEnemyHealSafetyPart = Slice-LinesBetween $tnLines '^\s*internal static bool EvaluateMedicConfidentlySafeForEnemyHeal\(' '^\s*internal static bool IsMedicConfidentlySafeToHealEnemy\(' -2
 $thmLines = Get-Content $thmFile
 $thmGrenadeClearancePart = Slice-LinesBetween $thmLines '^\s*internal static bool EvaluateGrenadeFriendlyClearance\(' '^\s*private static bool IsUnitFacingTowardTarget\(' -2
+$aiNightPart = Slice-LinesBetween $aiLines '^\s*internal static void ComputeNightDarknessAndSightFloor\(' '^\s*darkness01 = darkness;' 1
+$aiDisguisePart = Slice-LinesBetween $aiLines '^\s*public static bool EvaluateDisguiseStateStep\(' '^\s*clearProgressSec = elapsed;' 2
+$stCoverBreakPart = Slice-LinesBetween $stLines '^\s*internal static float ComputeAttackerCoverMinDwell\(' '^\s*internal static bool HasLocalDirectionalCoverBreakThreat\(Soldier soldier' -2
+$gvStandoffSlotPart = Slice-LinesBetween $gvLines '^\s*internal static float ScoreMultiVehicleStandoffSlot\(' '^\s*private static void TryApplyArmorObjectiveStandoff' -2
+$emLines = Get-Content $emFile
+$emDetourYieldPart = Slice-LinesBetween $emLines '^\s*internal static bool ShouldYieldBoundToAStarDetour\(' '^\s*internal static bool ShouldYieldBoundToAStarDetour\(' 1
+$sqMapArtilleryFmtPart = Slice-LinesBetween $sqMapLines '^\s*internal static string FormatArtilleryStatusLine\(' '^\s*private static string GetCachedArtilleryStatus' -2
+$reloadLines = Get-Content $reloadFile
+$reloadClampPart = Slice-LinesBetween $reloadLines '^\s*internal static int ClampOverrideReloadAmmo\(' '^\s*private static void ResetTacticalReloadCancelState' -2
 
 # Static anti-regression source guards for over-wall shooting, auto-peek, turret/plane/crew raycast invariants & stealth-crouch
 $ffRaw       = Get-Content $ffFile -Raw
@@ -473,6 +482,12 @@ namespace UnityEngine
         public static bool operator !=(Vector3 a, Vector3 b) => !(a == b);
         public override bool Equals(object obj) => obj is Vector3 v && this == v;
         public override int GetHashCode() => HashCode.Combine(x, y, z);
+    }
+
+    public struct Color
+    {
+        public float r, g, b, a;
+        public Color(float r, float g, float b, float a = 1f) { this.r = r; this.g = g; this.b = b; this.a = a; }
     }
 
     public static class Mathf
@@ -1112,6 +1127,8 @@ $wqSmokeDedupPart
 $wqProxWakePart
 $wqCoverResvPart
 $aiRelThresholdPart
+$aiNightPart
+$aiDisguisePart
     }
 
     internal static class EmergentEngine
@@ -1190,6 +1207,11 @@ $hqMacroStructPart
 $hqPayloadPart
 $hqTopoPosPart
 $hqMacroFnPart
+$stCoverBreakPart
+$gvStandoffSlotPart
+$emDetourYieldPart
+$sqMapArtilleryFmtPart
+$reloadClampPart
 
         public static bool TestIsMuzzleBlockedByWall(Soldier shooter, Vector3 targetPos, float dist, bool targetIsVehicle = false) =>
             IsMuzzleBlockedByWall(shooter, targetPos, dist, targetIsVehicle);
@@ -3257,6 +3279,81 @@ $hqMacroFnPart
                            parsedExt.ContactCount == 2 &&
                            MathF.Abs(parsedExt.Contacts[0].X - 15f) < 1f,
                         "11W Extended HQ payload round-trip failed!");
+
+                    // Suite 11X: Vanilla Night Light Slider + Silent Night Floor Scaling
+                    AiCore.ComputeNightDarknessAndSightFloor(0.10f, 0.25f, 0.2f, 0f, 0.50f, out float darkLowSlider, out float floorLowSlider);
+                    AiCore.ComputeNightDarknessAndSightFloor(0.10f, 0.25f, 0.2f, 0f, 1.00f, out float darkNormSlider, out float floorNormSlider);
+                    AiCore.ComputeNightDarknessAndSightFloor(0.10f, 0.25f, 0.2f, 0f, 1.45f, out float darkBrightSlider, out float floorBrightSlider);
+                    Assert(floorLowSlider >= 0.17f && floorLowSlider < 0.24f &&
+                           MathF.Abs(floorNormSlider - 0.30f) < 0.005f &&
+                           floorBrightSlider > 0.36f && floorBrightSlider <= 0.42f &&
+                           darkLowSlider >= darkNormSlider && darkBrightSlider < darkNormSlider,
+                        $"11X Night Light slider scaling mismatch (low={floorLowSlider:F3}/{darkLowSlider:F3}, norm={floorNormSlider:F3}/{darkNormSlider:F3}, bright={floorBrightSlider:F3}/{darkBrightSlider:F3})!");
+
+                    float darkSightFloorLow = VisionPatches.ComputeEffectiveSoldierSightRange(
+                        SoldierPose.Idle, false, false, 150f, 80f, 40f, 1.35f,
+                        0.95f, 1.0f, 99f, 0f, 1.0f, 1.0f, floorLowSlider);
+                    float darkSightFloorBright = VisionPatches.ComputeEffectiveSoldierSightRange(
+                        SoldierPose.Idle, false, false, 150f, 80f, 40f, 1.35f,
+                        0.95f, 1.0f, 99f, 0f, 1.0f, 1.0f, floorBrightSlider);
+                    Assert(darkSightFloorLow < darkSightFloorBright && darkSightFloorLow <= 150f * 0.25f,
+                        $"11X Dark silent floor must tighten at low Night Light slider (low={darkSightFloorLow:F1}m, bright={darkSightFloorBright:F1}m)!");
+
+                    // Suite 11Y: Calmer Cover Commitment, Multi-Vehicle Standoff Fanning & Canal A* Detour Yield
+                    float dwellCalm = VeteranAndTacticsPatches.ComputeAttackerCoverMinDwell(false, 1.0f);
+                    float dwellCombat = VeteranAndTacticsPatches.ComputeAttackerCoverMinDwell(true, 1.0f);
+                    Assert(dwellCalm >= 4.0f && dwellCalm <= 7.0f && dwellCombat >= 4.0f && dwellCombat <= 7.0f && dwellCombat <= dwellCalm,
+                        $"11Y Attacker cover dwell bounds violated (calm={dwellCalm:F2}s, combat={dwellCombat:F2}s)!");
+                    Assert(VeteranAndTacticsPatches.HasLocalDirectionalCoverBreakThreat(true, false, 99f, 1f) &&
+                           VeteranAndTacticsPatches.HasLocalDirectionalCoverBreakThreat(false, true, 99f, 1f) &&
+                           VeteranAndTacticsPatches.HasLocalDirectionalCoverBreakThreat(false, false, 18f, -0.2f) &&
+                           !VeteranAndTacticsPatches.HasLocalDirectionalCoverBreakThreat(false, false, 40f, 0.8f),
+                        "11Y HasLocalDirectionalCoverBreakThreat direction/range gating failed!");
+
+                    float crowdedSlot = VeteranAndTacticsPatches.ScoreMultiVehicleStandoffSlot(0f, 1f, 30f, 12f, 50f, true);
+                    float fannedSlotPreferred = VeteranAndTacticsPatches.ScoreMultiVehicleStandoffSlot(45f, 1f, 34f, 48f, 48f, true);
+                    float fannedSlotWrongSign = VeteranAndTacticsPatches.ScoreMultiVehicleStandoffSlot(-45f, 1f, 34f, 48f, 48f, true);
+                    Assert(fannedSlotPreferred > crowdedSlot + 60f && fannedSlotPreferred > fannedSlotWrongSign,
+                        $"11Y Multi-vehicle standoff fanning score failed (crowded={crowdedSlot:F1}, pref={fannedSlotPreferred:F1}, opp={fannedSlotWrongSign:F1})!");
+
+                    Assert(VeteranAndTacticsPatches.ShouldYieldBoundToAStarDetour(true, 5f) &&
+                           VeteranAndTacticsPatches.ShouldYieldBoundToAStarDetour(false, 52f) &&
+                           !VeteranAndTacticsPatches.ShouldYieldBoundToAStarDetour(false, 22f),
+                        "11Y ShouldYieldBoundToAStarDetour water/angle logic failed!");
+
+                    // Suite 11Z: Artillery HQ Status Formatter & Lee-Enfield Clip Reload Clamp
+                    string noGunsMsg = VeteranAndTacticsPatches.FormatArtilleryStatusLine(0, 0, false, false, false, out var noGunsCol);
+                    string noRadioMsg = VeteranAndTacticsPatches.FormatArtilleryStatusLine(0, 2, false, false, false, out _);
+                    string busyMsg = VeteranAndTacticsPatches.FormatArtilleryStatusLine(2, 2, true, true, true, out var busyCol);
+                    string readyMsg = VeteranAndTacticsPatches.FormatArtilleryStatusLine(1, 1, false, true, false, out var readyCol);
+                    Assert(noGunsMsg.Contains("UNAVAILABLE") && noGunsCol.r > 0.9f &&
+                           noRadioMsg.Contains("near a live radio") &&
+                           busyMsg.Contains("BUSY") && busyMsg.Contains("HE + Smoke") && busyCol.g > 0.7f &&
+                           readyMsg.Contains("READY (1 battery on radio | HE)") && readyCol.g > 0.9f,
+                        $"11Z FormatArtilleryStatusLine mismatch (noGuns='{noGunsMsg}', busy='{busyMsg}', ready='{readyMsg}')!");
+
+                    Assert(VeteranAndTacticsPatches.ClampOverrideReloadAmmo(10, 10, 5) == 5 &&
+                           VeteranAndTacticsPatches.ClampOverrideReloadAmmo(10, 10, 0) == 10 &&
+                           VeteranAndTacticsPatches.ClampOverrideReloadAmmo(5, 10, 2) == 5 &&
+                           VeteranAndTacticsPatches.ClampOverrideReloadAmmo(5, 10, 8) == 2,
+                        "11Z Lee-Enfield ClampOverrideReloadAmmo over-insert clamp failed!");
+
+                    // Suite 11AA: Enemy Uniform Disguise State Machine & 20s >35m Cooldown Reset
+                    bool d0 = AiCore.EvaluateDisguiseStateStep(false, false, false, false, 100f, -1f, false, out bool b0, out _, out _);
+                    bool d1 = AiCore.EvaluateDisguiseStateStep(true, false, true, true, 100f, -1f, false, out bool b1, out _, out _);
+                    bool d2 = AiCore.EvaluateDisguiseStateStep(true, true, true, true, 105f, -1f, false, out bool b2, out float cs2, out _);
+                    bool d3 = AiCore.EvaluateDisguiseStateStep(true, false, true, false, 110f, -1f, b2, out bool b3, out float cs3, out _);
+                    bool d4 = AiCore.EvaluateDisguiseStateStep(true, false, false, false, 115f, cs3, b3, out bool b4, out float cs4, out float prog4);
+                    bool d5 = AiCore.EvaluateDisguiseStateStep(true, false, false, false, 134.5f, cs4, b4, out bool b5, out float cs5, out float prog5);
+                    bool d6 = AiCore.EvaluateDisguiseStateStep(true, false, false, false, 135.5f, cs5, b5, out bool b6, out float cs6, out _);
+                    Assert(!d0 && !b0 &&
+                           d1 && !b1 &&
+                           d2 && b2 && cs2 < 0f &&
+                           d3 && b3 && cs3 < 0f &&
+                           d4 && b4 && MathF.Abs(cs4 - 115f) < 0.01f && prog4 == 0f &&
+                           d5 && b5 && MathF.Abs(prog5 - 19.5f) < 0.05f &&
+                           d6 && !b6 && cs6 < 0f,
+                        $"11AA Disguise state machine mismatch (b1={b1}, b2={b2}, cs4={cs4}, prog5={prog5:F2}, b5={b5}, b6={b6})!");
                     Assert(VeteranAndTacticsPatches.TryParseHqSnapshotPayload("v1|0|1|1|Able,0,10,20,30,40", out var legacySnap) &&
                            legacySnap.SquadCount == 1 &&
                            !legacySnap.Squads[0].IsPinned &&

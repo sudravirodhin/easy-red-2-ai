@@ -598,7 +598,9 @@ namespace EasyRed2HumanAI
                     bool hasHqMap = !menuOpen &&
                                     VisionConfig.EnableMod.Value &&
                                     VisionConfig.EnableRadioMapHqOverlay.Value &&
-                                    (MiniMapGUI.MiniMapOpened || ModCompat.IsImmersiveHudMapOpen());
+                                    (MiniMapGUI.MiniMapOpened ||
+                                     ModCompat.IsImmersiveHudMapOpen() ||
+                                     Corvostudio.GUI.RadioMenu.IsOpen());
 
                     if (!menuOpen && !hasToast && !hasDeathBanner && !hasSpecHud && !hasPerfOverlay && !hasHqMap)
                     {
@@ -707,6 +709,7 @@ namespace EasyRed2HumanAI
                         VeteranAndTacticsPatches.DrawSpectatorBotInspectorGui(virtualW, virtualH, toastBottomY);
                     }
                     DrawPerformanceOverlayPill(virtualW);
+                    DrawDisguiseStatusPill(virtualW);
                 }
                 catch (Exception ex)
                 {
@@ -782,6 +785,77 @@ namespace EasyRed2HumanAI
 
                 GUI.color = new Color(0.86f, 0.91f, 0.96f, 1.0f);
                 GUI.Label(new Rect(pillX + 12f, pillY + 22f, pillW - 18f, 18f), line2);
+
+                if (lbl != null)
+                {
+                    lbl.fontSize = oldSize;
+                    lbl.fontStyle = oldStyle;
+                    lbl.alignment = oldAlign;
+                    lbl.wordWrap = oldWrap;
+                }
+                GUI.color = Color.white;
+            }
+
+            private static void DrawDisguiseStatusPill(float virtualW)
+            {
+                if (!VisionConfig.EnableMod.Value ||
+                    VisionConfig.EnableEnemyUniformDisguise == null ||
+                    !VisionConfig.EnableEnemyUniformDisguise.Value)
+                {
+                    return;
+                }
+
+                if (!AiCore.TryGetLocalPlayerDisguiseHudStatus(out bool isBlown, out float clearCountdown))
+                    return;
+
+                float pillW = Mathf.Min(virtualW - 40f, 490f);
+                float pillH = 26f;
+                float pillX = virtualW - pillW - 14f;
+                float pillY = HitchProfiler.PerfOverlayActive ? 62f : 12f;
+
+                GUI.color = new Color(0.04f, 0.045f, 0.06f, 0.90f);
+                GUI.Box(new Rect(pillX, pillY, pillW, pillH), "");
+
+                Texture2D whiteTex = _cachedWhiteTex;
+                if (!AiCore.IsUnityAlive(whiteTex))
+                {
+                    whiteTex = Texture2D.whiteTexture;
+                    _cachedWhiteTex = whiteTex;
+                }
+
+                Color accent = isBlown
+                    ? new Color(0.98f, 0.32f, 0.28f, 0.96f)
+                    : new Color(0.98f, 0.78f, 0.25f, 0.96f);
+                GUI.color = accent;
+                GUI.DrawTexture(new Rect(pillX + 2f, pillY + 2f, 4f, pillH - 4f), whiteTex);
+
+                string text = isBlown
+                    ? (clearCountdown >= 0f
+                        ? $"DISGUISE BLOWN  •  Allies & Enemies Hostile (Reset in {clearCountdown:F0}s)"
+                        : "DISGUISE BLOWN  •  Allies & Enemies Hostile (>35m clear 20s to reset)")
+                    : "ENEMY UNIFORM DISGUISE  •  Enemies ignore you | Non-squad friendlies shoot!";
+
+                GUIStyle lbl = GUI.skin != null ? GUI.skin.label : null;
+                int oldSize = 0;
+                FontStyle oldStyle = FontStyle.Normal;
+                TextAnchor oldAlign = TextAnchor.UpperLeft;
+                bool oldWrap = false;
+                if (lbl != null)
+                {
+                    oldSize = lbl.fontSize;
+                    oldStyle = lbl.fontStyle;
+                    oldAlign = lbl.alignment;
+                    oldWrap = lbl.wordWrap;
+                    lbl.alignment = TextAnchor.MiddleLeft;
+                    lbl.wordWrap = false;
+                    lbl.fontSize = 12;
+                    lbl.fontStyle = FontStyle.Bold;
+                }
+
+                GUI.color = isBlown
+                    ? new Color(1.0f, 0.56f, 0.52f, 1.0f)
+                    : new Color(1.0f, 0.88f, 0.45f, 1.0f);
+                GUI.Label(new Rect(pillX + 12f, pillY + 2f, pillW - 18f, pillH - 4f), text);
 
                 if (lbl != null)
                 {
@@ -1253,6 +1327,7 @@ namespace EasyRed2HumanAI
                         DrawSectionHeaderWithBundle(colLeftX, ref yL, colW, "Human Vision, Gaze & Memory",
                             VisionConfig.PreserveStanceStealthInCombat,
                             VisionConfig.EnableRealisticNightDarkness,
+                            VisionConfig.EnableEnemyUniformDisguise,
                             VisionConfig.EnforceHumanFOVWhenAlerted,
                             VisionConfig.EnableDynamicHumanReactionTime,
                             VisionConfig.EnableThreatSectorConcentration,
@@ -1262,6 +1337,7 @@ namespace EasyRed2HumanAI
                             VisionConfig.LimitAircraftInfantrySpotting);
                         DrawToggleButton(colLeftX, ref yL, colW, rowH, "Preserve Stance Stealth in Combat", VisionConfig.PreserveStanceStealthInCombat);
                         DrawToggleButton(colLeftX, ref yL, colW, rowH, "Night Darkness & Muzzle-Flare Contrast", VisionConfig.EnableRealisticNightDarkness);
+                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Enemy Uniform Disguise & Blue-on-Blue", VisionConfig.EnableEnemyUniformDisguise);
                         DrawToggleButton(colLeftX, ref yL, colW, rowH, "Enforce Human Squint FOV Cones", VisionConfig.EnforceHumanFOVWhenAlerted);
                         DrawToggleButton(colLeftX, ref yL, colW, rowH, "Dynamic Human Reaction & Tank Intercom", VisionConfig.EnableDynamicHumanReactionTime);
                         DrawToggleButton(colLeftX, ref yL, colW, rowH, "Threat-Sector Gaze & Window Alignment", VisionConfig.EnableThreatSectorConcentration);

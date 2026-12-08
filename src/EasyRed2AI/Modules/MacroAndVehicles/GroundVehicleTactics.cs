@@ -1668,6 +1668,34 @@ namespace EasyRed2HumanAI
                 aiVeh.rerollDestination = true;
         }
 
+        internal static float ScoreMultiVehicleStandoffSlot(
+            float angleDeg,
+            float preferredSign,
+            float travelDist,
+            float minLiveVehicleSep,
+            float minClaimedSep,
+            bool hasLosClear)
+        {
+            float score = (hasLosClear ? 120.0f : 0f) - travelDist * 0.22f;
+
+            float effSep = Mathf.Min(minLiveVehicleSep, minClaimedSep);
+            if (effSep < 22.0f)
+                score -= 80.0f + (22.0f - effSep) * 3.0f;
+            else if (effSep < 34.0f)
+                score -= 28.0f * (1.0f - Mathf.Clamp01((effSep - 22.0f) / 12.0f));
+            else if (effSep < 900.0f)
+                score += 18.0f;
+
+            if (Mathf.Abs(angleDeg) > 1.0f)
+            {
+                if (angleDeg * preferredSign > 0f)
+                    score += 6.0f;
+                score -= Mathf.Abs(angleDeg) * 0.08f;
+            }
+
+            return score;
+        }
+
         private static void TryApplyArmorObjectiveStandoff(
             AIVehicle aiVeh,
             Vehicle veh,
@@ -1819,11 +1847,14 @@ namespace EasyRed2HumanAI
             baseOut.y = 0f;
             baseOut = baseOut.sqrMagnitude > 0.01f ? baseOut.normalized : Vector3.back;
 
-            float desiredStandoff = Mathf.Clamp(objRadius + 36.0f, 58.0f, 78.0f);
-            float[] candidateAngles = { 0f, -22f, 22f, -42f, 42f };
+            IntPtr vehPtr = veh.Pointer;
+            int vHash = AiCore.GetDeterministicHash(vehPtr, 503);
+            float preferredSign = ((vHash & 1) == 0) ? -1f : 1f;
+            int ringIdx = (vHash >> 2) % 3;
+            float baseStandoff = Mathf.Clamp(Mathf.Max(objRadius + 38.0f, 60.0f) + ringIdx * 10.0f, 60.0f, 88.0f);
+            float[] candidateAngles = { 0f, -25f, 25f, -52f, 52f, -78f, 78f, -105f, 105f };
             int envMask = AiCore.GetSolidEnvironmentMask();
             bool hasWater = AiCore.TryGetActiveWaterLevel(out float waterY);
-            IntPtr vehPtr = veh.Pointer;
             Transform rootTr = veh.transform.root;
 
             Vector3 bestOverwatch = Vector3.zero;
@@ -1832,8 +1863,10 @@ namespace EasyRed2HumanAI
 
             for (int a = 0; a < candidateAngles.Length; a++)
             {
-                Vector3 dir = Quaternion.Euler(0f, candidateAngles[a], 0f) * baseOut;
-                Vector3 cand = objCenter + dir * desiredStandoff;
+                float candAngle = candidateAngles[a];
+                float candRadius = Mathf.Clamp(baseStandoff + ((a >= 5) ? 6.0f : 0f), 60.0f, 88.0f);
+                Vector3 dir = Quaternion.Euler(0f, candAngle, 0f) * baseOut;
+                Vector3 cand = objCenter + dir * candRadius;
                 if (Physics.Raycast(
                         new Vector3(cand.x, Mathf.Max(vehPos.y, objCenter.y) + 26.0f, cand.z),
                         Vector3.down,
@@ -1861,17 +1894,44 @@ namespace EasyRed2HumanAI
                 bool hasClearLos = losDist <= 4.0f ||
                                    !AiCore.RaycastEnvironment(gunEye, toCap / losDist, Mathf.Min(losDist - 3.0f, 85.0f), rootTr, out _);
 
-                float score = (hasClearLos ? 120.0f : 0f) - Vector3.Distance(vehPos, cand) * 0.25f;
+                float minLiveVehicleSep = 999f;
+                int gvCount = _activeGroundVehicles.Count;
+                for (int vi = 0; vi < gvCount; vi++)
+                {
+                    ActiveGroundVehicleInfo gv = _activeGroundVehicles[vi];
+                    if (gv.VehPtr == IntPtr.Zero || gv.VehPtr == vehPtr)
+                        continue;
+                    if (!AiCore.AreSameSideFactions(myFaction, gv.Faction))
+                        continue;
+
+                    float dPos = Vector3.Distance(gv.Position, cand);
+                    if (dPos < minLiveVehicleSep)
+                        minLiveVehicleSep = dPos;
+                    if (gv.TargetDest.sqrMagnitude > 1.0f)
+                    {
+                        float dDest = Vector3.Distance(gv.TargetDest, cand);
+                        if (dDest < minLiveVehicleSep)
+                            minLiveVehicleSep = dDest;
+                    }
+                }
+
+                float minClaimedSep = 999f;
                 foreach (var kvp in _claimedVehicleDestinations)
                 {
                     if (kvp.Key == vehPtr)
                         continue;
-                    if ((kvp.Value - cand).sqrMagnitude < 16.0f * 16.0f)
-                    {
-                        score -= 45.0f;
-                        break;
-                    }
+                    float dClaim = Vector3.Distance(kvp.Value, cand);
+                    if (dClaim < minClaimedSep)
+                        minClaimedSep = dClaim;
                 }
+
+                float score = ScoreMultiVehicleStandoffSlot(
+                    candAngle,
+                    preferredSign,
+                    Vector3.Distance(vehPos, cand),
+                    minLiveVehicleSep,
+                    minClaimedSep,
+                    hasClearLos);
 
                 if (score > bestOverwatchScore)
                 {

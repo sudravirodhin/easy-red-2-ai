@@ -32,6 +32,7 @@ namespace EasyRed2HumanAI
         public static ConfigEntry<float> ProneSightRange;
         public static ConfigEntry<bool> PreserveStanceStealthInCombat;
         public static ConfigEntry<bool> EnableRealisticNightDarkness;
+        public static ConfigEntry<bool> EnableEnemyUniformDisguise;
         public static ConfigEntry<float> CombatAwareStanceMultiplier;
         public static ConfigEntry<float> FiringRevealDuration;
         public static ConfigEntry<float> FiringSightRangeBonus;
@@ -308,6 +309,12 @@ namespace EasyRed2HumanAI
                 "EnableRealisticNightDarkness",
                 true,
                 "Realistic Night Darkness & Muzzle-Flare Contrast: Sharply reduces AI vision on silent unlit infantry, vehicles, and aircraft in darkness while making active muzzle flashes stand out brightly within the observer's sight cone.");
+
+            EnableEnemyUniformDisguise = config.Bind(
+                "1. Infantry Sight & Stance",
+                "EnableEnemyUniformDisguise",
+                true,
+                "Enemy Uniform Disguise & Blue-on-Blue Stealth (Player Only): Wearing an enemy uniform lets enemy infantry ignore you until you harm or kill an enemy (resets after 20s clear >35m with zero enemy LOS), while non-squad friendlies shoot you on sight until you take off or swap uniforms.");
 
             CombatAwareStanceMultiplier = config.Bind(
                 "1. Infantry Sight & Stance",

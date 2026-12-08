@@ -1664,6 +1664,10 @@ namespace EasyRed2HumanAI
             public bool HadPrevAttr;
             internal DamageAttribution PrevAttr;
             internal DamageAttribution WrittenAttr;
+            public bool PrevAllowDisguisedFF;
+            public Soldier DisguiseCheckVictim;
+            public int DisguisePreLife;
+            public bool DisguisePreAlive;
         }
 
         [HarmonyPatch(typeof(Bullet), nameof(Bullet.BulletDamage))]
@@ -1678,7 +1682,11 @@ namespace EasyRed2HumanAI
                 ref Creature __result,
                 out BulletDamagePatchState __state)
             {
-                __state = new BulletDamagePatchState { PrevAttackerPtr = _activeDamageAttackerPtr };
+                __state = new BulletDamagePatchState
+                {
+                    PrevAttackerPtr = _activeDamageAttackerPtr,
+                    PrevAllowDisguisedFF = AiCore.AllowDisguisedFriendlyFireDamage
+                };
                 try
                 {
                     if (!VisionConfig.EnableMod.Value || __0 == null)
@@ -1892,6 +1900,27 @@ namespace EasyRed2HumanAI
                         NotifyFriendlyHitOrCasualty(victim, origin, hasOrigin, isFatalOrDown: false);
                     }
 
+                    if (AiCore.HasAnyDisguisedHuman &&
+                        VisionConfig.EnableEnemyUniformDisguise != null &&
+                        VisionConfig.EnableEnemyUniformDisguise.Value &&
+                        victim != null &&
+                        victim.Pointer != IntPtr.Zero &&
+                        __4 != null &&
+                        __4.Pointer != IntPtr.Zero)
+                    {
+                        if (AiCore.IsNonSquadSameFactionAttackingDisguisedHuman(__4, victim))
+                        {
+                            AiCore.AllowDisguisedFriendlyFireDamage = true;
+                        }
+                        else if (AiCore.IsDisguisedHumanSoldier(__4) &&
+                                 !AiCore.AreSameSideFactions(AiCore.GetCachedFaction(__4), AiCore.GetCachedFaction(victim)))
+                        {
+                            __state.DisguiseCheckVictim = victim;
+                            __state.DisguisePreLife = victim.life_total.Value;
+                            __state.DisguisePreAlive = victim.IsAlive;
+                        }
+                    }
+
                     if (!VisionConfig.EnableDeathScreenAttribution.Value ||
                         victim == null ||
                         victim.Pointer == IntPtr.Zero ||
@@ -2021,6 +2050,21 @@ namespace EasyRed2HumanAI
             public static void Postfix(Soldier __4, BulletDamagePatchState __state)
             {
                 _activeDamageAttackerPtr = __state.PrevAttackerPtr;
+                AiCore.AllowDisguisedFriendlyFireDamage = __state.PrevAllowDisguisedFF;
+
+                try
+                {
+                    Soldier dVictim = __state.DisguiseCheckVictim;
+                    if (dVictim != null &&
+                        dVictim.Pointer != IntPtr.Zero &&
+                        __4 != null &&
+                        __4.Pointer != IntPtr.Zero &&
+                        (dVictim.life_total.Value < __state.DisguisePreLife || (__state.DisguisePreAlive && !dVictim.IsAlive)))
+                    {
+                        AiCore.NotifyDisguisedPlayerHarmedEnemy(__4, Time.time);
+                    }
+                }
+                catch { }
 
                 try
                 {
@@ -2364,6 +2408,14 @@ namespace EasyRed2HumanAI
         {
             public static void Prefix(BodyPart __instance, float __0, float __1, Vector3 __2, string __3, HitType __4, out BodyPartHitPatchState __state)
             {
+                if (AiCore.HasAnyDisguisedHuman &&
+                    __4 == HitType.Melee &&
+                    __0 > 0f &&
+                    __instance != null &&
+                    __instance.unit != null)
+                {
+                    AiCore.NotifyDisguisedMeleeHitOnEnemy(__instance.unit.TryCast<Soldier>(), Time.time);
+                }
                 RunHitPartPrefix(__instance, __0, __2, __3, __4, out __state);
             }
 

@@ -2122,7 +2122,22 @@ namespace EasyRed2HumanAI
                             Vector3 toObj = (objTarget - myPos);
                             toObj.y = 0f;
                             Vector3 dir = toObj.sqrMagnitude > 0.01f ? toObj.normalized : board.ThreatDirection;
-                            VeteranAndTacticsPatches.EmergentRunBound(ai, soldier, sq, myPos, objTarget, dir, now, ref plan);
+                            bool yieldToDetour = false;
+                            if (dir.sqrMagnitude > 0.01f)
+                            {
+                                bool crossesWater = VeteranAndTacticsPatches.DoesStraightLineCrossDeepWater(myPos, objTarget);
+                                float pathDivDeg = 0f;
+                                if (ai.HasPath)
+                                {
+                                    Vector3 flatAiDir = ai.dir;
+                                    flatAiDir.y = 0f;
+                                    if (flatAiDir.sqrMagnitude > 0.01f)
+                                        pathDivDeg = Vector3.Angle(flatAiDir, dir);
+                                }
+                                yieldToDetour = VeteranAndTacticsPatches.ShouldYieldBoundToAStarDetour(crossesWater, pathDivDeg);
+                            }
+                            if (!yieldToDetour)
+                                VeteranAndTacticsPatches.EmergentRunBound(ai, soldier, sq, myPos, objTarget, dir, now, ref plan);
                         }
                         if (now >= h.Stance.NextLocalCoverSeekTime &&
                             !ai.HasPath &&
@@ -3352,6 +3367,11 @@ namespace EasyRed2HumanAI
                 return false;
             }
 
+            bool onIntactCombatCover = s.IsOnCover() &&
+                                       h != null &&
+                                       AiCore.ResolveTargetDestination(h) == AiCore.CachedDestKind.CombatCover &&
+                                       AiCore.IsCombatCoverIntact(h.CachedCover);
+
             // 1. Direct personal target, fresh LastKnownTarget, or recent under-fire vector (within 140m when board is calm).
             if (visTarget != null && AiCore.TryGetSpottableCenter(visTarget, out Vector3 ownTargetPos))
                 TryResolveFlatDir(ownTargetPos, pos, allowBeyondMaxRange: true, WallThreatMaxRangeSq, out resolvedThreatDir);
@@ -3362,44 +3382,68 @@ namespace EasyRed2HumanAI
                 now >= h.Vision.LastKnownTarget.LastSeenTime &&
                 (now - h.Vision.LastKnownTarget.LastSeenTime) <= 5.0f)
             {
-                TryResolveFlatDir(h.Vision.LastKnownTarget.LastSeenPos, pos, board.HasActiveThreat, WallThreatMaxRangeSq, out resolvedThreatDir);
+                TryResolveFlatDir(h.Vision.LastKnownTarget.LastSeenPos, pos, board.HasActiveThreat || onIntactCombatCover, WallThreatMaxRangeSq, out resolvedThreatDir);
             }
 
             if (resolvedThreatDir.sqrMagnitude < 0.001f &&
                 h != null &&
                 now < h.Vision.UnderFireUntil)
             {
-                TryResolveFlatDir(h.Vision.UnderFireFromPos, pos, board.HasActiveThreat, WallThreatMaxRangeSq, out resolvedThreatDir);
+                TryResolveFlatDir(h.Vision.UnderFireFromPos, pos, board.HasActiveThreat || onIntactCombatCover, WallThreatMaxRangeSq, out resolvedThreatDir);
             }
 
-            // 2. Squad active threat vector, or close gunfire <= 140m; exit early with zero raycasts if calm.
-            if (resolvedThreatDir.sqrMagnitude < 0.001f && board.HasActiveThreat)
+            // 2. When crouched/anchored behind intact CombatCover, require real local directional evidence (<= 24m acoustic/flanker/fire)
+            // instead of reacting to distant map-wide sector heat and hopping over safe sandbags/walls.
+            if (!onIntactCombatCover)
             {
-                Vector3 toBoard = board.ThreatPosition - pos;
-                toBoard.y = 0f;
-                if (board.ThreatPosition.sqrMagnitude > 0.01f && toBoard.sqrMagnitude > 0.25f)
+                if (resolvedThreatDir.sqrMagnitude < 0.001f && board.HasActiveThreat)
                 {
-                    resolvedThreatDir = toBoard.normalized;
+                    Vector3 toBoard = board.ThreatPosition - pos;
+                    toBoard.y = 0f;
+                    if (board.ThreatPosition.sqrMagnitude > 0.01f && toBoard.sqrMagnitude > 0.25f)
+                    {
+                        resolvedThreatDir = toBoard.normalized;
+                    }
+                    else
+                    {
+                        Vector3 bDir = board.ThreatDirection;
+                        bDir.y = 0f;
+                        if (bDir.sqrMagnitude > 0.001f)
+                            resolvedThreatDir = bDir.normalized;
+                    }
                 }
-                else
+
+                if (resolvedThreatDir.sqrMagnitude < 0.001f)
                 {
-                    Vector3 bDir = board.ThreatDirection;
-                    bDir.y = 0f;
-                    if (bDir.sqrMagnitude > 0.001f)
-                        resolvedThreatDir = bDir.normalized;
+                    if (string.IsNullOrEmpty(faction) && sq != null && sq.Leader != null)
+                        faction = AiCore.GetCachedFaction(sq.Leader);
+                    if (VisionPatches.TryGetDominantEnemyGunfireDirection(
+                            pos, faction, WallThreatMaxRange, 3.8f, out Vector3 gunfireDir, out _, out _))
+                    {
+                        gunfireDir.y = 0f;
+                        if (gunfireDir.sqrMagnitude > 0.001f)
+                            resolvedThreatDir = gunfireDir.normalized;
+                    }
                 }
             }
-
-            if (resolvedThreatDir.sqrMagnitude < 0.001f)
+            else if (resolvedThreatDir.sqrMagnitude < 0.001f)
             {
                 if (string.IsNullOrEmpty(faction) && sq != null && sq.Leader != null)
                     faction = AiCore.GetCachedFaction(sq.Leader);
-                if (VisionPatches.TryGetDominantEnemyGunfireDirection(
-                        pos, faction, WallThreatMaxRange, 3.8f, out Vector3 gunfireDir, out _, out _))
+                if (!string.IsNullOrEmpty(faction))
                 {
-                    gunfireDir.y = 0f;
-                    if (gunfireDir.sqrMagnitude > 0.001f)
-                        resolvedThreatDir = gunfireDir.normalized;
+                    if (VisionPatches.TryGetNearestCloseAcousticThreat(pos, faction, now, out Vector3 closeSoundPos, out float closeSoundDist, out _) &&
+                        closeSoundDist <= 24.0f)
+                    {
+                        TryResolveFlatDir(closeSoundPos, pos, allowBeyondMaxRange: false, 24.0f * 24.0f, out resolvedThreatDir);
+                    }
+                    else if (VisionPatches.TryGetDominantEnemyGunfireDirection(
+                                 pos, faction, 24.0f, 3.0f, out Vector3 closeGunDir, out _, out _))
+                    {
+                        closeGunDir.y = 0f;
+                        if (closeGunDir.sqrMagnitude > 0.001f)
+                            resolvedThreatDir = closeGunDir.normalized;
+                    }
                 }
             }
 
@@ -3767,6 +3811,46 @@ namespace EasyRed2HumanAI
 
         internal static void EmergentRunSuppress(SoldierAI ai, Soldier s, Squad sq, IntPtr ptr, AiCore.SoldierFastHandles h, ref SquadBlackboard b, ref BotGoapPlan p, float dist, Vector3 pos, float now)
             => ExecuteGoapHoldOverwatchOrSuppress(ai, s, sq, ptr, h, ref b, ref p, dist, pos, now);
+
+        internal static bool ShouldYieldBoundToAStarDetour(bool straightLineCrossesWater, float pathDivAngleDeg)
+            => straightLineCrossesWater || pathDivAngleDeg > 48.0f;
+
+        internal static bool DoesStraightLineCrossDeepWater(Vector3 from, Vector3 to)
+        {
+            if (!AiCore.TryGetActiveWaterLevel(out float waterY))
+                return false;
+
+            float dx = to.x - from.x;
+            float dz = to.z - from.z;
+            if (dx * dx + dz * dz < 6.0f * 6.0f)
+                return false;
+
+            int obsMask = AiCore.GetMovementObstacleMask();
+            float probeTopY = Mathf.Max(from.y, waterY) + 3.0f;
+            for (int i = 1; i <= 3; i++)
+            {
+                float t = i * 0.25f;
+                Vector3 pt = new Vector3(from.x + dx * t, from.y, from.z + dz * t);
+                float terrY = ResourcesManager.GetTerrainAltitude(pt, from.y);
+                if (terrY >= waterY - 0.35f)
+                    continue;
+
+                bool hasSolidBridgeDeck = Physics.Raycast(
+                    new Vector3(pt.x, probeTopY, pt.z),
+                    Vector3.down,
+                    out RaycastHit bHit,
+                    Mathf.Max(5.5f, probeTopY - (waterY - 0.25f)),
+                    obsMask,
+                    QueryTriggerInteraction.Ignore) &&
+                    bHit.normal.y >= 0.60f &&
+                    bHit.point.y > waterY - 0.20f;
+
+                if (!hasSolidBridgeDeck)
+                    return true;
+            }
+
+            return false;
+        }
 
         internal static void EmergentRunFlank(SoldierAI ai, Soldier s, Squad sq, IntPtr ptr, AiCore.SoldierFastHandles h, ref SquadBlackboard b, ref BotGoapPlan p, float supp, Vector3 pos, float now)
             => ExecuteGoapMoveToFlankCover(ai, s, sq, ptr, h, ref b, ref p, supp, pos, now);

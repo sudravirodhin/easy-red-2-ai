@@ -1922,18 +1922,42 @@ namespace EasyRed2HumanAI
                                 now < coverHandles.Vision.UnderFireUntil ||
                                 (coverHandles.Stance.LastCoverEngageTime > 0f &&
                                  now - coverHandles.Stance.LastCoverEngageTime <= 6.0f);
+                            bool intactCover = AiCore.ResolveTargetDestination(coverHandles) == AiCore.CachedDestKind.CombatCover &&
+                                               AiCore.IsCombatCoverIntact(coverHandles.CachedCover);
+                            bool localThreatBreak = VeteranAndTacticsPatches.HasLocalDirectionalCoverBreakThreat(__0, coverHandles, now);
+                            float minAttackerDwell = VeteranAndTacticsPatches.ComputeAttackerCoverMinDwell(
+                                engagedOrUnderFire, VeteranAndTacticsPatches.GetCoverDisciplineHoldScale());
+                            bool holdingMinAttackerDwell = intactCover &&
+                                                           !localThreatBreak &&
+                                                           coverHandles.Stance.CoverArrivedTime > 0f &&
+                                                           (now - coverHandles.Stance.CoverArrivedTime) < minAttackerDwell;
+
+                            if (holdingMinAttackerDwell)
+                            {
+                                __result = false;
+                                return;
+                            }
+
                             bool outsideOrderArea = !engagedOrUnderFire && !sq.IsInsideMoveOrderArea(coverHandles.Tr.position);
                             string fac = AiCore.GetCachedFaction(coverHandles, now);
                             bool isDefOrVantage = AiCore.IsAsymmetricDefender(fac) ||
                                                   sq.order == Order.defend ||
-                                                  (AiCore.ResolveTargetDestination(coverHandles) == AiCore.CachedDestKind.CombatCover &&
+                                                  (intactCover &&
                                                    VeteranAndTacticsPatches.IsCoverSpotVantageOrWindow(coverHandles.CachedCover, coverHandles.Tr.position));
+
+                            // Defenders & vantage overwatch bots stay committed on intact cover until timer expires or local directional threat hits.
+                            if (isDefOrVantage && intactCover && !localThreatBreak && now < coverHandles.Stance.CoverSettledUntil)
+                            {
+                                __result = false;
+                                return;
+                            }
+
                             bool staleCoverAngle = false;
                             if (!outsideOrderArea &&
                                 !engagedOrUnderFire &&
                                 !isDefOrVantage &&
                                 now >= coverHandles.Stance.CoverSettledUntil &&
-                                AiCore.ResolveTargetDestination(coverHandles) == AiCore.CachedDestKind.CombatCover &&
+                                intactCover &&
                                 coverHandles.CachedCover != null &&
                                 coverHandles.CachedCover.localLookAngleWideness < 165f)
                             {
@@ -1948,7 +1972,7 @@ namespace EasyRed2HumanAI
                                 }
                             }
 
-                            if (outsideOrderArea || staleCoverAngle)
+                            if (outsideOrderArea || (staleCoverAngle && (localThreatBreak || !intactCover)))
                             {
                                 var curAct = coverHandles.Emergent.HasDecision
                                     ? coverHandles.Emergent.CurrentDecision.Step0
@@ -1959,12 +1983,13 @@ namespace EasyRed2HumanAI
                                     curAct == EmergentEngine.EmergentActionId.ResupplyAmmo ||
                                     curAct == EmergentEngine.EmergentActionId.MaintainRadioLink ||
                                     curAct == EmergentEngine.EmergentActionId.LiberatePrisoner;
-                                if (!keepSpecialTask)
+                                if (!keepSpecialTask && (!outsideOrderArea || now >= coverHandles.Stance.CoverSettledUntil || localThreatBreak || !intactCover))
                                 {
                                     coverHandles.Stance.LocalCoverProtectedUntil = 0f;
                                     if (outsideOrderArea)
                                     {
                                         coverHandles.Stance.CoverSettledUntil = 0f;
+                                        coverHandles.Stance.CoverArrivedTime = 0f;
                                         coverHandles.Stance.SettledCoverPtr = IntPtr.Zero;
                                     }
                                     coverHandles.Goap.Plan.LockUnitCoverChange = false;

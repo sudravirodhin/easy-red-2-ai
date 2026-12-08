@@ -2846,21 +2846,27 @@ namespace EasyRed2HumanAI
                 return;
             }
 
-            // Don't abandon intact, non-exposed cover for bare-ground open bounds unless supported by smoke/pinning/wave far from cap or desperate!
+            // Don't abandon intact, non-exposed cover for bare-ground open bounds unless local directional threat breaks cover,
+            // or supported by smoke/pinning/wave far from cap after minimum attacker cover dwell!
             bool onIntactCover = soldier.IsOnCover() &&
                                  !covH.Stance.LastWallSideExposed &&
                                  AiCore.ResolveTargetDestination(covH) == AiCore.CachedDestKind.CombatCover &&
                                  AiCore.IsCombatCoverIntact(covH.CachedCover);
             if (onIntactCover)
             {
+                bool localThreatBreak = HasLocalDirectionalCoverBreakThreat(soldier, covH, now);
+                float attackerMinDwell = ComputeAttackerCoverMinDwell(localThreatBreak, GetCoverDisciplineHoldScale());
+                bool inAttackerMinDwell = covH.Stance.CoverArrivedTime > 0f &&
+                                          (now - covH.Stance.CoverArrivedTime) < attackerMinDwell;
                 SquadBlackboard bndBoard = default;
                 bool hasBoard = sq != null && sq.Pointer != IntPtr.Zero && _squadBlackboards.TryGetValue(sq.Pointer, out bndBoard);
                 bool smokeOrPin = hasBoard && (now < bndBoard.SmokeActiveUntil || bndBoard.IsThreatBeingPinned(now));
                 bool desperate = covH.Emergent.CachedDesperation >= 0.25f;
                 bool squadWaveFarFromCap = hasBoard && bndBoard.NearbyFriendlyCount25m >= 3 &&
                                            (threatPos - myPos).sqrMagnitude > 42.0f * 42.0f &&
-                                           now >= covH.Stance.CoverSettledUntil;
-                if (!smokeOrPin && !desperate && !squadWaveFarFromCap)
+                                           now >= covH.Stance.CoverSettledUntil &&
+                                           !inAttackerMinDwell;
+                if (!localThreatBreak && (inAttackerMinDwell || (!smokeOrPin && !desperate && !squadWaveFarFromCap)))
                 {
                     plan.PlanExpireTime = Mathf.Max(plan.PlanExpireTime, now + 2.0f);
                     return;

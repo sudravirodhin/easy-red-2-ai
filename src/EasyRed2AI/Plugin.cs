@@ -49,7 +49,7 @@ namespace EasyRed2HumanAI
     {
         public const string PluginGuid = "com.antigravity.easyred2.humanai";
         public const string PluginName = "Easy Red 2 - Battle Hardened";
-        public const string PluginVersion = "1.1.5";
+        public const string PluginVersion = "1.1.6";
 
         internal static Plugin Instance;
         internal static new ManualLogSource Log;
@@ -204,6 +204,10 @@ namespace EasyRed2HumanAI
             SafePatch(typeof(VeteranAndTacticsPatches.DeathPanel_IsSkipping_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Soldier_ExtractDogTag_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.BodyPart_HitPart_Patch));
+            SafePatch(typeof(VisionPatches.Soldier_GetBestVisibleEnemy_Patch));
+            SafePatch(typeof(VeteranAndTacticsPatches.VirtualClothing_GetInventoryInteractions_Patch));
+            SafePatch(typeof(VeteranAndTacticsPatches.Soldier_SetWerable_Patch));
+            SafePatch(typeof(VeteranAndTacticsPatches.SoldierLodManager_RefreshUniformLod_Patch));
             if (ShouldUseSmartNativeDetour(allowNativeDetours, typeof(VeteranAndTacticsPatches.TurretAI_RefreshTargets_Patch)) &&
                 VeteranAndTacticsPatches.TurretAI_RefreshTargets_Patch.InstallNativeDetour())
                 _nativeDetoursInstalled++;
@@ -417,6 +421,11 @@ namespace EasyRed2HumanAI
             SafePatch(typeof(VeteranAndTacticsPatches.CorvoDecal_ApplyMeshData_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.GenericGun_ReloadCR_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.GenericGun_ReloadCRMoveNext_Patch));
+            SafePatch(typeof(VeteranAndTacticsPatches.GenericGun_SingleBulletReload_Patch));
+            SafePatch(typeof(VeteranAndTacticsPatches.GenericGun_SingleBulletReloadMoveNext_Patch));
+            SafePatch(typeof(VeteranAndTacticsPatches.Type11LmgGun_SingleBulletReload_Patch));
+            SafePatch(typeof(VeteranAndTacticsPatches.Type11LmgGun_SingleBulletReloadMoveNext_Patch));
+            SafePatch(typeof(VeteranAndTacticsPatches.GenericGun_ReplaceWithMagazineOrAmmo_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.GenericGun_ChangeBarrell_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.GenericGun_PlayMechanicalSound_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.SoundManager_SpawnAndPlay_ReloadAudio_Patch));
@@ -429,6 +438,7 @@ namespace EasyRed2HumanAI
             SafePatch(typeof(VeteranAndTacticsPatches.Soldier_Vault_ReloadCancel_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.PlayerController_Update_ReloadAndBipodCancel_Patch));
 
+            ModCompat.EnsureBloodWorksV2BridgeArmed(_harmony, Log);
             ModCompat.RecordSmartDetourStats(_nativeDetoursInstalled, _smartDetourFallbacks, _skippedYieldedHotHooks);
 
             // HitchAutopsy Flight Recorder, Live Perf Overlay & Per-Bot JSONL Action Trace (all default OFF)

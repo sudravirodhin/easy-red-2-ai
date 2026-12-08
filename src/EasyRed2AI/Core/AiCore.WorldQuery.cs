@@ -3291,6 +3291,15 @@ namespace EasyRed2HumanAI
                                 Array.Resize(ref WorldSoldiers, WorldSoldiers.Length * 2);
 
                             RefreshSoldierRoleTagsIfNeeded(u, uHandles, now);
+                            if (!isHuman && !uHandles.Vision.LearnedUniformRegistered)
+                            {
+                                VirtualClothing uUni = u.uniform_ref;
+                                if (uUni != null && uUni.Pointer != IntPtr.Zero && !string.IsNullOrEmpty(uUni.item_id))
+                                {
+                                    uHandles.Vision.LearnedUniformRegistered = true;
+                                    RecordBotUniformForSide(uUni.item_id, GetCachedFaction(uHandles, now));
+                                }
+                            }
                             _seenWorldSoldierPtrs.Add(uHandles.Ptr);
                             WorldSoldiers[WorldSoldierCount++] = new SoldierSnapshot
                             {
@@ -3482,6 +3491,15 @@ namespace EasyRed2HumanAI
                             Array.Resize(ref WorldSoldiers, WorldSoldiers.Length * 2);
 
                         RefreshSoldierRoleTagsIfNeeded(u, dh, now);
+                        if (!IsAnyHumanPlayerSoldier(dh) && !dh.Vision.LearnedUniformRegistered)
+                        {
+                            VirtualClothing dUni = u.uniform_ref;
+                            if (dUni != null && dUni.Pointer != IntPtr.Zero && !string.IsNullOrEmpty(dUni.item_id))
+                            {
+                                dh.Vision.LearnedUniformRegistered = true;
+                                RecordBotUniformForSide(dUni.item_id, GetCachedFaction(dh, now));
+                            }
+                        }
                         WorldSoldiers[WorldSoldierCount++] = new SoldierSnapshot
                         {
                             Ptr = dh.Ptr,
@@ -3523,6 +3541,7 @@ namespace EasyRed2HumanAI
                 EnqueueCloseProximityUrgentWakes(now, frame);
             }
             PruneAndRefreshCoverReservations(now);
+            RefreshHumanDisguiseStates(now);
             if (!ranDetachedScanThisCall && !IsFrameSpike(0.028f))
                 AuditWorldSoldiersForAnomalies(now);
             HitchProfiler.End(HitchBucket.WorldSnapshot, profSnapStart);
@@ -4606,6 +4625,7 @@ namespace EasyRed2HumanAI
             _terrainColliderCache.Clear();
             _vehicleColliderCache.Clear();
             _vehicleColliderCacheById.Clear();
+            ClearDisguiseCaches();
             if (_sharedOctreeCoverResults != null)
                 _sharedOctreeCoverResults.Clear();
             CachedLocalPlayerHandles = null;

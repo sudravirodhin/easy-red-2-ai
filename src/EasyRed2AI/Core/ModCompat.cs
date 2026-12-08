@@ -207,7 +207,19 @@ namespace EasyRed2HumanAI
         private static AccessTools.FieldRef<UnityEngine.CanvasGroup> _ihFullMapViewGroupRef;
         private static Func<UnityEngine.Vector4> _ihGetMapRectFn;
 
+        // Live BloodWorks v2.0.0 bridge (ER2_ImpactFXBW + ER2_GoreBW occlusion & queue sorting)
+        private static PluginInfo _impactFxPluginInfo;
+        private static PluginInfo _gorePluginInfo;
+        private static bool _bloodWorksV2Attempted;
+        private static int _bloodWorksV2HooksArmed;
+        private static FieldInfo _bwSprayMatField;
+        private static FieldInfo _bwDriverFluidsField;
+        private static FieldInfo _bwDriverDecalsField;
+        private static readonly HashSet<IntPtr> _bwNormalizedMatPtrs = new HashSet<IntPtr>(32);
+
         public static bool HasHeavyOverhaul { get; private set; }
+        public static bool HasBloodWorksV2 => _impactFxPluginInfo != null || _gorePluginInfo != null;
+        public static int BloodWorksV2HooksArmed => _bloodWorksV2HooksArmed;
         public static int DetectedOtherModCount { get; private set; }
         public static int DetectedYieldedHookCount { get; private set; }
         public static int ActiveYieldedHookCount { get; private set; }
@@ -238,6 +250,7 @@ namespace EasyRed2HumanAI
             ResetAiRescueBridge();
             ResetDeathScreenEffectBridge();
             ResetImmersiveHudBridge();
+            ResetBloodWorksV2Bridge();
 
             RegisterEntryMappings();
 
@@ -288,6 +301,10 @@ namespace EasyRed2HumanAI
                                 deathScreenPlugin = pInfo;
                             else if (string.Equals(guid, ImmersiveHudGuid, StringComparison.OrdinalIgnoreCase))
                                 immersiveHudPlugin = pInfo;
+                            else if (string.Equals(guid, "ER2_ImpactFX", StringComparison.OrdinalIgnoreCase))
+                                _impactFxPluginInfo = pInfo;
+                            else if (string.Equals(guid, "ER2_Gore", StringComparison.OrdinalIgnoreCase))
+                                _gorePluginInfo = pInfo;
                         }
                         else
                         {
@@ -573,6 +590,250 @@ namespace EasyRed2HumanAI
             _ihFullMapZoomRef = null;
             _ihFullMapViewGroupRef = null;
             _ihGetMapRectFn = null;
+        }
+
+        private static void ResetBloodWorksV2Bridge()
+        {
+            _impactFxPluginInfo = null;
+            _gorePluginInfo = null;
+            _bloodWorksV2Attempted = false;
+            _bloodWorksV2HooksArmed = 0;
+            _bwSprayMatField = null;
+            _bwDriverFluidsField = null;
+            _bwDriverDecalsField = null;
+            _bwNormalizedMatPtrs.Clear();
+        }
+
+        internal static void EnsureBloodWorksV2BridgeArmed(Harmony harmony, ManualLogSource log)
+        {
+            if (_bloodWorksV2Attempted || harmony == null)
+                return;
+
+            Assembly impactAsm = ResolvePluginAssembly(_impactFxPluginInfo, "ER2_ImpactFXBW") ?? ResolvePluginAssembly(null, "ER2_ImpactFX");
+            Assembly goreAsm = ResolvePluginAssembly(_gorePluginInfo, "ER2_GoreBW") ?? ResolvePluginAssembly(null, "ER2_Gore");
+            if (impactAsm == null && goreAsm == null)
+                return;
+
+            _bloodWorksV2Attempted = true;
+            int armed = 0;
+            const BindingFlags anyStatic = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
+            const BindingFlags anyInst = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+
+            if (impactAsm != null)
+            {
+                try
+                {
+                    Type exitBridge = impactAsm.GetType("ER2_ImpactFX.ExitSprayBridge", false);
+                    MethodInfo mSpawnExit = exitBridge?.GetMethod("SpawnExit", anyStatic);
+                    if (mSpawnExit != null)
+                    {
+                        harmony.Patch(mSpawnExit, prefix: new HarmonyMethod(typeof(ModCompat), nameof(BwSpawnExitPrefix)));
+                        armed++;
+                    }
+                }
+                catch (Exception ex) { log?.LogWarning($"[ModCompat] BloodWorks ExitSprayBridge patch skipped: {ex.Message}"); }
+
+                try
+                {
+                    Type volSpray = impactAsm.GetType("ER2_ImpactFX.VolumetricExitSpray", false);
+                    MethodInfo mTrySpawn = volSpray?.GetMethod("TrySpawn", anyStatic);
+                    if (mTrySpawn != null)
+                    {
+                        harmony.Patch(mTrySpawn, prefix: new HarmonyMethod(typeof(ModCompat), nameof(BwVolumetricTrySpawnPrefix)));
+                        armed++;
+                    }
+                }
+                catch (Exception ex) { log?.LogWarning($"[ModCompat] BloodWorks VolumetricExitSpray patch skipped: {ex.Message}"); }
+
+                try
+                {
+                    Type onEnableSpray = impactAsm.GetType("ER2_ImpactFX.ImpactFXManager_OnEnable_SpawnSpray", false);
+                    MethodInfo mPostfixBody = onEnableSpray?.GetMethod("PostfixBody", anyStatic);
+                    if (mPostfixBody != null)
+                    {
+                        harmony.Patch(mPostfixBody, prefix: new HarmonyMethod(typeof(ModCompat), nameof(BwOnEnableSpawnSprayPrefix)));
+                        armed++;
+                    }
+                }
+                catch (Exception ex) { log?.LogWarning($"[ModCompat] BloodWorks ImpactFXManager_OnEnable patch skipped: {ex.Message}"); }
+
+                try
+                {
+                    Type sprayPatches = impactAsm.GetType("ER2_ImpactFX.SprayPatches", false);
+                    _bwSprayMatField = sprayPatches?.GetField("_material", anyStatic);
+                    MethodInfo mOnHit = sprayPatches?.GetMethod("OnSoldierHit", anyStatic);
+                    if (mOnHit != null)
+                    {
+                        harmony.Patch(mOnHit, prefix: new HarmonyMethod(typeof(ModCompat), nameof(BwSprayOnSoldierHitPrefix)));
+                        armed++;
+                    }
+                    MethodInfo mApplyTuning = sprayPatches?.GetMethod("ApplyMaterialTuning", anyStatic);
+                    if (mApplyTuning != null)
+                    {
+                        harmony.Patch(mApplyTuning, postfix: new HarmonyMethod(typeof(ModCompat), nameof(BwApplyMaterialTuningPostfix)));
+                        armed++;
+                    }
+                    if (_bwSprayMatField != null)
+                        BwApplyMaterialTuningPostfix();
+                }
+                catch (Exception ex) { log?.LogWarning($"[ModCompat] BloodWorks SprayPatches patch skipped: {ex.Message}"); }
+
+                try
+                {
+                    Type volDriver = impactAsm.GetType("ER2_ImpactFX.VolumetricBloodDriver", false);
+                    _bwDriverFluidsField = volDriver?.GetField("_fluids", anyInst);
+                    _bwDriverDecalsField = volDriver?.GetField("_decals", anyInst);
+                    MethodInfo mBegin = volDriver?.GetMethod("Begin", anyInst);
+                    if (mBegin != null && (_bwDriverFluidsField != null || _bwDriverDecalsField != null))
+                    {
+                        harmony.Patch(mBegin, postfix: new HarmonyMethod(typeof(ModCompat), nameof(BwVolumetricDriverBeginPostfix)));
+                        armed++;
+                    }
+                }
+                catch (Exception ex) { log?.LogWarning($"[ModCompat] BloodWorks VolumetricBloodDriver patch skipped: {ex.Message}"); }
+            }
+
+            if (goreAsm != null)
+            {
+                try
+                {
+                    Type fogFadePatch = goreAsm.GetType("ER2_Gore.LimbLeftoverManager_Start_FogFade", false);
+                    MethodInfo mFogPostfix = fogFadePatch?.GetMethod("Postfix", anyStatic);
+                    if (mFogPostfix != null)
+                    {
+                        harmony.Patch(mFogPostfix, postfix: new HarmonyMethod(typeof(ModCompat), nameof(BwGoreFogFadePostfix)));
+                        armed++;
+                    }
+                }
+                catch (Exception ex) { log?.LogWarning($"[ModCompat] BloodWorks Gore FogFade patch skipped: {ex.Message}"); }
+            }
+
+            _bloodWorksV2HooksArmed = armed;
+            if (armed > 0)
+                log?.LogInfo($"[ModCompat] BloodWorks v2.0.0 detected: armed {armed} blood smoke/water occlusion bridge hook(s).");
+        }
+
+        private static bool IsBloodPointOccluded(UnityEngine.Vector3 worldPos)
+        {
+            if (!VisionConfig.EnableMod.Value || !VisionConfig.EnableBloodSmokeWaterOcclusion.Value)
+                return false;
+
+            if (!AiCore.TryGetActiveCameraPosition(out UnityEngine.Vector3 camPos))
+                return false;
+
+            if (AiCore.IsPointOccludedByWaterOrSmoke(camPos, worldPos))
+            {
+                VeteranAndTacticsPatches.BloodSmokeWaterOccludedCount++;
+                return true;
+            }
+            return false;
+        }
+
+        private static bool BwSpawnExitPrefix(UnityEngine.Vector3 __0)
+        {
+            try { return !IsBloodPointOccluded(__0); } catch { return true; }
+        }
+
+        private static bool BwVolumetricTrySpawnPrefix(UnityEngine.Vector3 __0, ref bool __result)
+        {
+            try
+            {
+                if (IsBloodPointOccluded(__0))
+                {
+                    __result = false;
+                    return false;
+                }
+            }
+            catch { }
+            return true;
+        }
+
+        private static bool BwOnEnableSpawnSprayPrefix(ImpactFXManager __0)
+        {
+            try
+            {
+                if (__0 != null && __0.Pointer != IntPtr.Zero && IsBloodPointOccluded(__0.transform.position))
+                    return false;
+            }
+            catch { }
+            return true;
+        }
+
+        private static bool BwSprayOnSoldierHitPrefix(UnityEngine.Vector3 __0)
+        {
+            try { return !IsBloodPointOccluded(__0); } catch { return true; }
+        }
+
+        private static void BwApplyMaterialTuningPostfix()
+        {
+            try
+            {
+                if (!VisionConfig.EnableMod.Value || !VisionConfig.EnableBloodSmokeWaterOcclusion.Value || _bwSprayMatField == null)
+                    return;
+
+                UnityEngine.Material mat = _bwSprayMatField.GetValue(null) as UnityEngine.Material;
+                if (mat != null && mat.Pointer != IntPtr.Zero)
+                    VeteranAndTacticsPatches.NormalizeSingleBloodMaterial(mat, targetQueue: 2910, trackForRestore: false);
+            }
+            catch { }
+        }
+
+        private static void BwNormalizeRendererArray(UnityEngine.Renderer[] renderers, int targetQueue, bool lowerSortOrder)
+        {
+            if (renderers == null)
+                return;
+
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                UnityEngine.Renderer r = renderers[i];
+                if (r == null || r.Pointer == IntPtr.Zero)
+                    continue;
+
+                if (lowerSortOrder && r.sortingOrder > -20)
+                    r.sortingOrder = -20;
+
+                UnityEngine.Material sm = r.sharedMaterial;
+                if (sm != null && sm.Pointer != IntPtr.Zero && _bwNormalizedMatPtrs.Add(sm.Pointer))
+                    VeteranAndTacticsPatches.NormalizeSingleBloodMaterial(sm, targetQueue, trackForRestore: false);
+
+                var mats = r.sharedMaterials;
+                if (mats != null)
+                {
+                    for (int m = 0; m < mats.Length; m++)
+                    {
+                        UnityEngine.Material mm = mats[m];
+                        if (mm != null && mm.Pointer != IntPtr.Zero && _bwNormalizedMatPtrs.Add(mm.Pointer))
+                            VeteranAndTacticsPatches.NormalizeSingleBloodMaterial(mm, targetQueue, trackForRestore: false);
+                    }
+                }
+            }
+        }
+
+        private static void BwVolumetricDriverBeginPostfix(object __instance)
+        {
+            try
+            {
+                if (!VisionConfig.EnableMod.Value || !VisionConfig.EnableBloodSmokeWaterOcclusion.Value || __instance == null)
+                    return;
+
+                if (_bwDriverFluidsField != null)
+                    BwNormalizeRendererArray(_bwDriverFluidsField.GetValue(__instance) as UnityEngine.Renderer[], 2940, lowerSortOrder: false);
+                if (_bwDriverDecalsField != null)
+                    BwNormalizeRendererArray(_bwDriverDecalsField.GetValue(__instance) as UnityEngine.Renderer[], 2910, lowerSortOrder: true);
+            }
+            catch { }
+        }
+
+        private static void BwGoreFogFadePostfix(LimbLeftoverManager __0)
+        {
+            try
+            {
+                if (!VisionConfig.EnableMod.Value || !VisionConfig.EnableBloodSmokeWaterOcclusion.Value || __0 == null || __0.Pointer == IntPtr.Zero)
+                    return;
+
+                VeteranAndTacticsPatches.NormalizeLimbLeftoverBloodRenderers(__0);
+            }
+            catch { }
         }
 
         private static void TryBindImmersiveHudBridge(PluginInfo ihPlugin, ManualLogSource log)

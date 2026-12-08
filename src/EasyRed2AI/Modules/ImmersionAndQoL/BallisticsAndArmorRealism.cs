@@ -71,7 +71,7 @@ namespace EasyRed2HumanAI
         public static int EnclosedCrewExplosionHitsBlockedCount { get; private set; }
         public static int EnclosedCrewBulletClipsBlockedCount { get; internal set; }
         public static int HostVanillaClientApAssistsCount { get; private set; }
-        public static int BloodSmokeWaterOccludedCount { get; private set; }
+        public static int BloodSmokeWaterOccludedCount { get; internal set; }
         public static int UselessTankFragsBlockedCount { get; internal set; }
 
         internal static bool ActiveCrewSpallContext;
@@ -1675,6 +1675,11 @@ namespace EasyRed2HumanAI
         {
             public static bool Prefix(Soldier __0, string __1, ref bool __result)
             {
+                if (AiCore.AllowDisguisedFriendlyFireDamage)
+                {
+                    __result = true;
+                    return false;
+                }
                 if (__0 == null || __0.Pointer == IntPtr.Zero || string.IsNullOrEmpty(__1))
                 {
                     __result = true;
@@ -1702,6 +1707,16 @@ namespace EasyRed2HumanAI
                     Soldier victim = __instance.unit.TryCast<Soldier>();
                     if (victim != null && victim.Pointer != IntPtr.Zero && victim.IsAlive)
                     {
+                        if (AiCore.HasAnyDisguisedHuman &&
+                            __0 > 0f &&
+                            __3 != null &&
+                            __3.Pointer != IntPtr.Zero &&
+                            AiCore.IsDisguisedHumanSoldier(__3) &&
+                            !AiCore.AreSameSideFactions(AiCore.GetCachedFaction(__3), AiCore.GetCachedFaction(victim)))
+                        {
+                            AiCore.NotifyDisguisedPlayerHarmedEnemy(__3, Time.time);
+                        }
+
                         if (victim.IsOnVehicle())
                         {
                             Vehicle expVeh = victim.GetCurrentVehicle();
