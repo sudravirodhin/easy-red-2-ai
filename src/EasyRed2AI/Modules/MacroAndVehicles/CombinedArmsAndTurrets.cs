@@ -86,6 +86,8 @@ namespace EasyRed2HumanAI
         internal static readonly Dictionary<IntPtr, Vector3> _claimedVehicleDestinations = new Dictionary<IntPtr, Vector3>(24);
         internal static readonly Dictionary<IntPtr, float> _nextArmorDispersionCountTime = new Dictionary<IntPtr, float>(32);
         private static readonly List<IntPtr> _reusableExpiredEmplacementBots = new List<IntPtr>(16);
+        private static readonly Spottable[] _mgSweepCandBuf = new Spottable[4];
+        private static readonly float[] _mgSweepAngleBuf = new float[4];
 
         public static void ClearCombinedArmsCaches()
         {
@@ -97,6 +99,7 @@ namespace EasyRed2HumanAI
             _claimedVehicleDestinations.Clear();
             _nextArmorDispersionCountTime.Clear();
             _reusableExpiredEmplacementBots.Clear();
+            Array.Clear(_mgSweepCandBuf, 0, _mgSweepCandBuf.Length);
             _activeRepairStations.Clear();
             _squadOrderedToVehicle.Clear();
             _unreachableEmplacementUntil.Clear();
@@ -667,6 +670,104 @@ namespace EasyRed2HumanAI
             return score;
         }
 
+        internal static int SelectNextMgSweepClusterIndex(int eligibleCount, int prevCursor)
+        {
+            if (eligibleCount <= 1)
+                return 0;
+            int next = prevCursor + 1;
+            if (next < 0 || next >= eligibleCount)
+                next = 0;
+            return next;
+        }
+
+        private static bool CanTurretSeeWithIntercom(TurretAI turretAi, Spottable cand, bool allowBypass)
+        {
+            if (!allowBypass)
+                return turretAi.CanSee(cand);
+
+            VisionPatches.AllowCommanderIntercomFovBypass = true;
+            try
+            {
+                return turretAi.CanSee(cand);
+            }
+            finally
+            {
+                VisionPatches.AllowCommanderIntercomFovBypass = false;
+            }
+        }
+
+        private static bool TrySelectTankMgSweepTarget(
+            Turret turret,
+            TurretAI turretAi,
+            AiCore.VehicleFastHandles vh,
+            IntPtr turretPtr,
+            string myFaction,
+            Vector3 firePos,
+            Vector3 curFireDir,
+            float bulletSpeed,
+            float bulletGrav,
+            bool loneButtonedUpArmor,
+            bool canBypassGunSlitViaSpotter,
+            float now,
+            out Spottable chosenTarget,
+            out float chosenAngleAdj)
+        {
+            chosenTarget = null;
+            chosenAngleAdj = 0f;
+            if (now < vh.NextMgSweepTime)
+                return false;
+
+            int sweepCount = 0;
+            int clusterCount = _knownEnemyClusters.Count;
+            for (int c = 0; c < clusterCount && sweepCount < _mgSweepCandBuf.Length; c++)
+            {
+                KnownEnemyCluster cluster = _knownEnemyClusters[c];
+                if (AiCore.AreSameSideFactions(cluster.Faction, myFaction))
+                    continue;
+
+                Spottable cand = AiCore.IsValidAliveSpottable(cluster.PrimarySoldier)
+                    ? cluster.PrimarySoldier
+                    : cluster.SecondarySoldier;
+                if (!AiCore.IsValidAliveSpottable(cand))
+                    continue;
+
+                Vector3 candPos = cand.GetCenterOfUnit();
+                Vector3 toCand = AiCore.VecSub(in candPos, in firePos);
+                float dist = AiCore.VecMag(in toCand);
+                if (dist < 10.0f || dist > 220.0f)
+                    continue;
+
+                Vector3 dirToCand = AiCore.VecScale(in toCand, 1.0f / dist);
+                if (loneButtonedUpArmor && AiCore.VecAngle(in curFireDir, in dirToCand) > 32.0f)
+                    continue;
+
+                if (!turret.CanShootInDirection(dirToCand, 1.0f))
+                    continue;
+
+                float angleAdj = Corvostudio.Weapons.BulletInstance.CalculateTrajectory(dist, bulletSpeed, bulletGrav, out bool canReach);
+                if (!canReach || !CanTurretSeeWithIntercom(turretAi, cand, canBypassGunSlitViaSpotter))
+                    continue;
+
+                _mgSweepCandBuf[sweepCount] = cand;
+                _mgSweepAngleBuf[sweepCount] = angleAdj;
+                sweepCount++;
+            }
+
+            if (sweepCount < 2)
+                return false;
+
+            int nextIdx = SelectNextMgSweepClusterIndex(sweepCount, vh.MgSweepCursor);
+            if (_mgSweepCandBuf[nextIdx].Pointer == vh.LastMgSweepTargetPtr)
+                nextIdx = (nextIdx + 1) % sweepCount;
+
+            vh.MgSweepCursor = nextIdx;
+            chosenTarget = _mgSweepCandBuf[nextIdx];
+            chosenAngleAdj = _mgSweepAngleBuf[nextIdx];
+            vh.LastMgSweepTargetPtr = chosenTarget.Pointer;
+            vh.NextMgSweepTime = now + 2.35f + ((AiCore.GetDeterministicHash(turretPtr, nextIdx) & 15) * 0.055f);
+            return true;
+        }
+
         private static bool CanTankShellIndoorTargetFacade(Turret turret, Vehicle veh, Spottable target)
         {
             if (turret == null || veh == null || veh.transform == null || !AiCore.IsValidAliveSpottable(target))
@@ -1164,23 +1265,7 @@ namespace EasyRed2HumanAI
                     if (!canReach)
                         continue;
 
-                    bool canDirectlySee;
-                    if (canBypassGunSlitViaSpotter)
-                    {
-                        VisionPatches.AllowCommanderIntercomFovBypass = true;
-                        try
-                        {
-                            canDirectlySee = turretAi.CanSee(cand);
-                        }
-                        finally
-                        {
-                            VisionPatches.AllowCommanderIntercomFovBypass = false;
-                        }
-                    }
-                    else
-                    {
-                        canDirectlySee = turretAi.CanSee(cand);
-                    }
+                    bool canDirectlySee = CanTurretSeeWithIntercom(turretAi, cand, canBypassGunSlitViaSpotter);
 
                     if (!canDirectlySee)
                     {
@@ -1221,6 +1306,46 @@ namespace EasyRed2HumanAI
                     bestCandidate = cand;
                     bestAngleAdj = angleAdj;
                     break; // Found a valid visible target in this cluster
+                }
+            }
+
+            if (combinedArms &&
+                !isIndirectOrArty &&
+                vh != null &&
+                (vh.IsTank || (!veh.IsTransportVehicle() && GetVehicleMaxHullArmorMm(veh) >= 12.0f)) &&
+                activeUfCandPtr == IntPtr.Zero &&
+                (bestCandidate == null || (!bestCandidate.IsWheeledVehicleOrTank() && !bestCandidate.IsAirVehicle())) &&
+                (curTarget == null || (!curTarget.IsWheeledVehicleOrTank() && !curTarget.IsAirVehicle())))
+            {
+                bool activeWeaponIsMg = !hasHeavyGun;
+                if (!activeWeaponIsMg)
+                {
+                    TurretGun tg = turret.TryCast<TurretGun>();
+                    TurretWeapon selW = tg != null ? tg.selectedWeapon : null;
+                    BulletData selBd = selW != null ? (selW.GetBulletDataFor(tg.selectedAmmo_id) ?? selW.BulletData) : null;
+                    if (selBd != null && selBd.caliber > 0.1f && selBd.caliber < 15.0f)
+                        activeWeaponIsMg = true;
+                }
+
+                if (activeWeaponIsMg &&
+                    TrySelectTankMgSweepTarget(
+                        turret,
+                        turretAi,
+                        vh,
+                        turretPtr,
+                        myFaction,
+                        firePos,
+                        curFireDir,
+                        bulletSpeed,
+                        bulletGrav,
+                        loneButtonedUpArmor,
+                        canBypassGunSlitViaSpotter,
+                        now,
+                        out Spottable sweepCand,
+                        out float sweepAngleAdj))
+                {
+                    bestCandidate = sweepCand;
+                    bestAngleAdj = sweepAngleAdj;
                 }
             }
 

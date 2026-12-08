@@ -63,6 +63,7 @@ $wqSmokeDedupPart = Slice-LinesBetween $wqLines '^\s*private struct RecentSmokeT
 
 $sqMapLines = Get-Content $sqMapFile
 $hqStructPart = Slice-LinesBetween $sqMapLines '^\s*internal const int HqMapNetMaxSquads\b' '^\s*private static HqMapNetSnapshot _hqNetSide0;' -2
+$hqCleanCallsignPart = Slice-LinesBetween $sqMapLines '^\s*internal static string CleanHqCallsign\(' '^\s*internal struct HqMacroCluster\b' -2
 $hqMacroStructPart = Slice-LinesBetween $sqMapLines '^\s*internal struct HqMacroCluster\b' '^\s*internal static void ClearHqMapNetCache\(' -2
 $hqPayloadPart = Slice-LinesBetween $sqMapLines '^\s*internal static string SerializeHqSnapshotPayload\(' '^\s*private static bool TryParseIntoExistingHqSnapshot\(' -2
 $hqMacroFnPart = Slice-LinesBetween $sqMapLines '^\s*internal static bool IsOffensiveMapRole\(' '^\s*private static Texture2D SliceAlphaTexture\(' -2
@@ -80,9 +81,11 @@ $turArmorScorePart = Slice-LinesBetween $turLines '^\s*internal static float Sco
 
 $gvLines = Get-Content $gvFile
 $gvAtSelPart = Slice-LinesBetween $gvLines '^\s*internal enum AtWeaponSwitchAction' '^\s*// Vanilla AI Fix: Handheld AT' -3
+$gvEscortCapPart = Slice-LinesBetween $gvLines '^\s*internal static float ComputeInfantryEscortTankSpeedCapKmh\(' '^\s*private static void ApplyTankMobilityAndEscortPacing\(' -2
 
 $caLines = Get-Content $caFile
 $caTurretWallPart = Slice-LinesBetween $caLines '^\s*internal static bool IsTurretDirectFireBlockedByWall\(' '^\s*internal static bool ShouldBlockTurretFriendlyFire\(' -2
+$caMgSweepPart = Slice-LinesBetween $caLines '^\s*internal static int SelectNextMgSweepClusterIndex\(' '^\s*private static bool CanTurretSeeWithIntercom\(' -2
 $caTurretFfPart = Slice-LinesBetween $caLines '^\s*private static bool IsFriendlySoldierInTurretFireDanger\(' '^\s*\[HarmonyPatch\(typeof\(Squad\),' -2
 
 $locLines = Get-Content $locFile
@@ -105,6 +108,7 @@ $stLofPart = Slice-LinesBetween $stLines '^\s*private static bool HasClearLineOf
 $stHvtPart = Slice-LinesBetween $stLines '^\s*internal static bool DoesFactionTargetUnarmedMedics\(' '^\s*internal static void TryUpdateSquadBuildingStrongpoint\(' -2
 $stSettlePart = Slice-LinesBetween $stLines '^\s*internal static float ComputeCoverSettleDuration\(' '^\s*internal static bool IsCoverSpotVantageOrWindow\(' -2
 $stReactDelayPart = Slice-LinesBetween $stLines '^\s*internal static float EvaluateInfantrySightReactionDelay\(' '^\s*\[HarmonyPatch\(typeof\(SoldierAI\), nameof\(SoldierAI\.RotateAndFireToward\)\)\]' -4
+$stPartialExposurePart = Slice-LinesBetween $stLines '^\s*internal static float ComputePartialExposureSpreadMultiplier\(' '^\s*private static void RecordExposedOverWallAim\(' -2
 
 $tnLines = Get-Content $tnFile
 $tnEnemyHealSafetyPart = Slice-LinesBetween $tnLines '^\s*internal static bool EvaluateMedicConfidentlySafeForEnemyHeal\(' '^\s*internal static bool IsMedicConfidentlySafeToHealEnemy\(' -2
@@ -231,6 +235,26 @@ if ($thmRaw -notmatch 'EvaluateGrenadeFriendlyClearance\(' -or
 }
 if ($vetRaw -notmatch 'Soldier_Throw_Patch[\s\S]*?AiCore\.TryGetThrowablePrefabInfo\(') {
     throw "Regression: VeterancyAndPersonalities.cs Soldier_Throw_Patch must scale safety radius via AiCore.TryGetThrowablePrefabInfo!"
+}
+$dsPath = Join-Path $workspace "src\EasyRed2AI\Modules\ImmersionAndQoL\DeathScreenAndAttribution.cs"
+$dsRaw = Get-Content $dsPath -Raw
+if ($dsRaw -notmatch 'DeathPanel_IsSkipping_Patch' -or
+    $pluginRaw -notmatch 'SafePatch\(typeof\(VeteranAndTacticsPatches\.DeathPanel_IsSkipping_Patch\)\)') {
+    throw "Regression: DeathPanel_IsSkipping_Patch must be defined in DeathScreenAndAttribution.cs and registered via SafePatch in Plugin.cs!"
+}
+if ($cqbText -notmatch 'ItemGrenade_ActivateGrenade_Patch[\s\S]{0,1200}!AiCore\.IsAnyHumanPlayerSoldier\(__0\)') {
+    throw "Regression: CloseCombatAndSupport.cs ItemGrenade_ActivateGrenade_Patch must skip wall-pullback for human players!"
+}
+if ($stRaw -notmatch '_microCoverFanAngles' -or
+    $stRaw -notmatch 'TryFindProceduralMicroCoverSpot[\s\S]{0,800}FastDeltaTime\s*>\s*0\.032f' -or
+    $stRaw -notmatch 'TryFindProceduralMicroCoverSpot[\s\S]{0,1000}_microCoverCallsThisFrame\s*>=\s*2') {
+    throw "Regression: StanceAndCoverTactics.cs TryFindProceduralMicroCoverSpot must use cached _microCoverFanAngles, dt guard, and per-frame cap!"
+}
+$sqMapRaw = Get-Content $sqMapFile -Raw
+if ($sqMapRaw -match 'DrawMapAtlasStrip' -or
+    $sqMapRaw -notmatch 'DrawMapRouteGraphic[\s\S]{0,400}ClipSegmentToRect' -or
+    $sqMapRaw -notmatch 'CleanHqCallsign\(') {
+    throw "Regression: SquadMapAndWorldMarkers.cs must use modular clipped DrawMapRouteGraphic (without DrawMapAtlasStrip) and CleanHqCallsign!"
 }
 if ($wqRaw -match 'EnsureWorldSnapshot[\s\S]*?(?:IsPlayer\s*=\s*u\.IsPlayer\(\)|bool\s+isHuman\s*=\s*u\.IsPlayer\(\))') {
     throw "Regression: AiCore.WorldQuery.cs EnsureWorldSnapshot must use IsAnyHumanPlayerSoldier(...) instead of raw u.IsPlayer()!"
@@ -1106,7 +1130,9 @@ $balOverPenPart
 $balArmorModPart
 $turArmorScorePart
 $gvAtSelPart
+$gvEscortCapPart
 $caTurretWallPart
+$caMgSweepPart
 $caTurretFfPart
 $ffWallPart
 $ffConePart
@@ -1118,12 +1144,14 @@ $stLofPart
 $stHvtPart
 $stSettlePart
 $stReactDelayPart
+$stPartialExposurePart
 $locVaultArcPart
 $locCloseFlankPart
 $locAntiClipPart
 $ccAnglesPart
 $ccBallisticPart
 $hqStructPart
+$hqCleanCallsignPart
 $hqMacroStructPart
         private static readonly StringBuilder _hqNetSb = new StringBuilder(512);
 $hqPayloadPart
@@ -3080,6 +3108,34 @@ $hqMacroFnPart
                         "11S ShouldRejectAntiClipVerticalPop failed to reject +0.65m upward barrier pop!");
                     Assert(VeteranAndTacticsPatches.ShouldRejectAntiClipVerticalPop(acPrev, new Vector3(10.45f, 5.10f, 10.00f)),
                         "11S ShouldRejectAntiClipVerticalPop failed to reject 0.45m sideways barrier pop!");
+
+                    // 11T. v1.1.4 M-Map Callsign Cleanup, Doorway-Peek Spread & Tank Armor Behavior Helpers
+                    Assert(VeteranAndTacticsPatches.CleanHqCallsign("Baker Squad") == "Baker" &&
+                           VeteranAndTacticsPatches.CleanHqCallsign("George Squad") == "George" &&
+                           VeteranAndTacticsPatches.CleanHqCallsign("  Alpha Platoon  ") == "Alpha" &&
+                           VeteranAndTacticsPatches.CleanHqCallsign("") == "SQ",
+                        "11T CleanHqCallsign did not strip Squad/Platoon suffixes or handle empty names cleanly!");
+
+                    float peekClose = VeteranAndTacticsPatches.ComputePartialExposureSpreadMultiplier(10f, isRapidAutoWeapon: true);
+                    float peekMidRifle = VeteranAndTacticsPatches.ComputePartialExposureSpreadMultiplier(28f, isRapidAutoWeapon: false);
+                    float peekMidAuto = VeteranAndTacticsPatches.ComputePartialExposureSpreadMultiplier(28f, isRapidAutoWeapon: true);
+                    Assert(Mathf.Abs(peekClose - 1.0f) < 1e-4f && peekMidRifle > 1.25f && peekMidAuto > peekMidRifle,
+                        $"11T ComputePartialExposureSpreadMultiplier unexpected curve (close={peekClose:F2}, midRifle={peekMidRifle:F2}, midAuto={peekMidAuto:F2})!");
+
+                    Assert(VeteranAndTacticsPatches.SelectNextMgSweepClusterIndex(3, 0) == 1 &&
+                           VeteranAndTacticsPatches.SelectNextMgSweepClusterIndex(3, 1) == 2 &&
+                           VeteranAndTacticsPatches.SelectNextMgSweepClusterIndex(3, 2) == 0 &&
+                           VeteranAndTacticsPatches.SelectNextMgSweepClusterIndex(1, 5) == 0,
+                        "11T SelectNextMgSweepClusterIndex failed cyclic MG target sweep wrap-around!");
+
+                    float usEscort = VeteranAndTacticsPatches.ComputeInfantryEscortTankSpeedCapKmh(2, hasEnemyNearby: true, VeteranAndTacticsPatches.NationSpecialKind.UsFireSupportPrep);
+                    float deEscort2 = VeteranAndTacticsPatches.ComputeInfantryEscortTankSpeedCapKmh(2, hasEnemyNearby: true, VeteranAndTacticsPatches.NationSpecialKind.GermanyBlitzkrieg);
+                    float deEscort3 = VeteranAndTacticsPatches.ComputeInfantryEscortTankSpeedCapKmh(3, hasEnemyNearby: true, VeteranAndTacticsPatches.NationSpecialKind.GermanyBlitzkrieg);
+                    float jpEscort = VeteranAndTacticsPatches.ComputeInfantryEscortTankSpeedCapKmh(3, hasEnemyNearby: true, VeteranAndTacticsPatches.NationSpecialKind.JapanLastStandBanzai);
+                    Assert(usEscort > 6.5f && usEscort < 9.0f &&
+                           deEscort2 == 0f && deEscort3 > usEscort &&
+                           jpEscort == 0f,
+                        $"11T ComputeInfantryEscortTankSpeedCapKmh doctrine mismatch (us={usEscort:F1}, de2={deEscort2:F1}, de3={deEscort3:F1}, jp={jpEscort:F1})!");
                 }
                 finally
                 {

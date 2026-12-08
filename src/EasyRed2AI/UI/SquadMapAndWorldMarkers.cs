@@ -1140,18 +1140,34 @@ namespace EasyRed2HumanAI
         private const int HqAtlasW = 512;
         private const int HqAtlasH = 768;
         private const int HqAtlasIconSize = 128;
-        private const int HqAtlasStripH = 64;
         private const int TexIdxArrowSolid = 0;
         private const int TexIdxArrowDotted = 1;
         private const int TexIdxGarrison = 2;
         private const int TexIdxInfantryBox = 3;
         private const int TexIdxBuilding = 4;
         private const int TexIdxAnvilArch = 5;
-        private const int TexIdxStripAdvance = 6;
-        private const int TexIdxStripFlank = 7;
-        private const int TexIdxStripAnvil = 8;
-        private const int TexIdxStripWithdraw = 9;
         internal const float HqMapZoomInScaleThreshold = 1.65f;
+
+        internal static string CleanHqCallsign(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+                return "SQ";
+
+            string s = raw.Trim();
+            string[] suffixes = { " Squad", " Platoon", " Section", " Team" };
+            for (int i = 0; i < suffixes.Length; i++)
+            {
+                if (s.Length > suffixes[i].Length && s.EndsWith(suffixes[i], StringComparison.OrdinalIgnoreCase))
+                {
+                    s = s.Substring(0, s.Length - suffixes[i].Length).TrimEnd();
+                    break;
+                }
+            }
+
+            if (s.Length == 0)
+                return "SQ";
+            return s.Length > 10 ? s.Substring(0, 10) : s;
+        }
 
         internal struct HqMacroCluster
         {
@@ -1282,7 +1298,7 @@ namespace EasyRed2HumanAI
 
                     snap.Squads[parsedCount++] = new HqMapNetSquadEntry
                     {
-                        Callsign = cols[0],
+                        Callsign = CleanHqCallsign(cols[0]),
                         Role = (roleInt >= 0 && roleInt <= (int)HqMapNetRoleCode.Withdraw)
                             ? (HqMapNetRoleCode)(byte)roleInt
                             : HqMapNetRoleCode.Advance,
@@ -1331,8 +1347,13 @@ namespace EasyRed2HumanAI
             for (int i = 0; i < sqTotal && snap.SquadCount < HqMapNetMaxSquads; i++)
             {
                 ref AiCore.SquadSnapshot sqSnap = ref worldSquads[i];
-                if (sqSnap.UnitCount <= 0 || sqSnap.Ref == null || sqSnap.RefOnPlane)
+                if (sqSnap.UnitCount <= 0 ||
+                    sqSnap.Ref == null ||
+                    sqSnap.RefOnPlane ||
+                    sqSnap.ActiveVehicleMarkerKind == AiCore.VehicleMarkerKindPlane)
+                {
                     continue;
+                }
                 if (EmergentRuntimeBridge.ResolveSideIndex(sqSnap.Faction) != sideIdx)
                     continue;
 
@@ -1389,11 +1410,7 @@ namespace EasyRed2HumanAI
                     tgt = candTgt;
                 }
 
-                string cs = AiCore.FormatSquadPhoneticCallsign(sqSnap.Ref);
-                if (string.IsNullOrEmpty(cs))
-                    cs = "SQ";
-                else if (cs.Length > 10)
-                    cs = cs.Substring(0, 10);
+                string cs = CleanHqCallsign(AiCore.FormatSquadPhoneticCallsign(sqSnap.Ref));
 
                 snap.Squads[snap.SquadCount++] = new HqMapNetSquadEntry
                 {
@@ -1789,7 +1806,7 @@ namespace EasyRed2HumanAI
                             return null;
                     }
 
-                    var textures = new Texture2D[10];
+                    var textures = new Texture2D[6];
                     // Top 4x4 grid (row 0 = top-down, converted to Unity bottom-up Y)
                     textures[TexIdxArrowSolid] = SliceAlphaTexture(raw, 0 * HqAtlasIconSize, HqAtlasH - 1 * HqAtlasIconSize, HqAtlasIconSize, HqAtlasIconSize);
                     textures[TexIdxArrowDotted] = SliceAlphaTexture(raw, 1 * HqAtlasIconSize, HqAtlasH - 1 * HqAtlasIconSize, HqAtlasIconSize, HqAtlasIconSize);
@@ -1797,11 +1814,6 @@ namespace EasyRed2HumanAI
                     textures[TexIdxInfantryBox] = SliceAlphaTexture(raw, 1 * HqAtlasIconSize, HqAtlasH - 2 * HqAtlasIconSize, HqAtlasIconSize, HqAtlasIconSize);
                     textures[TexIdxBuilding] = SliceAlphaTexture(raw, 2 * HqAtlasIconSize, HqAtlasH - 2 * HqAtlasIconSize, HqAtlasIconSize, HqAtlasIconSize);
                     textures[TexIdxAnvilArch] = SliceAlphaTexture(raw, 3 * HqAtlasIconSize, HqAtlasH - 2 * HqAtlasIconSize, HqAtlasIconSize, HqAtlasIconSize);
-                    // Bottom 4 full-width 512x64 hand-drawn route strips
-                    textures[TexIdxStripAdvance] = SliceAlphaTexture(raw, 0, (3 - 0) * HqAtlasStripH, HqAtlasW, HqAtlasStripH);
-                    textures[TexIdxStripFlank] = SliceAlphaTexture(raw, 0, (3 - 1) * HqAtlasStripH, HqAtlasW, HqAtlasStripH);
-                    textures[TexIdxStripAnvil] = SliceAlphaTexture(raw, 0, (3 - 2) * HqAtlasStripH, HqAtlasW, HqAtlasStripH);
-                    textures[TexIdxStripWithdraw] = SliceAlphaTexture(raw, 0, (3 - 3) * HqAtlasStripH, HqAtlasW, HqAtlasStripH);
                     _mapIconTextures = textures;
                 }
             }
@@ -1838,46 +1850,6 @@ namespace EasyRed2HumanAI
                 // Subtle parchment/cream halo underneath so dark grease-pencil ink remains clear over map contour shading
                 GUI.color = new Color(HqColHalo.r, HqColHalo.g, HqColHalo.b, HqColHalo.a * tint.a * 0.72f);
                 GUI.DrawTexture(new Rect(r.x + 1.0f, r.y + 1.0f, r.width, r.height), tex);
-
-                GUI.color = tint;
-                GUI.DrawTexture(r, tex);
-            }
-            finally
-            {
-                GUI.matrix = prevMatrix;
-                GUI.color = prevCol;
-            }
-        }
-
-        private static void DrawMapAtlasStrip(
-            Texture2D[] iconTexs,
-            Vector2 localFrom,
-            Vector2 localTo,
-            float stripHeightPx,
-            int texIdx,
-            Color tint)
-        {
-            if (iconTexs == null || (uint)texIdx >= (uint)iconTexs.Length)
-                return;
-            Texture2D tex = iconTexs[texIdx];
-            Vector2 delta = localTo - localFrom;
-            float len = delta.magnitude;
-            if (tex == null || len < 4.0f)
-                return;
-
-            Vector2 mid = (localFrom + localTo) * 0.5f;
-            float ang = Mathf.Atan2(delta.y, delta.x) * Mathf.Rad2Deg;
-            Rect r = new Rect(mid.x - len * 0.5f, mid.y - stripHeightPx * 0.5f, len, stripHeightPx);
-
-            Matrix4x4 prevMatrix = GUI.matrix;
-            Color prevCol = GUI.color;
-            try
-            {
-                if (Mathf.Abs(ang) > 0.2f)
-                    GUIUtility.RotateAroundPivot(ang, mid);
-
-                GUI.color = new Color(HqColHalo.r, HqColHalo.g, HqColHalo.b, HqColHalo.a * tint.a * 0.72f);
-                GUI.DrawTexture(new Rect(r.x + 1.2f, r.y + 1.2f, r.width, r.height), tex);
 
                 GUI.color = tint;
                 GUI.DrawTexture(r, tex);
@@ -1933,6 +1905,29 @@ namespace EasyRed2HumanAI
             }
         }
 
+        private static void DrawMapArrowHead(Vector2 tip, Vector2 dir, Rect localBounds, float width, float headLen, Color color)
+        {
+            Vector2 back = -dir * headLen;
+            Vector2 perp = new Vector2(-dir.y, dir.x) * (headLen * 0.52f);
+            Vector2 wingA = tip + back + perp;
+            Vector2 wingB = tip + back - perp;
+            Color haloCol = new Color(HqColHalo.r, HqColHalo.g, HqColHalo.b, HqColHalo.a * color.a);
+
+            Vector2 hA0 = tip; Vector2 hA1 = wingA;
+            if (ClipSegmentToRect(ref hA0, ref hA1, localBounds))
+            {
+                DrawScreenLine(hA0, hA1, width + 1.7f, haloCol);
+                DrawScreenLine(hA0, hA1, width + 0.2f, color);
+            }
+
+            Vector2 hB0 = tip; Vector2 hB1 = wingB;
+            if (ClipSegmentToRect(ref hB0, ref hB1, localBounds))
+            {
+                DrawScreenLine(hB0, hB1, width + 1.7f, haloCol);
+                DrawScreenLine(hB0, hB1, width + 0.2f, color);
+            }
+        }
+
         private static void DrawMapRouteGraphic(
             Vector2 localFrom,
             Vector2 localTo,
@@ -1948,62 +1943,67 @@ namespace EasyRed2HumanAI
             if (!ClipSegmentToRect(ref cp0, ref cp1, localBounds))
                 return;
 
-            Vector2 delta = localTo - localFrom;
-            float len = delta.magnitude;
-            if (len < 6.0f)
+            Vector2 cDelta = cp1 - cp0;
+            float cLen = cDelta.magnitude;
+            if (cLen < 6.0f)
                 return;
 
             bool isDashed = role == HqMapNetRoleCode.Withdraw || role == HqMapNetRoleCode.Anvil;
+            bool tipInside = localBounds.Contains(localTo);
 
-            if (iconTexs != null && len >= 34.0f)
+            // Very short on-screen stubs inside bounds can use the crisp unstretched atlas glyph when available.
+            if (iconTexs != null && tipInside && cLen < 24.0f)
             {
-                int stripTexIdx;
-                float stripH;
-                if (role == HqMapNetRoleCode.Flank)
-                {
-                    stripTexIdx = TexIdxStripFlank;
-                    stripH = Mathf.Clamp(len * 0.22f, 20f, 44f);
-                }
-                else if (role == HqMapNetRoleCode.Anvil)
-                {
-                    stripTexIdx = TexIdxStripAnvil;
-                    stripH = Mathf.Clamp(len * 0.16f, 16f, 32f);
-                }
-                else if (role == HqMapNetRoleCode.Withdraw)
-                {
-                    stripTexIdx = TexIdxStripWithdraw;
-                    stripH = Mathf.Clamp(len * 0.16f, 16f, 32f);
-                }
-                else
-                {
-                    stripTexIdx = TexIdxStripAdvance;
-                    stripH = Mathf.Clamp(len * 0.16f, 18f, 34f);
-                }
-
-                if (width >= 2.5f)
-                    stripH *= 1.15f;
-
-                DrawMapAtlasStrip(iconTexs, localFrom, localTo, stripH, stripTexIdx, roleCol);
-                return;
-            }
-
-            if (iconTexs != null && len >= 10.0f)
-            {
-                Vector2 mid = (localFrom + localTo) * 0.5f;
-                float ang = Mathf.Atan2(delta.y, delta.x) * Mathf.Rad2Deg;
-                float spriteSz = Mathf.Clamp(Mathf.Max(len, arrowSpriteSize), 16f, 32f);
+                Vector2 mid = (cp0 + cp1) * 0.5f;
+                float ang = Mathf.Atan2(cDelta.y, cDelta.x) * Mathf.Rad2Deg;
+                float spriteSz = Mathf.Clamp(Mathf.Min(cLen + 4f, arrowSpriteSize), 15f, 24f);
                 DrawMapAtlasSprite(iconTexs, mid, spriteSz, ang, isDashed ? TexIdxArrowDotted : TexIdxArrowSolid, roleCol);
                 return;
             }
 
-            if (isDashed)
+            Vector2 cDir = cDelta / cLen;
+            Vector2 tipDir = cDir;
+
+            if (role == HqMapNetRoleCode.Flank && cLen >= 28.0f)
             {
-                DrawClippedGreaseLine(cp0, cp1, localBounds, width, roleCol, dashed: true);
-                return;
+                // Draw a subtle modular 3-segment curved arc cleanly clipped within localBounds.
+                Vector2 center = localBounds.center;
+                Vector2 midPt = (cp0 + cp1) * 0.5f;
+                Vector2 perp = new Vector2(-cDir.y, cDir.x);
+                if (Vector2.Dot(perp, midPt - center) < 0f)
+                    perp = -perp;
+
+                float bow = Mathf.Clamp(cLen * 0.14f, 6.0f, 18.0f);
+                Vector2 ctrl = new Vector2(
+                    Mathf.Clamp(midPt.x + perp.x * bow, localBounds.xMin + 3f, localBounds.xMax - 3f),
+                    Mathf.Clamp(midPt.y + perp.y * bow, localBounds.yMin + 3f, localBounds.yMax - 3f));
+
+                Vector2 prev = cp0;
+                for (int seg = 1; seg <= 3; seg++)
+                {
+                    float t = seg / 3.0f;
+                    float omt = 1.0f - t;
+                    Vector2 pt = (omt * omt) * cp0 + (2.0f * omt * t) * ctrl + (t * t) * cp1;
+                    DrawClippedGreaseLine(prev, pt, localBounds, width, roleCol, dashed: false);
+                    if (seg == 3)
+                    {
+                        Vector2 lastSeg = pt - prev;
+                        if (lastSeg.sqrMagnitude > 4.0f)
+                            tipDir = lastSeg.normalized;
+                    }
+                    prev = pt;
+                }
+            }
+            else
+            {
+                DrawClippedGreaseLine(cp0, cp1, localBounds, width, roleCol, dashed: isDashed);
             }
 
-            DrawScreenLine(cp0, cp1, width + 1.6f, HqColHalo);
-            DrawScreenArrow(cp0, cp1, width, roleCol);
+            if (tipInside && cLen >= 10.0f)
+            {
+                float headLen = Mathf.Clamp(cLen * 0.22f, 7.5f, 13.0f);
+                DrawMapArrowHead(cp1, tipDir, localBounds, width, headLen, roleCol);
+            }
         }
 
         private static RectTransform ResolveMinimapViewportRectTransform(MiniMapGUI mm)

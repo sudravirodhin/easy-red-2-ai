@@ -287,7 +287,7 @@ namespace EasyRed2HumanAI
 
             for (int i = 0; i < 2; i++)
             {
-                Vector3 cand = Vector3.Lerp(torsoPos, spotPos, i == 0 ? 0.80f : 0.90f);
+                Vector3 cand = Vector3.Lerp(torsoPos, spotPos, i == 0 ? 0.75f : 0.88f);
                 if (IsMuzzleBlockedByWall(shooter, cand, distToTarget))
                     continue;
 

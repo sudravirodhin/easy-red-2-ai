@@ -190,6 +190,9 @@ namespace EasyRed2HumanAI
         private static float _deathPanelHoldUntilUnscaledTime;
         private static float _deathPanelCleanupUntilUnscaledTime;
         private static IntPtr _deathPanelVictimPtr;
+        private static bool _deathPanelSawLightsOut;
+        private static bool _deathPanelSkipLatched;
+        private static float _deathPanelSkipLatchedUntil;
         private static int _deathPanelVictimViewId;
         private static Soldier _deathPanelVictimRef;
         private static string _deathPanelBaseYearLine;
@@ -2681,6 +2684,40 @@ namespace EasyRed2HumanAI
             }
         }
 
+        [HarmonyPatch(typeof(DeathPanel), nameof(DeathPanel.IsSkipping))]
+        public static class DeathPanel_IsSkipping_Patch
+        {
+            public static void Postfix(ref bool __result)
+            {
+                try
+                {
+                    if (!VisionConfig.EnableMod.Value || !VisionConfig.EnableDeathScreenAttribution.Value || !_deathPanelSkipLatched)
+                        return;
+
+                    float now = Time.unscaledTime;
+                    if (now > _deathPanelSkipLatchedUntil ||
+                        RespawnPanel.GUIenabled ||
+                        !AiCore.IsUnityAlive(BattleManager.instance))
+                    {
+                        _deathPanelSkipLatched = false;
+                        _deathPanelSkipLatchedUntil = 0f;
+                        return;
+                    }
+
+                    Soldier cur = Soldier.CurrentControlledSoldierOrNull();
+                    if (cur != null && cur.IsAlive && cur.Pointer != _deathPanelVictimPtr)
+                    {
+                        _deathPanelSkipLatched = false;
+                        _deathPanelSkipLatchedUntil = 0f;
+                        return;
+                    }
+
+                    __result = true;
+                }
+                catch { }
+            }
+        }
+
         private static void ActivateInstantDeathPanel(DeathPanel dp, IntPtr victimPtr)
         {
             if (dp == null)
@@ -2709,6 +2746,9 @@ namespace EasyRed2HumanAI
             _deathPanelHoldUntilUnscaledTime = Time.unscaledTime + 5.5f;
             _deathPanelCleanupUntilUnscaledTime = Time.unscaledTime + 15.0f;
             _deathPanelVictimPtr = victimPtr;
+            _deathPanelSawLightsOut = ModCompat.IsDeathScreenEffectActive();
+            _deathPanelSkipLatched = false;
+            _deathPanelSkipLatchedUntil = 0f;
 
             ApplyDeathPanelAlpha(dp, 1.0f);
         }
@@ -2742,6 +2782,9 @@ namespace EasyRed2HumanAI
             _deathPanelCleanupUntilUnscaledTime = 0f;
             _deathPanelVictimViewId = 0;
             _deathPanelVictimRef = null;
+            _deathPanelSawLightsOut = false;
+            _deathPanelSkipLatched = false;
+            _deathPanelSkipLatchedUntil = 0f;
             if (dp == null)
                 return;
 
@@ -2785,27 +2828,54 @@ namespace EasyRed2HumanAI
             if (anim != null && anim.isPlaying)
                 anim.Stop();
 
-            if (now < _deathPanelHoldUntilUnscaledTime)
+            float elapsed = now - _deathPanelShowStartUnscaledTime;
+            bool lightsOutActive = ModCompat.IsDeathScreenEffectActive();
+            if (RespawnPanel.GUIenabled)
             {
-                float elapsed = now - _deathPanelShowStartUnscaledTime;
+                ActiveDeathAttributionExpireTime = 0f;
+                FinishInstantDeathPanel(dp);
+                return;
+            }
 
-                if (elapsed > 0.35f)
+            if (elapsed > 0.35f)
+            {
+                Soldier cur = Soldier.CurrentControlledSoldierOrNull();
+                if (cur != null && cur.IsAlive && cur.Pointer != _deathPanelVictimPtr)
                 {
-                    Soldier cur = Soldier.CurrentControlledSoldierOrNull();
-                    if (cur != null && cur.IsAlive && cur.Pointer != _deathPanelVictimPtr)
-                    {
-                        // Player has taken control of a new living soldier -> dismiss immediately
-                        _deathPanelHoldUntilUnscaledTime = now;
-                    }
-                    else if (elapsed > 1.5f && DeathPanel.IsSkipping())
-                    {
-                        // Player explicitly held Skip after 1.5s -> fade out smoothly
-                        _deathPanelHoldUntilUnscaledTime = Mathf.Min(_deathPanelHoldUntilUnscaledTime, now + 0.35f);
-                    }
+                    ActiveDeathAttributionExpireTime = 0f;
+                    FinishInstantDeathPanel(dp);
+                    return;
+                }
+
+                if (!lightsOutActive && elapsed > 0.45f && !_deathPanelSkipLatched && DeathPanel.IsSkipping())
+                {
+                    // Latch skip once Spacebar is held so releasing early never drops timeScale back to slow-mo with a locked cursor.
+                    _deathPanelSkipLatched = true;
+                    _deathPanelSkipLatchedUntil = now + 7.5f;
                 }
             }
 
-            if (now < _deathPanelHoldUntilUnscaledTime)
+            if (lightsOutActive)
+            {
+                _deathPanelSawLightsOut = true;
+                _deathPanelCleanupUntilUnscaledTime = Mathf.Max(_deathPanelCleanupUntilUnscaledTime, now + 5.0f);
+                ApplyDeathPanelAlpha(dp, 1.0f);
+                return;
+            }
+            else if (_deathPanelSawLightsOut)
+            {
+                ActiveDeathAttributionExpireTime = 0f;
+                FinishInstantDeathPanel(dp);
+                return;
+            }
+
+            if (elapsed < 8.5f)
+            {
+                // Hold readable obituary smoothly until RespawnPanel actually opens and unlocks the cursor.
+                _deathPanelHoldUntilUnscaledTime = Mathf.Max(_deathPanelHoldUntilUnscaledTime, now + 0.5f);
+                ApplyDeathPanelAlpha(dp, 1.0f);
+            }
+            else if (now < _deathPanelHoldUntilUnscaledTime)
             {
                 float remaining = _deathPanelHoldUntilUnscaledTime - now;
                 float alpha = remaining < 0.45f ? Mathf.Clamp01(remaining / 0.45f) : 1.0f;

@@ -2808,7 +2808,11 @@ namespace EasyRed2HumanAI
                         grenRb.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
                     }
 
-                    if (__0 != null && __0.Pointer != IntPtr.Zero && __0.transform != null && __instance.transform != null)
+                    if (__0 != null &&
+                        __0.Pointer != IntPtr.Zero &&
+                        !AiCore.IsAnyHumanPlayerSoldier(__0) &&
+                        __0.transform != null &&
+                        __instance.transform != null)
                     {
                         float originH = __0.m_pose == SoldierPose.Prone ? 0.45f : (__0.m_pose == SoldierPose.Crouch ? 1.00f : 1.35f);
                         Vector3 originPos = __0.transform.position + Vector3.up * originH;

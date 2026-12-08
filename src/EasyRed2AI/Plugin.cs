@@ -33,13 +33,15 @@ namespace EasyRed2HumanAI
     [BepInDependency("com.stixsworldhd.easyred2.ungodlygfx", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("com.stixsworldhd.easyred2.killstreakannouncer", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("easyred2.customaudio", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("liam.easyred2.audio.workbench", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("er2.deathscreen.effect", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("com.er2.modmanager", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("er2.modmanager", BepInDependency.DependencyFlags.SoftDependency)]
     public class Plugin : BasePlugin
     {
         public const string PluginGuid = "com.antigravity.easyred2.humanai";
         public const string PluginName = "Easy Red 2 - Battle Hardened";
-        public const string PluginVersion = "1.1.3";
+        public const string PluginVersion = "1.1.4";
 
         internal static Plugin Instance;
         internal static new ManualLogSource Log;
@@ -190,6 +192,7 @@ namespace EasyRed2HumanAI
             SafePatch(typeof(VeteranAndTacticsPatches.Explosion_CreateExplosion_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Bullet_BulletDamage_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.DeathPanel_ShowDeath_Patch));
+            SafePatch(typeof(VeteranAndTacticsPatches.DeathPanel_IsSkipping_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Soldier_ExtractDogTag_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.BodyPart_HitPart_Patch));
             if (ShouldUseSmartNativeDetour(allowNativeDetours, typeof(VeteranAndTacticsPatches.TurretAI_RefreshTargets_Patch)) &&

@@ -7,6 +7,7 @@ using BepInEx;
 using BepInEx.Configuration;
 using BepInEx.Logging;
 using BepInEx.Unity.IL2CPP;
+using HarmonyLib;
 
 namespace EasyRed2HumanAI
 {
@@ -50,6 +51,7 @@ namespace EasyRed2HumanAI
     {
         private const int BitCount = 18;
         private const string AiRescueGuid = "2ndarium.Rescue.System";
+        private const string DeathScreenEffectGuid = "er2.deathscreen.effect";
 
         private readonly struct ModRule
         {
@@ -155,6 +157,8 @@ namespace EasyRed2HumanAI
             new ModRule("com.stixsworldhd.easyred2.ungodlygfx", "UngodlyGFX", CompatModTier.CleanCompanion, CompatYieldFlags.None, "F8 (Master Toggle)"),
             new ModRule("com.stixsworldhd.easyred2.killstreakannouncer", "Killstreak", CompatModTier.CleanCompanion, CompatYieldFlags.None),
             new ModRule("easyred2.customaudio", "CustomAudio", CompatModTier.CleanCompanion, CompatYieldFlags.None),
+            new ModRule("liam.easyred2.audio.workbench", "Audio Workbench", CompatModTier.CleanCompanion, CompatYieldFlags.None, "F6/F7 (Config/Dogtags)"),
+            new ModRule(DeathScreenEffectGuid, "Lights-Out Death", CompatModTier.CleanCompanion, CompatYieldFlags.None, "F8 (Master Toggle)"),
             new ModRule("com.er2.modmanager", "ER2 Mod Manager", CompatModTier.CleanCompanion, CompatYieldFlags.None),
             new ModRule("er2.modmanager", "ER2 Mod Manager", CompatModTier.CleanCompanion, CompatYieldFlags.None)
         };
@@ -177,6 +181,10 @@ namespace EasyRed2HumanAI
         private static Func<int, bool> _aiRescueByEscortContains;
         private static Func<int> _aiRescueMedicCallsCount;
         private static Func<int, bool> _aiRescueMedicCallsContains;
+
+        // Live Lights-Out Death Effect bridge (zero-alloc static bool field access)
+        private static bool _hasDeathScreenEffectBridge;
+        private static AccessTools.FieldRef<bool> _deathScreenEffectActiveRef;
 
         public static bool HasHeavyOverhaul { get; private set; }
         public static int DetectedOtherModCount { get; private set; }
@@ -207,6 +215,7 @@ namespace EasyRed2HumanAI
             SkippedYieldedHotHooks = 0;
             BannerText = string.Empty;
             ResetAiRescueBridge();
+            ResetDeathScreenEffectBridge();
 
             RegisterEntryMappings();
 
@@ -215,6 +224,7 @@ namespace EasyRed2HumanAI
                 ruleMap[KnownModRules[i].Guid] = KnownModRules[i];
 
             PluginInfo aiRescuePlugin = null;
+            PluginInfo deathScreenPlugin = null;
 
             try
             {
@@ -251,6 +261,8 @@ namespace EasyRed2HumanAI
 
                             if (string.Equals(guid, AiRescueGuid, StringComparison.OrdinalIgnoreCase))
                                 aiRescuePlugin = pInfo;
+                            else if (string.Equals(guid, DeathScreenEffectGuid, StringComparison.OrdinalIgnoreCase))
+                                deathScreenPlugin = pInfo;
                         }
                         else
                         {
@@ -273,6 +285,8 @@ namespace EasyRed2HumanAI
 
             if (aiRescuePlugin != null)
                 TryBindAiRescueBridge(aiRescuePlugin, log);
+            if (deathScreenPlugin != null)
+                TryBindDeathScreenEffectBridge(deathScreenPlugin, log);
 
             RefreshActiveMask();
             _nativeDetoursYieldedAtStartup = IsYielded(CompatYieldFlags.NativeDetours);
@@ -468,24 +482,65 @@ namespace EasyRed2HumanAI
             _aiRescueMedicCallsContains = null;
         }
 
+        private static Assembly ResolvePluginAssembly(PluginInfo plugin, string assemblyPrefix)
+        {
+            Assembly asm = plugin?.Instance?.GetType().Assembly;
+            if (asm != null)
+                return asm;
+
+            Assembly[] loaded = AppDomain.CurrentDomain.GetAssemblies();
+            for (int i = 0; i < loaded.Length; i++)
+            {
+                string asmName = loaded[i].GetName().Name;
+                if (!string.IsNullOrEmpty(asmName) && asmName.StartsWith(assemblyPrefix, StringComparison.OrdinalIgnoreCase))
+                    return loaded[i];
+            }
+
+            return null;
+        }
+
+        private static void ResetDeathScreenEffectBridge()
+        {
+            _hasDeathScreenEffectBridge = false;
+            _deathScreenEffectActiveRef = null;
+        }
+
+        private static void TryBindDeathScreenEffectBridge(PluginInfo deathScreenPlugin, ManualLogSource log)
+        {
+            try
+            {
+                Assembly dsAsm = ResolvePluginAssembly(deathScreenPlugin, "ER2DeathScreenEffect");
+                if (dsAsm == null)
+                {
+                    log?.LogWarning("[ModCompat] Lights-Out Death Effect detected, but assembly could not be resolved for live bridge.");
+                    return;
+                }
+
+                Type effectType = dsAsm.GetType("ER2DeathScreenEffect.DeathScreenEffect", false);
+                FieldInfo activeField = effectType?.GetField("_active", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+                if (activeField == null || activeField.FieldType != typeof(bool))
+                {
+                    log?.LogWarning("[ModCompat] Lights-Out Death Effect missing ER2DeathScreenEffect.DeathScreenEffect._active; overlay sync inactive.");
+                    return;
+                }
+
+                _deathScreenEffectActiveRef = AccessTools.StaticFieldRefAccess<bool>(activeField);
+                _hasDeathScreenEffectBridge = _deathScreenEffectActiveRef != null;
+                if (_hasDeathScreenEffectBridge)
+                    log?.LogInfo("[ModCompat] Lights-Out Death Effect live bridge: ACTIVE (DeathPanel attribution preserved over blackout)");
+            }
+            catch (Exception ex)
+            {
+                ResetDeathScreenEffectBridge();
+                log?.LogWarning($"[ModCompat] Lights-Out Death Effect live bridge skipped: {ex.Message}");
+            }
+        }
+
         private static void TryBindAiRescueBridge(PluginInfo aiRescuePlugin, ManualLogSource log)
         {
             try
             {
-                Assembly rescueAsm = aiRescuePlugin?.Instance?.GetType().Assembly;
-                if (rescueAsm == null)
-                {
-                    Assembly[] loaded = AppDomain.CurrentDomain.GetAssemblies();
-                    for (int i = 0; i < loaded.Length; i++)
-                    {
-                        string asmName = loaded[i].GetName().Name;
-                        if (string.Equals(asmName, "AIRescueSystem", StringComparison.OrdinalIgnoreCase))
-                        {
-                            rescueAsm = loaded[i];
-                            break;
-                        }
-                    }
-                }
+                Assembly rescueAsm = ResolvePluginAssembly(aiRescuePlugin, "AIRescueSystem");
                 if (rescueAsm == null)
                 {
                     log?.LogWarning("[ModCompat] AI Rescue System detected in chainloader, but assembly could not be resolved for live bridge.");
@@ -556,6 +611,24 @@ namespace EasyRed2HumanAI
         public static bool IsYielded(CompatYieldFlags flag)
         {
             return (_activeYieldMask & flag) != 0u;
+        }
+
+        /// <summary>
+        /// Zero-alloc read of Lights-Out Death Effect's active blackout overlay state.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool IsDeathScreenEffectActive()
+        {
+            if (!_hasDeathScreenEffectBridge || !IsAutoCompatEnabled || _deathScreenEffectActiveRef == null)
+                return false;
+            try
+            {
+                return _deathScreenEffectActiveRef();
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

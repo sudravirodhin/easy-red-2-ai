@@ -5,6 +5,37 @@ For pre-compiled downloads, see **[GitHub Releases](https://github.com/sudraviro
 
 ---
 
+## `v1.1.4` — Death Screen / Lights-Out Sync, Doorway Peek Tuning, Modular `M`-Map Arrows & Armor Suppression/Escort
+
+### 1. Death Screen Spacebar-Skip Cursor Fix & First-Person Grenade Guard (`DeathScreenAndAttribution.cs`, `CloseCombatAndSupport.cs`, `Plugin.cs` — `TheCalcMan`)
+* Added `DeathPanel_IsSkipping_Patch` (`Postfix`) and Spacebar-skip latching in `MaintainInstantDeathPanel`: holding Spacebar (`elapsed > 0.45s`) latches skip speed cleanly until `RespawnPanel.GUIenabled` opens (or a living new soldier is controlled), and keeps our readable obituary onscreen until `RespawnPanel` actually opens — eliminating the cursor lock when Spacebar was released before vanilla `RespawnAfter` / `SlowDownTimeTemporerlyCR` finished.
+* Skipped `ItemGrenade.ActivateGrenade` right-hand wall-pullback for human players (`!AiCore.IsAnyHumanPlayerSoldier(__0)`) so first-person grenades always release cleanly from the player's hand viewmodel.
+
+### 2. *Lights-Out Death Effect* & *Audio Workbench* Live Companion Support (`ModCompat.cs`, `DeathScreenAndAttribution.cs`, `ConfigMenuAndHud.cs`, `Plugin.cs`)
+* Registered **Lights-Out Death Effect** (`er2.deathscreen.effect`, `CleanCompanion`, `Toggle` hotkey note) and zero-alloc `AccessTools.StaticFieldRefAccess<bool>` bridge reading `DeathScreenEffect._active`. When active, Battle Hardened holds `DeathPanel` kill attribution + soldier age cleanly at `alpha = 1.0f` over Lights-Out's pitch-black background, suppresses in-battle/standalone IMGUI overlays & toasts (`!menuOpen`), and dismisses cleanly when Lights-Out releases.
+* Registered **Easy Red 2 Audio Workbench** (`liam.easyred2.audio.workbench`, `CleanCompanion`, hotkey heads-up).
+
+### 3. Doorway-Pieing Partial-Exposure Aim Softening & Custom-Map Micro-Cover Throttling (`FriendlyFireAndYield.cs`, `StanceAndCoverTactics.cs`, `AiCore.cs` — `Animal Xavier`, `Ineloquent Reverie`)
+* Softened `TryResolveExposedOverWallAim` from `0.80–0.90` toward upper chest/collar (`0.75–0.88`) and added `ComputePartialExposureSpreadMultiplier` in `SoldierAI.ProcessAiAccuracy` (`+25%–+58%` spread beyond `12m`, stronger for full-auto SMGs/MGs) so bots suppress peeking doorways instead of lasering a tiny sliver at range.
+* Hoisted static `_microCoverFanAngles` and added a `dt <= 32ms` + max `2 calls/frame` cap inside `TryFindProceduralMicroCoverSpot` for smoother frame pacing on sparse custom Workshop maps.
+
+### 4. Zoomed `M`-Map Modular Clipped Routes & Clean Callsign Pills (`SquadMapAndWorldMarkers.cs` — `2ndarium`)
+* Replaced stretched raw-endpoint `DrawMapAtlasStrip` textures with modular viewport-clipped grease-pencil shafts (`DrawClippedGreaseLine` — solid `Push`, dashed `Anvil`/`Withdraw`, clipped 3-segment Bézier `Flank` curves) + haloed `DrawMapArrowHead` chevrons so zoomed arrows never escape map borders.
+* Added `CleanHqCallsign` across host and client snapshots (stripping trailing `" Squad"`/`" Platoon"`/`" Section"`/`" Team"` so labels show crisp `"Baker:PUSH"` / `"George:PUSH"` instead of truncated `"Baker Squa"`) and filtered `VehicleMarkerKindPlane` squads cleanly.
+
+### 5. Tank MG Sweeping Suppression & Infantry-Behind-Tank Escort Pacing (`CombinedArmsAndTurrets.cs`, `GroundVehicleTactics.cs`, `AiCore.cs` — `2ndary`)
+* Added `TrySelectTankMgSweepTarget` on hull/bow/pintle MGs and coax-active tank turrets: cycles across `2–4` visible enemy infantry positions in arc every `~2.35s–3.2s` to pin multiple peek lanes while yielding immediately to enemy vehicles or under-fire attackers.
+* Added `TryApplyInfantryEscortTankPacing` on `VehicleFastHandles`: when `>= 2` friendly on-foot infantry hug behind/beside an advancing tank, gently paces tank advance speed to doctrine-flavored escort tempo (US/UK deliberate `7.5/9.5 km/h`, German blitzkrieg `11.0/13.5 km/h` at `>= 3` infantry, USSR tank-desant `10.0/12.5 km/h`, IJA infantry-first no slowdown) without altering vanilla A* vehicle pathing or retreating repair-station speed.
+
+### Community Credits
+* Special thanks to **`TheCalcMan`** (Spacebar death-skip cursor lock & 1P grenade reports), **`2ndary`** (`M`-map modular arrow / pill feedback & tank MG sweeping / infantry-tank escort ideas), **`Animal Xavier`** (doorway-pieing accuracy feedback on Budapest/Shanghai), and **`Ineloquent Reverie`** (custom Workshop map frame-pacing stress test).
+
+### Release Status & Verification Receipts (`v1.1.4`)
+* **Release Status:** Passes all automated QA gates, static IL2CPP/leak audits, and `687`-battle deterministic simulations (`0` errors, `0` leaks, `0` dead config/state fields); **pending live human & Co-op playtest feedback**.
+* **Offline QA (`.\build.ps1 -Test` & `--review-map --section dead`):** `220` HarmonyPatch signatures (`0` mismatches), `20` NativeDetours (`0` mismatches), `9` Animator literals (`0` mismatches), `68` static `IntPtr` dicts & `25` sets (`0` leaks), `12` Co-op bot-RPC sites (`0` unthrottled), `0` IL2CPP footguns, `0` unread config keys & `0` low-ref state fields; `VerifyEmergentEngine` **`85/85`**, `VerifyPhysicsAndAcoustics` **`746` assertions (`0` failures)**, `687` simulated battles (`8,302,579` plans, `0/8` loss counters across `7,196` audits, `99.2%` plausible deaths), `Run-EmergentPathAudit` **`CRITICAL:0 HIGH:0 MEDIUM:0`**.
+
+---
+
 ## `v1.1.3` — Adaptive Grenade Ballistics, Anti-Clip Barrier Pop Guard & Dense-Urban Frame-Pacing Polish
 
 ### 1. Adaptive Grenade Ballistics & Dead-Target Recovery (`CloseCombatAndSupport.cs`, `ThreatMemoryAndWatchSectors.cs`, `VeterancyAndPersonalities.cs`, `AiCore.cs`, `AiCore.WorldQuery.cs` — `Animal Xavier`)

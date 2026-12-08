@@ -1,4 +1,4 @@
-# Easy Red 2: Battle Hardened (`v1.1.3`)
+# Easy Red 2: Battle Hardened (`v1.1.4`)
 *H.A.R.M. 3-Tier Emergent Decision Engine, Humanized Vision & Footstep Hearing, 9 Battle Atmosphere Directives, Asymmetric Danger Stamps, Radioman Intel Nets, 15-Minute Veterancy, 30 Personalities & Combined-Arms Overhaul*
 
 **Also shared on:** **[Nexus Mods](https://www.nexusmods.com/easyred2/mods/180)** · **[Steam Community Guide](https://steamcommunity.com/sharedfiles/filedetails/?id=3852152723)** · **[Steam Discussions](https://steamcommunity.com/app/1324780/discussions/0/564801369037487413/)** · **[Official ER2 Discord (`||mod-sharing`)](https://discord.com/channels/778000642932211752/1579279784632918086)**
@@ -49,7 +49,7 @@ Vanilla *Easy Red 2* puts **140+ infantry, tanks, halftracks, artillery, and air
 
 | Property | Details |
 | :--- | :--- |
-| **Target Branch** | Steam `public` (Default Branch) |
+| **Target Branch** | Steam `public` (Default Stable Branch; Beta branch YMMV) |
 | **Confirmed Game Version** | **Easy Red 2 — Game Build `921`** (Steam Build ID `26375879`, Unity `2022.3.62f3` IL2CPP x64) |
 | **Mod Loader** | **[BepInEx 6 Bleeding Edge (`BepInEx-Unity.IL2CPP-win-x64`, build `#791`+)](https://builds.bepinex.dev/projects/bepinex_be)** *(Windows, Linux/Steam Deck via Proton, & Experimental macOS)* |
 | **Last Confirmed Build & Suite Date** | **December 7, 2026** (`2026-12-07`) |
@@ -61,20 +61,20 @@ Download **[`Launch-BattleHardened.bat`](Launch-BattleHardened.bat)** (run it fr
 * Automatically locates your Steam `Easy Red 2` folder, checks GitHub Releases for the latest version (`SHA-256` & version verified in `< 1s`), updates `EasyRed2HumanAI.dll` only when a newer release is available (or installs the full `*-with-BepInEx.zip` bundle on a fresh vanilla install), and **launches *Easy Red 2* via Steam automatically**.
 * If you only want to update without launching the game, run **[`Update-BattleHardened.bat`](Update-BattleHardened.bat)** instead.
 
-### Option A: With BepInEx Included (`EasyRed2HumanAI-v1.1.3-with-BepInEx.zip`) — *For Manual Fresh Installs*
+### Option A: With BepInEx Included (`EasyRed2HumanAI-v1.1.4-with-BepInEx.zip`) — *For Manual Fresh Installs*
 Includes **[BepInEx 6.0.0-be.791 (Unity.IL2CPP-win-x64)](https://builds.bepinex.dev/projects/bepinex_be)**, the `.NET 6` runtime, Unity `2022.3.62` base libraries, pre-generated IL2CPP `interop` assemblies for Easy Red 2 Build `921`, `EasyRed2HumanAI.dll`, and `Launch-BattleHardened.bat` / `Update-BattleHardened.bat` (with no other third-party mods).
 1. Open your **Easy Red 2** installation folder (e.g. `Steam\steamapps\common\Easy Red 2`, where `Easy Red 2.exe` is located).
-2. Extract all contents of `EasyRed2HumanAI-v1.1.3-with-BepInEx.zip` directly into the `Easy Red 2` folder.
+2. Extract all contents of `EasyRed2HumanAI-v1.1.4-with-BepInEx.zip` directly into the `Easy Red 2` folder.
 3. Launch the game via Steam or `Launch-BattleHardened.bat`!
 
-### Option B: Without BepInEx / Plugin Only (`EasyRed2HumanAI-v1.1.3-Plugin-Only.zip` or `EasyRed2HumanAI.dll`)
+### Option B: Without BepInEx / Plugin Only (`EasyRed2HumanAI-v1.1.4-Plugin-Only.zip` or `EasyRed2HumanAI.dll`)
 For users who already have **[BepInEx 6 Bleeding Edge (`BepInEx-Unity.IL2CPP-win-x64`)](https://builds.bepinex.dev/projects/bepinex_be)** installed:
-1. Download `EasyRed2HumanAI-v1.1.3-Plugin-Only.zip` (or `EasyRed2HumanAI.dll` directly).
+1. Download `EasyRed2HumanAI-v1.1.4-Plugin-Only.zip` (or `EasyRed2HumanAI.dll` directly).
 2. Place `EasyRed2HumanAI.dll` into:
    ```text
    Easy Red 2\BepInEx\plugins\EasyRed2HumanAI.dll
    ```
-   *(Using **[Quartermaster - ER2 Mod Manager](https://www.nexusmods.com/easyred2/mods/107)**? Import `EasyRed2HumanAI-v1.1.3-Plugin-Only.zip` directly in Quartermaster's Mods tab—do not import `with-BepInEx.zip`.)*
+   *(Using **[Quartermaster - ER2 Mod Manager](https://www.nexusmods.com/easyred2/mods/107)**? Import `EasyRed2HumanAI-v1.1.4-Plugin-Only.zip` directly in Quartermaster's Mods tab—do not import `with-BepInEx.zip`.)*
 
 ### Linux & Steam Deck Setup (via Steam Proton)
 `EasyRed2HumanAI` works out of the box on **Linux Desktop** and **SteamOS / Steam Deck** with 100% Windows Co-op cross-play compatibility by running the Windows IL2CPP build under **Proton**:
@@ -83,16 +83,16 @@ For users who already have **[BepInEx 6 Bleeding Edge (`BepInEx-Unity.IL2CPP-win
    * Check **"Force the use of a specific Steam Play compatibility tool"** and select **Proton Experimental** or **Proton 9.0+**. Let Steam finish downloading `Easy Red 2.exe`.
 2. **Extract the Mod**:
    * Right-click **Easy Red 2** → **Manage** → **Browse local files** (`~/.steam/steam/steamapps/common/Easy Red 2/`).
-   * Extract **`EasyRed2HumanAI-v1.1.3-with-BepInEx.zip`** directly into that folder (`winhttp.dll`, `doorstop_config.ini`, `dotnet/`, and `BepInEx/` next to `Easy Red 2.exe`).
+   * Extract **`EasyRed2HumanAI-v1.1.4-with-BepInEx.zip`** directly into that folder (`winhttp.dll`, `doorstop_config.ini`, `dotnet/`, and `BepInEx/` next to `Easy Red 2.exe`).
 3. **Add the Wine DLL Override Launch Option** *(Required on Linux/Proton so Wine loads BepInEx's `winhttp.dll` proxy)*:
    * In Steam → **Easy Red 2** → **Properties** → **General** → **Launch Options**, paste:
      ```bash
      WINEDLLOVERRIDES="winhttp=n,b" %command%
      ```
-4. Launch the game! Verify `BepInEx/LogOutput.log` shows `Easy Red 2 - Battle Hardened v1.1.3 loaded!`. Both Windows and Linux/Proton players can Host or Join each other's Co-op lobbies. *(Also see [docs/MACOS_EXPERIMENTAL.md](docs/MACOS_EXPERIMENTAL.md) for Apple Silicon macOS testing.)*
+4. Launch the game! Verify `BepInEx/LogOutput.log` shows `Easy Red 2 - Battle Hardened v1.1.4 loaded!`. Both Windows and Linux/Proton players can Host or Join each other's Co-op lobbies. *(Also see [docs/MACOS_EXPERIMENTAL.md](docs/MACOS_EXPERIMENTAL.md) for Apple Silicon macOS testing.)*
 
 ### Switching to Vanilla or Uninstalling (`Uninstall-BepInEx-Mod.bat`)
-Included in `EasyRed2HumanAI-v1.1.3-with-BepInEx.zip` (and in the root of this repository) is **[`Uninstall-BepInEx-Mod.bat`](Uninstall-BepInEx-Mod.bat)**. Run it inside your `Easy Red 2` folder when the game is closed to:
+Included in `EasyRed2HumanAI-v1.1.4-with-BepInEx.zip` (and in the root of this repository) is **[`Uninstall-BepInEx-Mod.bat`](Uninstall-BepInEx-Mod.bat)**. Run it inside your `Easy Red 2` folder when the game is closed to:
 * **`[1] Play Vanilla Temporarily`**: Backs up `BepInEx`, `dotnet`, and `winhttp.dll` into `_BepInEx_Disabled_Backup\` so the game runs 100% vanilla without losing configs or plugins.
 * **`[2] Restore Modded Game`**: Restores everything from `_BepInEx_Disabled_Backup\` in one click.
 * **`[3] Uninstall Completely`**: Permanently deletes BepInEx and installed files.
@@ -103,7 +103,7 @@ Included in `EasyRed2HumanAI-v1.1.3-with-BepInEx.zip` (and in the root of this r
 * **Gameplay Companions (Auto-Yield + Coexist Cleanly)**:
   * **`AI Rescue System`** (`2ndarium.Rescue.System`): Auto-yields our *Buddy Casualty Dragging* & *Anti-Dogpile Medic Triage* toggles AND connects a zero-allocation live delegation bridge (`ByRescuer`, `ByEscort`, `MedicCalls`) so *Battle Hardened* hands full locomotion/stance control of active rescuers, escorts, and dispatched medics to *AI Rescue System*.
   * ***Stix's UngodlyBallistics*** (`com.stixsworldhd.easyred2.ungodlyballistics`): Auto-yields our *Realistic Vehicle Armor & Top-Attack AP* hook so its penetration, armor, and spall math has full priority.
-* **Clean Companions (`0` yields needed)**: *Gunplay Overhaul*, *BloodWorks* (*ImpactFX*, *Flesh Wounds*, *Gore*, *Death Animations*, *Reactive Ragdoll*, *Remove Stains*), *Realistic Effects*, *Cinematic Bleedout*, *Better Scopes*, *Turret Traverse Speeds*, *UngodlyGFX*, *Killstreak Announcer*, *CustomAudio*, and *ER2 Mod Manager*.
+* **Clean Companions (`0` yields needed)**: *Gunplay Overhaul*, *BloodWorks* (*ImpactFX*, *Flesh Wounds*, *Gore*, *Death Animations*, *Reactive Ragdoll*, *Remove Stains*), *Realistic Effects*, *Cinematic Bleedout*, *Lights-Out Death Effect* (live blackout sync keeps kill attribution crisp with zero IMGUI bleed), *Better Scopes*, *Turret Traverse Speeds*, *UngodlyGFX*, *Killstreak Announcer*, *CustomAudio*, *Audio Workbench*, and *ER2 Mod Manager*.
 * **Heavy Overhauls** (*Realism Overhaul*, *UngodlyAI*, *Advanced Combat Movement*): Auto-Mod Compatibility inspects every `INativeDetour` method individually via `Harmony.GetPatchInfo()`, keeping Win64 native detours active on all uncontested methods (`(20/20 NativeDetours)` when untouched) while automatically falling back to HarmonyX only on methods shared with another mod, skipping managed A* node Harmony wrappers when pathing hooks yield, and yielding overlapping AI/vehicle hooks cleanly. *(You can still view/override yielded toggles or turn OFF `Auto-Mod Compatibility` in `F6`.)*
 
 ---
@@ -235,10 +235,10 @@ Every edit compiles through a two-stage verification pipeline and has been teste
 ### 1. Static Signature Checks, Memory-Leak Audit & Headless Simulations (`.\build.ps1 -Test`)
 | Verification Stage | Scope | Verified Result |
 | :--- | :--- | :--- |
-| **IL2CPP Harmony, Native Detours & Animator Verifier** ([`VerifyPatches.cs`](tools/verify_patches/VerifyPatches.cs)) | All `[HarmonyPatch]` classes, `Plugin.Load` duplicate/registration audit, `Win64` pure-AI `INativeDetour` targets (`shared=1`), `6` `_d__` coroutine targets, and Animator parameter/state literals vs. native `Soldier.asm` | **`219` HarmonyPatch signatures + `20` native `INativeDetour` hooks verified (`0` mismatches)**; **`9` Animator string literals verified (`0` mismatches)** |
+| **IL2CPP Harmony, Native Detours & Animator Verifier** ([`VerifyPatches.cs`](tools/verify_patches/VerifyPatches.cs)) | All `[HarmonyPatch]` classes, `Plugin.Load` duplicate/registration audit, `Win64` pure-AI `INativeDetour` targets (`shared=1`), `6` `_d__` coroutine targets, and Animator parameter/state literals vs. native `Soldier.asm` | **`220` HarmonyPatch signatures + `20` native `INativeDetour` hooks verified (`0` mismatches)**; **`9` Animator string literals verified (`0` mismatches)** |
 | **Static Memory-Leak & IL2CPP Safety Audit** ([`VerifyPatches.cs`](tools/verify_patches/VerifyPatches.cs)) | All static `Dictionary<IntPtr, ...>` / `HashSet<IntPtr>` caches checked for `Clear`/`Remove`/`Prune` eviction paths + forbidden stripped/generic IL2CPP traps | **`68` dictionaries & `25` sets verified (`0` leaks)**; **`12` Co-op bot-RPC call sites (`0` unthrottled)**; **`0` IL2CPP footguns** |
 | **Emergent H.A.R.M. Core Suite** ([`VerifyEmergentEngine.ps1`](tools/verify_patches/VerifyEmergentEngine.ps1)) | `25` test groups covering doorway conga-line reflexes, `DangerStamp` harm relief, `CanHarm` armor immunity, `Safe(x,T)` gating, 2–3 ply chains, `IntentBoard`, `CanAid`, SL Bravery Aura & SL-death shock, doctrines (late-war Kuribayashi & 11 nation specials), CQB lock, `<= 16m` close-ambush fight-back & open-field resistance, air CAS/CAP, crew weapon upgrades, scavenging, Co-op squadmate parity, human SL orders, bleed-out urgency, armor evasion, `CoverDiscipline` presets, cover settling / post-kill holds, anti-solo-charge cohesion & live playtest invariants | **`85 passed, 0 failed`** |
-| **11-Suite Physics, Geometry, Vision & Armor Matrix** ([`VerifyPhysicsAndAcoustics.ps1`](tools/verify_patches/VerifyPhysicsAndAcoustics.ps1)) | Zero-allocation acoustic ring buffer, player-parity gunfire/turret/near-miss & enemy vehicle engine acoustics + rain masking, ground probes, CQB standoff capsules, 9 Battle Atmosphere profiles, human bullet over-penetration, stealth-crouch & prone-for-safety, medic enemy-heal safety, blind-smoke traversal risk, `1.5m–180m` over-wall & auto-peek geometry, vision/camo curves, armor scoring, large-group/Co-op/satchel/helmet-cone FF clearance, WP/parabolic throwable arc checks, adaptive ballistic throw solver & barrier anti-clip vertical-pop guards, `M`-map viewport clip & macro clustering, HQ Map Net `v1` payload round-trip, CQB urgent-wake helpers (`ShouldWakeBotForCloseEnemy`, `ShouldProcessUrgentWakeFrame`, `ComputeMaxUrgentWakesThisFrame`), reload/detour source guards, 3D vaulting, coordinated banzai mass, theater HVT/medic targeting, cover settle durations, two-tier cover reservations, and tanks/emplacements/planes/crews | **`742 assertions passed (0 failures)`** |
+| **11-Suite Physics, Geometry, Vision & Armor Matrix** ([`VerifyPhysicsAndAcoustics.ps1`](tools/verify_patches/VerifyPhysicsAndAcoustics.ps1)) | Zero-allocation acoustic ring buffer, player-parity gunfire/turret/near-miss & enemy vehicle engine acoustics + rain masking, ground probes, CQB standoff capsules, 9 Battle Atmosphere profiles, human bullet over-penetration, stealth-crouch & prone-for-safety, medic enemy-heal safety, blind-smoke traversal risk, `1.5m–180m` over-wall & auto-peek geometry, vision/camo curves, armor scoring, large-group/Co-op/satchel/helmet-cone FF clearance, WP/parabolic throwable arc checks, adaptive ballistic throw solver & barrier anti-clip vertical-pop guards, `M`-map viewport clip & macro clustering, HQ Map Net `v1` payload round-trip, CQB urgent-wake helpers (`ShouldWakeBotForCloseEnemy`, `ShouldProcessUrgentWakeFrame`, `ComputeMaxUrgentWakesThisFrame`), doorway-peek spread / `CleanHqCallsign` / tank MG sweep & escort pacing helpers, reload/detour/grenade/micro-cover source guards, 3D vaulting, coordinated banzai mass, theater HVT/medic targeting, cover settle durations, two-tier cover reservations, and tanks/emplacements/planes/crews | **`746 assertions passed (0 failures)`** |
 | **Deterministic Battle Loss & Emergence Model + Emergent Path Auditor** ([`Run-BattleLossModel.ps1`](tools/verify_patches/Run-BattleLossModel.ps1), [`Run-EmergentPathAudit.ps1`](tools/verify_patches/Run-EmergentPathAudit.ps1)) | **`687` battles** (`229` scenarios × `3` seeds across **`215` real campaign missions**, **`21/21` doctrines**, **`9` atmosphere directives**) + 5-pass contract/convergence auditor | **`8,302,579` Emergent plans**; **`0` across all `8` zero-tolerance loss counters** (`7,196` live-state audits); **`8/8` determinism**; **`229/229` cross-seed emergence**; `InvaderWins=422`, `DefenderWins=200`, `65` stalemates (`9.5%`); **`99.2%` plausible combat deaths** (`366,829` deaths); **Path Audit: `CRITICAL:0 HIGH:0 MEDIUM:0`** |
 
 ### 2. Live Uncapped `1920x1080` `F8` Mid-Match A/B Benchmarks (VSync OFF)
@@ -300,5 +300,5 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1 -Test -Deploy
 **Credit & Inspiration:**  
 Special credit and thanks to **[AtlasActual (`Easy-Red-2-Realism-Overhaul`)](https://github.com/AtlasActual/Easy-Red-2-Realism-Overhaul)** for pioneering several of the combined-arms, objective-coordination, and tactical realism concepts that inspired parts of this project's roadmap and feature sets.
 
-**Community Contributors & Testers (`v1.1.0–v1.1.3`):**
-Warm thanks to **`Animal Xavier`** (Shanghai urban playtesting — grenade accuracy, barrier teleport-pop, and frame-pacing feedback), **`YouMoMCallME`** (CQB cap-point reaction & point-blank staring report), **`2ndarium`** (author of *AI Rescue System*, hand-drawn WWII frontline & route map symbol pack, and generous playtesting/feedback on halftracks, WP/smoke arcs, helmet FF, building strongpoints, and nation doctrines), **`vros`** (multi-mod compatibility stress-testing, semantic `M`-map zoom LOD suggestion, and historical Kuribayashi / late-war Pacific doctrine research), **`TheCalcMan`** (close-ambush fight-back and reload-audio reports), **`maggotnum`** (ammo carrier under-fire drop & bolt-action sprint-cancel feedback), **`Se7enupMustang`** (MG42 barrel-swap reload-cancel catch), **`lovlxshed`** (maintainer of *Advanced Combat Movement* (continuation), ACM + Battle Hardened multi-mod FPS benchmarking & sub-50 FPS feedback), and **`MeguminAura`** (AI behavior feedback and community testing).
+**Community Contributors & Testers (`v1.1.0–v1.1.4`):**
+Warm thanks to **`Animal Xavier`** (Shanghai & Budapest playtesting — grenade accuracy, barrier teleport-pop, frame pacing, and doorway-peek aim feedback), **`YouMoMCallME`** (CQB cap-point reaction & point-blank staring report), **`2ndarium`** (author of *AI Rescue System*, hand-drawn WWII frontline & route map symbol pack, zoomed `M`-map arrow/pill feedback, Tank MG sweeping / infantry-tank escort ideas, and generous playtesting on halftracks, WP/smoke arcs, helmet FF, building strongpoints, and nation doctrines), **`vros`** (multi-mod compatibility stress-testing, semantic `M`-map zoom LOD suggestion, and historical Kuribayashi / late-war Pacific doctrine research), **`TheCalcMan`** (close-ambush fight-back, reload-audio cutoff, Spacebar death-skip cursor lock, and 1P grenade hand reports), **`Ineloquent Reverie`** (custom Workshop map frame-pacing testing), **`maggotnum`** (ammo carrier under-fire drop & bolt-action sprint-cancel feedback), **`Se7enupMustang`** (MG42 barrel-swap reload-cancel catch), **`lovlxshed`** (maintainer of *Advanced Combat Movement* (continuation), *Lights-Out Death Effect*, ACM + Battle Hardened multi-mod FPS benchmarking & sub-50 FPS feedback), and **`MeguminAura`** (AI behavior feedback and community testing).

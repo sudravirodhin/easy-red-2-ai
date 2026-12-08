@@ -447,6 +447,9 @@ namespace EasyRed2HumanAI
                         _showMapPicker = false;
 
                     bool menuOpen = _showConfigMenu || _showDogTagArchive || _showMapPicker || _showFieldGuideModal;
+                    if (!menuOpen && ModCompat.IsDeathScreenEffectActive())
+                        return;
+
                     Event curEv = Event.current;
                     bool isRepaint = curEv != null && curEv.type == EventType.Repaint;
                     if (!menuOpen && !isRepaint)
@@ -576,6 +579,9 @@ namespace EasyRed2HumanAI
                 try
                 {
                     bool menuOpen = _showConfigMenu || _showDogTagArchive || _showMapPicker || _showFieldGuideModal;
+                    if (!menuOpen && ModCompat.IsDeathScreenEffectActive())
+                        return;
+
                     Event curEv = Event.current;
                     bool isRepaint = curEv != null && curEv.type == EventType.Repaint;
                     if (!menuOpen && !isRepaint)

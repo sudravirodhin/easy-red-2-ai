@@ -16,6 +16,10 @@ namespace EasyRed2HumanAI
         public static int InfantryHvtSwitchesCount;
         public static int CoverSettledHoldsCount;
 
+        private static readonly float[] _microCoverFanAngles = { -30f, 30f, -65f, 65f, -105f, 105f };
+        private static int _microCoverBudgetFrame = -1;
+        private static int _microCoverCallsThisFrame;
+
         // =====================================================================
         // Synchronized Bot Stance, Cover Seeking & Gunner Bipod Wall Mount
         // =====================================================================
@@ -1016,6 +1020,19 @@ namespace EasyRed2HumanAI
             out Vector3 bestSpot)
         {
             bestSpot = myPos;
+            if (AiCore.FastDeltaTime > 0.032f)
+                return false;
+
+            int frame = AiCore.FastFrameCount;
+            if (frame != _microCoverBudgetFrame)
+            {
+                _microCoverBudgetFrame = frame;
+                _microCoverCallsThisFrame = 0;
+            }
+            if (_microCoverCallsThisFrame >= 2)
+                return false;
+            _microCoverCallsThisFrame++;
+
             int envMask = AiCore.GetSolidEnvironmentMask();
             Vector3 threatFlat = new Vector3(threatDir.x, 0f, threatDir.z);
             if (threatFlat.sqrMagnitude < 0.001f && soldier.transform != null)
@@ -1028,14 +1045,13 @@ namespace EasyRed2HumanAI
             float now = AiCore.FastTime;
             Transform ignoreRoot = h.Tr != null ? h.Tr.root : null;
 
-            float[] fanAngles = { -30f, 30f, -65f, 65f, -105f, 105f };
             Vector3 probeOrigin = myPos + Vector3.up * 0.78f;
             float bestScore = -999f;
             bool found = false;
 
-            for (int i = 0; i < fanAngles.Length; i++)
+            for (int i = 0; i < _microCoverFanAngles.Length; i++)
             {
-                Vector3 probeDir = Quaternion.Euler(0f, fanAngles[i], 0f) * threatFlat;
+                Vector3 probeDir = Quaternion.Euler(0f, _microCoverFanAngles[i], 0f) * threatFlat;
                 if (!Physics.Raycast(probeOrigin, probeDir, out RaycastHit hit, 9.5f, envMask, QueryTriggerInteraction.Ignore))
                     continue;
                 if (hit.distance < 1.1f || Mathf.Abs(hit.normal.y) >= 0.55f)
@@ -4798,6 +4814,33 @@ namespace EasyRed2HumanAI
         // =====================================================================
         // PATCH 2: SoldierAI.ProcessAiAccuracy
         // =====================================================================
+        internal static float ComputePartialExposureSpreadMultiplier(float distMeters, bool isRapidAutoWeapon)
+        {
+            if (distMeters <= 12.0f)
+                return 1.0f;
+
+            float t = Mathf.Clamp01((distMeters - 12.0f) / 33.0f);
+            return isRapidAutoWeapon
+                ? Mathf.Lerp(1.32f, 1.58f, t)
+                : Mathf.Lerp(1.25f, 1.45f, t);
+        }
+
+        private static void RecordExposedOverWallAim(
+            Soldier soldier,
+            AiCore.SoldierFastHandles h,
+            in Vector3 exposedPos,
+            in Vector3 rawTargetPos,
+            float dist,
+            float now)
+        {
+            GenericGun heldGun = soldier.GetHeldGun(0);
+            h.Stance.ExposedAimYOffset = AiCore.Clamp(exposedPos.y - rawTargetPos.y, 0f, 0.72f);
+            h.Stance.ExposedAimUntil = now + 0.32f;
+            h.Stance.ExposedAimTargetDist = dist;
+            h.Stance.ExposedAimIsAuto = heldGun != null && heldGun.IsFullAuto();
+            h.Stance.WallBlockedUntil = 0f;
+        }
+
         [HarmonyPatch(typeof(SoldierAI), nameof(SoldierAI.ProcessAiAccuracy))]
         public static class SoldierAI_ProcessAiAccuracy_Patch
         {
@@ -4826,6 +4869,14 @@ namespace EasyRed2HumanAI
                     {
                         float cure = VisionConfig.VeterancyCuresSkittishness.Value ? vet01 : 0f;
                         spreadMult *= Mathf.Lerp(1.12f, 1.00f, cure);
+                    }
+
+                    if (AiCore.TryGetSoldierHandles(__0.Pointer, out AiCore.SoldierFastHandles sh) &&
+                        AiCore.FastTime < sh.Stance.ExposedAimUntil)
+                    {
+                        spreadMult *= ComputePartialExposureSpreadMultiplier(
+                            sh.Stance.ExposedAimTargetDist,
+                            sh.Stance.ExposedAimIsAuto);
                     }
 
                     __result *= spreadMult;
@@ -5573,9 +5624,7 @@ namespace EasyRed2HumanAI
                                         __0 = farExposed;
                                         hasCustomTarget = true;
                                         customTargetPos = __0;
-                                        h.Stance.ExposedAimYOffset = AiCore.Clamp(farExposed.y - rawTargetPos.y, 0f, 0.72f);
-                                        h.Stance.ExposedAimUntil = now + 0.32f;
-                                        h.Stance.WallBlockedUntil = 0f;
+                                        RecordExposedOverWallAim(soldier, h, in farExposed, in rawTargetPos, dist, now);
                                     }
                                     else if (!torsoOccluded)
                                     {
@@ -5596,9 +5645,7 @@ namespace EasyRed2HumanAI
                                     __0 = nearExposed;
                                     hasCustomTarget = true;
                                     customTargetPos = __0;
-                                    h.Stance.ExposedAimYOffset = AiCore.Clamp(nearExposed.y - rawTargetPos.y, 0f, 0.72f);
-                                    h.Stance.ExposedAimUntil = now + 0.32f;
-                                    h.Stance.WallBlockedUntil = 0f;
+                                    RecordExposedOverWallAim(soldier, h, in nearExposed, in rawTargetPos, dist, now);
                                     blockedAtRaw = false;
                                 }
 

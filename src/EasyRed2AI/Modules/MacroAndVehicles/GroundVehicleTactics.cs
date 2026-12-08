@@ -2277,16 +2277,12 @@ namespace EasyRed2HumanAI
                 _origMoveTank?.Invoke(selfPtr, methodInfo);
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value ||
-                        !ModCompat.IsEnabled(VisionConfig.EnableUrgentVehicleCruiseSpeed, CompatYieldFlags.UrgentVehicleCruiseSpeed) ||
-                        selfPtr == IntPtr.Zero)
-                    {
+                    if (!VisionConfig.EnableMod.Value || selfPtr == IntPtr.Zero)
                         return;
-                    }
 
                     AiCore.VehicleFastHandles vh = AiCore.GetOrCreateVehicleHandlesByAiVehiclePtr(selfPtr);
                     if (vh != null && !ReferenceEquals(vh.AiVeh, null))
-                        ApplyUrgentStraightawayCruiseBoost(vh.AiVeh, isTank: true, vh: vh);
+                        ApplyTankMobilityAndEscortPacing(vh.AiVeh, vh);
                 }
                 catch { }
             }
@@ -2295,10 +2291,145 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
-                    ApplyUrgentStraightawayCruiseBoost(__instance, isTank: true);
+                    ApplyTankMobilityAndEscortPacing(__instance, null);
                 }
                 catch { }
             }
+        }
+
+        internal static float ComputeInfantryEscortTankSpeedCapKmh(
+            int trailingFriendlyCount,
+            bool hasEnemyNearby,
+            NationSpecialKind doctrine)
+        {
+            if (trailingFriendlyCount < 2)
+                return 0f;
+            if (doctrine == NationSpecialKind.JapanLastStandBanzai)
+                return 0f;
+            if (doctrine == NationSpecialKind.GermanyBlitzkrieg)
+                return trailingFriendlyCount >= 3 ? (hasEnemyNearby ? 11.0f : 13.5f) : 0f;
+            if (doctrine == NationSpecialKind.UssrRelentlessSmg)
+                return hasEnemyNearby ? 10.0f : 12.5f;
+            return hasEnemyNearby ? 7.5f : 9.5f;
+        }
+
+        private static void ApplyTankMobilityAndEscortPacing(AIVehicle ai, AiCore.VehicleFastHandles vh)
+        {
+            if (!VisionConfig.EnableMod.Value || !AiCore.IsUnityAlive(ai))
+                return;
+
+            if (vh == null)
+                vh = AiCore.GetCachedVehicleHandlesForAiVehicle(ai);
+
+            if (TryApplyInfantryEscortTankPacing(ai, vh))
+                return;
+
+            ApplyUrgentStraightawayCruiseBoost(ai, isTank: true, vh: vh);
+        }
+
+        private static bool TryApplyInfantryEscortTankPacing(AIVehicle ai, AiCore.VehicleFastHandles vh)
+        {
+            if (!ModCompat.IsEnabled(VisionConfig.EnableCombinedArmsPrioritySupport, CompatYieldFlags.CombinedArmsPrioritySupport))
+                return false;
+
+            if (ai.going_in_retro || ai.lastDriveThrottle < 0f || ai.placingInUnstuck)
+                return false;
+
+            Vehicle veh = vh != null ? vh.Ref : null;
+            if (!AiCore.IsUnityAlive(veh) || vh == null || vh.Ptr == IntPtr.Zero || !AiCore.IsUnityAlive(vh.Tr) ||
+                !vh.IsTank || vh.IsAir || veh.IsDisabled() || veh.IsTransportVehicle() ||
+                vh.SeekingRepairStation != null || AiCore.IsAnyHumanPlayerDriving(veh) ||
+                !AiCore.IsLocallyOwnedVehicle(veh))
+            {
+                return false;
+            }
+
+            VehicleWithWheels wheeled = vh.Wheeled;
+            if (!AiCore.IsUnityAlive(wheeled))
+                return false;
+
+            string myFac = !string.IsNullOrEmpty(vh.LastKnownFaction) ? vh.LastKnownFaction : GetVehicleCrewFaction(veh);
+            if (string.IsNullOrEmpty(myFac))
+                return false;
+            vh.LastKnownFaction = myFac;
+
+            NationSpecialKind doctrine = GetFactionCommandProfile(myFac).NationSpecial;
+            if (doctrine == NationSpecialKind.JapanLastStandBanzai)
+                return false;
+
+            float now = AiCore.FastTime;
+            if (now >= vh.NextInfantryEscortScanTime)
+            {
+                vh.NextInfantryEscortScanTime = now + 0.65f;
+                AiCore.EnsureWorldSnapshot();
+                Vector3 vPos = AiCore.FastGetPosition(vh.Tr);
+                Vector3 vFwd = AiCore.FastGetForward(vh.Tr);
+                Vector3 vRight = AiCore.FastGetRight(vh.Tr);
+                float fLenSq = vFwd.x * vFwd.x + vFwd.z * vFwd.z;
+                if (fLenSq < 0.001f)
+                    return false;
+                float invF = 1f / Mathf.Sqrt(fLenSq);
+                float fx = vFwd.x * invF;
+                float fz = vFwd.z * invF;
+                float rx = vRight.x * invF;
+                float rz = vRight.z * invF;
+
+                int count = 0;
+                int totalSol = AiCore.WorldSoldierCount;
+                var soldiers = AiCore.WorldSoldiers;
+                for (int i = 0; i < totalSol; i++)
+                {
+                    ref AiCore.SoldierSnapshot ws = ref soldiers[i];
+                    if (ws.IsOnVehicle || ws.HasSurrendered || string.IsNullOrEmpty(ws.Faction) ||
+                        !AiCore.AreSameSideFactions(ws.Faction, myFac))
+                    {
+                        continue;
+                    }
+
+                    float dx = ws.Pos.x - vPos.x;
+                    float dz = ws.Pos.z - vPos.z;
+                    float dSq = dx * dx + dz * dz;
+                    if (dSq < 4.84f || dSq > 210.25f)
+                        continue;
+
+                    float fwdCoord = dx * fx + dz * fz;
+                    float latCoord = Mathf.Abs(dx * rx + dz * rz);
+                    if (fwdCoord <= 2.5f && fwdCoord >= -14.0f && latCoord <= 7.0f)
+                    {
+                        count++;
+                        if (count >= 4)
+                            break;
+                    }
+                }
+
+                vh.CachedTrailingEscortCount = count;
+            }
+
+            float escortCapKmh = ComputeInfantryEscortTankSpeedCapKmh(vh.CachedTrailingEscortCount, ai.hasEnemy, doctrine);
+            if (escortCapKmh <= 0f)
+                return false;
+
+            ai.GetDriveData(out _, out _, out float kmhSpeed, out int movingDir);
+            if (movingDir < 0)
+                return false;
+
+            float steerX = veh.movingDir.x;
+            if (kmhSpeed > escortCapKmh)
+            {
+                wheeled.lastHoldBrakeFrame = -10;
+                wheeled.lastBrakeRequestFrame = -10;
+                ai.lastDriveThrottle = 0f;
+                veh.Move(new Vector2(steerX, 0f));
+            }
+            else if (kmhSpeed > escortCapKmh - 1.5f)
+            {
+                wheeled.lastHoldBrakeFrame = -10;
+                wheeled.lastBrakeRequestFrame = -10;
+                ai.lastDriveThrottle = 0.28f;
+                veh.Move(new Vector2(steerX, 0.28f));
+            }
+
+            return true;
         }
 
         private static void ApplyUrgentStraightawayCruiseBoost(AIVehicle ai, bool isTank, AiCore.VehicleFastHandles vh = null)

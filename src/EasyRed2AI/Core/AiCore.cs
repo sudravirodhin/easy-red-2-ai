@@ -844,6 +844,8 @@ namespace EasyRed2HumanAI
             public float NoLocalCoverUntil;
             public float ExposedAimYOffset;
             public float ExposedAimUntil;
+            public float ExposedAimTargetDist;
+            public bool ExposedAimIsAuto;
             public byte ZombieRecoveries;
             public float StealthCrouchUntil;
             public Vector3 LastWallSideCheckPos;
@@ -1118,6 +1120,13 @@ namespace EasyRed2HumanAI
             public Squad LastKnownCrewSquad;
             public string LastKnownFaction;
             public bool CrewRetreatedFrom;
+
+            // Tank MG sweeping suppression & trailing-infantry escort pacing state (zero extra dicts)
+            public float NextMgSweepTime;
+            public int MgSweepCursor;
+            public IntPtr LastMgSweepTargetPtr;
+            public float NextInfantryEscortScanTime;
+            public int CachedTrailingEscortCount;
             public bool CreditedDestroyed;
             public RepairStation SeekingRepairStation;
             public bool AnsweringTankSupport;
