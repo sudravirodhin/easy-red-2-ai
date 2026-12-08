@@ -2479,6 +2479,13 @@ namespace EasyRed2HumanAI
                                 else
                                 {
                                     h.Vision.StationaryWatch.HasWatchDir = false;
+                                    if (!string.IsNullOrEmpty(obsFac) &&
+                                        (obsPos.x != 0f || obsPos.y != 0f || obsPos.z != 0f) &&
+                                        VeteranAndTacticsPatches.TryGetActiveFrontlineWatchForSoldier(obsFac, obsPos, out _) &&
+                                        now >= soldier.alertEndTime - 1.0f)
+                                    {
+                                        soldier.SetAlertedFor(4.5f);
+                                    }
                                 }
                             }
 
@@ -2619,6 +2626,16 @@ namespace EasyRed2HumanAI
                         if (!hasWatchDir)
                         {
                             hasWatchDir = TryGetKnownThreatSectorDirection(soldier, out watchDir, out hasActiveWatchContact) && AiCore.VecSqrMag(in watchDir) > 0.01f;
+                            if (!hasWatchDir &&
+                                !string.IsNullOrEmpty(obsFac) &&
+                                hasObsPos &&
+                                VeteranAndTacticsPatches.TryGetActiveFrontlineWatchForSoldier(obsFac, obsPos, out Vector3 frontWatchDir))
+                            {
+                                watchDir = frontWatchDir;
+                                hasWatchDir = true;
+                                if (now >= soldier.alertEndTime - 1.0f)
+                                    soldier.SetAlertedFor(4.5f);
+                            }
                         }
 
                         if (hasWatchDir &&

@@ -554,12 +554,31 @@ namespace EasyRed2HumanAI
             return (rad.transform.position - leader.transform.position).sqrMagnitude <= maxDistSq;
         }
 
+        internal static bool IsNoRadiomanMissionFallbackActiveForFaction(string faction)
+        {
+            if (!AiCore.ActiveMissionOverrides.AllowRadioCommandNet)
+                return true;
+            if (!AiCore.ActiveMissionOverrides.NoRadiomanHqFallback || string.IsNullOrEmpty(faction))
+                return false;
+            int sideIdx = EmergentRuntimeBridge.ResolveSideIndex(faction);
+            return !AiCore.SideEverObservedRadioAsset[sideIdx];
+        }
+
         internal static bool IsSquadConnectedToRadioNet(Squad sq)
         {
             if (sq == null || sq.Pointer == IntPtr.Zero)
                 return false;
 
             if (HasLiveRadioOrRelayLink(sq))
+                return true;
+
+            string sqFac = null;
+            if (AiCore.TryGetSquadSnapshot(sq.Pointer, out AiCore.SquadSnapshot snap) && !string.IsNullOrEmpty(snap.Faction))
+                sqFac = snap.Faction;
+            else if (sq.Leader != null && !string.IsNullOrEmpty(sq.Leader.faction))
+                sqFac = sq.Leader.faction;
+
+            if (!string.IsNullOrEmpty(sqFac) && IsNoRadiomanMissionFallbackActiveForFaction(sqFac))
                 return true;
 
             // Newly spawned squads without a Radioman (e.g. AT squads, Sniper/Mortar/Engineer teams)
@@ -618,7 +637,7 @@ namespace EasyRed2HumanAI
                 if ((fSnap.RefPos - enemyPos).sqrMagnitude > 190f * 190f)
                     continue;
 
-                if (fSnap.HasRadioOrRelay)
+                if (fSnap.HasRadioOrRelay || IsNoRadiomanMissionFallbackActiveForFaction(fSnap.Faction))
                     return true;
             }
 
@@ -3106,6 +3125,7 @@ namespace EasyRed2HumanAI
             //     or contour around blocking cliffs/hillsides via a temporary lateral HoldArea waypoint!
             if (!issuedSquadCoverOrderThisTick &&
                 !board.IsDefendingObjective &&
+                !(board.IsStagingCounterattack && now < board.CounterattackStageUntil) &&
                 board.HasActiveObjectiveTask &&
                 distToObj > 32.0f &&
                 leaderSupp < 35.0f &&

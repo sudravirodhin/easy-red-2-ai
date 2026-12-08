@@ -57,14 +57,22 @@ namespace EasyRed2HumanAI
         private readonly struct ModRule
         {
             public readonly string Guid;
+            public readonly string NamePrefix;
             public readonly string ShortName;
             public readonly CompatModTier Tier;
             public readonly CompatYieldFlags YieldFlags;
             public readonly string HotkeyNote;
 
-            public ModRule(string guid, string shortName, CompatModTier tier, CompatYieldFlags yieldFlags, string hotkeyNote = null)
+            public ModRule(
+                string guid,
+                string shortName,
+                CompatModTier tier,
+                CompatYieldFlags yieldFlags,
+                string hotkeyNote = null,
+                string namePrefix = null)
             {
                 Guid = guid;
+                NamePrefix = namePrefix;
                 ShortName = shortName;
                 Tier = tier;
                 YieldFlags = yieldFlags;
@@ -171,8 +179,56 @@ namespace EasyRed2HumanAI
             new ModRule("cochonnes.er2.enhancedactions", "Enhanced Actions", CompatModTier.CleanCompanion, CompatYieldFlags.None),
             new ModRule("cochonnes.er2.enhancedtps", "Enhanced TPS", CompatModTier.CleanCompanion, CompatYieldFlags.None),
             new ModRule("cochonnes.er2.rebuild", "ER2 Rebuild", CompatModTier.CleanCompanion, CompatYieldFlags.None),
-            new ModRule("cochonnes.er2.scoretracker", "Score Tracker", CompatModTier.CleanCompanion, CompatYieldFlags.None)
+            new ModRule("cochonnes.er2.scoretracker", "Score Tracker", CompatModTier.CleanCompanion, CompatYieldFlags.None),
+
+            // Third-party AI & combat plugins observed in community logs (NamePrefix fallback covers arbitrary author GUIDs)
+            new ModRule(null, "Grenade Avoidance", CompatModTier.GameplayCompanion, CompatYieldFlags.LiveGrenadeReflexes, null, "ER2 Grenade Avoidance"),
+            new ModRule(null, "AI Tank Ignore", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "AI Tank Ignore"),
+            new ModRule(null, "ER2 Survivability", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Survivability"),
+            new ModRule(null, "ER2 AI Food", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 AI Food"),
+            new ModRule(null, "ER2 Combat Tweaks", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Combat Tweaks"),
+            new ModRule(null, "Reinforcement", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "Reinforcement Easy Red 2"),
+            new ModRule(null, "Max Units & Tickets", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "Easy Red 2 Max Units"),
+            new ModRule(null, "Free Aim", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "Free Aim"),
+            new ModRule(null, "Universal Recoil", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "Universal Recoil Control"),
+            new ModRule(null, "Workshop Loader", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 - Local Workshop Loader")
         };
+
+        /// <summary>
+        /// Resolves a loaded BepInEx plugin against KnownModRules using exact GUID priority first,
+        /// falling back to case-insensitive metadata NamePrefix when GUID varies or is unknown.
+        /// </summary>
+        internal static int MatchKnownModRuleIndex(string guid, string pluginName)
+        {
+            if (!string.IsNullOrWhiteSpace(guid))
+            {
+                for (int i = 0; i < KnownModRules.Length; i++)
+                {
+                    string ruleGuid = KnownModRules[i].Guid;
+                    if (!string.IsNullOrEmpty(ruleGuid) &&
+                        string.Equals(guid, ruleGuid, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return i;
+                    }
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(pluginName))
+            {
+                string trimmedName = pluginName.Trim();
+                for (int i = 0; i < KnownModRules.Length; i++)
+                {
+                    string prefix = KnownModRules[i].NamePrefix;
+                    if (!string.IsNullOrEmpty(prefix) &&
+                        trimmedName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return i;
+                    }
+                }
+            }
+
+            return -1;
+        }
 
         private static readonly string[] _bitOwners = new string[BitCount];
         private static readonly List<DetectedModInfo> _detectedMods = new List<DetectedModInfo>(16);
@@ -254,10 +310,6 @@ namespace EasyRed2HumanAI
 
             RegisterEntryMappings();
 
-            Dictionary<string, ModRule> ruleMap = new Dictionary<string, ModRule>(KnownModRules.Length, StringComparer.OrdinalIgnoreCase);
-            for (int i = 0; i < KnownModRules.Length; i++)
-                ruleMap[KnownModRules[i].Guid] = KnownModRules[i];
-
             PluginInfo aiRescuePlugin = null;
             PluginInfo deathScreenPlugin = null;
             PluginInfo immersiveHudPlugin = null;
@@ -280,37 +332,42 @@ namespace EasyRed2HumanAI
 
                         PluginInfo pInfo = kv.Value;
                         string ver = "?";
+                        string rawPluginName = null;
                         if (pInfo != null && pInfo.Metadata != null)
                         {
+                            rawPluginName = pInfo.Metadata.Name;
                             object verObj = pInfo.Metadata.GetType().GetProperty("Version")?.GetValue(pInfo.Metadata, null);
                             if (verObj != null)
                                 ver = verObj.ToString();
                         }
 
-                        if (ruleMap.TryGetValue(guid, out ModRule rule))
+                        int matchedIdx = MatchKnownModRuleIndex(guid, rawPluginName);
+                        if (matchedIdx >= 0)
                         {
+                            ModRule rule = KnownModRules[matchedIdx];
                             _detectedMods.Add(new DetectedModInfo(guid, rule.ShortName, ver, rule.Tier, rule.YieldFlags, rule.HotkeyNote));
                             if (rule.Tier == CompatModTier.HeavyOverhaul)
                                 HasHeavyOverhaul = true;
                             RecordBitOwners(rule.YieldFlags, rule.ShortName);
                             _detectedYieldMask |= rule.YieldFlags;
 
-                            if (string.Equals(guid, AiRescueGuid, StringComparison.OrdinalIgnoreCase))
-                                aiRescuePlugin = pInfo;
-                            else if (string.Equals(guid, DeathScreenEffectGuid, StringComparison.OrdinalIgnoreCase))
-                                deathScreenPlugin = pInfo;
-                            else if (string.Equals(guid, ImmersiveHudGuid, StringComparison.OrdinalIgnoreCase))
-                                immersiveHudPlugin = pInfo;
-                            else if (string.Equals(guid, "ER2_ImpactFX", StringComparison.OrdinalIgnoreCase))
-                                _impactFxPluginInfo = pInfo;
-                            else if (string.Equals(guid, "ER2_Gore", StringComparison.OrdinalIgnoreCase))
-                                _gorePluginInfo = pInfo;
+                            if (!string.IsNullOrEmpty(rule.Guid))
+                            {
+                                if (string.Equals(rule.Guid, AiRescueGuid, StringComparison.OrdinalIgnoreCase))
+                                    aiRescuePlugin = pInfo;
+                                else if (string.Equals(rule.Guid, DeathScreenEffectGuid, StringComparison.OrdinalIgnoreCase))
+                                    deathScreenPlugin = pInfo;
+                                else if (string.Equals(rule.Guid, ImmersiveHudGuid, StringComparison.OrdinalIgnoreCase))
+                                    immersiveHudPlugin = pInfo;
+                                else if (string.Equals(rule.Guid, "ER2_ImpactFX", StringComparison.OrdinalIgnoreCase))
+                                    _impactFxPluginInfo = pInfo;
+                                else if (string.Equals(rule.Guid, "ER2_Gore", StringComparison.OrdinalIgnoreCase))
+                                    _gorePluginInfo = pInfo;
+                            }
                         }
                         else
                         {
-                            string pluginName = pInfo != null && pInfo.Metadata != null && !string.IsNullOrWhiteSpace(pInfo.Metadata.Name)
-                                ? pInfo.Metadata.Name
-                                : guid;
+                            string pluginName = !string.IsNullOrWhiteSpace(rawPluginName) ? rawPluginName : guid;
                             _detectedMods.Add(new DetectedModInfo(guid, TrimUnknownName(pluginName), ver, CompatModTier.UnknownThirdParty, CompatYieldFlags.None, null));
                         }
                     }
@@ -358,6 +415,7 @@ namespace EasyRed2HumanAI
             MapEntry(VisionConfig.EnableProactiveEmplacementStaffing, CompatYieldFlags.ProactiveEmplacementStaffing);
             MapEntry(VisionConfig.EnableAdaptiveAiTickScaling, CompatYieldFlags.AdaptiveAiTickScaling);
             MapEntry(VisionConfig.EnableMacroObjectiveDirector, CompatYieldFlags.MacroObjectiveDirector);
+            MapEntry(VisionConfig.EnableCoordinatedCounterattacks, CompatYieldFlags.MacroObjectiveDirector);
             MapEntry(VisionConfig.EnableAntiStacking, CompatYieldFlags.AntiStacking);
             MapEntry(VisionConfig.EnableTacticalRetreatsAndRegroup, CompatYieldFlags.TacticalRetreatsAndRegroup);
             MapEntry(VisionConfig.EnableCoordinatedChargeDiscipline, CompatYieldFlags.TacticalRetreatsAndRegroup);

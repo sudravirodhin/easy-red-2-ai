@@ -87,6 +87,7 @@ namespace EasyRed2HumanAI
         public static ConfigEntry<bool> EnableIndoorCeilingPronePrevention;
         public static ConfigEntry<bool> EnableBoundingOverwatch;
         public static ConfigEntry<bool> EnableMacroObjectiveDirector;
+        public static ConfigEntry<bool> EnableCoordinatedCounterattacks;
         public static ConfigEntry<bool> EnableProactiveEmplacementStaffing;
         public static ConfigEntry<bool> EnableSmartApcDismount;
         public static ConfigEntry<bool> EnableFriendlyVehicleRightOfWay;
@@ -584,6 +585,12 @@ namespace EasyRed2HumanAI
                 "EnableMacroObjectiveDirector",
                 true,
                 "6.0s MasterClient HQ Objective Command: keeps ~20% of autonomous squads garrisoning newly captured objectives (prioritizing contested/threatened points) while directing remaining squads to attack or counterattack uncaptured objectives.");
+
+            EnableCoordinatedCounterattacks = config.Bind(
+                "6. Tactical Self-Preservation & Muzzle Discipline",
+                "EnableCoordinatedCounterattacks",
+                true,
+                "HQ Coordinated Counterattacks: counts squads already en route to a lost objective, lets one nearby squad probe straight back in when intel shows it undefended, stages briefly (max 15s) to push together with incoming reinforcements when defended so held points keep their defenders, and rallies available AI squads onto one reachable objective if all points are lost (never overrides player or scripted squads).");
 
             EnableProactiveEmplacementStaffing = config.Bind(
                 "6. Tactical Self-Preservation & Muzzle Discipline",

@@ -76,6 +76,11 @@ namespace EasyRed2HumanAI
             public Vector3 OuterScreenAnchor;
             public float OuterScreenUntil;
 
+            public bool IsStagingCounterattack;
+            public IntPtr CounterattackTargetTaskPtr;
+            public Vector3 CounterattackStageAnchor;
+            public float CounterattackStageUntil;
+
             // Zero-Raycast Casualty / Fatal-Funnel Hazard Memory
             public Vector3 LastCasualtyPos;
             public float LastCasualtyTime;
@@ -338,11 +343,32 @@ namespace EasyRed2HumanAI
                      theater.DefendersFactionId.StartsWith("Japan", StringComparison.OrdinalIgnoreCase)));
         }
 
+        private static FactionCommandProfile ApplyMissionOverridesToProfile(FactionCommandProfile p)
+        {
+            AiCore.MissionAiOverrides ov = AiCore.ActiveMissionOverrides;
+            if (!ov.HasOverride)
+                return p;
+
+            if (ov.InvaderObjectiveGuardRatio >= 0f)
+                p.GarrisonSquadRatio = Mathf.Clamp(ov.InvaderObjectiveGuardRatio, 0f, 0.65f);
+
+            p.FlankMoveCostMult = Mathf.Clamp(p.FlankMoveCostMult / ov.FlankRatio, 0.50f, 1.45f);
+            p.FlankLateralBias = Mathf.Clamp(
+                p.FlankLateralBias * Mathf.Lerp(0.85f, 1.08f, (ov.FlankRatio - 0.5f) / 1.1f),
+                0.70f,
+                0.92f);
+            p.AttritionPivotThreshold = Mathf.Clamp(p.AttritionPivotThreshold * ov.Aggression, 4.0f, 16.0f);
+            p.SuppressionThresholdBase = Mathf.Clamp(p.SuppressionThresholdBase + (ov.Aggression - 1.0f) * 6.0f, 11.0f, 30.0f);
+            p.OverwatchHoldCostMult = Mathf.Clamp(p.OverwatchHoldCostMult / ov.CoverDiscipline, 0.55f, 1.40f);
+            p.EmergencyCoverCostMult = Mathf.Clamp(p.EmergencyCoverCostMult / ov.CoverDiscipline, 0.55f, 1.40f);
+            return p;
+        }
+
         internal static FactionCommandProfile GetFactionCommandProfile(string faction)
         {
             if ((VisionConfig.EnableFactionNetDoctrines != null && !VisionConfig.EnableFactionNetDoctrines.Value) ||
                 string.IsNullOrEmpty(faction))
-                return FactionCommandProfile.Default;
+                return ApplyMissionOverridesToProfile(FactionCommandProfile.Default);
 
             AiCore.BattleTheaterSnapshot theater = AiCore.GetBattleTheaterSnapshot();
             if (AiCore.BattleTheaterGeneration != _lastFactionProfileTheaterGen)
@@ -941,6 +967,7 @@ namespace EasyRed2HumanAI
                 p.SurrenderSuppDelta += 14f;
             }
 
+            p = ApplyMissionOverridesToProfile(p);
             _factionProfileCache[faction] = p;
             return p;
         }
@@ -1010,6 +1037,8 @@ namespace EasyRed2HumanAI
             _nextSquadRadioScavengeTime.Clear();
             ClearBarrageCoordinationCaches();
             ClearHqMapNetCache();
+            _hqBattlePlans[0] = default;
+            _hqBattlePlans[1] = default;
             FootBotUnsticksCount = 0;
             StuckSurrendersCount = 0;
             BuildingStrongpointsClaimedCount = 0;

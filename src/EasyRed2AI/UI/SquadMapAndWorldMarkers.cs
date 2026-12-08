@@ -1126,6 +1126,14 @@ namespace EasyRed2HumanAI
             public float FrontZ1;
             public float FrontDirX;
             public float FrontDirZ;
+            public bool HasDefLine;
+            public float DefX0;
+            public float DefZ0;
+            public float DefX1;
+            public float DefZ1;
+            public float DefDirX;
+            public float DefDirZ;
+            public bool DefBreached;
             public int ZoneCount;
             public HqMapZoneEntry[] Zones;
             public int ContactCount;
@@ -1176,6 +1184,9 @@ namespace EasyRed2HumanAI
         private static int _hqCardLastSquadCount = -1;
         private static bool _hqCardLastSpectator;
         private static bool _hqCardLastZoomedIn;
+        private static bool _hqCardLastHasDef;
+        private static bool _hqCardLastDefBreached;
+        private static bool _hqCardLastRunnerNet;
         private static string _hqCardLastCallsign = string.Empty;
         private static AiCore.BattleAtmosphereArchetype _hqCardLastAtmo = AiCore.BattleAtmosphereArchetype.None;
 
@@ -1188,6 +1199,8 @@ namespace EasyRed2HumanAI
         private static readonly Color HqColWithdraw = new Color(0.24f, 0.22f, 0.21f, 0.94f);
         private static readonly Color HqColHalo = new Color(0.97f, 0.95f, 0.89f, 0.78f);
         private static readonly Color HqColFrontLine = new Color(0.68f, 0.11f, 0.14f, 0.90f);
+        private static readonly Color HqColDefLine = new Color(0.11f, 0.35f, 0.64f, 0.90f);
+        private static readonly Color HqColDefLineBreached = new Color(0.86f, 0.46f, 0.08f, 0.94f);
         private static readonly Color HqColDangerZone = new Color(0.76f, 0.22f, 0.10f, 0.72f);
         private static readonly Color HqColArtyZone = new Color(0.78f, 0.08f, 0.10f, 0.82f);
         private static readonly Color HqColSmokeZone = new Color(0.26f, 0.34f, 0.42f, 0.70f);
@@ -1245,11 +1258,15 @@ namespace EasyRed2HumanAI
             _hqNetSide0.HasData = false;
             _hqNetSide0.SquadCount = 0;
             _hqNetSide0.HasFrontLine = false;
+            _hqNetSide0.HasDefLine = false;
+            _hqNetSide0.DefBreached = false;
             _hqNetSide0.ZoneCount = 0;
             _hqNetSide0.ContactCount = 0;
             _hqNetSide1.HasData = false;
             _hqNetSide1.SquadCount = 0;
             _hqNetSide1.HasFrontLine = false;
+            _hqNetSide1.HasDefLine = false;
+            _hqNetSide1.DefBreached = false;
             _hqNetSide1.ZoneCount = 0;
             _hqNetSide1.ContactCount = 0;
             _hqNetLastPublished0 = string.Empty;
@@ -1329,7 +1346,7 @@ namespace EasyRed2HumanAI
 
             int zCount = snap.Zones != null ? Math.Min(snap.ZoneCount, Math.Min(snap.Zones.Length, HqMapNetMaxZones)) : 0;
             int cCount = snap.Contacts != null ? Math.Min(snap.ContactCount, Math.Min(snap.Contacts.Length, HqMapNetMaxContacts)) : 0;
-            if (snap.HasFrontLine || zCount > 0 || cCount > 0)
+            if (snap.HasFrontLine || zCount > 0 || cCount > 0 || snap.HasDefLine)
             {
                 _hqNetSb.Append('|');
                 if (snap.HasFrontLine)
@@ -1362,6 +1379,18 @@ namespace EasyRed2HumanAI
                         _hqNetSb.Append(';');
                     _hqNetSb.Append(Mathf.RoundToInt(ct.X).ToString(CultureInfo.InvariantCulture)).Append(',')
                             .Append(Mathf.RoundToInt(ct.Z).ToString(CultureInfo.InvariantCulture));
+                }
+
+                if (snap.HasDefLine)
+                {
+                    _hqNetSb.Append('|')
+                            .Append(Mathf.RoundToInt(snap.DefX0).ToString(CultureInfo.InvariantCulture)).Append(',')
+                            .Append(Mathf.RoundToInt(snap.DefZ0).ToString(CultureInfo.InvariantCulture)).Append(',')
+                            .Append(Mathf.RoundToInt(snap.DefX1).ToString(CultureInfo.InvariantCulture)).Append(',')
+                            .Append(Mathf.RoundToInt(snap.DefZ1).ToString(CultureInfo.InvariantCulture)).Append(',')
+                            .Append(Mathf.RoundToInt(snap.DefDirX * 100f).ToString(CultureInfo.InvariantCulture)).Append(',')
+                            .Append(Mathf.RoundToInt(snap.DefDirZ * 100f).ToString(CultureInfo.InvariantCulture)).Append(',')
+                            .Append(snap.DefBreached ? '1' : '0');
                 }
             }
             return _hqNetSb.ToString();
@@ -1492,6 +1521,28 @@ namespace EasyRed2HumanAI
                 }
             }
 
+            if (header.Length > 8 && !string.IsNullOrEmpty(header[8]))
+            {
+                string[] dc = header[8].Split(',');
+                if (dc.Length >= 6 &&
+                    float.TryParse(dc[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float dx0) &&
+                    float.TryParse(dc[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float dz0) &&
+                    float.TryParse(dc[2], NumberStyles.Float, CultureInfo.InvariantCulture, out float dx1) &&
+                    float.TryParse(dc[3], NumberStyles.Float, CultureInfo.InvariantCulture, out float dz1) &&
+                    float.TryParse(dc[4], NumberStyles.Float, CultureInfo.InvariantCulture, out float ddx100) &&
+                    float.TryParse(dc[5], NumberStyles.Float, CultureInfo.InvariantCulture, out float ddz100))
+                {
+                    snap.HasDefLine = true;
+                    snap.DefX0 = dx0;
+                    snap.DefZ0 = dz0;
+                    snap.DefX1 = dx1;
+                    snap.DefZ1 = dz1;
+                    snap.DefDirX = ddx100 * 0.01f;
+                    snap.DefDirZ = ddz100 * 0.01f;
+                    snap.DefBreached = dc.Length >= 7 && dc[6] == "1";
+                }
+            }
+
             snap.SquadCount = parsedCount;
             snap.HasData = true;
             return true;
@@ -1519,6 +1570,14 @@ namespace EasyRed2HumanAI
             target.FrontZ1 = parsed.FrontZ1;
             target.FrontDirX = parsed.FrontDirX;
             target.FrontDirZ = parsed.FrontDirZ;
+            target.HasDefLine = parsed.HasDefLine;
+            target.DefX0 = parsed.DefX0;
+            target.DefZ0 = parsed.DefZ0;
+            target.DefX1 = parsed.DefX1;
+            target.DefZ1 = parsed.DefZ1;
+            target.DefDirX = parsed.DefDirX;
+            target.DefDirZ = parsed.DefDirZ;
+            target.DefBreached = parsed.DefBreached;
             target.ZoneCount = parsed.ZoneCount;
             if (parsed.Zones != null)
             {
@@ -1554,6 +1613,8 @@ namespace EasyRed2HumanAI
             snap.UpdatedAt = now;
             snap.SquadCount = 0;
             snap.HasFrontLine = false;
+            snap.HasDefLine = false;
+            snap.DefBreached = false;
             snap.ZoneCount = 0;
             snap.ContactCount = 0;
 
@@ -1792,6 +1853,18 @@ namespace EasyRed2HumanAI
                 snap.FrontZ1 = fz1;
                 snap.FrontDirX = fdx;
                 snap.FrontDirZ = fdz;
+            }
+
+            if (TryGetHqDefensiveLineForSide(sideIdx, out float dlx0, out float dlz0, out float dlx1, out float dlz1, out float dldx, out float dldz, out bool dlBreach))
+            {
+                snap.HasDefLine = true;
+                snap.DefX0 = dlx0;
+                snap.DefZ0 = dlz0;
+                snap.DefX1 = dlx1;
+                snap.DefZ1 = dlz1;
+                snap.DefDirX = dldx;
+                snap.DefDirZ = dldz;
+                snap.DefBreached = dlBreach;
             }
         }
 
@@ -2639,7 +2712,7 @@ namespace EasyRed2HumanAI
             GUI.Label(new Rect(x - 2f, y - 2f, boxSize + 4f, boxSize + 4f), glyph);
         }
 
-        private static void DrawMapFrontLineSeam(
+        private static void DrawToothedTacticalLine(
             bool useTopoMap,
             MiniMapGUI mm,
             RectTransform topoContentRt,
@@ -2654,7 +2727,9 @@ namespace EasyRed2HumanAI
             float fz1,
             float dirX,
             float dirZ,
-            bool isZoomedIn)
+            bool isZoomedIn,
+            Color lineColor,
+            bool dashed)
         {
             float dx = fx1 - fx0;
             float dz = fz1 - fz0;
@@ -2691,7 +2766,7 @@ namespace EasyRed2HumanAI
                 float t = seg / 3.0f;
                 float omt = 1.0f - t;
                 Vector2 pt = (omt * omt) * lp0 + (2.0f * omt * t) * ctrl + (t * t) * lp1;
-                DrawClippedGreaseLine(prev, pt, localBounds, lineW, HqColFrontLine, dashed: false);
+                DrawClippedGreaseLine(prev, pt, localBounds, lineW, lineColor, dashed: dashed);
 
                 Vector2 c0 = prev;
                 Vector2 c1 = pt;
@@ -2714,7 +2789,7 @@ namespace EasyRed2HumanAI
                             if (localBounds.Contains(tp0))
                             {
                                 DrawScreenLine(tp0, tp1, lineW + 1.1f, haloCol);
-                                DrawScreenLine(tp0, tp1, lineW * 0.85f, HqColFrontLine);
+                                DrawScreenLine(tp0, tp1, lineW * 0.85f, lineColor);
                             }
                         }
                     }
@@ -2993,7 +3068,23 @@ namespace EasyRed2HumanAI
                     return;
                 }
 
-                if (!isSpectator && !HasLiveRadioOrRelayLink(lpSq))
+                string lpFac = null;
+                int sideIdx = 0;
+                if (!isSpectator)
+                {
+                    lpFac = (AiCore.TryGetSquadSnapshot(lpSq.Pointer, out AiCore.SquadSnapshot lpSqSnap) && !string.IsNullOrEmpty(lpSqSnap.Faction))
+                        ? lpSqSnap.Faction
+                        : AiCore.GetCachedFaction(AiCore.GetOrCreateSoldierHandles(lpSol), Time.time);
+                    if (!string.IsNullOrEmpty(lpFac))
+                        sideIdx = EmergentRuntimeBridge.ResolveSideIndex(lpFac);
+                }
+                else if (!_hqNetSide0.HasData && _hqNetSide1.HasData)
+                {
+                    sideIdx = 1;
+                }
+
+                bool runnerNetFallback = !isSpectator && !string.IsNullOrEmpty(lpFac) && IsNoRadiomanMissionFallbackActiveForFaction(lpFac);
+                if (!isSpectator && !HasLiveRadioOrRelayLink(lpSq) && !runnerNetFallback)
                 {
                     float noSigW = Mathf.Min(virtualW - 36f, 470f);
                     Rect noSigRect = ComputeCardRectAvoidingPlayerList(mm, activeCam, uiScale, virtualW, virtualH, noSigW, 36f);
@@ -3005,20 +3096,6 @@ namespace EasyRed2HumanAI
                     GUI.Label(new Rect(noSigRect.x + 10f, noSigRect.y + 7f, noSigW - 20f, 22f), "HQ RADIO NET: NO SIGNAL — Radioman down / out of range");
                     GUI.color = Color.white;
                     return;
-                }
-
-                int sideIdx = 0;
-                if (!isSpectator)
-                {
-                    string lpFac = (AiCore.TryGetSquadSnapshot(lpSq.Pointer, out AiCore.SquadSnapshot lpSqSnap) && !string.IsNullOrEmpty(lpSqSnap.Faction))
-                        ? lpSqSnap.Faction
-                        : AiCore.GetCachedFaction(AiCore.GetOrCreateSoldierHandles(lpSol), Time.time);
-                    if (!string.IsNullOrEmpty(lpFac))
-                        sideIdx = EmergentRuntimeBridge.ResolveSideIndex(lpFac);
-                }
-                else if (!_hqNetSide0.HasData && _hqNetSide1.HasData)
-                {
-                    sideIdx = 1;
                 }
 
                 ref HqMapNetSnapshot snap = ref (sideIdx == 0 ? ref _hqNetSide0 : ref _hqNetSide1);
@@ -3041,6 +3118,9 @@ namespace EasyRed2HumanAI
                     _hqCardLastSquadCount != snap.SquadCount ||
                     _hqCardLastSpectator != isSpectator ||
                     _hqCardLastZoomedIn != isZoomedIn ||
+                    _hqCardLastHasDef != snap.HasDefLine ||
+                    _hqCardLastDefBreached != snap.DefBreached ||
+                    _hqCardLastRunnerNet != runnerNetFallback ||
                     _hqCardLastAtmo != theater.Atmosphere ||
                     !string.Equals(_hqCardLastCallsign, callsign, StringComparison.Ordinal) ||
                     !string.Equals(_hqCardCache[3], artyStatusLine, StringComparison.Ordinal))
@@ -3051,14 +3131,18 @@ namespace EasyRed2HumanAI
                     _hqCardLastSquadCount = snap.SquadCount;
                     _hqCardLastSpectator = isSpectator;
                     _hqCardLastZoomedIn = isZoomedIn;
+                    _hqCardLastHasDef = snap.HasDefLine;
+                    _hqCardLastDefBreached = snap.DefBreached;
+                    _hqCardLastRunnerNet = runnerNetFallback;
                     _hqCardLastAtmo = theater.Atmosphere;
                     _hqCardLastCallsign = callsign;
 
-                    string signalTag = isSpectator ? "SPECTATOR NET" : $"LINKED ({callsign})";
+                    string signalTag = isSpectator ? "SPECTATOR NET" : (runnerNetFallback ? $"RUNNER NET ({callsign})" : $"LINKED ({callsign})");
                     string viewTag = isZoomedIn ? "SQUAD VIEW" : "CMD VIEW (Zoom in)";
+                    string defTag = snap.HasDefLine ? (snap.DefBreached ? " | BREACH REPLAN" : " | DEF LINE") : string.Empty;
                     _hqCardCache[0] = $"HQ RADIO NET  •  {signalTag}  •  {GetHqAtmosphereShortName(theater.Atmosphere)}";
                     _hqCardCache[1] = $"Tier-3 Directive: {DescribeTier3LeverForRadio(snap.ActiveLever)}";
-                    _hqCardCache[2] = $"{viewTag} ({snap.SquadCount}) | Push/Anvil/Flank/Garr/Bldg | Hatch=Hazard ?=Sound !=Pin";
+                    _hqCardCache[2] = $"{viewTag} ({snap.SquadCount}) | Push/Anvil/Flank/Garr/Bldg | Hatch=Hazard ?=Sound !=Pin{defTag}";
                     _hqCardCache[3] = artyStatusLine;
                     _hqCardArtyColor = artyStatusCol;
                 }
@@ -3151,7 +3235,12 @@ namespace EasyRed2HumanAI
                     }
                     if (hasFront)
                     {
-                        DrawMapFrontLineSeam(useTopoMap, mm, topoContentRt, topoUiCam, topoMapRect, uiScale, clipOrigin, localBounds, fx0, fz0, fx1, fz1, fdx, fdz, isZoomedIn);
+                        DrawToothedTacticalLine(useTopoMap, mm, topoContentRt, topoUiCam, topoMapRect, uiScale, clipOrigin, localBounds, fx0, fz0, fx1, fz1, fdx, fdz, isZoomedIn, HqColFrontLine, dashed: false);
+                    }
+                    if (snap.HasDefLine)
+                    {
+                        Color defCol = snap.DefBreached ? HqColDefLineBreached : HqColDefLine;
+                        DrawToothedTacticalLine(useTopoMap, mm, topoContentRt, topoUiCam, topoMapRect, uiScale, clipOrigin, localBounds, snap.DefX0, snap.DefZ0, snap.DefX1, snap.DefZ1, snap.DefDirX, snap.DefDirZ, isZoomedIn, defCol, dashed: snap.DefBreached);
                     }
 
                     // Underlayer 2: Hatched / Crosshatched Danger & Smoke Zones (#33/#35)

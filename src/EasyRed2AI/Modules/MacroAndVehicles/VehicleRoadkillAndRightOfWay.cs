@@ -770,14 +770,19 @@ namespace EasyRed2HumanAI
         {
             if (bvh == null)
                 bvh = AiCore.GetCachedVehicleHandlesForAiVehicle(aiVeh);
-            if (!ModCompat.IsEnabled(VisionConfig.EnableFriendlyVehicleRightOfWay, CompatYieldFlags.FriendlyVehicleRightOfWay) || aiVeh.placingInUnstuck)
-                return bvh;
 
             Vehicle veh = bvh != null ? bvh.Ref : null;
             if (!AiCore.IsUnityAlive(veh) || bvh.Ptr == IntPtr.Zero)
                 return bvh;
 
             float now = AiCore.FastTime;
+            bool isReversing = aiVeh.going_in_retro;
+            A.d vehPath = !isReversing ? AiCore.GetCachedAiVehiclePath(bvh, aiVeh) : null;
+            VeteranAndTacticsPatches.TryUpdateTrackedTankArmorFacing(aiVeh, veh, bvh, isReversing, vehPath, now);
+
+            if (!ModCompat.IsEnabled(VisionConfig.EnableFriendlyVehicleRightOfWay, CompatYieldFlags.FriendlyVehicleRightOfWay) || aiVeh.placingInUnstuck)
+                return bvh;
+
             if (!AiCore.IsAnyHumanPlayerInsideVehicle(veh) && AiCore.IsVehicleReservedByNearbyActiveHuman(veh, now))
             {
                 float pauseUntil = now + 0.45f;
@@ -831,8 +836,6 @@ namespace EasyRed2HumanAI
                 bvh.BoardingWaitUntil = 0f;
             }
 
-            bool isReversing = aiVeh.going_in_retro;
-            A.d vehPath = !isReversing ? AiCore.GetCachedAiVehiclePath(bvh, aiVeh) : null;
             if (!isReversing && (vehPath == null || vehPath.NodesCount <= 0 || aiVeh.stopToShoot))
                 return bvh;
 

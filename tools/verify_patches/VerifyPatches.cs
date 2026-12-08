@@ -41,10 +41,12 @@ internal static class VerifyPatches
 
         HashSet<Type> registeredInLoad = new HashSet<Type>();
         Type pluginType = modAsm.GetType("EasyRed2HumanAI.Plugin");
-        MethodInfo loadMethod = pluginType?.GetMethod("Load", BindingFlags.Public | BindingFlags.Instance);
-        byte[] loadIl = loadMethod?.GetMethodBody()?.GetILAsByteArray();
-        if (loadIl != null)
+        foreach (string regMethodName in new[] { "Load", "FinalizePostChainloaderSetup" })
         {
+            MethodInfo regMethod = pluginType?.GetMethod(regMethodName, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+            byte[] loadIl = regMethod?.GetMethodBody()?.GetILAsByteArray();
+            if (loadIl == null)
+                continue;
             for (int i = 0; i <= loadIl.Length - 5; i++)
             {
                 // CIL opcode 0xD0 = ldtoken <int32 metadataToken> (TypeDef=0x02, TypeRef=0x01, TypeSpec=0x1B)

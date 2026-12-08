@@ -126,6 +126,20 @@ $emDetourYieldPart = Slice-LinesBetween $emLines '^\s*internal static bool Shoul
 $sqMapArtilleryFmtPart = Slice-LinesBetween $sqMapLines '^\s*internal static string FormatArtilleryStatusLine\(' '^\s*private static string GetCachedArtilleryStatus' -2
 $reloadLines = Get-Content $reloadFile
 $reloadClampPart = Slice-LinesBetween $reloadLines '^\s*internal static int ClampOverrideReloadAmmo\(' '^\s*private static void ResetTacticalReloadCancelState' -2
+$cfgHudLines = Get-Content $cfgHudFile
+$cfgHotkeyGatePart = Slice-LinesBetween $cfgHudLines '^\s*internal static bool ShouldAcceptHotkeyDispatch\(' '^\s*internal static bool ShouldAcceptHotkeyDispatch\(' 3
+$aiMissionOvPart = Slice-LinesBetween $aiLines '^\s*public struct MissionAiOverrides' '^\s*private static string SanitizeOverrideFileStem\(' -2
+$gvStandoffBandPart = Slice-LinesBetween $gvLines '^\s*internal static void ComputeVehicleStandoffBand\(' '^\s*internal static bool EvaluateTrackedTankHullFacing\(' -2
+$gvHullFacingPart = Slice-LinesBetween $gvLines '^\s*internal static bool EvaluateTrackedTankHullFacing\(' '^\s*internal static void TryUpdateTrackedTankArmorFacing\(' -2
+$macroDirFile = Join-Path $workspace "src\EasyRed2AI\Modules\MacroAndVehicles\MacroObjectiveDirector.cs"
+$macroDirLines = Get-Content $macroDirFile
+$macroFrontlinePart = Slice-LinesBetween $macroDirLines '^\s*internal static float ComputeDefenderFrontlineExposureScore\(' '^\s*internal static bool TryGetActiveFrontlineWatchForSoldier\(' -2
+$macroCoordPart = Slice-LinesBetween $macroDirLines '^\s*internal enum CoordinatedCounterattackAction' '^\s*private static bool IsObjectiveKnownDefendedByIntel\(' -2
+
+$mcFile = Join-Path $workspace "src\EasyRed2AI\Core\ModCompat.cs"
+$mcLines = Get-Content $mcFile
+$mcEnumsPart = Slice-LinesBetween $mcLines '^\s*public enum CompatYieldFlags\s*:\s*uint' '^\s*/// <summary>' -2
+$mcRulesPart = Slice-LinesBetween $mcLines '^\s*private const string AiRescueGuid\b' '^\s*private static readonly string\[\] _bitOwners' -2
 
 # Static anti-regression source guards for over-wall shooting, auto-peek, turret/plane/crew raycast invariants & stealth-crouch
 $ffRaw       = Get-Content $ffFile -Raw
@@ -290,6 +304,14 @@ foreach ($cochGuid in @(
 if ($modCompatRaw -notmatch 'IsImmersiveHudMapOpen\(' -or $modCompatRaw -notmatch 'TryGetImmersiveHudFullMap\(') {
     throw "Regression: ModCompat.cs must expose IsImmersiveHudMapOpen and TryGetImmersiveHudFullMap bridges!"
 }
+if ($pluginRaw -notmatch 'chainloader\.Finished\s*\+=\s*OnChainloaderFinished' -or
+    $pluginRaw -notmatch 'FinalizePostChainloaderSetup\(\)' -or
+    $pluginRaw -notmatch 'internal void FinalizePostChainloaderSetup\(\)[\s\S]*?ModCompat\.Initialize\(Log\)[\s\S]*?ShouldUseSmartNativeDetour' -or
+    $cfgHudRaw -notmatch 'PostChainloaderDone' -or
+    $modCompatRaw -notmatch 'internal static int MatchKnownModRuleIndex\(' -or
+    $modCompatRaw -notmatch 'LiveGrenadeReflexes[\s\S]{0,60}ER2 Grenade Avoidance') {
+    throw "Regression: Post-chainloader ModCompat/SmartNativeDetour deferral (Chainloader.Finished + FinalizePostChainloaderSetup + MatchKnownModRuleIndex) is missing or broken!"
+}
 if ($aiCoreRaw -notmatch '_consecutivePingSkips\s*<\s*3' -or $aiCoreRaw -notmatch 'internal static bool IsFrameSpike\(') {
     throw "Regression: AiCore.cs must enforce rolling-baseline IsFrameSpike and _consecutivePingSkips < 3 anti-starvation guard!"
 }
@@ -389,6 +411,24 @@ if ($aiCoreRaw -notmatch 'CanInstallSmartNativeDetour\(' -or
     $pluginRaw -notmatch 'SafePatch\(typeof\(VeteranAndTacticsPatches\.GenericGun_ChangeBarrell_Patch\)\)' -or
     $pluginRaw -notmatch 'SafePatch\(typeof\(VeteranAndTacticsPatches\.SoundManager_SpawnAndPlay_ReloadAudio_Patch\)\)') {
     throw "Regression: AiCore.cs and Plugin.cs must implement per-method Smart NativeDetours, A* Harmony skip, and Track 5 patch registrations!"
+}
+if ($pluginRaw -notmatch 'SafePatch\(typeof\(VisionPatches\.MainMenu_Update_Patch\)\)' -or
+    $cfgHudRaw -notmatch 'EnsureModUiHostAlive[\s\S]*?HideFlags\.HideAndDontSave' -or
+    $cfgHudRaw -notmatch 'TryPollOnGuiKeyDownEvent[\s\S]*?EventType\.KeyDown') {
+    throw "Regression: Plugin.cs and ConfigMenuAndHud.cs must register MainMenu_Update_Patch, HideAndDontSave UI host, and OnGUI KeyDown fallback!"
+}
+$macroDirRaw = Get-Content $macroDirFile -Raw
+$gvRaw = Get-Content $gvFile -Raw
+$tnRaw = Get-Content $tnFile -Raw
+if ($gvRaw -notmatch 'IsIndirectArtilleryVehicle\(' -or $gvRaw -notmatch 'faceDirWhenStopped' -or $gvRaw -notmatch 'faceDirMaxYAngle') {
+    throw "Regression: GroundVehicleTactics.cs must classify indirect artillery and manage tracked tank faceDirWhenStopped/faceDirMaxYAngle!"
+}
+if ($wqRaw -notmatch 'SideHasLiveRadioAsset' -or $wqRaw -notmatch 'SideEverObservedRadioAsset' -or $tnRaw -notmatch 'IsNoRadiomanMissionFallbackActiveForFaction\(') {
+    throw "Regression: AiCore.WorldQuery.cs and TeamNetAndSquadCommand.cs must implement no-radioman HQ Runner Net fallback!"
+}
+$intelMatch = [regex]::Match($macroDirRaw, 'IsObjectiveKnownDefendedByIntel\([\s\S]*?^\s{8}\}', [System.Text.RegularExpressions.RegexOptions]::Multiline)
+if (-not $intelMatch.Success -or $intelMatch.Value -match 'WorldSoldiers' -or $intelMatch.Value -notmatch 'IsSpottedOrAware' -or $intelMatch.Value -notmatch '_knownEnemyClusters') {
+    throw "Regression: IsObjectiveKnownDefendedByIntel must use Fog-of-War team intel (_knownEnemyClusters / IsSpottedOrAware) without raw WorldSoldiers!"
 }
 function Extract-CqbFloat {
     param([string]$Text, [string]$Pattern, [string]$Label)
@@ -1129,6 +1169,7 @@ $wqCoverResvPart
 $aiRelThresholdPart
 $aiNightPart
 $aiDisguisePart
+$aiMissionOvPart
     }
 
     internal static class EmergentEngine
@@ -1169,6 +1210,7 @@ $visThinWallPart
             RecordAcousticEventInternal(ptr, pos, fac, t, rad, true);
         public static bool TestIsObserverBlockedByCloseThinWall(bool observerOnVehicle, Vector3 observerPos, Vector3 toTarget, float dist, Transform observerRoot, bool targetIsVehicle) =>
             IsObserverBlockedByCloseThinWall(observerOnVehicle, observerPos, toTarget, dist, observerRoot, targetIsVehicle);
+$cfgHotkeyGatePart
     }
 
     public static partial class VeteranAndTacticsPatches
@@ -1209,6 +1251,10 @@ $hqTopoPosPart
 $hqMacroFnPart
 $stCoverBreakPart
 $gvStandoffSlotPart
+$gvStandoffBandPart
+$gvHullFacingPart
+$macroFrontlinePart
+$macroCoordPart
 $emDetourYieldPart
 $sqMapArtilleryFmtPart
 $reloadClampPart
@@ -1231,6 +1277,14 @@ $reloadClampPart
             IsTurretDirectFireBlockedByWall(pivotPos, firePos, fireDir, isAirVehicle, isIndirect, isExplosive, hasTargetPos, targetDist, ignoreRoot);
         public static bool TestIsFriendlySoldierInTurretFireDanger(Soldier friend, IntPtr gunnerPtr, IntPtr rootVehPtr, Vector3 firePos, Vector3 fireDir, float maxCheckDist, float baseConeDeg, bool isIndirect, bool isExplosive, bool hasTargetPos, Vector3 targetPos, float dangerCloseBlastRadius) =>
             IsFriendlySoldierInTurretFireDanger(friend, null, gunnerPtr, rootVehPtr, 0, firePos, fireDir, maxCheckDist, baseConeDeg, isIndirect, isExplosive, hasTargetPos, targetPos, dangerCloseBlastRadius);
+    }
+$mcEnumsPart
+    public static class ModCompatHarness
+    {
+$mcRulesPart
+        public static CompatModTier GetRuleTier(int idx) => KnownModRules[idx].Tier;
+        public static CompatYieldFlags GetRuleYieldFlags(int idx) => KnownModRules[idx].YieldFlags;
+        public static string GetRuleShortName(int idx) => KnownModRules[idx].ShortName;
     }
     public static class Program
     {
@@ -3354,6 +3408,31 @@ $reloadClampPart
                            d5 && b5 && MathF.Abs(prog5 - 19.5f) < 0.05f &&
                            d6 && !b6 && cs6 < 0f,
                         $"11AA Disguise state machine mismatch (b1={b1}, b2={b2}, cs4={cs4}, prog5={prog5:F2}, b5={b5}, b6={b6})!");
+
+                    // Suite 11AB: ModCompat Exact-GUID Priority & NamePrefix Rule Matching (Issue #1 late-load plugins)
+                    int guidIdx = ModCompatHarness.MatchKnownModRuleIndex("drax.ER2_GunplayOverhaul", "ER2 Grenade Avoidance");
+                    int grenadeIdx = ModCompatHarness.MatchKnownModRuleIndex("com.arbitrary.grenadeavoid", "ER2 Grenade Avoidance");
+                    int tankIdx = ModCompatHarness.MatchKnownModRuleIndex("unknown.guid", "AI Tank Ignore");
+                    int tweaksIdx = ModCompatHarness.MatchKnownModRuleIndex("unknown.guid", "ER2 Combat Tweaks");
+                    int freeAimIdx = ModCompatHarness.MatchKnownModRuleIndex("unknown.guid", "Free Aim");
+                    int survIdx = ModCompatHarness.MatchKnownModRuleIndex("unknown.guid", "ER2 Survivability");
+                    int foodIdx = ModCompatHarness.MatchKnownModRuleIndex("unknown.guid", "ER2 AI Food");
+                    int reinfIdx = ModCompatHarness.MatchKnownModRuleIndex("unknown.guid", "Reinforcement Easy Red 2");
+                    int maxUnitsIdx = ModCompatHarness.MatchKnownModRuleIndex("unknown.guid", "Easy Red 2 Max Units and Invader Tickets");
+                    int recoilIdx = ModCompatHarness.MatchKnownModRuleIndex("unknown.guid", "Universal Recoil Control (Dynamic Curve)");
+                    int workshopIdx = ModCompatHarness.MatchKnownModRuleIndex("unknown.guid", "ER2 - Local Workshop Loader");
+                    int unknownIdx = ModCompatHarness.MatchKnownModRuleIndex("org.brand.new.mod", "Brand New Unknown Plugin");
+                    Assert(guidIdx >= 0 && ModCompatHarness.GetRuleShortName(guidIdx) == "Gunplay Overhaul" && ModCompatHarness.GetRuleTier(guidIdx) == CompatModTier.CleanCompanion,
+                        "11AB Exact GUID must take priority over NamePrefix fallback!");
+                    Assert(grenadeIdx >= 0 &&
+                           ModCompatHarness.GetRuleTier(grenadeIdx) == CompatModTier.GameplayCompanion &&
+                           (ModCompatHarness.GetRuleYieldFlags(grenadeIdx) & CompatYieldFlags.LiveGrenadeReflexes) != 0,
+                        "11AB ER2 Grenade Avoidance must match by NamePrefix and yield LiveGrenadeReflexes!");
+                    Assert(tankIdx >= 0 && tweaksIdx >= 0 && freeAimIdx >= 0 && survIdx >= 0 && foodIdx >= 0 &&
+                           reinfIdx >= 0 && maxUnitsIdx >= 0 && recoilIdx >= 0 && workshopIdx >= 0 &&
+                           ModCompatHarness.GetRuleTier(tankIdx) == CompatModTier.CleanCompanion,
+                        "11AB Issue #1 plugin NamePrefix rules must classify all expected community plugins!");
+                    Assert(unknownIdx == -1, "11AB Unregistered third-party plugin must return -1!");
                     Assert(VeteranAndTacticsPatches.TryParseHqSnapshotPayload("v1|0|1|1|Able,0,10,20,30,40", out var legacySnap) &&
                            legacySnap.SquadCount == 1 &&
                            !legacySnap.Squads[0].IsPinned &&
@@ -3361,6 +3440,100 @@ $reloadClampPart
                            legacySnap.ZoneCount == 0 &&
                            legacySnap.ContactCount == 0,
                         "11W Legacy 5-part HQ payload compatibility failed!");
+
+                    // Suite 11AC: Hotkey Frame Deduplication Guard (Main Menu & In-Battle F6 / Shift+F6 Resilience)
+                    Assert(VisionPatches.ShouldAcceptHotkeyDispatch(100, -1) &&
+                           !VisionPatches.ShouldAcceptHotkeyDispatch(100, 100) &&
+                           VisionPatches.ShouldAcceptHotkeyDispatch(101, 100),
+                        "11AC ShouldAcceptHotkeyDispatch failed same-frame deduplication!");
+
+                    // Suite 11AD: SPA/Katyusha Deep Indirect Standoff vs Unsupported vs Infantry-Screened Tank Standoff
+                    VeteranAndTacticsPatches.ComputeVehicleStandoffBand(
+                        true, false, false, false, 1, 20f, 0f, 0f,
+                        out bool artyHold, out float artyMin, out float artyIdeal, out float artyMax, out bool artyLos);
+                    VeteranAndTacticsPatches.ComputeVehicleStandoffBand(
+                        false, false, true, false, 1, 22f, 0f, 0f,
+                        out bool unsupHold, out float unsupMin, out float unsupIdeal, out float unsupMax, out bool unsupLos);
+                    VeteranAndTacticsPatches.ComputeVehicleStandoffBand(
+                        false, true, true, false, 1, 22f, 0f, 0f,
+                        out bool scrHold, out float scrMin, out float scrIdeal, out float scrMax, out _);
+                    VeteranAndTacticsPatches.ComputeVehicleStandoffBand(
+                        false, false, false, false, 1, 22f, 0f, 0f,
+                        out bool quietHold, out _, out _, out _, out _);
+                    VeteranAndTacticsPatches.ComputeVehicleStandoffBand(
+                        false, true, true, true, 5, 22f, 0f, 0f,
+                        out bool amphHold, out float amphMin, out _, out float amphMax, out _);
+                    Assert(artyHold && artyMin >= 150f && artyIdeal >= 180f && artyMax >= 250f && !artyLos,
+                        $"11AD Indirect SPA/Katyusha must hold deep standoff without requiring infantry screen or direct LOS (min={artyMin}, ideal={artyIdeal}, max={artyMax})!");
+                    Assert(unsupHold && unsupLos && scrHold && unsupMin > scrMin + 15f && unsupIdeal > scrIdeal + 15f && !quietHold,
+                        $"11AD Unsupported tank must hold deeper safe standoff ({unsupMin}..{unsupMax}m) than infantry-screened tank ({scrMin}..{scrMax}m)!");
+                    Assert(amphHold && amphMin <= scrMin && amphMax >= scrMax + 10f,
+                        "11AD Amphibious / dense pack standoff band must widen separation envelope!");
+
+                    // Suite 11AE: Tracked Tank Frontal Hull Armor Facing (Exclude Wheeled Vehicles & Reversing)
+                    Assert(VeteranAndTacticsPatches.EvaluateTrackedTankHullFacing(true, false, false, false, false, true, true, out int tankMaxY) && tankMaxY == 24,
+                        "11AE Tracked stopped/engaging tank must clamp faceDirMaxYAngle to 24 deg!");
+                    Assert(!VeteranAndTacticsPatches.EvaluateTrackedTankHullFacing(false, false, false, false, false, true, true, out _),
+                        "11AE Wheeled vehicles must NEVER trigger neutral-steer hull rotation!");
+                    Assert(!VeteranAndTacticsPatches.EvaluateTrackedTankHullFacing(true, false, true, false, false, true, true, out _) &&
+                           !VeteranAndTacticsPatches.EvaluateTrackedTankHullFacing(true, true, false, false, false, true, true, out _) &&
+                           !VeteranAndTacticsPatches.EvaluateTrackedTankHullFacing(true, false, false, false, true, true, true, out _) &&
+                           !VeteranAndTacticsPatches.EvaluateTrackedTankHullFacing(true, false, false, true, false, true, true, out _),
+                        "11AE Tank reversing, indirect arty, unstucking, or repair routing must suppress hull rotation!");
+
+                    // Suite 11AF: Defender Front-Most Exposure Priority, HQ Defensive Line Breach & Active Frontline Alertness
+                    float scoreFrontB = VeteranAndTacticsPatches.ComputeDefenderFrontlineExposureScore(180f * 180f, 240f * 240f, 0f, 1.0f);
+                    float scoreRearA = VeteranAndTacticsPatches.ComputeDefenderFrontlineExposureScore(390f * 390f, 420f * 420f, 0f, 1.0f);
+                    float scoreBackcapA = VeteranAndTacticsPatches.ComputeDefenderFrontlineExposureScore(390f * 390f, 420f * 420f, 0.55f, 1.0f);
+                    Assert(scoreFrontB < scoreRearA && scoreBackcapA < scoreFrontB,
+                        $"11AF Frontline flag B ({scoreFrontB:F0}) must outrank safe rear A ({scoreRearA:F0}), while backcapped A ({scoreBackcapA:F0}) spikes urgency!");
+
+                    Assert(!VeteranAndTacticsPatches.EvaluateDefensiveLineBreach(0f, 100f, 0f, 1f, 80f, 0f, 150f, false, 0.10f) &&
+                           VeteranAndTacticsPatches.EvaluateDefensiveLineBreach(0f, 100f, 0f, 1f, 80f, 10f, 70f, false, 0.10f) &&
+                           VeteranAndTacticsPatches.EvaluateDefensiveLineBreach(0f, 100f, 0f, 1f, 80f, 0f, 150f, true, 0f),
+                        "11AF Defensive line breach detection failed enemy-behind-line / lost-anchor logic!");
+
+                    Assert(!VeteranAndTacticsPatches.IsPointNearOrPastFrontLine(-100f, 0f, 100f, 0f, 0f, 1f, 0f, -120f, 50f) &&
+                           VeteranAndTacticsPatches.IsPointNearOrPastFrontLine(-100f, 0f, 100f, 0f, 0f, 1f, 20f, -35f, 50f) &&
+                           VeteranAndTacticsPatches.IsPointNearOrPastFrontLine(-100f, 0f, 100f, 0f, 0f, 1f, 20f, 40f, 50f),
+                        "11AF Active frontline alertness band check failed!");
+
+                    // Suite 11AG: Per-Mission Custom-Map JSON Override Parser & Clamping
+                    string sampleJson = "{\n  // Custom map overrides\n  \"atmosphere\": \"UrbanFortress\",\n  \"noRadiomanHqFallback\": false,\n  \"defenderFrontlineBias\": 4.5,\n  \"defenderCounterPush\": true,\n  \"invaderObjectiveGuardRatio\": 0.35,\n  \"invaderCounterFlank\": false,\n  \"flankRatio\": 1.4,\n  \"aggression\": 1.25,\n  \"coverDiscipline\": 1.15,\n  \"tankStandoffMeters\": 95,\n  \"artilleryStandoffMeters\": 220\n}";
+                    var parsedOv = AiCore.ParseMissionOverridesJson(sampleJson);
+                    var badOv = AiCore.ParseMissionOverridesJson("{ broken");
+                    Assert(parsedOv.HasOverride &&
+                           parsedOv.HasAtmosphereOverride &&
+                           parsedOv.AtmosphereOverride == AiCore.BattleAtmosphereArchetype.UrbanFortress &&
+                           !parsedOv.NoRadiomanHqFallback &&
+                           MathF.Abs(parsedOv.DefenderFrontlineBias - 2.0f) < 0.01f &&
+                           MathF.Abs(parsedOv.InvaderObjectiveGuardRatio - 0.35f) < 0.01f &&
+                           !parsedOv.InvaderCounterFlank &&
+                           MathF.Abs(parsedOv.TankStandoffMeters - 95f) < 0.01f &&
+                           MathF.Abs(parsedOv.ArtilleryStandoffMeters - 220f) < 0.01f &&
+                           !badOv.HasOverride,
+                        "11AG MissionAiOverrides JSON parser & bounds clamping failed!");
+
+                    // Suite 11AH: YouMoMCallMee Coordinated Counterattacks (Empty Probe, Defended Staging, Link-Up Release, 15s Timeout & All-Lost Rally)
+                    var actEmpty = VeteranAndTacticsPatches.EvaluateCoordinatedCounterattackStaging(false, true, 85f, 95f, false, 100f, 0f, false);
+                    var actStage = VeteranAndTacticsPatches.EvaluateCoordinatedCounterattackStaging(true, true, 90f, 110f, false, 100f, 0f, false);
+                    var actHold = VeteranAndTacticsPatches.EvaluateCoordinatedCounterattackStaging(true, true, 90f, 80f, true, 106f, 115f, false);
+                    var actLinkUp = VeteranAndTacticsPatches.EvaluateCoordinatedCounterattackStaging(true, true, 90f, 40f, true, 106f, 115f, false);
+                    var actTimeout = VeteranAndTacticsPatches.EvaluateCoordinatedCounterattackStaging(true, true, 90f, 80f, true, 115.1f, 115f, false);
+                    var actUrgent = VeteranAndTacticsPatches.EvaluateCoordinatedCounterattackStaging(true, true, 90f, 80f, true, 104f, 115f, true);
+                    Assert(actEmpty == VeteranAndTacticsPatches.CoordinatedCounterattackAction.DirectPush &&
+                           actStage == VeteranAndTacticsPatches.CoordinatedCounterattackAction.StageForReinforcements &&
+                           actHold == VeteranAndTacticsPatches.CoordinatedCounterattackAction.StageForReinforcements &&
+                           actLinkUp == VeteranAndTacticsPatches.CoordinatedCounterattackAction.ReleaseLaunch &&
+                           actTimeout == VeteranAndTacticsPatches.CoordinatedCounterattackAction.ReleaseLaunch &&
+                           actUrgent == VeteranAndTacticsPatches.CoordinatedCounterattackAction.ReleaseLaunch,
+                        $"11AH Coordinated Counterattack staging state machine mismatch (empty={actEmpty}, stage={actStage}, link={actLinkUp}, timeout={actTimeout})!");
+
+                    Assert(VeteranAndTacticsPatches.ShouldUseAllLostRallyFocus(0, 2, 3, true) &&
+                           !VeteranAndTacticsPatches.ShouldUseAllLostRallyFocus(1, 2, 3, true) &&
+                           !VeteranAndTacticsPatches.ShouldUseAllLostRallyFocus(0, 1, 3, true) &&
+                           !VeteranAndTacticsPatches.ShouldUseAllLostRallyFocus(0, 2, 3, false),
+                        "11AH ShouldUseAllLostRallyFocus toggle/threshold failed!");
                 }
                 finally
                 {

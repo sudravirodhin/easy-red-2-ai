@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
+using System.IO;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -1161,6 +1163,12 @@ namespace EasyRed2HumanAI
             public Vector3 CachedFwd;
             public int LastSpotPosFrame = -1;
             public Vector3 CachedSpotPos;
+            public bool IsIndirectArtyChecked;
+            public bool IsIndirectArtyVehicle;
+            public bool ArmorFacingActive;
+            public Vector3 ArmorFacingDir;
+            public float NextArmorFacingScanTime;
+            public int SavedVanillaFaceMaxYAngle;
             public float NextCrewFactionCheckTime;
             internal EmergentEngine.VehicleEmergentState Emergent;
         }
@@ -3978,6 +3986,24 @@ namespace EasyRed2HumanAI
             return h;
         }
 
+        public static bool IsAmphibiousVehicle(Vehicle veh, VehicleFastHandles vh = null)
+        {
+            if (vh == null && !ReferenceEquals(veh, null))
+                vh = GetOrCreateVehicleHandles(veh);
+            if (vh == null)
+                return false;
+
+            if (!vh.FloatingChecked)
+            {
+                vh.FloatingChecked = true;
+                VehicleWithWheels wheeled = vh.Wheeled;
+                vh.CachedFloating = !ReferenceEquals(wheeled, null) && IsUnityAlive(wheeled)
+                    ? wheeled.floatingObject
+                    : null;
+            }
+            return IsUnityAlive(vh.CachedFloating);
+        }
+
         /// <summary>
         /// Classifies a vehicle into its cached NATO map/3D marker category (<see cref="VehicleMarkerKindPlane"/>,
         /// <see cref="VehicleMarkerKindTank"/>, <see cref="VehicleMarkerKindMechanized"/>, or
@@ -5713,6 +5739,500 @@ namespace EasyRed2HumanAI
         private static BattleTheaterSnapshot _cachedTheaterSnapshot;
         public static int BattleTheaterGeneration { get; private set; } = 1;
 
+        public struct MissionAiOverrides
+        {
+            public bool HasOverride;
+            public string SourcePath;
+            public bool HasAtmosphereOverride;
+            public BattleAtmosphereArchetype AtmosphereOverride;
+            public bool NoRadiomanHqFallback;
+            public bool AllowRadioCommandNet;
+            public float DefenderFrontlineBias;
+            public bool DefenderCounterPush;
+            public float InvaderObjectiveGuardRatio;
+            public bool InvaderCounterFlank;
+            public float FlankRatio;
+            public float Aggression;
+            public float CoverDiscipline;
+            public float TankStandoffMeters;
+            public float ArtilleryStandoffMeters;
+
+            public static MissionAiOverrides Default => new MissionAiOverrides
+            {
+                HasOverride = false,
+                SourcePath = string.Empty,
+                HasAtmosphereOverride = false,
+                AtmosphereOverride = BattleAtmosphereArchetype.None,
+                NoRadiomanHqFallback = true,
+                AllowRadioCommandNet = true,
+                DefenderFrontlineBias = 1.0f,
+                DefenderCounterPush = true,
+                InvaderObjectiveGuardRatio = -1.0f,
+                InvaderCounterFlank = true,
+                FlankRatio = 1.0f,
+                Aggression = 1.0f,
+                CoverDiscipline = 1.0f,
+                TankStandoffMeters = 0f,
+                ArtilleryStandoffMeters = 0f
+            };
+        }
+
+        public static MissionAiOverrides ActiveMissionOverrides { get; private set; } = MissionAiOverrides.Default;
+        private static bool _missionOverridesExampleChecked;
+
+        private static string StripJsonComments(string raw)
+        {
+            if (string.IsNullOrEmpty(raw))
+                return string.Empty;
+            var sb = new StringBuilder(raw.Length);
+            bool inStr = false;
+            bool esc = false;
+            for (int i = 0; i < raw.Length; i++)
+            {
+                char c = raw[i];
+                if (inStr)
+                {
+                    sb.Append(c);
+                    if (esc) esc = false;
+                    else if (c == '\\') esc = true;
+                    else if (c == '"') inStr = false;
+                    continue;
+                }
+                if (c == '"')
+                {
+                    inStr = true;
+                    sb.Append(c);
+                    continue;
+                }
+                if (c == '/' && i + 1 < raw.Length)
+                {
+                    char next = raw[i + 1];
+                    if (next == '/')
+                    {
+                        i += 2;
+                        while (i < raw.Length && raw[i] != '\n' && raw[i] != '\r')
+                            i++;
+                        i--;
+                        continue;
+                    }
+                    if (next == '*')
+                    {
+                        i += 2;
+                        while (i + 1 < raw.Length && !(raw[i] == '*' && raw[i + 1] == '/'))
+                            i++;
+                        i++;
+                        continue;
+                    }
+                }
+                sb.Append(c);
+            }
+            return sb.ToString();
+        }
+
+        private static string NormalizeJsonKey(string rawKey)
+        {
+            if (string.IsNullOrEmpty(rawKey))
+                return string.Empty;
+            var sb = new StringBuilder(rawKey.Length);
+            for (int i = 0; i < rawKey.Length; i++)
+            {
+                char c = rawKey[i];
+                if (char.IsLetterOrDigit(c))
+                    sb.Append(char.ToLowerInvariant(c));
+            }
+            return sb.ToString();
+        }
+
+        private static bool TryParseJsonAtmosphere(string val, out BattleAtmosphereArchetype atmo)
+        {
+            atmo = BattleAtmosphereArchetype.None;
+            if (string.IsNullOrWhiteSpace(val))
+                return false;
+            string s = val.Trim();
+            if (int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out int num) &&
+                num >= 0 && num <= (int)BattleAtmosphereArchetype.NightAirborneCoupDeMain)
+            {
+                atmo = (BattleAtmosphereArchetype)num;
+                return true;
+            }
+            switch (NormalizeJsonKey(s))
+            {
+                case "none":
+                case "default":
+                    atmo = BattleAtmosphereArchetype.None;
+                    return true;
+                case "order227":
+                case "order227notonestepback":
+                    atmo = BattleAtmosphereArchetype.Order227NotOneStepBack;
+                    return true;
+                case "kessel":
+                case "kesselencircledpocket":
+                case "encircledpocket":
+                    atmo = BattleAtmosphereArchetype.KesselEncircledPocket;
+                    return true;
+                case "urban":
+                case "urbanfortress":
+                    atmo = BattleAtmosphereArchetype.UrbanFortress;
+                    return true;
+                case "amphibious":
+                case "amphibiousbeachhead":
+                case "beachhead":
+                    atmo = BattleAtmosphereArchetype.AmphibiousBeachhead;
+                    return true;
+                case "bastogne":
+                case "siegeofbastogne":
+                    atmo = BattleAtmosphereArchetype.SiegeOfBastogne;
+                    return true;
+                case "pacific":
+                case "pacificbunker":
+                case "pacificbunkerandnightgyokusai":
+                    atmo = BattleAtmosphereArchetype.PacificBunkerAndNightGyokusai;
+                    return true;
+                case "mountain":
+                case "mountainridgegrind":
+                case "ridge":
+                    atmo = BattleAtmosphereArchetype.MountainRidgeGrind;
+                    return true;
+                case "blitzkrieg":
+                case "blitzkriegschwerpunkt":
+                case "schwerpunkt":
+                    atmo = BattleAtmosphereArchetype.BlitzkriegSchwerpunkt;
+                    return true;
+                case "nightairborne":
+                case "nightairbornecoupdemain":
+                    atmo = BattleAtmosphereArchetype.NightAirborneCoupDeMain;
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        private static bool TryParseJsonBool(string rawVal, out bool bVal)
+        {
+            bVal = false;
+            if (string.IsNullOrWhiteSpace(rawVal))
+                return false;
+            string t = rawVal.Trim();
+            if (bool.TryParse(t, out bVal))
+                return true;
+            if (t == "1") { bVal = true; return true; }
+            if (t == "0") { bVal = false; return true; }
+            return false;
+        }
+
+        private static bool TryParseJsonFloat(string rawVal, out float fVal)
+        {
+            fVal = 0f;
+            if (string.IsNullOrWhiteSpace(rawVal))
+                return false;
+            return float.TryParse(rawVal.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out fVal) &&
+                   !float.IsNaN(fVal) && !float.IsInfinity(fVal);
+        }
+
+        public static MissionAiOverrides ParseMissionOverridesJson(string json, MissionAiOverrides? baseOverrides = null)
+        {
+            MissionAiOverrides ov = baseOverrides ?? MissionAiOverrides.Default;
+            if (string.IsNullOrWhiteSpace(json))
+                return ov;
+
+            string clean = StripJsonComments(json);
+            int idx = 0;
+            int len = clean.Length;
+            while (idx < len && char.IsWhiteSpace(clean[idx]))
+                idx++;
+            if (idx >= len || clean[idx] != '{')
+                return ov;
+            idx++;
+
+            bool parsedAnyValidField = false;
+            while (idx < len)
+            {
+                while (idx < len && (char.IsWhiteSpace(clean[idx]) || clean[idx] == ','))
+                    idx++;
+                if (idx >= len || clean[idx] == '}')
+                    break;
+
+                if (clean[idx] != '"')
+                    return baseOverrides ?? MissionAiOverrides.Default;
+
+                idx++;
+                var keySb = new StringBuilder(32);
+                while (idx < len)
+                {
+                    char kc = clean[idx++];
+                    if (kc == '\\' && idx < len)
+                    {
+                        keySb.Append(clean[idx++]);
+                        continue;
+                    }
+                    if (kc == '"')
+                        break;
+                    keySb.Append(kc);
+                }
+
+                while (idx < len && char.IsWhiteSpace(clean[idx]))
+                    idx++;
+                if (idx >= len || clean[idx] != ':')
+                    return baseOverrides ?? MissionAiOverrides.Default;
+                idx++;
+
+                while (idx < len && char.IsWhiteSpace(clean[idx]))
+                    idx++;
+                if (idx >= len)
+                    break;
+
+                string rawVal;
+                if (clean[idx] == '"')
+                {
+                    idx++;
+                    var valSb = new StringBuilder(32);
+                    while (idx < len)
+                    {
+                        char vc = clean[idx++];
+                        if (vc == '\\' && idx < len)
+                        {
+                            valSb.Append(clean[idx++]);
+                            continue;
+                        }
+                        if (vc == '"')
+                            break;
+                        valSb.Append(vc);
+                    }
+                    rawVal = valSb.ToString();
+                }
+                else
+                {
+                    int vStart = idx;
+                    int depth = 0;
+                    while (idx < len)
+                    {
+                        char vc = clean[idx];
+                        if (vc == '{' || vc == '[') depth++;
+                        else if ((vc == '}' || vc == ']') && depth > 0) depth--;
+                        else if (depth == 0 && (vc == ',' || vc == '}')) break;
+                        idx++;
+                    }
+                    rawVal = clean.Substring(vStart, idx - vStart).Trim();
+                }
+
+                switch (NormalizeJsonKey(keySb.ToString()))
+                {
+                    case "atmosphere":
+                    case "atmosphereoverride":
+                        parsedAnyValidField = true;
+                        if (TryParseJsonAtmosphere(rawVal, out BattleAtmosphereArchetype atmo))
+                        {
+                            ov.HasAtmosphereOverride = true;
+                            ov.AtmosphereOverride = atmo;
+                        }
+                        break;
+                    case "noradiomanhqfallback":
+                    case "noradiomanfallback":
+                        if (TryParseJsonBool(rawVal, out bool nr))
+                        {
+                            ov.NoRadiomanHqFallback = nr;
+                            parsedAnyValidField = true;
+                        }
+                        break;
+                    case "allowradiocommandnet":
+                    case "radionet":
+                        if (TryParseJsonBool(rawVal, out bool ar))
+                        {
+                            ov.AllowRadioCommandNet = ar;
+                            parsedAnyValidField = true;
+                        }
+                        break;
+                    case "defenderfrontlinebias":
+                    case "frontlinebias":
+                        if (TryParseJsonFloat(rawVal, out float dfb))
+                        {
+                            ov.DefenderFrontlineBias = Math.Min(2.0f, Math.Max(0.5f, dfb));
+                            parsedAnyValidField = true;
+                        }
+                        break;
+                    case "defendercounterpush":
+                    case "counterpush":
+                        if (TryParseJsonBool(rawVal, out bool dcp))
+                        {
+                            ov.DefenderCounterPush = dcp;
+                            parsedAnyValidField = true;
+                        }
+                        break;
+                    case "invaderobjectiveguardratio":
+                    case "objectiveguardratio":
+                        if (TryParseJsonFloat(rawVal, out float iog))
+                        {
+                            ov.InvaderObjectiveGuardRatio = iog < 0f ? -1.0f : Math.Min(0.65f, Math.Max(0f, iog));
+                            parsedAnyValidField = true;
+                        }
+                        break;
+                    case "invadercounterflank":
+                    case "counterflank":
+                        if (TryParseJsonBool(rawVal, out bool icf))
+                        {
+                            ov.InvaderCounterFlank = icf;
+                            parsedAnyValidField = true;
+                        }
+                        break;
+                    case "flankratio":
+                    case "flanking":
+                        if (TryParseJsonFloat(rawVal, out float fr))
+                        {
+                            ov.FlankRatio = Math.Min(1.8f, Math.Max(0.4f, fr));
+                            parsedAnyValidField = true;
+                        }
+                        break;
+                    case "aggression":
+                        if (TryParseJsonFloat(rawVal, out float ag))
+                        {
+                            ov.Aggression = Math.Min(1.6f, Math.Max(0.5f, ag));
+                            parsedAnyValidField = true;
+                        }
+                        break;
+                    case "coverdiscipline":
+                    case "coverhold":
+                        if (TryParseJsonFloat(rawVal, out float cd))
+                        {
+                            ov.CoverDiscipline = Math.Min(1.6f, Math.Max(0.5f, cd));
+                            parsedAnyValidField = true;
+                        }
+                        break;
+                    case "tankstandoffmeters":
+                    case "tankstandoff":
+                        if (TryParseJsonFloat(rawVal, out float ts))
+                        {
+                            ov.TankStandoffMeters = ts <= 0f ? 0f : Math.Min(130.0f, Math.Max(45.0f, ts));
+                            parsedAnyValidField = true;
+                        }
+                        break;
+                    case "artillerystandoffmeters":
+                    case "artillerystandoff":
+                    case "spastandoffmeters":
+                        if (TryParseJsonFloat(rawVal, out float ars))
+                        {
+                            ov.ArtilleryStandoffMeters = ars <= 0f ? 0f : Math.Min(320.0f, Math.Max(110.0f, ars));
+                            parsedAnyValidField = true;
+                        }
+                        break;
+                }
+            }
+
+            if (parsedAnyValidField)
+                ov.HasOverride = true;
+            return ov;
+        }
+
+        private static string SanitizeOverrideFileStem(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+                return string.Empty;
+            char[] invalid = Path.GetInvalidFileNameChars();
+            var sb = new StringBuilder(raw.Length);
+            string trimmed = raw.Trim();
+            for (int i = 0; i < trimmed.Length; i++)
+            {
+                char c = trimmed[i];
+                bool bad = false;
+                for (int k = 0; k < invalid.Length; k++)
+                {
+                    if (c == invalid[k]) { bad = true; break; }
+                }
+                sb.Append(bad ? '_' : c);
+            }
+            return sb.ToString();
+        }
+
+        private static MissionAiOverrides LoadActiveMissionOverridesForBattle(BattleData bd)
+        {
+            MissionAiOverrides ov = MissionAiOverrides.Default;
+            try
+            {
+                string missionsDir = Path.Combine(BepInEx.Paths.ConfigPath, "BattleHardened_Missions");
+                if (!_missionOverridesExampleChecked)
+                {
+                    _missionOverridesExampleChecked = true;
+                    try
+                    {
+                        Directory.CreateDirectory(missionsDir);
+                        string examplePath = Path.Combine(missionsDir, "_EXAMPLE.json");
+                        if (!File.Exists(examplePath))
+                        {
+                            File.WriteAllText(examplePath,
+                                "{\n" +
+                                "  \"_comment\": \"Copy to <battle_id>.json (or place battle_hardened.json in your mission folder). Values shown are defaults.\",\n" +
+                                "  \"atmosphere\": \"\",\n" +
+                                "  \"noRadiomanHqFallback\": true,\n" +
+                                "  \"allowRadioCommandNet\": true,\n" +
+                                "  \"defenderFrontlineBias\": 1.0,\n" +
+                                "  \"defenderCounterPush\": true,\n" +
+                                "  \"invaderObjectiveGuardRatio\": -1.0,\n" +
+                                "  \"invaderCounterFlank\": true,\n" +
+                                "  \"flankRatio\": 1.0,\n" +
+                                "  \"aggression\": 1.0,\n" +
+                                "  \"coverDiscipline\": 1.0,\n" +
+                                "  \"tankStandoffMeters\": 0.0,\n" +
+                                "  \"artilleryStandoffMeters\": 0.0\n" +
+                                "}\n",
+                                new UTF8Encoding(false));
+                        }
+                    }
+                    catch { }
+                }
+
+                string folderPath = bd != null ? bd.battle_folder : null;
+                if (!string.IsNullOrEmpty(folderPath))
+                {
+                    string localMissionJson = Path.Combine(folderPath, "battle_hardened.json");
+                    if (File.Exists(localMissionJson))
+                    {
+                        MissionAiOverrides parsedLocal = ParseMissionOverridesJson(File.ReadAllText(localMissionJson), ov);
+                        if (parsedLocal.HasOverride)
+                        {
+                            parsedLocal.SourcePath = localMissionJson;
+                            ov = parsedLocal;
+                        }
+                    }
+                }
+
+                if (bd != null && Directory.Exists(missionsDir))
+                {
+                    string[] stems =
+                    {
+                        SanitizeOverrideFileStem(bd.battle_id),
+                        SanitizeOverrideFileStem(bd.location_name),
+                        SanitizeOverrideFileStem(bd.map.ToString())
+                    };
+                    for (int s = stems.Length - 1; s >= 0; s--)
+                    {
+                        string stem = stems[s];
+                        if (string.IsNullOrEmpty(stem) || string.Equals(stem, "_EXAMPLE", StringComparison.OrdinalIgnoreCase))
+                            continue;
+                        string cfgPath = Path.Combine(missionsDir, stem + ".json");
+                        if (!File.Exists(cfgPath))
+                            continue;
+                        MissionAiOverrides parsedCfg = ParseMissionOverridesJson(File.ReadAllText(cfgPath), ov);
+                        if (parsedCfg.HasOverride)
+                        {
+                            parsedCfg.SourcePath = cfgPath;
+                            ov = parsedCfg;
+                        }
+                    }
+                }
+
+                if (ov.HasOverride && Plugin.Log != null)
+                {
+                    Plugin.Log.LogInfo(
+                        $"[MissionOverride] Loaded '{ov.SourcePath}' | Atmo={(ov.HasAtmosphereOverride ? ov.AtmosphereOverride.ToString() : "auto")} | " +
+                        $"DefFrontBias={ov.DefenderFrontlineBias:F2} CounterPush={ov.DefenderCounterPush} InvGuard={ov.InvaderObjectiveGuardRatio:F2} " +
+                        $"InvCounterFlank={ov.InvaderCounterFlank} Flank={ov.FlankRatio:F2} Aggr={ov.Aggression:F2} CovDisc={ov.CoverDiscipline:F2} " +
+                        $"NoRadHQ={ov.NoRadiomanHqFallback}");
+                }
+            }
+            catch { }
+
+            return ov;
+        }
+
         public static BattleAtmosphereArchetype ResolveBattleAtmosphere(
             string mapLower,
             string locationLower,
@@ -5929,9 +6449,13 @@ namespace EasyRed2HumanAI
                 if (bdPtr == IntPtr.Zero)
                 {
                     _cachedTheaterSnapshot = default;
+                    ActiveMissionOverrides = MissionAiOverrides.Default;
                     BattleTheaterGeneration++;
                     return _cachedTheaterSnapshot;
                 }
+
+                MissionAiOverrides loadedOverrides = LoadActiveMissionOverridesForBattle(bd);
+                ActiveMissionOverrides = loadedOverrides;
 
                 Gamemap map = bd.map;
                 int year = bd.year;
@@ -5988,6 +6512,8 @@ namespace EasyRed2HumanAI
                     isUrban,
                     isJungleAtoll,
                     isSteepRidge);
+                if (loadedOverrides.HasOverride && loadedOverrides.HasAtmosphereOverride)
+                    atmosphere = loadedOverrides.AtmosphereOverride;
 
                 _cachedTheaterSnapshot = new BattleTheaterSnapshot
                 {

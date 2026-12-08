@@ -3059,6 +3059,8 @@ namespace EasyRed2HumanAI
         public static int WorldInjuredSoldierCount;
         public static readonly int[] WorldAirSquadIndices = new int[32];
         public static int WorldAirSquadCount;
+        public static readonly bool[] SideHasLiveRadioAsset = new bool[2];
+        public static readonly bool[] SideEverObservedRadioAsset = new bool[2];
 
         private static readonly Dictionary<IntPtr, int> _worldSquadIndexByPtr = new Dictionary<IntPtr, int>(96);
         private static readonly HashSet<IntPtr> _seenWorldSoldierPtrs = new HashSet<IntPtr>(384);
@@ -3153,6 +3155,8 @@ namespace EasyRed2HumanAI
             WorldSoldierCount = 0;
             WorldInjuredSoldierCount = 0;
             WorldAirSquadCount = 0;
+            SideHasLiveRadioAsset[0] = false;
+            SideHasLiveRadioAsset[1] = false;
             CachedLocalPlayerHandles = null;
             CachedLocalPlayerSquadPtr = IntPtr.Zero;
             _worldSquadIndexByPtr.Clear();
@@ -3362,6 +3366,13 @@ namespace EasyRed2HumanAI
                                                  leaderHasOnboardRadio ||
                                                  hasAliveRadiomanNear ||
                                                  (leaderAlive && sq.RadioRequestActiveAndConfirmed());
+                        if (!string.IsNullOrEmpty(faction) &&
+                            (leaderHasOnboardRadio || hasAliveRadiomanNear || (leaderAlive && sq.RadioRequestActiveAndConfirmed())))
+                        {
+                            int radSide = EmergentRuntimeBridge.ResolveSideIndex(faction);
+                            SideHasLiveRadioAsset[radSide] = true;
+                            SideEverObservedRadioAsset[radSide] = true;
+                        }
 
                         bool spottedOrAware = sq.IsEnemyAwareOfThisSquad ||
                                               sq.isMarked ||
@@ -4653,6 +4664,12 @@ namespace EasyRed2HumanAI
             _extraSeqTickCredit = 0f;
             _cachedDetachedSoldiers.Clear();
             _nextDetachedCreatureScanTime = 0f;
+            SideHasLiveRadioAsset[0] = false;
+            SideHasLiveRadioAsset[1] = false;
+            SideEverObservedRadioAsset[0] = false;
+            SideEverObservedRadioAsset[1] = false;
+            _cachedTheaterSnapshot = default;
+            ActiveMissionOverrides = MissionAiOverrides.Default;
             _worldSquadIndexByPtr.Clear();
             if (WorldSquadCount > 0)
                 Array.Clear(WorldSquads, 0, WorldSquadCount);
@@ -4685,6 +4702,8 @@ namespace EasyRed2HumanAI
             WorldSoldierCount = 0;
             WorldInjuredSoldierCount = 0;
             WorldAirSquadCount = 0;
+            SideHasLiveRadioAsset[0] = false;
+            SideHasLiveRadioAsset[1] = false;
             _lastWorldSnapshotTime = -999f;
             ResetCoopRpcNetworkState();
             _nextLocalPlayerRadioHintTime = 0f;

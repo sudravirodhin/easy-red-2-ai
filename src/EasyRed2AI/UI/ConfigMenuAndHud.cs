@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using System.Text;
 using BepInEx;
 using BepInEx.Configuration;
 using HarmonyLib;
+using Il2CppInterop.Runtime.Injection;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -24,7 +26,36 @@ namespace EasyRed2HumanAI
         private static int _activeConfigTab;
         private static Texture2D _cachedWhiteTex;
         private static int _lastHotkeyPollFrame = -1;
+        private static int _lastHotkeyActionFrame = -1;
         private static int _lastBattleOnGuiFrame = -1;
+        internal static MpTransitionBannerBehaviour _uiHostInstance;
+        private static bool _uiHostInitAttempted;
+
+        internal static void EnsureModUiHostAlive()
+        {
+            if (AiCore.IsUnityAlive(_uiHostInstance))
+                return;
+
+            try
+            {
+                if (!_uiHostInitAttempted)
+                {
+                    _uiHostInitAttempted = true;
+                    if (!ClassInjector.IsTypeRegisteredInIl2Cpp<MpTransitionBannerBehaviour>())
+                        ClassInjector.RegisterTypeInIl2Cpp<MpTransitionBannerBehaviour>();
+                }
+
+                var hostGo = new GameObject("BattleHardenedUiHost");
+                UnityEngine.Object.DontDestroyOnLoad(hostGo);
+                hostGo.hideFlags = HideFlags.HideAndDontSave;
+                _uiHostInstance = hostGo.AddComponent<MpTransitionBannerBehaviour>();
+            }
+            catch (Exception ex)
+            {
+                if (Plugin.Log != null)
+                    Plugin.Log.LogWarning($"EnsureModUiHostAlive skipped: {ex.Message}");
+            }
+        }
 
         public static bool IsAnyModOverlayOpen =>
             _showConfigMenu || _showMapPicker || _showDogTagArchive || _showFieldGuideModal || Time.frameCount == _lastModOverlayClosedFrame;
@@ -162,8 +193,101 @@ namespace EasyRed2HumanAI
         }
 
         // =====================================================================
-        // In-Game & Main-Menu Hotkeys (F5 Map Picker, F6 Menu, F7 Dogtags, F8 Toggle, F9 Reload, F10 Stats)
+        // In-Game & Main-Menu Hotkeys (F5 Map Picker, F6 Menu, Shift+F6 Field Guide, F7 Dogtags, F8 Toggle, F9 Reload, F10 Stats)
         // =====================================================================
+        private static bool _inputSysChecked;
+        private static bool _inputSysAvailable;
+        private static PropertyInfo _inputSysKbCurrentProp;
+        private static PropertyInfo _inputSysKeyPressedThisFrameProp;
+        private static PropertyInfo _inputSysKeyIsPressedProp;
+        private static PropertyInfo _inputSysKbItemProp;
+        private static MethodInfo _inputSysFindKeyMethod;
+        private static Type _inputSysKeyEnumType;
+        private static readonly Dictionary<KeyCode, object> _inputSysKeyBoxCache = new Dictionary<KeyCode, object>(16);
+
+        private static bool EnsureInputSystemReflection()
+        {
+            if (_inputSysChecked)
+                return _inputSysAvailable;
+            _inputSysChecked = true;
+            try
+            {
+                Type kbType = Type.GetType("UnityEngine.InputSystem.Keyboard, Unity.InputSystem");
+                Type btnType = Type.GetType("UnityEngine.InputSystem.Controls.ButtonControl, Unity.InputSystem");
+                Type keyEnumType = Type.GetType("UnityEngine.InputSystem.Key, Unity.InputSystem");
+                if (kbType == null || btnType == null || keyEnumType == null)
+                    return false;
+
+                _inputSysKbCurrentProp = kbType.GetProperty("current", BindingFlags.Public | BindingFlags.Static);
+                _inputSysKeyPressedThisFrameProp = btnType.GetProperty("wasPressedThisFrame", BindingFlags.Public | BindingFlags.Instance);
+                _inputSysKeyIsPressedProp = btnType.GetProperty("isPressed", BindingFlags.Public | BindingFlags.Instance);
+                _inputSysKbItemProp = kbType.GetProperty("Item", new[] { keyEnumType });
+                _inputSysFindKeyMethod = kbType.GetMethod("FindKeyOnCurrentKeyboardLayout", new[] { typeof(string) });
+                _inputSysKeyEnumType = keyEnumType;
+                _inputSysAvailable = _inputSysKbCurrentProp != null &&
+                                     _inputSysKeyPressedThisFrameProp != null &&
+                                     _inputSysKeyIsPressedProp != null &&
+                                     (_inputSysKbItemProp != null || _inputSysFindKeyMethod != null);
+            }
+            catch
+            {
+                _inputSysAvailable = false;
+            }
+            return _inputSysAvailable;
+        }
+
+        private static string MapKeyCodeToInputSystemName(KeyCode key)
+        {
+            if (key >= KeyCode.Alpha0 && key <= KeyCode.Alpha9)
+                return "Digit" + (int)(key - KeyCode.Alpha0);
+            if (key >= KeyCode.Keypad0 && key <= KeyCode.Keypad9)
+                return "Numpad" + (int)(key - KeyCode.Keypad0);
+            switch (key)
+            {
+                case KeyCode.Return: return "Enter";
+                case KeyCode.BackQuote: return "Backquote";
+                case KeyCode.LeftControl: return "LeftCtrl";
+                case KeyCode.RightControl: return "RightCtrl";
+                default: return key.ToString();
+            }
+        }
+
+        private static bool TryIsInputSystemKey(KeyCode key, bool requireJustPressed)
+        {
+            if (key == KeyCode.None || !EnsureInputSystemReflection())
+                return false;
+            try
+            {
+                object kb = _inputSysKbCurrentProp.GetValue(null);
+                if (kb == null)
+                    return false;
+
+                if (!_inputSysKeyBoxCache.TryGetValue(key, out object boxedEnum))
+                {
+                    string mapped = MapKeyCodeToInputSystemName(key);
+                    if (!Enum.TryParse(_inputSysKeyEnumType, mapped, true, out boxedEnum))
+                        boxedEnum = null;
+                    _inputSysKeyBoxCache[key] = boxedEnum;
+                }
+
+                object keyCtrl = null;
+                if (boxedEnum != null && _inputSysKbItemProp != null)
+                    keyCtrl = _inputSysKbItemProp.GetValue(kb, new[] { boxedEnum });
+                if (keyCtrl == null && _inputSysFindKeyMethod != null)
+                    keyCtrl = _inputSysFindKeyMethod.Invoke(kb, new object[] { key.ToString() });
+                if (keyCtrl == null)
+                    return false;
+
+                PropertyInfo stateProp = requireJustPressed ? _inputSysKeyPressedThisFrameProp : _inputSysKeyIsPressedProp;
+                object val = stateProp.GetValue(keyCtrl);
+                return val is bool b && b;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         private static bool IsHotkeyDown(KeyCode key)
         {
             if (key == KeyCode.None)
@@ -181,38 +305,57 @@ namespace EasyRed2HumanAI
                     return true;
             }
             catch { }
-            return false;
+            return TryIsInputSystemKey(key, requireJustPressed: true);
         }
 
-        internal static void PollModHotkeys(bool inBattle)
+        private static bool IsAnyShiftHeld()
         {
-            int frame = Time.frameCount;
-            if (frame == _lastHotkeyPollFrame)
-                return;
-            _lastHotkeyPollFrame = frame;
-
-            if (!inBattle && _showMapPicker)
+            try
             {
-                _showMapPicker = false;
-                _lastModOverlayClosedFrame = frame;
+                var input = UnityInput.Current;
+                if (input != null && (input.GetKey(KeyCode.LeftShift) || input.GetKey(KeyCode.RightShift)))
+                    return true;
             }
+            catch { }
+            try
+            {
+                if (UnityEngine.Input.GetKey(KeyCode.LeftShift) || UnityEngine.Input.GetKey(KeyCode.RightShift))
+                    return true;
+            }
+            catch { }
+            return TryIsInputSystemKey(KeyCode.LeftShift, requireJustPressed: false) ||
+                   TryIsInputSystemKey(KeyCode.RightShift, requireJustPressed: false);
+        }
 
-            MaybeTriggerStartupFieldGuide(inBattle);
+        internal static bool ShouldAcceptHotkeyDispatch(int currentFrame, int lastHandledFrame)
+        {
+            return currentFrame != lastHandledFrame;
+        }
+
+        private static bool TryExecuteHotkeyAction(KeyCode pressedKey, bool shiftHeld, bool inBattle, int frame)
+        {
+            if (pressedKey == KeyCode.None || !ShouldAcceptHotkeyDispatch(frame, _lastHotkeyActionFrame))
+                return false;
 
             KeyCode mapPickerKey = VisionConfig.MapPickerHotkey != null ? VisionConfig.MapPickerHotkey.Value : KeyCode.F5;
             KeyCode configMenuKey = VisionConfig.ConfigMenuHotkey != null ? VisionConfig.ConfigMenuHotkey.Value : KeyCode.F6;
             KeyCode dogTagKey = VisionConfig.DogTagArchiveHotkey != null ? VisionConfig.DogTagArchiveHotkey.Value : KeyCode.F7;
 
-            if (IsHotkeyDown(KeyCode.Escape) && (_showConfigMenu || _showMapPicker || _showDogTagArchive || _showFieldGuideModal))
+            if (pressedKey == KeyCode.Escape)
             {
+                if (!(_showConfigMenu || _showMapPicker || _showDogTagArchive || _showFieldGuideModal))
+                    return false;
                 _showConfigMenu = false;
                 _showMapPicker = false;
                 _showDogTagArchive = false;
                 if (_showFieldGuideModal)
                     DismissFieldGuideModal();
                 _lastModOverlayClosedFrame = frame;
+                _lastHotkeyActionFrame = frame;
+                return true;
             }
-            else if (mapPickerKey != KeyCode.None && IsHotkeyDown(mapPickerKey))
+
+            if (mapPickerKey != KeyCode.None && pressedKey == mapPickerKey)
             {
                 if (_showFieldGuideModal)
                     DismissFieldGuideModal();
@@ -236,8 +379,11 @@ namespace EasyRed2HumanAI
                         _lastModOverlayClosedFrame = frame;
                     }
                 }
+                _lastHotkeyActionFrame = frame;
+                return true;
             }
-            else if (dogTagKey != KeyCode.None && IsHotkeyDown(dogTagKey))
+
+            if (dogTagKey != KeyCode.None && pressedKey == dogTagKey)
             {
                 if (_showFieldGuideModal)
                     DismissFieldGuideModal();
@@ -252,10 +398,28 @@ namespace EasyRed2HumanAI
                 {
                     _lastModOverlayClosedFrame = frame;
                 }
+                _lastHotkeyActionFrame = frame;
+                return true;
             }
-            else if (configMenuKey != KeyCode.None && IsHotkeyDown(configMenuKey))
+
+            if (configMenuKey != KeyCode.None && pressedKey == configMenuKey)
             {
-                if (_showFieldGuideModal)
+                if (shiftHeld)
+                {
+                    if (_showFieldGuideModal)
+                    {
+                        DismissFieldGuideModal();
+                    }
+                    else
+                    {
+                        _showConfigMenu = false;
+                        _showMapPicker = false;
+                        _showDogTagArchive = false;
+                        _showFieldGuideModal = true;
+                        EnsureOverlayCursorUnlocked();
+                    }
+                }
+                else if (_showFieldGuideModal)
                 {
                     DismissFieldGuideModal(openConfigAfter: true);
                 }
@@ -273,8 +437,11 @@ namespace EasyRed2HumanAI
                         _lastModOverlayClosedFrame = frame;
                     }
                 }
+                _lastHotkeyActionFrame = frame;
+                return true;
             }
-            else if (IsHotkeyDown(KeyCode.F8))
+
+            if (pressedKey == KeyCode.F8)
             {
                 VisionConfig.EnableMod.Value = !VisionConfig.EnableMod.Value;
                 HitchProfiler.NotifyModToggled();
@@ -285,8 +452,11 @@ namespace EasyRed2HumanAI
                     ? $"ENABLED (Stand:{VisionConfig.StandingSightRange.Value}m, Crouch:{VisionConfig.CrouchingSightRange.Value}m, Prone:{VisionConfig.ProneSightRange.Value}m)"
                     : "DISABLED (Vanilla AI — Spectator F-View stays active for A/B)";
                 ShowToast($"[Battle Hardened v{Plugin.PluginVersion}] Mod {state}");
+                _lastHotkeyActionFrame = frame;
+                return true;
             }
-            else if (IsHotkeyDown(KeyCode.F9))
+
+            if (pressedKey == KeyCode.F9)
             {
                 Plugin.Instance.Config.Reload();
                 ModCompat.RefreshActiveMask();
@@ -298,8 +468,11 @@ namespace EasyRed2HumanAI
                     VeteranAndTacticsPatches.RefreshBottomLeftSquadRosterVisuals();
                 }
                 ShowToast($"[Battle Hardened v{Plugin.PluginVersion}] Reloaded Config! Stand:{VisionConfig.StandingSightRange.Value}m | Crouch:{VisionConfig.CrouchingSightRange.Value}m | Prone:{VisionConfig.ProneSightRange.Value}m | Personalities:{VisionConfig.EnableRolePersonalities.Value}");
+                _lastHotkeyActionFrame = frame;
+                return true;
             }
-            else if (inBattle && IsHotkeyDown(KeyCode.F10))
+
+            if (inBattle && pressedKey == KeyCode.F10)
             {
                 VeteranAndTacticsPatches.CleanupDictionaries();
                 string mpSbSummary = VeteranAndTacticsPatches.TryGetLiveScoreboardSnapshot(
@@ -314,17 +487,113 @@ namespace EasyRed2HumanAI
                     $"CombArms:{VeteranAndTacticsPatches.CombinedArmsPriorityAssistsCount} (Intercom:{VeteranAndTacticsPatches.TankIntercomHandoffsCount} Kamikaze:{VeteranAndTacticsPatches.KamikazeDivesTriggeredCount}) | Callouts:{VeteranAndTacticsPatches.LocalCalloutsSharedCount} | Supp:{VeteranAndTacticsPatches.SuppressiveEventsCount} | WoodPen:{VeteranAndTacticsPatches.ThinCoverPenetrationsCount} | BodyPen:{VeteranAndTacticsPatches.HumanOverPenetrationsCount} | TopAP:{VeteranAndTacticsPatches.AircraftTopAttackPenetrationsAssistedCount} (HostAssist:{VeteranAndTacticsPatches.HostVanillaClientApAssistsCount}) | CrewBlastBlk:{VeteranAndTacticsPatches.EnclosedCrewExplosionHitsBlockedCount} | CrewClipBlk:{VeteranAndTacticsPatches.EnclosedCrewBulletClipsBlockedCount} | AirMgBlk:{VeteranAndTacticsPatches.AirplanePilotMgHitsBlockedCount} | Chutes:{VeteranAndTacticsPatches.ParachutesDriftedCount} | BloodOcc:{VeteranAndTacticsPatches.BloodSmokeWaterOccludedCount}\n" +
                     $"Handles:{AiCore.ActiveSoldierHandlesCount}/{AiCore.ActiveVehicleHandlesCount} | MoveOvr:{AiCore.MoveOverridePreemptionsCount} | BotRPC:{AiCore.BotRpcBudgetGrantedCount}/{AiCore.BotRpcBudgetThrottledCount}{AiCore.GetCoopRpcTelemetrySuffix()} | NetFlush:{VeteranAndTacticsPatches.ScoreboardCoalescedFlushesCount} (Sup:{VeteranAndTacticsPatches.ScoreboardVanillaPacketsSuppressedCount}) | PatchErrs:{AiCore.TotalCaughtPatchExceptions} | Anoms[Z:{AiCore.AnomalyZombieCount} V:{AiCore.AnomalyVehicleStuckCount} P:{AiCore.AnomalyPrisonerCount} M:{AiCore.AnomalyMeleeCount}]{mpSbSummary}",
                     9.5f);
+                _lastHotkeyActionFrame = frame;
+                return true;
+            }
+
+            if (inBattle &&
+                pressedKey == KeyCode.F &&
+                !_showConfigMenu &&
+                !_showMapPicker &&
+                !_showDogTagArchive &&
+                GUIUtility.keyboardControl == 0 &&
+                VeteranAndTacticsPatches.IsSpectatorCameraModeActive(out _, out bool canCycleSpec) &&
+                canCycleSpec)
+            {
+                ShowToast(VeteranAndTacticsPatches.CycleSpectatorTacticalHudMode(), 2.4f);
+                _lastHotkeyActionFrame = frame;
+                return true;
+            }
+
+            return false;
+        }
+
+        private static void TryPollOnGuiKeyDownEvent(Event curEv, bool inBattle)
+        {
+            if (curEv == null || curEv.type != EventType.KeyDown || curEv.keyCode == KeyCode.None)
+                return;
+
+            KeyCode kc = curEv.keyCode;
+            if ((_showMapPicker || _showDogTagArchive) &&
+                GUIUtility.keyboardControl != 0 &&
+                kc >= KeyCode.A && kc <= KeyCode.Z)
+            {
+                return;
+            }
+
+            bool shiftHeld = curEv.shift || IsAnyShiftHeld();
+            if (TryExecuteHotkeyAction(kc, shiftHeld, inBattle, Time.frameCount))
+            {
+                try { curEv.Use(); } catch { }
+            }
+        }
+
+        internal static void PollModHotkeys(bool inBattle)
+        {
+            int frame = Time.frameCount;
+            if (frame == _lastHotkeyPollFrame)
+                return;
+            _lastHotkeyPollFrame = frame;
+
+            if (!inBattle && _showMapPicker)
+            {
+                _showMapPicker = false;
+                _lastModOverlayClosedFrame = frame;
+            }
+
+            MaybeTriggerStartupFieldGuide(inBattle);
+
+            KeyCode mapPickerKey = VisionConfig.MapPickerHotkey != null ? VisionConfig.MapPickerHotkey.Value : KeyCode.F5;
+            KeyCode configMenuKey = VisionConfig.ConfigMenuHotkey != null ? VisionConfig.ConfigMenuHotkey.Value : KeyCode.F6;
+            KeyCode dogTagKey = VisionConfig.DogTagArchiveHotkey != null ? VisionConfig.DogTagArchiveHotkey.Value : KeyCode.F7;
+            bool shiftHeld = IsAnyShiftHeld();
+
+            if (IsHotkeyDown(KeyCode.Escape) && (_showConfigMenu || _showMapPicker || _showDogTagArchive || _showFieldGuideModal))
+            {
+                TryExecuteHotkeyAction(KeyCode.Escape, shiftHeld, inBattle, frame);
+            }
+            else if (mapPickerKey != KeyCode.None && IsHotkeyDown(mapPickerKey))
+            {
+                TryExecuteHotkeyAction(mapPickerKey, shiftHeld, inBattle, frame);
+            }
+            else if (dogTagKey != KeyCode.None && IsHotkeyDown(dogTagKey))
+            {
+                TryExecuteHotkeyAction(dogTagKey, shiftHeld, inBattle, frame);
+            }
+            else if (configMenuKey != KeyCode.None && IsHotkeyDown(configMenuKey))
+            {
+                TryExecuteHotkeyAction(configMenuKey, shiftHeld, inBattle, frame);
+            }
+            else if (IsHotkeyDown(KeyCode.F8))
+            {
+                TryExecuteHotkeyAction(KeyCode.F8, shiftHeld, inBattle, frame);
+            }
+            else if (IsHotkeyDown(KeyCode.F9))
+            {
+                TryExecuteHotkeyAction(KeyCode.F9, shiftHeld, inBattle, frame);
+            }
+            else if (inBattle && IsHotkeyDown(KeyCode.F10))
+            {
+                TryExecuteHotkeyAction(KeyCode.F10, shiftHeld, inBattle, frame);
             }
             else if (inBattle &&
                      !_showConfigMenu &&
                      !_showMapPicker &&
                      !_showDogTagArchive &&
                      GUIUtility.keyboardControl == 0 &&
-                     IsHotkeyDown(KeyCode.F) &&
-                     VeteranAndTacticsPatches.IsSpectatorCameraModeActive(out _, out bool canCycleSpec) &&
-                     canCycleSpec)
+                     IsHotkeyDown(KeyCode.F))
             {
-                ShowToast(VeteranAndTacticsPatches.CycleSpectatorTacticalHudMode(), 2.4f);
+                TryExecuteHotkeyAction(KeyCode.F, shiftHeld, inBattle, frame);
+            }
+        }
+
+        [HarmonyPatch(typeof(MainMenu), nameof(MainMenu.Update))]
+        public static class MainMenu_Update_Patch
+        {
+            public static void Postfix()
+            {
+                EnsureModUiHostAlive();
+                try { PollModHotkeys(false); } catch (Exception hkEx) { AiCore.ReportPatchException("MM.Hotkeys", hkEx); }
             }
         }
 
@@ -341,6 +610,9 @@ namespace EasyRed2HumanAI
                 long modProfStart = HitchProfiler.OnBattleManagerUpdatePostfixStart(__state);
                 try
                 {
+                    if (Plugin.Instance != null && !Plugin.Instance.PostChainloaderDone)
+                        Plugin.Instance.FinalizePostChainloaderSetup();
+                    EnsureModUiHostAlive();
                     AiCore.RecordFrameTiming();
                     try { PollModHotkeys(true); } catch (Exception hkEx) { AiCore.ReportPatchException("BM.Hotkeys", hkEx); }
                     AiCore.UpdateNightVisionSnapshotIfDue();
@@ -443,6 +715,9 @@ namespace EasyRed2HumanAI
                 {
                     MaybeTriggerStartupFieldGuide(inBattle: false);
 
+                    Event curEv = Event.current;
+                    TryPollOnGuiKeyDownEvent(curEv, AiCore.IsUnityAlive(BattleManager.instance));
+
                     if (_showMapPicker && !AiCore.IsUnityAlive(BattleManager.instance))
                         _showMapPicker = false;
 
@@ -450,7 +725,6 @@ namespace EasyRed2HumanAI
                     if (!menuOpen && ModCompat.IsDeathScreenEffectActive())
                         return;
 
-                    Event curEv = Event.current;
                     bool isRepaint = curEv != null && curEv.type == EventType.Repaint;
                     if (!menuOpen && !isRepaint)
                         return;
@@ -578,11 +852,13 @@ namespace EasyRed2HumanAI
                 Matrix4x4 oldGuiMatrix = default;
                 try
                 {
+                    Event curEv = Event.current;
+                    TryPollOnGuiKeyDownEvent(curEv, inBattle: true);
+
                     bool menuOpen = _showConfigMenu || _showDogTagArchive || _showMapPicker || _showFieldGuideModal;
                     if (!menuOpen && ModCompat.IsDeathScreenEffectActive())
                         return;
 
-                    Event curEv = Event.current;
                     bool isRepaint = curEv != null && curEv.type == EventType.Repaint;
                     if (!menuOpen && !isRepaint)
                         return;
@@ -1023,13 +1299,13 @@ namespace EasyRed2HumanAI
                     }
                     GUI.color = new Color(0.88f, 0.95f, 0.90f, 1.0f);
                     GUI.Label(new Rect(panelX + 30f, keysY + 30f, panelW - 60f, 38f),
-                        "F6: Feature Menu (customize or reopen this Field Guide)   |   M: Tactical Map (HQ Radio Net)\nF5: Mission Picker   |   F7: Dogtag Archive   |   F8: Master On/Off   |   F10: Perf & AI HUD");
+                        "F6: Feature Menu   |   Shift+F6: Field Guide   |   M: Tactical Map (HQ Radio Net)\nF5: Mission Picker   |   F7: Dogtag Archive   |   F8: Master On/Off   |   F10: Perf & AI HUD");
 
                     // Footer note & buttons
                     float footerY = panelY + panelH - 82f;
                     GUI.color = new Color(0.76f, 0.80f, 0.86f, 1.0f);
                     GUI.Label(new Rect(panelX + 20f, footerY, panelW - 40f, 22f),
-                        "Displays once on first launch. Reopen or re-enable anytime in F6 -> 5. Optimizations & QoL.");
+                        "Displays once on first launch. Reopen or re-enable anytime with Shift+F6 or F6 -> Field Guide.");
 
                     float btnY = panelY + panelH - 50f;
                     GUI.color = new Color(0.58f, 0.90f, 1.0f, 1.0f);
@@ -1199,6 +1475,7 @@ namespace EasyRed2HumanAI
                             VisionConfig.EnableTacticalVoiceCallouts,
                             VisionConfig.EnableRadiomanIntelNet,
                             VisionConfig.EnableMacroObjectiveDirector,
+                            VisionConfig.EnableCoordinatedCounterattacks,
                             VisionConfig.EnableProactiveEmplacementStaffing,
                             VisionConfig.EnableCombinedArmsPrioritySupport,
                             VisionConfig.EnableArmorObjectiveStandoff,
@@ -1207,9 +1484,10 @@ namespace EasyRed2HumanAI
                         DrawToggleButton(colLeftX, ref yL, colW, rowH, "Audible Tactical Voice Callouts", VisionConfig.EnableTacticalVoiceCallouts);
                         DrawToggleButton(colLeftX, ref yL, colW, rowH, "Radioman-Gated Command Net", VisionConfig.EnableRadiomanIntelNet);
                         DrawToggleButton(colLeftX, ref yL, colW, rowH, "Objective Garrison, Pivot & Counterattack", VisionConfig.EnableMacroObjectiveDirector);
+                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Coordinated Counterattacks (Rally & Push)", VisionConfig.EnableCoordinatedCounterattacks);
                         DrawToggleButton(colLeftX, ref yL, colW, rowH, "Proactive Static Gun & Halftrack Staffing", VisionConfig.EnableProactiveEmplacementStaffing);
                         DrawToggleButton(colLeftX, ref yL, colW, rowH, "Combined-Arms Known Target Priority", VisionConfig.EnableCombinedArmsPrioritySupport);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Armor Objective Overwatch Standoff (55-80m)", VisionConfig.EnableArmorObjectiveStandoff);
+                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Armor & Artillery Standoff / Hull Facing", VisionConfig.EnableArmorObjectiveStandoff);
                         DrawToggleButton(colLeftX, ref yL, colW, rowH, "Coordinated Banzai & Charge Discipline", VisionConfig.EnableCoordinatedChargeDiscipline);
 
                         yL += 8f;

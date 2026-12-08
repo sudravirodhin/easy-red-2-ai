@@ -1,5 +1,6 @@
 $ErrorActionPreference = "Stop"
 $workspace = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$aiFile       = Join-Path $workspace "src\EasyRed2AI\Core\AiCore.cs"
 $goapFile     = Join-Path $workspace "src\EasyRed2AI\Modules\Goap\GoapDefinitionsAndPlanner.cs"
 $persFile     = Join-Path $workspace "src\EasyRed2AI\Modules\ImmersionAndQoL\VeterancyAndPersonalities.cs"
 $emergentFile = Join-Path $workspace "src\EasyRed2AI\Modules\Emergent\EmergentDecisionCore.cs"
@@ -21,6 +22,8 @@ function Slice-LinesBetween {
     return ($Lines[$startIdx..$endIdx] -join "`n")
 }
 
+$aiLines = Get-Content $aiFile
+$partMissionOv = Slice-LinesBetween $aiLines '^\s*public struct MissionAiOverrides' 'public static MissionAiOverrides ActiveMissionOverrides' 0
 $goapLines = Get-Content $goapFile
 $partA = Slice-LinesBetween $goapLines '^\s*internal enum SquadNetDirective' 'public Vector3 MoveOverrideDest;' 1
 $partB = Slice-LinesBetween $goapLines '^\s*internal struct BotMicroVariance' '_factionProfileCache\[faction\] = p;' 2
@@ -149,6 +152,7 @@ namespace EasyRed2HumanAI
         public static float NightDarkness01;
         public static int BattleTheaterGeneration;
         public static BattleTheaterSnapshot GetBattleTheaterSnapshot() => CurrentTheater;
+$partMissionOv
 
         public static int GetDeterministicHash(IntPtr ptr, int salt)
         {
