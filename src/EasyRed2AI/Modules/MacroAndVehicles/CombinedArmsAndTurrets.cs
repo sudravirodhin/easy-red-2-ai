@@ -119,6 +119,8 @@ namespace EasyRed2HumanAI
             _squadTaskCommittedUntil.Clear();
             _nextSquadAttritionPivotTime.Clear();
             _pendingMacroSquadOrders.Clear();
+            _lastObservedBattlePhasePtr = IntPtr.Zero;
+            _lastObservedObjectiveSetHash = 0;
             _objectiveAttrition.Clear();
             _squadObjectiveLossTrackers.Clear();
             _nextTurretFFCheckTime.Clear();
@@ -1589,11 +1591,8 @@ namespace EasyRed2HumanAI
 
             float now = AiCore.FastTime;
 
-            if (_turretFFBlockedUntil.TryGetValue(turretPtr, out float blockedUntil) && now < blockedUntil)
-                return true;
-
             if (!forceFreshCheck && _nextTurretFFCheckTime.TryGetValue(turretPtr, out float nextCheck) && now < nextCheck)
-                return false;
+                return _turretFFBlockedUntil.TryGetValue(turretPtr, out float blockedUntil) && now < blockedUntil;
 
             _nextTurretFFCheckTime[turretPtr] = now + 0.10f;
 
@@ -1601,13 +1600,19 @@ namespace EasyRed2HumanAI
             if (string.IsNullOrEmpty(myFaction))
                 myFaction = GetVehicleCrewFaction(rootVeh, turret);
             if (string.IsNullOrEmpty(myFaction))
+            {
+                _turretFFBlockedUntil.Remove(turretPtr);
                 return false;
+            }
 
             Vector3 firePos = turret.GetFirePos();
             Vector3 fireDir = turret.GetFireDir();
             float fDirSq = AiCore.VecSqrMag(in fireDir);
             if (fDirSq < 0.001f)
+            {
+                _turretFFBlockedUntil.Remove(turretPtr);
                 return false;
+            }
             fireDir = AiCore.VecScale(in fireDir, 1.0f / AiCore.Sqrt(fDirSq));
 
             float caliber = turret.GetCaliber();
@@ -1729,7 +1734,7 @@ namespace EasyRed2HumanAI
                     lp.Soldier, lp.SoldierHandles, gunnerPtr, rootVehPtr, curFrame, firePos, fireDir, maxCheckDist,
                     baseConeDeg, isIndirect, isExplosive, hasTargetPos, targetPos, dangerCloseBlastRadius))
                 {
-                    _turretFFBlockedUntil[turretPtr] = now + 0.35f;
+                    _turretFFBlockedUntil[turretPtr] = now + 0.25f;
                     FriendlyFirePrevented++;
                     return true;
                 }
@@ -1773,7 +1778,7 @@ namespace EasyRed2HumanAI
                             solSnap.Ref, solSnap.Handles, gunnerPtr, rootVehPtr, curFrame, firePos, fireDir, maxCheckDist,
                             baseConeDeg, isIndirect, isExplosive, hasTargetPos, targetPos, dangerCloseBlastRadius))
                         {
-                            _turretFFBlockedUntil[turretPtr] = now + 0.35f;
+                            _turretFFBlockedUntil[turretPtr] = now + 0.25f;
                             FriendlyFirePrevented++;
                             return true;
                         }
@@ -1781,6 +1786,7 @@ namespace EasyRed2HumanAI
                 }
             }
 
+            _turretFFBlockedUntil.Remove(turretPtr);
             return false;
         }
 

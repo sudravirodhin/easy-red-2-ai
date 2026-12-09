@@ -1212,6 +1212,33 @@ namespace EasyRed2HumanAI
             }
         }
 
+        internal static int SelectBloodMaterialTargetQueue(
+            string materialOrRendererName,
+            string shaderName,
+            bool isGroundDecalOrPool)
+        {
+            if (isGroundDecalOrPool)
+                return 2910;
+
+            if (!string.IsNullOrEmpty(shaderName) &&
+                (shaderName.IndexOf("Decal", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 shaderName.IndexOf("BloodSprayPatch", StringComparison.OrdinalIgnoreCase) >= 0))
+            {
+                return 2910;
+            }
+
+            if (!string.IsNullOrEmpty(materialOrRendererName) &&
+                (materialOrRendererName.IndexOf("BloodLeftover", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 materialOrRendererName.IndexOf("bloodpool", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 materialOrRendererName.IndexOf("blood_puddle", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 materialOrRendererName.IndexOf("Decal", StringComparison.OrdinalIgnoreCase) >= 0))
+            {
+                return 2910;
+            }
+
+            return 2950;
+        }
+
         private static bool IsTempMaterialInstance(Material mat)
         {
             return mat != null &&
@@ -1231,7 +1258,82 @@ namespace EasyRed2HumanAI
             }
 
             Shader sh = mat.shader;
-            return sh != null && string.Equals(sh.name, "KriptoFX/FPS_Pack/Decal", StringComparison.Ordinal);
+            if (sh == null || string.IsNullOrEmpty(sh.name))
+                return false;
+
+            return string.Equals(sh.name, "KriptoFX/FPS_Pack/Decal", StringComparison.Ordinal) ||
+                   string.Equals(sh.name, "KriptoFX/BFX/BFX_Decal", StringComparison.Ordinal) ||
+                   string.Equals(sh.name, "ER2/BloodSprayPatch", StringComparison.Ordinal);
+        }
+
+        private static void TryNormalizeTransparentBloodMaterial(
+            Material mat,
+            string rendererName,
+            bool forceDecalQueue,
+            ref bool hasTransparentMat,
+            ref int loweredCount)
+        {
+            if (mat == null || mat.Pointer == IntPtr.Zero)
+                return;
+
+            int origQ = mat.renderQueue;
+            if (origQ > 2500 && origQ <= 4000)
+            {
+                hasTransparentMat = true;
+                int targetQ = SelectBloodMaterialTargetQueue(
+                    mat.name ?? rendererName,
+                    mat.shader != null ? mat.shader.name : null,
+                    forceDecalQueue);
+                NormalizeSingleBloodMaterial(mat, targetQ, trackForRestore: false);
+                if (mat.renderQueue < origQ)
+                    loweredCount++;
+            }
+        }
+
+        internal static int NormalizeBloodPrefabRenderers(GameObject prefabOrRoot, int defaultTargetQueue, bool boostSortingFudge = true)
+        {
+            if (prefabOrRoot == null || prefabOrRoot.Pointer == IntPtr.Zero)
+                return 0;
+
+            var renderers = prefabOrRoot.GetComponentsInChildren<Renderer>(true);
+            if (renderers == null || renderers.Length == 0)
+                return 0;
+
+            int loweredCount = 0;
+            bool forceDecalQueue = defaultTargetQueue <= 2910;
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                Renderer r = renderers[i];
+                if (r == null || r.Pointer == IntPtr.Zero)
+                    continue;
+
+                string rName = r.name;
+                ParticleSystemRenderer psr = r.TryCast<ParticleSystemRenderer>();
+                bool hasPsr = psr != null && psr.Pointer != IntPtr.Zero;
+                bool hasTransparentMat = false;
+
+                TryNormalizeTransparentBloodMaterial(r.sharedMaterial, rName, forceDecalQueue, ref hasTransparentMat, ref loweredCount);
+
+                var mats = r.sharedMaterials;
+                if (mats != null)
+                {
+                    for (int m = 0; m < mats.Length; m++)
+                        TryNormalizeTransparentBloodMaterial(mats[m], rName, forceDecalQueue, ref hasTransparentMat, ref loweredCount);
+                }
+
+                if (hasPsr)
+                    TryNormalizeTransparentBloodMaterial(psr.trailMaterial, rName, forceDecalQueue, ref hasTransparentMat, ref loweredCount);
+
+                if (hasTransparentMat)
+                {
+                    if (r.sortingOrder > -20)
+                        r.sortingOrder = -20;
+                    if (boostSortingFudge && hasPsr && psr.sortingFudge < 50.0f)
+                        psr.sortingFudge = 50.0f;
+                }
+            }
+
+            return loweredCount;
         }
 
         private static void NormalizeBloodDecalRenderer(Renderer r, int targetQueue)
@@ -1627,7 +1729,7 @@ namespace EasyRed2HumanAI
                     {
                         string matName = assignedMaterial.name;
                         if (string.IsNullOrEmpty(matName) ||
-                            !matName.StartsWith("blood_puddle", StringComparison.OrdinalIgnoreCase))
+                            matName.IndexOf("blood", StringComparison.OrdinalIgnoreCase) < 0)
                         {
                             return;
                         }
@@ -1638,7 +1740,7 @@ namespace EasyRed2HumanAI
                     {
                         NormalizeSingleBloodMaterial(
                             assignedMaterial,
-                            targetQueue: 2940,
+                            targetQueue: 2910,
                             trackForRestore: !IsTempMaterialInstance(assignedMaterial));
 
                         MeshRenderer mr = __instance.GetComponent<MeshRenderer>();

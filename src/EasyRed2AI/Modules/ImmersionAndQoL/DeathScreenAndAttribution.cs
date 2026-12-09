@@ -2861,6 +2861,18 @@ namespace EasyRed2HumanAI
             DisableDeathPanelRaycasts(dp);
         }
 
+        internal static bool ShouldDismissDeathPanelForLightsOutEnd(
+            bool sawLightsOut,
+            bool lightsOutActive,
+            float elapsed,
+            bool respawnPanelEnabled,
+            bool isSelectingSquad,
+            bool hasNewLivingPlayer)
+        {
+            return sawLightsOut && !lightsOutActive &&
+                   (respawnPanelEnabled || isSelectingSquad || hasNewLivingPlayer || elapsed >= 2.8f);
+        }
+
         public static void MaintainInstantDeathPanel()
         {
             if (_deathPanelCleanupUntilUnscaledTime <= 0f)
@@ -2881,8 +2893,24 @@ namespace EasyRed2HumanAI
                 anim.Stop();
 
             float elapsed = now - _deathPanelShowStartUnscaledTime;
+            bool respawnOpen = RespawnPanel.GUIenabled;
+            bool selectingSquad = false;
+            try { selectingSquad = PlayerGUI.IsSelectingSquad(); } catch { }
+            bool hasNewLivingPlayer = false;
+            if (elapsed > 0.35f)
+            {
+                Soldier cur = Soldier.CurrentControlledSoldierOrNull();
+                hasNewLivingPlayer = cur != null && cur.IsAlive && cur.Pointer != _deathPanelVictimPtr;
+            }
+
             bool lightsOutActive = ModCompat.IsDeathScreenEffectActive();
-            if (RespawnPanel.GUIenabled)
+            if (lightsOutActive && (respawnOpen || selectingSquad || hasNewLivingPlayer || elapsed > 12.0f))
+            {
+                ModCompat.ReleaseDeathScreenEffectIfActive();
+                lightsOutActive = ModCompat.IsDeathScreenEffectActive();
+            }
+
+            if (respawnOpen)
             {
                 ActiveDeathAttributionExpireTime = 0f;
                 FinishInstantDeathPanel(dp);
@@ -2891,8 +2919,7 @@ namespace EasyRed2HumanAI
 
             if (elapsed > 0.35f)
             {
-                Soldier cur = Soldier.CurrentControlledSoldierOrNull();
-                if (cur != null && cur.IsAlive && cur.Pointer != _deathPanelVictimPtr)
+                if (hasNewLivingPlayer)
                 {
                     ActiveDeathAttributionExpireTime = 0f;
                     FinishInstantDeathPanel(dp);
@@ -2916,9 +2943,13 @@ namespace EasyRed2HumanAI
             }
             else if (_deathPanelSawLightsOut)
             {
-                ActiveDeathAttributionExpireTime = 0f;
-                FinishInstantDeathPanel(dp);
-                return;
+                if (ShouldDismissDeathPanelForLightsOutEnd(_deathPanelSawLightsOut, lightsOutActive, elapsed, respawnOpen, selectingSquad, hasNewLivingPlayer))
+                {
+                    ActiveDeathAttributionExpireTime = 0f;
+                    FinishInstantDeathPanel(dp);
+                    return;
+                }
+                _deathPanelSawLightsOut = false;
             }
 
             if (elapsed < 8.5f)
@@ -2936,6 +2967,52 @@ namespace EasyRed2HumanAI
             else
             {
                 FinishInstantDeathPanel(dp);
+            }
+        }
+
+        [HarmonyPatch(typeof(PlayerController), nameof(PlayerController.SetPlayer))]
+        public static class PlayerController_SetPlayer_LightsOutGuard_Patch
+        {
+            [HarmonyPriority(Priority.First)]
+            public static void Prefix(Soldier __0)
+            {
+                try
+                {
+                    bool hasLiving = __0 != null && __0.Pointer != IntPtr.Zero && __0.IsAlive;
+                    bool respawnOpen = false;
+                    try { respawnOpen = RespawnPanel.GUIenabled; } catch { }
+                    bool selectingSquad = false;
+                    try { selectingSquad = PlayerGUI.IsSelectingSquad(); } catch { }
+                    ModCompat.SetSuppressLightsOutNullSetPlayer(
+                        ModCompat.ShouldSuppressLightsOutHideOnSetPlayer(hasLiving, respawnOpen, selectingSquad));
+                }
+                catch
+                {
+                    ModCompat.SetSuppressLightsOutNullSetPlayer(false);
+                }
+            }
+
+            public static void Finalizer()
+            {
+                ModCompat.SetSuppressLightsOutNullSetPlayer(false);
+            }
+        }
+
+        [HarmonyPatch(typeof(RespawnPanel), nameof(RespawnPanel.EnableRespawnPanel))]
+        public static class RespawnPanel_EnableRespawnPanel_Patch
+        {
+            public static void Postfix()
+            {
+                try { ModCompat.ReleaseDeathScreenEffectIfActive(); } catch { }
+            }
+        }
+
+        [HarmonyPatch(typeof(PlayerGUI), nameof(PlayerGUI.StartSquadSelection))]
+        public static class PlayerGUI_StartSquadSelection_Patch
+        {
+            public static void Postfix()
+            {
+                try { ModCompat.ReleaseDeathScreenEffectIfActive(); } catch { }
             }
         }
 

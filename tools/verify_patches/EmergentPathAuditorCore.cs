@@ -626,6 +626,8 @@ namespace EasyRed2HumanAI
             public EmergentEngine.EmergentActionId LastActionForFlip;
             public float FlipWindowStart;
             public int RecentFlipCount;
+            public float RejectedActionUntil;
+            public EmergentEngine.EmergentActionId RejectedAction;
         }
 
         private static ulong RunPass2MultiTickSimulation(WeightProfile[] profiles, ulong checksum)
@@ -735,6 +737,8 @@ namespace EasyRed2HumanAI
                     inp.LastReflexTime = bot.LastReflexTime;
                     inp.PrereqBlockedUntil = bot.PrereqBlockedUntil;
                     inp.PrereqBlockedAction = (byte)bot.PrereqBlockedAction;
+                    inp.RejectedActionUntil = bot.RejectedActionUntil;
+                    inp.RejectedAction = (byte)bot.RejectedAction;
 
                     bool ranReflex = EmergentEngine.EvaluateFastReflex(in inp, in bot.Weights, now, out EmergentEngine.EmergentDecision dec);
                     if (ranReflex)
@@ -805,9 +809,11 @@ namespace EasyRed2HumanAI
 
                     if (execSilentFail)
                     {
-                        // Bridge writes CommitUntil = 0f & NextPlanTime = now on actionRejected; only traps if input wasn't gated
+                        // Bridge writes RejectedAction/Until, CommitUntil = 0f & NextPlanTime = now + 0.15f on actionRejected
+                        bot.RejectedAction = dec.Step0;
+                        bot.RejectedActionUntil = now + 3.0f;
                         bot.CurrentDecision.CommitUntil = 0f;
-                        bot.NextPlanTime = now;
+                        bot.NextPlanTime = now + 0.15f;
                         if (dec.Step0 == lastRejAct) stuckRejectTicks++;
                         else { lastRejAct = dec.Step0; stuckRejectTicks = 1; }
                     }
@@ -836,16 +842,89 @@ namespace EasyRed2HumanAI
                 }
             }
 
+            // Tier 2/3 Hysteresis Churn Gate across all 7 major faction command profiles
+            string[] auditFactions =
+            {
+                "Germany_axis", "Ussr_allies", "UnitedStates_allies",
+                "England_allies", "Japan_axis", "Italy_axis", "France_allies"
+            };
+            int t23ChurnViolations = 0;
+            string t23ChurnSample = "";
+            foreach (string facName in auditFactions)
+            {
+                var profFac = VeteranAndTacticsPatches.GetFactionCommandProfile(facName);
+                float smHeat = 0f;
+                float t3Until = 0f;
+                EmergentEngine.Tier3NetLever prevL = EmergentEngine.Tier3NetLever.None;
+                int t3Flips = 0;
+
+                EmergentEngine.Tier2SquadDirective prevD = EmergentEngine.Tier2SquadDirective.AdvanceBound;
+                float t2Until = 0f;
+                float lastT2Flip = -999f;
+                int t2RapidNonCrisis = 0;
+
+                float pTol = Mathf.Clamp(profFac.AttritionPivotThreshold / 7.5f, 0.75f, 1.45f);
+                float bTol = Mathf.Clamp(0.56f * pTol, 0.35f, 0.96f);
+
+                for (int tk = 0; tk < 142; tk++) // 120s @ 0.85s ticks
+                {
+                    float tNow = 50f + tk * 0.85f;
+                    bool pulse = (tk % 3) == 1;
+                    float rawH = pulse ? 0.74f : 0.16f;
+                    smHeat = smHeat <= 0f ? rawH : Mathf.Lerp(smHeat, rawH, 0.25f);
+                    var t3i = new EmergentEngine.Tier3NetInput
+                    {
+                        Now = tNow, ActiveSquads = 4, BalkingSquads = pulse ? 1 : 0, MiaSilentTimeouts = (tk % 10 == 0) ? 1 : 0,
+                        LaneHarmHeat = smHeat, EnemyRelief = 0.05f, TicketRatio01 = 0.60f, CriticalObjectiveThreat01 = 0.45f,
+                        SmokeAvailable = true, ArtilleryAvailable = true, TanksAvailable = true, AtAssetsAvailable = true,
+                        AlternativeFlankOpen = true, FreshSpawnNeedsStaging = smHeat >= 0.45f
+                    };
+                    var t3d = EmergentEngine.EvaluateTier3NetWithHysteresis(in t3i, in profFac, prevL, t3Until, tNow, out t3Until);
+                    if (tk > 0 && t3d.PrimaryLever != prevL) t3Flips++;
+                    prevL = t3d.PrimaryLever;
+
+                    bool tkFlip = (tk % 2) == 1;
+                    float sqH = Mathf.Clamp01(bTol + (tkFlip ? 0.04f : -0.04f));
+                    var t2i = new EmergentEngine.Tier2SquadInput
+                    {
+                        Now = tNow, AliveMembers = 5, AvgSquadHarm = sqH, ProjectedLaneHarm = sqH * 0.8f,
+                        DecayedRecentDeaths = tkFlip ? 1.30f : 0.35f, EnemyRelief = 0.05f, ObjectiveDist = 55f,
+                        ObjectiveUrgency = 0.55f, HasActiveThreat = true, ThreatDist = 60f, SquadHasAT = true,
+                        AllySquadPinning = tkFlip, FlankCoverAvailable = tkFlip, HasIntactRadio = true
+                    };
+                    var t2c = EmergentEngine.EvaluateTier2Squad(in t2i, in profFac);
+                    var t2d = EmergentEngine.ApplyTier2DirectiveHysteresis(prevD, t2Until, true, in t2c, in t2i, in profFac, tNow, out t2Until);
+                    if (tk > 0 && t2d.Directive != prevD)
+                    {
+                        bool crisis = t2d.Directive == EmergentEngine.Tier2SquadDirective.BalkNeedSupport ||
+                                      t2d.Directive == EmergentEngine.Tier2SquadDirective.LocalFallback;
+                        if (!crisis && lastT2Flip > 0f && (tNow - lastT2Flip) <= 6.0f)
+                            t2RapidNonCrisis++;
+                        lastT2Flip = tNow;
+                    }
+                    prevD = t2d.Directive;
+                }
+
+                double t3PerMin = t3Flips / 2.0;
+                if (t3PerMin > 2.0 || t2RapidNonCrisis > 0)
+                {
+                    t23ChurnViolations++;
+                    if (string.IsNullOrEmpty(t23ChurnSample))
+                        t23ChurnSample = $"{facName}: T3={t3PerMin:F2}/min, T2Rapid={t2RapidNonCrisis}";
+                }
+            }
+
             // Prerequisite Chain Convergence Verification
             int chainConverged = 0, chainTotal = 0;
             var chainResults = VerifyAllPrerequisiteChains(profiles[0], profiles[3], ref chainTotal, ref chainConverged);
 
-            checksum = MixFnv(checksum, (ulong)(thrashCases * 17 + reflexLoops * 31 + rejectedSoftLocks * 53 + chainConverged));
+            checksum = MixFnv(checksum, (ulong)(thrashCases * 17 + reflexLoops * 31 + rejectedSoftLocks * 53 + chainConverged + t23ChurnViolations * 71));
 
             Console.WriteLine($"  Simulated {seeds.Count:N0} states x 30 ticks (9.0s):");
             Console.WriteLine($"    Deliberative Thrash (>=5 flips/4s) : {thrashCases} cases");
             Console.WriteLine($"    Reflex Ping-Pong (>=4 fires/9s)    : {reflexLoops} cases");
             Console.WriteLine($"    Silent-Reject Soft-Locks (>=1.8s)  : {rejectedSoftLocks} cases");
+            Console.WriteLine($"    Tier 2/3 Churn Violations (7 fac)  : {t23ChurnViolations} profiles");
             foreach (var kv in rejectLockByAction)
                 Console.WriteLine($"      - Locked Action {kv.Key}: {kv.Value} states");
             Console.WriteLine($"  Prerequisite Chain Convergence ({chainConverged}/{chainTotal} converged):");
@@ -855,7 +934,9 @@ namespace EasyRed2HumanAI
             if (thrashCases > 0)
                 AddFinding(AuditSeverity.MEDIUM, "Pass2", "DELIB_THRASH", $"Static-world simulation triggered deliberative thrash in {thrashCases}/{seeds.Count} cases (e.g. {firstThrashSample}).");
             if (reflexLoops > 0)
-                AddFinding(AuditSeverity.INFO, "Pass2", "REFLEX_REPEAT", $"Repeated reflex fires under unchanging reflex stimulus in {reflexLoops}/{seeds.Count} cases (e.g. {firstReflexSample}).");
+                AddFinding(AuditSeverity.MEDIUM, "Pass2", "REFLEX_REPEAT", $"Repeated reflex fires under unchanging reflex stimulus in {reflexLoops}/{seeds.Count} cases (e.g. {firstReflexSample}).");
+            if (t23ChurnViolations > 0)
+                AddFinding(AuditSeverity.MEDIUM, "Pass2", "T23_CHURN", $"Tier 2/3 noisy-stimulus churn gate failed across {t23ChurnViolations} faction profiles ({t23ChurnSample}).");
             if (rejectedSoftLocks > 0)
                 AddFinding(AuditSeverity.HIGH, "Pass2", "REJECT_SOFTLOCK", $"Bridge Executor-rejection soft-locked {rejectedSoftLocks} states >=1.8s because CommitUntil is never cleared or blocked on reject.");
 

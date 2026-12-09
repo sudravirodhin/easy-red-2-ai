@@ -2626,6 +2626,33 @@ namespace EasyRed2HumanAI
                         if (!hasWatchDir)
                         {
                             hasWatchDir = TryGetKnownThreatSectorDirection(soldier, out watchDir, out hasActiveWatchContact) && AiCore.VecSqrMag(in watchDir) > 0.01f;
+                            if (!hasActiveWatchContact &&
+                                VisionConfig.EnableLocalContactCallouts.Value &&
+                                !string.IsNullOrEmpty(obsFac) &&
+                                hasObsPos &&
+                                VisionPatches.TryGetFriendlyGunfireGlanceDirection(
+                                    ptr,
+                                    obsPos,
+                                    obsFac,
+                                    soldier.joinedSquad != null ? soldier.joinedSquad.Pointer : IntPtr.Zero,
+                                    now,
+                                    out Vector3 glanceRawDir))
+                            {
+                                float eyeH = soldier.m_pose == SoldierPose.Prone ? 0.34f : (soldier.m_pose == SoldierPose.Crouch ? 0.80f : 1.28f);
+                                Vector3 eyeOrigin = AiCore.Vec3(obsPos.x, obsPos.y + eyeH, obsPos.z);
+                                if (AiCore.IsDirectionBlockedByEnvironment(eyeOrigin, glanceRawDir, 3.8f, h.RootTr))
+                                {
+                                    Vector3 clearDir = PickClearWatchDirection(soldier, obsPos, glanceRawDir, 14f);
+                                    watchDir = AiCore.VecSqrMag(in clearDir) > 0.01f ? clearDir : glanceRawDir;
+                                }
+                                else
+                                {
+                                    watchDir = glanceRawDir;
+                                }
+                                hasWatchDir = true;
+                                if (now >= soldier.alertEndTime - 1.0f)
+                                    AiCore.RefreshAlertnessWithoutRaisingGun(soldier, 4.0f);
+                            }
                             if (!hasWatchDir &&
                                 !string.IsNullOrEmpty(obsFac) &&
                                 hasObsPos &&

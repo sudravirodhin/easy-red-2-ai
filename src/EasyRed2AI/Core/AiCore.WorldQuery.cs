@@ -3346,7 +3346,7 @@ namespace EasyRed2HumanAI
                         if (leaderOnVeh)
                         {
                             VehicleFastHandles lvh = GetOrCreateVehicleHandles(leader.GetCurrentVehicle());
-                            if (lvh != null && !lvh.IsParachute)
+                            if (lvh != null && !lvh.IsParachute && !lvh.IsStaticEmplacement && (lvh.IsWheeledOrTank || lvh.IsAir))
                             {
                                 leaderHasOnboardRadio = true;
                                 if (!lvh.IsAir)
@@ -3364,10 +3364,9 @@ namespace EasyRed2HumanAI
 
                         bool hasIntrinsicRadio = !radioNetEnabled ||
                                                  leaderHasOnboardRadio ||
-                                                 hasAliveRadiomanNear ||
-                                                 (leaderAlive && sq.RadioRequestActiveAndConfirmed());
+                                                 hasAliveRadiomanNear;
                         if (!string.IsNullOrEmpty(faction) &&
-                            (leaderHasOnboardRadio || hasAliveRadiomanNear || (leaderAlive && sq.RadioRequestActiveAndConfirmed())))
+                            (leaderHasOnboardRadio || hasAliveRadiomanNear))
                         {
                             int radSide = EmergentRuntimeBridge.ResolveSideIndex(faction);
                             SideHasLiveRadioAsset[radSide] = true;
@@ -5020,6 +5019,8 @@ namespace EasyRed2HumanAI
 
         internal const float CoverHardOverlapRadius = 1.15f;
         internal const float CoverPreferredSpacingRadius = 2.15f;
+        internal const float DefenderSpreadPreferredRadius = 2.65f;
+        internal const float DefenderVerticalFloorSeparation = 2.20f;
         internal const float CoverHumanPlayerSpacingRadius = 1.05f;
         internal const float CoverReservationVerticalTolerance = 1.65f;
         internal const float StaticCoverReservationTtl = 30.0f;
@@ -5211,7 +5212,8 @@ namespace EasyRed2HumanAI
             float now,
             out bool exactCoverReserved,
             out bool hardOverlap,
-            out float nearestFriendlyDistSq)
+            out float nearestFriendlyDistSq,
+            float preferredRadius = CoverPreferredSpacingRadius)
         {
             exactCoverReserved = IsCombatCoverReservedByOther(coverPtr, excludeSoldierPtr, now);
             hardOverlap = exactCoverReserved;
@@ -5220,7 +5222,7 @@ namespace EasyRed2HumanAI
             if (_coverReservationCount <= 0 || string.IsNullOrEmpty(faction))
                 return;
 
-            float prefR = CoverPreferredSpacingRadius;
+            float prefR = preferredRadius > CoverHardOverlapRadius ? preferredRadius : CoverPreferredSpacingRadius;
             float prefSq = prefR * prefR;
             float hardSq = CoverHardOverlapRadius * CoverHardOverlapRadius;
 
@@ -5251,6 +5253,36 @@ namespace EasyRed2HumanAI
                 if (dSq < nearestFriendlyDistSq)
                     nearestFriendlyDistSq = dSq;
             }
+        }
+
+        internal static void EvaluateDefenderCoverSpread3D(
+            float dx,
+            float dz,
+            float dy,
+            bool isDefending,
+            bool isIncumbent,
+            out bool triggersSpreadPenalty,
+            out float scoreMult,
+            out float additivePenalty)
+        {
+            triggersSpreadPenalty = false;
+            scoreMult = 1.0f;
+            additivePenalty = 0f;
+            if (!isDefending || isIncumbent)
+                return;
+            if (Abs(dy) >= DefenderVerticalFloorSeparation)
+                return;
+
+            float xzSq = dx * dx + dz * dz;
+            float spreadSq = DefenderSpreadPreferredRadius * DefenderSpreadPreferredRadius;
+            if (xzSq >= spreadSq)
+                return;
+
+            triggersSpreadPenalty = true;
+            float d = Sqrt(Max(0f, xzSq));
+            float t = Clamp01((DefenderSpreadPreferredRadius - d) / Max(0.25f, DefenderSpreadPreferredRadius - CoverHardOverlapRadius));
+            scoreMult = 1.85f + t * 3.15f;
+            additivePenalty = 24.0f + t * 96.0f;
         }
 
         internal static void ComputeCoverCrowdingPenalty(
@@ -5315,7 +5347,8 @@ namespace EasyRed2HumanAI
             bool checkLiveSoldiers,
             out bool exactCoverReserved,
             out bool hardOverlap,
-            out float nearestFriendlyDistSq)
+            out float nearestFriendlyDistSq,
+            float preferredRadius = CoverPreferredSpacingRadius)
         {
             EvaluateCoverSpotReservationsCore(
                 coverPtr,
@@ -5325,12 +5358,13 @@ namespace EasyRed2HumanAI
                 now,
                 out exactCoverReserved,
                 out hardOverlap,
-                out nearestFriendlyDistSq);
+                out nearestFriendlyDistSq,
+                preferredRadius);
 
             if (!checkLiveSoldiers || string.IsNullOrEmpty(faction) || WorldSoldierCount <= 0)
                 return;
 
-            float prefR = CoverPreferredSpacingRadius;
+            float prefR = preferredRadius > CoverHardOverlapRadius ? preferredRadius : CoverPreferredSpacingRadius;
             float prefSq = prefR * prefR;
             float hardSq = CoverHardOverlapRadius * CoverHardOverlapRadius;
             float humanSq = CoverHumanPlayerSpacingRadius * CoverHumanPlayerSpacingRadius;

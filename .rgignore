@@ -1,9 +1,11 @@
 tools/er2_cache/
 tools/bepinex/
 tools/roslyn/
+tools/bench/bench_instance/
 backups/
 build/
 releases/
 scratch/
+docs/marketing/renders/
 NOTES.md
 CHANGELOG.md

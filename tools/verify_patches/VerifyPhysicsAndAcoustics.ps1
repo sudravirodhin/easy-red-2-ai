@@ -1,4 +1,4 @@
-$ErrorActionPreference = "Stop"
+﻿$ErrorActionPreference = "Stop"
 $workspace = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $aiCoreFile = Join-Path $workspace "src\EasyRed2AI\Core\AiCore.cs"
 $visFile  = Join-Path $workspace "src\EasyRed2AI\Modules\Vision\VisionRangeAndCamo.cs"
@@ -12,6 +12,7 @@ $ffFile   = Join-Path $workspace "src\EasyRed2AI\Modules\Infantry\FriendlyFireAn
 $stFile   = Join-Path $workspace "src\EasyRed2AI\Modules\Infantry\StanceAndCoverTactics.cs"
 $thmFile  = Join-Path $workspace "src\EasyRed2AI\Modules\Vision\ThreatMemoryAndWatchSectors.cs"
 $goapExecFile = Join-Path $workspace "src\EasyRed2AI\Modules\Goap\SoldierGoapExecution.cs"
+$scavFile     = Join-Path $workspace "src\EasyRed2AI\Modules\Goap\BattlefieldScavengingAndWeight.cs"
 $vetFile  = Join-Path $workspace "src\EasyRed2AI\Modules\ImmersionAndQoL\VeterancyAndPersonalities.cs"
 $gvFile   = Join-Path $workspace "src\EasyRed2AI\Modules\MacroAndVehicles\GroundVehicleTactics.cs"
 $caFile   = Join-Path $workspace "src\EasyRed2AI\Modules\MacroAndVehicles\CombinedArmsAndTurrets.cs"
@@ -21,7 +22,10 @@ $cfgHudFile = Join-Path $workspace "src\EasyRed2AI\UI\ConfigMenuAndHud.cs"
 $tnFile   = Join-Path $workspace "src\EasyRed2AI\Modules\Goap\TeamNetAndSquadCommand.cs"
 $emFile   = Join-Path $workspace "src\EasyRed2AI\Modules\Emergent\EmergentRuntimeBridge.cs"
 $sqMapFile = Join-Path $workspace "src\EasyRed2AI\UI\SquadMapAndWorldMarkers.cs"
+$empFile   = Join-Path $workspace "src\EasyRed2AI\Modules\MacroAndVehicles\EmplacementAndCrewBoarding.cs"
 $reloadFile = Join-Path $workspace "src\EasyRed2AI\Modules\ImmersionAndQoL\PlayerVisualsAndReloadQoL.cs"
+$dsFile     = Join-Path $workspace "src\EasyRed2AI\Modules\ImmersionAndQoL\DeathScreenAndAttribution.cs"
+$mpFile     = Join-Path $workspace "src\EasyRed2AI\UI\MapPickerMenu.cs"
 $pluginFile = Join-Path $workspace "src\EasyRed2AI\Plugin.cs"
 $buildDir = Join-Path $workspace "build"
 New-Item -ItemType Directory -Force -Path $buildDir | Out-Null
@@ -48,6 +52,7 @@ $aiRelThresholdPart = Slice-LinesBetween $aiLines '^\s*internal static float Com
 $visLines = Get-Content $visFile
 $visPartA = Slice-LinesBetween $visLines '^\s*private struct RecentGunfireEntry' '_explosionSeqCounter = 1;' 0
 $visFootstepRadiusPart = Slice-LinesBetween $visLines '^\s*internal static float ComputeFootstepAudibleRadius\(' '^\s*private static void RecordSoldierFootstep\(' -2
+$visFriendlyCuePart = Slice-LinesBetween $visLines '^\s*internal static bool EvaluateFriendlyGunfireGlanceEligibility\(' '^\s*private static void RecordFriendlyGunfireCue\(' -2
 $visPartB = Slice-LinesBetween $visLines '^\s*private static void RecordAcousticEventInternal' 'public static bool HasFiredRecently' -2
 $visRangePart = Slice-LinesBetween $visLines '^\s*internal static float ComputeEffectiveSoldierSightRange\(' '^\s*return \(baseDist \+ firingBonus\) \* camoMultiplier' 1
 $visThinWallPart = Slice-LinesBetween $visLines '^\s*internal static bool IsObserverBlockedByCloseThinWall\(' '^\s*\[HarmonyPatch\(typeof\(Creature\), nameof\(Creature\.CanSee\)\)\]' -2
@@ -85,6 +90,7 @@ $gvLines = Get-Content $gvFile
 $gvAtSelPart = Slice-LinesBetween $gvLines '^\s*internal enum AtWeaponSwitchAction' '^\s*// Vanilla AI Fix: Handheld AT' -3
 $gvEscortCapPart = Slice-LinesBetween $gvLines '^\s*internal static float ComputeInfantryEscortTankSpeedCapKmh\(' '^\s*private static void ApplyTankMobilityAndEscortPacing\(' -2
 $gvRepairHelperPart = Slice-LinesBetween $gvLines '^\s*internal static bool ShouldTriggerWheelOrTrackRepair\(' '^\s*private static void CheckBrokenWheelsOrTracks\(' -2
+$gvOppAtGrenPart = Slice-LinesBetween $gvLines '^\s*internal static bool ShouldInterruptForOpportunisticAtGrenade\(' '^\s*internal static bool TryOpportunisticAtGrenadeAgainstPassingVehicle\(' -2
 
 $caLines = Get-Content $caFile
 $caTurretWallPart = Slice-LinesBetween $caLines '^\s*internal static bool IsTurretDirectFireBlockedByWall\(' '^\s*internal static bool ShouldBlockTurretFriendlyFire\(' -2
@@ -98,7 +104,11 @@ $locAntiClipPart = Slice-LinesBetween $locLines '^\s*internal static bool Should
 
 $ccLines = Get-Content $ccFile
 $ccAnglesPart = Slice-LinesBetween $ccLines '^\s*private static readonly float\[\] _ballisticCandidateAngles\b' '^\s*private static readonly float\[\] _ballisticCandidateAngles\b' 0
-$ccBallisticPart = Slice-LinesBetween $ccLines '^\s*private static bool TrySolveFixedAngleBallistic\(' '^\s*internal static bool TryHandleBotSmokeThrowAim\(' -2
+$ccBallisticPart = Slice-LinesBetween $ccLines '^\s*private static bool TrySolveFixedAngleBallistic\(' '^\s*internal static float ComputeThrowableFriendlySafeRadius\(' -2
+$ccMortarGrenPart = Slice-LinesBetween $ccLines '^\s*internal enum KneeMortarFireSafety\b' '^\s*private static float FindClosestFriendlyDistToPointForMortar\(' -2
+$ccBayonetPart = Slice-LinesBetween $ccLines '^\s*internal enum SituationalBayonetAction\b' '^\s*private static bool HasMountedBayonet\(' -2
+$scavLines = Get-Content $scavFile
+$scavPriorityPart = Slice-LinesBetween $scavLines '^\s*internal static float ScoreScavengeWeaponDistanceMult\(' '^\s*private static bool DoesSoldierHoldCompatibleAmmo\(' -2
 
 $ffLines = Get-Content $ffFile
 $ffWallPart = Slice-LinesBetween $ffLines '^\s*internal static bool IsBotGunClippedThroughWall\(' '^\s*private static bool IsFriendlyInLineOfFire\(' -2
@@ -115,6 +125,7 @@ $stPartialExposurePart = Slice-LinesBetween $stLines '^\s*internal static float 
 
 $tnLines = Get-Content $tnFile
 $tnEnemyHealSafetyPart = Slice-LinesBetween $tnLines '^\s*internal static bool EvaluateMedicConfidentlySafeForEnemyHeal\(' '^\s*internal static bool IsMedicConfidentlySafeToHealEnemy\(' -2
+$tnMedicApproachPart = Slice-LinesBetween $tnLines '^\s*internal enum MedicApproachDecision\b' '^\s*private static void ClearMedicHealDestinationState\(' -2
 $thmLines = Get-Content $thmFile
 $thmGrenadeClearancePart = Slice-LinesBetween $thmLines '^\s*internal static bool EvaluateGrenadeFriendlyClearance\(' '^\s*private static bool IsUnitFacingTowardTarget\(' -2
 $aiNightPart = Slice-LinesBetween $aiLines '^\s*internal static void ComputeNightDarknessAndSightFloor\(' '^\s*darkness01 = darkness;' 1
@@ -124,8 +135,11 @@ $gvStandoffSlotPart = Slice-LinesBetween $gvLines '^\s*internal static float Sco
 $emLines = Get-Content $emFile
 $emDetourYieldPart = Slice-LinesBetween $emLines '^\s*internal static bool ShouldYieldBoundToAStarDetour\(' '^\s*internal static bool ShouldYieldBoundToAStarDetour\(' 1
 $sqMapArtilleryFmtPart = Slice-LinesBetween $sqMapLines '^\s*internal static string FormatArtilleryStatusLine\(' '^\s*private static string GetCachedArtilleryStatus' -2
+$sqMapGuiRotPart = Slice-LinesBetween $sqMapLines '^\s*internal static void ComputeScaledGuiRotationParams\(' '^\s*private static void ApplyScaledGuiRotation\(' -2
+$sqMapRadioLinkPart = Slice-LinesBetween $sqMapLines '^\s*internal enum PlayerHqMapLinkMode\b' '^\s*private static PlayerHqMapLinkMode ResolveLocalPlayerHqMapLinkMode\(' -2
 $reloadLines = Get-Content $reloadFile
 $reloadClampPart = Slice-LinesBetween $reloadLines '^\s*internal static int ClampOverrideReloadAmmo\(' '^\s*private static void ResetTacticalReloadCancelState' -2
+$reloadBloodQueuePart = Slice-LinesBetween $reloadLines '^\s*internal static int SelectBloodMaterialTargetQueue\(' '^\s*private static bool IsTempMaterialInstance\(' -2
 $cfgHudLines = Get-Content $cfgHudFile
 $cfgHotkeyGatePart = Slice-LinesBetween $cfgHudLines '^\s*internal static bool ShouldAcceptHotkeyDispatch\(' '^\s*internal static bool ShouldAcceptHotkeyDispatch\(' 3
 $aiMissionOvPart = Slice-LinesBetween $aiLines '^\s*public struct MissionAiOverrides' '^\s*private static string SanitizeOverrideFileStem\(' -2
@@ -135,11 +149,19 @@ $macroDirFile = Join-Path $workspace "src\EasyRed2AI\Modules\MacroAndVehicles\Ma
 $macroDirLines = Get-Content $macroDirFile
 $macroFrontlinePart = Slice-LinesBetween $macroDirLines '^\s*internal static float ComputeDefenderFrontlineExposureScore\(' '^\s*internal static bool TryGetActiveFrontlineWatchForSoldier\(' -2
 $macroCoordPart = Slice-LinesBetween $macroDirLines '^\s*internal enum CoordinatedCounterattackAction' '^\s*private static bool IsObjectiveKnownDefendedByIntel\(' -2
+$empLines = Get-Content $empFile
+$empTankRepairPart = Slice-LinesBetween $empLines '^\s*internal enum PlayerRepairOrderDispatch\b' '^\s*private static Soldier FindBestLocalAiMechanic\(' -2
+$empEmpRoleShoutPart = Slice-LinesBetween $empLines '^\s*public const float UnreachableEmplacementShoutRadius\b' '^\s*private static void CountSquadEmplacementRoles\(' -2
 
 $mcFile = Join-Path $workspace "src\EasyRed2AI\Core\ModCompat.cs"
 $mcLines = Get-Content $mcFile
 $mcEnumsPart = Slice-LinesBetween $mcLines '^\s*public enum CompatYieldFlags\s*:\s*uint' '^\s*/// <summary>' -2
 $mcRulesPart = Slice-LinesBetween $mcLines '^\s*private const string AiRescueGuid\b' '^\s*private static readonly string\[\] _bitOwners' -2
+$mcDeathScreenGuardPart = Slice-LinesBetween $mcLines '^\s*internal static bool ShouldSuppressLightsOutHideOnSetPlayer\(' '^\s*internal static void SetSuppressLightsOutNullSetPlayer\(' -1
+$dsLines = Get-Content $dsFile
+$dsLightsOutPart = Slice-LinesBetween $dsLines '^\s*internal static bool ShouldDismissDeathPanelForLightsOutEnd\(' '^\s*public static void MaintainInstantDeathPanel\(' -2
+$mpLines = Get-Content $mpFile
+$mpInstantActionPart = Slice-LinesBetween $mpLines '^\s*internal static bool IsEligibleInstantActionCampaign\(' '^\s*private static string ResolveNextTransitionMapName\(' -2
 
 # Static anti-regression source guards for over-wall shooting, auto-peek, turret/plane/crew raycast invariants & stealth-crouch
 $ffRaw       = Get-Content $ffFile -Raw
@@ -429,6 +451,37 @@ if ($wqRaw -notmatch 'SideHasLiveRadioAsset' -or $wqRaw -notmatch 'SideEverObser
 $intelMatch = [regex]::Match($macroDirRaw, 'IsObjectiveKnownDefendedByIntel\([\s\S]*?^\s{8}\}', [System.Text.RegularExpressions.RegexOptions]::Multiline)
 if (-not $intelMatch.Success -or $intelMatch.Value -match 'WorldSoldiers' -or $intelMatch.Value -notmatch 'IsSpottedOrAware' -or $intelMatch.Value -notmatch '_knownEnemyClusters') {
     throw "Regression: IsObjectiveKnownDefendedByIntel must use Fog-of-War team intel (_knownEnemyClusters / IsSpottedOrAware) without raw WorldSoldiers!"
+}
+if ($pluginRaw -notmatch 'SafePatch\(typeof\(VeteranAndTacticsPatches\.MovableVehicle_RepairPart_Patch\)\)' -or
+    $pluginRaw -notmatch 'SafePatch\(typeof\(VeteranAndTacticsPatches\.InvokeOrder_OrderRepairVehicle_Patch\)\)' -or
+    $pluginRaw -notmatch 'SafePatch\(typeof\(VeteranAndTacticsPatches\.KneeMortar_Fire_Patch\)\)') {
+    throw "Regression: Plugin.cs must register v1.1.8 patches (MovableVehicle_RepairPart_Patch, InvokeOrder_OrderRepairVehicle_Patch, KneeMortar_Fire_Patch) via SafePatch!"
+}
+$throwPrefixMatch = [regex]::Match($vetRaw, 'Soldier_Throw_Patch[\s\S]*?public static bool Prefix[\s\S]*?public static void Postfix')
+if (-not $throwPrefixMatch.Success -or $throwPrefixMatch.Value -match '__instance\.throw_end_time\s*=') {
+    throw "Regression: VeterancyAndPersonalities.cs Soldier_Throw_Patch.Prefix must not overwrite __instance.throw_end_time on aborted throws!"
+}
+if ($pluginRaw -notmatch 'SafePatch\(typeof\(VeteranAndTacticsPatches\.Soldier_UseSyrynge_Patch\)\)' -or
+    $pluginRaw -match 'Soldier_UseSyryngeCR_Patch') {
+    throw "Regression: Plugin.cs must register Soldier_UseSyrynge_Patch (and must NOT use inlined Soldier_UseSyryngeCR_Patch)!"
+}
+if ($modCompatRaw -notmatch 'Soldier_Kill_BodySettlePool' -or
+    $modCompatRaw -notmatch '"SetTemplate"' -or
+    $modCompatRaw -notmatch 'WoundClipBundle') {
+    throw "Regression: ModCompat.cs must hook BloodWorks Soldier_Kill_BodySettlePool, SprayPatches.SetTemplate, and WoundClipBundle!"
+}
+if ($pluginRaw -notmatch 'SafePatch\(typeof\(VeteranAndTacticsPatches\.PlayerController_SetPlayer_LightsOutGuard_Patch\)\)' -or
+    $pluginRaw -notmatch 'SafePatch\(typeof\(VeteranAndTacticsPatches\.RespawnPanel_EnableRespawnPanel_Patch\)\)' -or
+    $pluginRaw -notmatch 'SafePatch\(typeof\(VeteranAndTacticsPatches\.PlayerGUI_StartSquadSelection_Patch\)\)' -or
+    $pluginRaw -notmatch 'EnsureDeathScreenEffectBridgeArmed\(_harmony, Log\)' -or
+    $modCompatRaw -notmatch 'DeathScreenSetPlayerGuardPrefix') {
+    throw "Regression: #47 Lights-Out Death SetPlayer(null) guard patches and EnsureDeathScreenEffectBridgeArmed must be wired in Plugin.cs and ModCompat.cs!"
+}
+$activeHealFnMatch = [regex]::Match($tnRaw, 'internal static bool IsActivelyHealingTeammate[\s\S]*?\r?\n        \}')
+if (-not $activeHealFnMatch.Success -or
+    $activeHealFnMatch.Value -match 'patient\.isBleeding' -or
+    $activeHealFnMatch.Value -notmatch 'ShouldAbortStalledMedicApproach\(') {
+    throw "Regression: TeamNetAndSquadCommand.cs IsActivelyHealingTeammate must require patient.IsInjured (not isBleeding) and enforce ShouldAbortStalledMedicApproach!"
 }
 function Extract-CqbFloat {
     param([string]$Text, [string]$Pattern, [string]$Label)
@@ -1194,6 +1247,7 @@ $aiMissionOvPart
     {
 $visPartA
 $visFootstepRadiusPart
+$visFriendlyCuePart
 $visPartB
 $visRangePart
 $visThinWallPart
@@ -1211,6 +1265,7 @@ $visThinWallPart
         public static bool TestIsObserverBlockedByCloseThinWall(bool observerOnVehicle, Vector3 observerPos, Vector3 toTarget, float dist, Transform observerRoot, bool targetIsVehicle) =>
             IsObserverBlockedByCloseThinWall(observerOnVehicle, observerPos, toTarget, dist, observerRoot, targetIsVehicle);
 $cfgHotkeyGatePart
+$mpInstantActionPart
     }
 
     public static partial class VeteranAndTacticsPatches
@@ -1258,6 +1313,17 @@ $macroCoordPart
 $emDetourYieldPart
 $sqMapArtilleryFmtPart
 $reloadClampPart
+$empTankRepairPart
+$empEmpRoleShoutPart
+$ccMortarGrenPart
+$gvOppAtGrenPart
+$ccBayonetPart
+$scavPriorityPart
+$sqMapGuiRotPart
+$sqMapRadioLinkPart
+$reloadBloodQueuePart
+$tnMedicApproachPart
+$dsLightsOutPart
 
         public static bool TestIsMuzzleBlockedByWall(Soldier shooter, Vector3 targetPos, float dist, bool targetIsVehicle = false) =>
             IsMuzzleBlockedByWall(shooter, targetPos, dist, targetIsVehicle);
@@ -1282,6 +1348,7 @@ $mcEnumsPart
     public static class ModCompatHarness
     {
 $mcRulesPart
+$mcDeathScreenGuardPart
         public static CompatModTier GetRuleTier(int idx) => KnownModRules[idx].Tier;
         public static CompatYieldFlags GetRuleYieldFlags(int idx) => KnownModRules[idx].YieldFlags;
         public static string GetRuleShortName(int idx) => KnownModRules[idx].ShortName;
@@ -3534,6 +3601,312 @@ $mcRulesPart
                            !VeteranAndTacticsPatches.ShouldUseAllLostRallyFocus(0, 1, 3, true) &&
                            !VeteranAndTacticsPatches.ShouldUseAllLostRallyFocus(0, 2, 3, false),
                         "11AH ShouldUseAllLostRallyFocus toggle/threshold failed!");
+
+                    // Suite 11AI: v1.1.8 Workstreams A-G Pure Decision Matrices (#1,#2,#6,#14,#16,#17,#22,#26,#29,#31,#33,#34,#35,#39,#40,#41,#45)
+                    // A (#45): Broken track repair restoration & player repair/leave dispatch
+                    Assert(VeteranAndTacticsPatches.ShouldRestoreBrokenTracksAfterPartRepair(true, (short)10, true) &&
+                           !VeteranAndTacticsPatches.ShouldRestoreBrokenTracksAfterPartRepair(false, (short)10, true) &&
+                           !VeteranAndTacticsPatches.ShouldRestoreBrokenTracksAfterPartRepair(true, (short)0, true),
+                        "11AI-A ShouldRestoreBrokenTracksAfterPartRepair failed!");
+                    Assert(VeteranAndTacticsPatches.EvaluatePlayerRepairOrderDispatch(true, true, true, true, false) == VeteranAndTacticsPatches.PlayerRepairOrderDispatch.FallbackAssignLocalAiMechanic &&
+                           VeteranAndTacticsPatches.EvaluatePlayerRepairOrderDispatch(false, true, true, false, true) == VeteranAndTacticsPatches.PlayerRepairOrderDispatch.RelayToCoopHost &&
+                           VeteranAndTacticsPatches.EvaluatePlayerRepairOrderDispatch(true, false, true, true, false) == VeteranAndTacticsPatches.PlayerRepairOrderDispatch.RunVanilla,
+                        "11AI-A EvaluatePlayerRepairOrderDispatch failed!");
+                    Assert(VeteranAndTacticsPatches.EvaluatePlayerTankLeaveOrder(true, true, true, false, false, false, true) == VeteranAndTacticsPatches.PlayerTankLeaveAction.AutoRouteMechanicRepairAndShelterCrew &&
+                           VeteranAndTacticsPatches.EvaluatePlayerTankLeaveOrder(true, true, true, true, false, false, true) == VeteranAndTacticsPatches.PlayerTankLeaveAction.AbandonShipShelterWithPlayer &&
+                           VeteranAndTacticsPatches.EvaluatePlayerTankLeaveOrder(true, true, true, false, false, true, true) == VeteranAndTacticsPatches.PlayerTankLeaveAction.AbandonShipShelterWithPlayer &&
+                           VeteranAndTacticsPatches.EvaluatePlayerTankLeaveOrder(false, true, true, false, false, false, true) == VeteranAndTacticsPatches.PlayerTankLeaveAction.NormalLeave,
+                        "11AI-A EvaluatePlayerTankLeaveOrder failed!");
+
+                    // B (#1): 3D multi-floor defender cover spread & incumbency
+                    AiCore.EvaluateDefenderCoverSpread3D(1.0f, 0f, 0.4f, false, false, out bool covNonDef, out _, out _);
+                    AiCore.EvaluateDefenderCoverSpread3D(1.0f, 0f, 0.4f, true, false, out bool covDefSameFloor, out float covSm, out float covAp);
+                    AiCore.EvaluateDefenderCoverSpread3D(1.0f, 0f, 2.25f, true, false, out bool covDefUpperFloor, out _, out _);
+                    AiCore.EvaluateDefenderCoverSpread3D(1.0f, 0f, 0.4f, true, true, out bool covDefIncumbent, out _, out _);
+                    Assert(!covNonDef &&
+                           covDefSameFloor && covSm > 1.0f && covAp > 0f &&
+                           !covDefUpperFloor &&
+                           !covDefIncumbent,
+                        "11AI-B EvaluateDefenderCoverSpread3D failed!");
+
+                    // C (#2): Flank corridor persistence across combat contact vs task change/expiry
+                    IntPtr taskFlkA = new IntPtr(1001);
+                    IntPtr taskFlkB = new IntPtr(1002);
+                    Assert(VeteranAndTacticsPatches.EvaluateFlankCorridorPersistence(true, taskFlkA, taskFlkA, 50f, 100f, true, false, 49f, false, false, false, 70f) == VeteranAndTacticsPatches.FlankCorridorAction.HoldInContactKeepCorridor &&
+                           VeteranAndTacticsPatches.EvaluateFlankCorridorPersistence(true, taskFlkA, taskFlkA, 50f, 100f, false, true, 48f, false, false, false, 70f) == VeteranAndTacticsPatches.FlankCorridorAction.ResumeFlankCorridor &&
+                           VeteranAndTacticsPatches.EvaluateFlankCorridorPersistence(true, taskFlkA, taskFlkB, 50f, 100f, false, false, 48f, false, false, false, 70f) == VeteranAndTacticsPatches.FlankCorridorAction.ClearCorridor &&
+                           VeteranAndTacticsPatches.EvaluateFlankCorridorPersistence(true, taskFlkA, taskFlkA, 101f, 100f, false, false, 48f, false, false, false, 70f) == VeteranAndTacticsPatches.FlankCorridorAction.ClearCorridor,
+                        "11AI-C EvaluateFlankCorridorPersistence failed!");
+
+                    // D (#26,#29,#33,#34,#35): Stale locks, Radio-Net counterattack reassessment, last-2 sticky, phase retirement, transport guard
+                    Assert(VeteranAndTacticsPatches.ShouldReleaseStaleSectorCoverLocks(true, false, false) &&
+                           !VeteranAndTacticsPatches.ShouldReleaseStaleSectorCoverLocks(true, true, false) &&
+                           VeteranAndTacticsPatches.ShouldReleaseStaleSectorCoverLocks(false, false, true),
+                        "11AI-D ShouldReleaseStaleSectorCoverLocks failed!");
+                    Assert(VeteranAndTacticsPatches.EvaluateStagedCounterattackReassessment(true, false, 4, 4, false, 10f, 30f) &&
+                           VeteranAndTacticsPatches.EvaluateStagedCounterattackReassessment(true, true, 2, 4, false, 10f, 30f) &&
+                           !VeteranAndTacticsPatches.EvaluateStagedCounterattackReassessment(false, false, 0, 4, true, 10f, 30f) &&
+                           VeteranAndTacticsPatches.EvaluateStagedCounterattackReassessment(false, true, 4, 4, false, 30.1f, 30f),
+                        "11AI-D EvaluateStagedCounterattackReassessment Radio-Net gating failed!");
+                    Assert(VeteranAndTacticsPatches.ShouldKeepLastTwoSquadsRoleSticky(2, true, 40f * 40f, 25f * 25f) &&
+                           !VeteranAndTacticsPatches.ShouldKeepLastTwoSquadsRoleSticky(3, true, 40f * 40f, 25f * 25f) &&
+                           !VeteranAndTacticsPatches.ShouldKeepLastTwoSquadsRoleSticky(2, true, 120f * 120f, 10f * 10f),
+                        "11AI-D ShouldKeepLastTwoSquadsRoleSticky failed!");
+                    IntPtr[] actPhaseTasks = new IntPtr[] { new IntPtr(10), new IntPtr(20) };
+                    Assert(!VeteranAndTacticsPatches.IsTaskPtrRetiredFromPhase(new IntPtr(10), actPhaseTasks, 2) &&
+                           VeteranAndTacticsPatches.IsTaskPtrRetiredFromPhase(new IntPtr(30), actPhaseTasks, 2),
+                        "11AI-D IsTaskPtrRetiredFromPhase failed!");
+                    Assert(VeteranAndTacticsPatches.IsSquadUnavailableForHqReinforcement(true, true, false, false, false, false) &&
+                           VeteranAndTacticsPatches.IsSquadUnavailableForHqReinforcement(true, false, false, true, false, false) &&
+                           !VeteranAndTacticsPatches.IsSquadUnavailableForHqReinforcement(true, false, false, false, false, false),
+                        "11AI-D IsSquadUnavailableForHqReinforcement failed!");
+
+                    // E (#14,#22): Emplacement role protection + 32m local unreachable shout
+                    float multCrew = VeteranAndTacticsPatches.ComputeEmplacementRolePriorityMult(true, false, false, false, false, 3, 0, out bool rejCrew);
+                    VeteranAndTacticsPatches.ComputeEmplacementRolePriorityMult(false, false, true, false, false, 5, 0, out bool rejMedic);
+                    VeteranAndTacticsPatches.ComputeEmplacementRolePriorityMult(false, false, false, false, true, 4, 1, out bool rejLastAtMg);
+                    float multAtOnAtGun = VeteranAndTacticsPatches.ComputeEmplacementRolePriorityMult(false, true, false, false, true, 5, 1, out bool rejAtOnAtGun);
+                    VeteranAndTacticsPatches.ComputeEmplacementRolePriorityMult(false, false, false, false, false, 2, 0, out bool rejTinySq);
+                    Assert(!rejCrew && multCrew < 0.5f && rejMedic && rejLastAtMg && !rejAtOnAtGun && multAtOnAtGun > 1.0f && rejTinySq,
+                        "11AI-E ComputeEmplacementRolePriorityMult failed!");
+                    IntPtr empPtrA = new IntPtr(501);
+                    IntPtr empPtrB = new IntPtr(502);
+                    Assert(VeteranAndTacticsPatches.ShouldSkipUnreachableEmplacementByLocalShout(empPtrA, 20f, 0f, 0f, 10f, empPtrA, 30f, 0f, 0f, 0f, IntPtr.Zero, 0f, 0f, 0f, 0f) &&
+                           !VeteranAndTacticsPatches.ShouldSkipUnreachableEmplacementByLocalShout(empPtrA, 40f, 0f, 0f, 10f, empPtrA, 30f, 0f, 0f, 0f, IntPtr.Zero, 0f, 0f, 0f, 0f) &&
+                           !VeteranAndTacticsPatches.ShouldSkipUnreachableEmplacementByLocalShout(empPtrA, 10f, 0f, 0f, 35f, empPtrA, 30f, 0f, 0f, 0f, IntPtr.Zero, 0f, 0f, 0f, 0f) &&
+                           !VeteranAndTacticsPatches.ShouldSkipUnreachableEmplacementByLocalShout(empPtrB, 10f, 0f, 0f, 10f, empPtrA, 30f, 0f, 0f, 0f, IntPtr.Zero, 0f, 0f, 0f, 0f),
+                        "11AI-E ShouldSkipUnreachableEmplacementByLocalShout failed!");
+
+                    // F (#6,#39,#40): Close threat chaining, fast FF recovery, post-dismount shot timer clamp
+                    Assert(VeteranAndTacticsPatches.EvaluateCloseThreatChainSwitch(true, 12f, 20f, 0.4f, true, false) &&
+                           !VeteranAndTacticsPatches.EvaluateCloseThreatChainSwitch(true, 12f, 35f, 0.4f, true, false) &&
+                           !VeteranAndTacticsPatches.EvaluateCloseThreatChainSwitch(true, 12f, 20f, 0.4f, false, false) &&
+                           !VeteranAndTacticsPatches.EvaluateCloseThreatChainSwitch(true, 12f, 20f, 0.4f, true, true),
+                        "11AI-F EvaluateCloseThreatChainSwitch failed!");
+                    VeteranAndTacticsPatches.EvaluateFriendlyFireBlockRecovery(true, true, 100f, 100.3f, out bool ffBlk1, out float ffChk1, out float ffUntil1, out bool ffClr1);
+                    VeteranAndTacticsPatches.EvaluateFriendlyFireBlockRecovery(true, false, 100.1f, ffUntil1, out bool ffBlk2, out float ffChk2, out float ffUntil2, out bool ffClr2);
+                    Assert(ffBlk1 && !ffClr1 && MathF.Abs(ffChk1 - 100.10f) < 0.01f && !ffBlk2 && ffClr2 && ffUntil2 == 0f && ffChk2 > 100.2f,
+                        "11AI-F EvaluateFriendlyFireBlockRecovery failed!");
+                    Assert(VeteranAndTacticsPatches.EvaluatePostDismountShotTimerClamp(true, 50f, 40f, 52.0f, out float dismShot1) &&
+                           MathF.Abs(dismShot1 - 50.15f) < 0.01f &&
+                           !VeteranAndTacticsPatches.EvaluatePostDismountShotTimerClamp(true, 50f, 52.0f, 52.0f, out _),
+                        "11AI-F EvaluatePostDismountShotTimerClamp failed!");
+
+                    // G (#16,#17,#31): Knee-mortar follow-up danger-close, opportunistic AT grenade gate, aborted grenade re-eval
+                    Assert(VeteranAndTacticsPatches.EvaluateKneeMortarFollowUpSafety(22f, 40f) == VeteranAndTacticsPatches.KneeMortarFireSafety.TooCloseSelf &&
+                           VeteranAndTacticsPatches.EvaluateKneeMortarFollowUpSafety(35f, 14f) == VeteranAndTacticsPatches.KneeMortarFireSafety.TooCloseFriendly &&
+                           VeteranAndTacticsPatches.EvaluateKneeMortarFollowUpSafety(35f, 22f) == VeteranAndTacticsPatches.KneeMortarFireSafety.Safe,
+                        "11AI-G EvaluateKneeMortarFollowUpSafety failed!");
+                    Assert(!VeteranAndTacticsPatches.ShouldInterruptForOpportunisticAtGrenade(true, 16f, 24f, true, true, 9.5f, true, true, 20f, 19f) &&
+                           VeteranAndTacticsPatches.ShouldInterruptForOpportunisticAtGrenade(true, 16f, 24f, true, true, 13.0f, true, true, 20f, 19f) &&
+                           VeteranAndTacticsPatches.ShouldInterruptForOpportunisticAtGrenade(true, 16f, 24f, true, false, 999f, true, true, 20f, 19f),
+                        "11AI-G ShouldInterruptForOpportunisticAtGrenade failed!");
+                    Assert(VeteranAndTacticsPatches.EvaluateAbortedGrenadeReeval(true, 10f, 14f, 10.5f, 0f, true, true) == VeteranAndTacticsPatches.GrenadeReevalDecision.WaitRetryCooldown &&
+                           VeteranAndTacticsPatches.EvaluateAbortedGrenadeReeval(true, 11f, 14f, 10.5f, 0f, true, true) == VeteranAndTacticsPatches.GrenadeReevalDecision.RetryThrowNow &&
+                           VeteranAndTacticsPatches.EvaluateAbortedGrenadeReeval(true, 11f, 14f, 10.5f, 10.6f, true, true) == VeteranAndTacticsPatches.GrenadeReevalDecision.ExpirePending &&
+                           VeteranAndTacticsPatches.EvaluateAbortedGrenadeReeval(true, 14.1f, 14f, 10.5f, 0f, true, true) == VeteranAndTacticsPatches.GrenadeReevalDecision.ExpirePending,
+                        "11AI-G EvaluateAbortedGrenadeReeval failed!");
+
+                    // Suite 11AJ: Community Follow-Ups — Ammo-First & Auto/SMG Scavenging + Situational-Only Bayonets
+                    float sFriendSmg   = VeteranAndTacticsPatches.ScoreScavengeWeaponDistanceMult(true,  false, false, true);
+                    float sFriendSemi  = VeteranAndTacticsPatches.ScoreScavengeWeaponDistanceMult(false, false, false, true);
+                    float sFriendBolt  = VeteranAndTacticsPatches.ScoreScavengeWeaponDistanceMult(false, true,  false, true);
+                    float sEnemySmg    = VeteranAndTacticsPatches.ScoreScavengeWeaponDistanceMult(true,  false, false, false);
+                    float sEnemyBolt   = VeteranAndTacticsPatches.ScoreScavengeWeaponDistanceMult(false, true,  false, false);
+                    Assert(sFriendSmg < sFriendSemi && sFriendSemi < sFriendBolt &&
+                           sEnemySmg < sEnemyBolt && sFriendSemi < sEnemyBolt &&
+                           (100f * sFriendSmg) < (25f * sEnemyBolt),
+                        "11AJ-A Weapon tier & own-faction scavenging score ordering failed!");
+
+                    Assert(!VeteranAndTacticsPatches.ShouldAllowDryPrimaryFallbackWeaponPickup(true, false, true, true) &&
+                           !VeteranAndTacticsPatches.ShouldAllowDryPrimaryFallbackWeaponPickup(false, false, false, true) &&
+                           VeteranAndTacticsPatches.ShouldAllowDryPrimaryFallbackWeaponPickup(true, false, false, false) &&
+                           !VeteranAndTacticsPatches.ShouldAllowDryPrimaryFallbackWeaponPickup(true, true, false, false) &&
+                           VeteranAndTacticsPatches.ShouldAllowDryPrimaryFallbackWeaponPickup(true, true, false, true),
+                        "11AJ-B ShouldAllowDryPrimaryFallbackWeaponPickup failed!");
+
+                    Assert(!VeteranAndTacticsPatches.ShouldBlockOptionalWeaponSwapForAmmoOrEnemyGear(true, false, true, false) &&
+                           VeteranAndTacticsPatches.ShouldBlockOptionalWeaponSwapForAmmoOrEnemyGear(true, true, false, true) &&
+                           VeteranAndTacticsPatches.ShouldBlockOptionalWeaponSwapForAmmoOrEnemyGear(false, true, false, false) &&
+                           !VeteranAndTacticsPatches.ShouldBlockOptionalWeaponSwapForAmmoOrEnemyGear(false, true, false, true),
+                        "11AJ-B ShouldBlockOptionalWeaponSwapForAmmoOrEnemyGear failed!");
+
+                    Assert(VeteranAndTacticsPatches.EvaluateSituationalBayonetState(false, false, 0f, false, false, false, false, 100f, 0f) == VeteranAndTacticsPatches.SituationalBayonetAction.None &&
+                           VeteranAndTacticsPatches.EvaluateSituationalBayonetState(false, true, 45f, false, false, false, false, 100f, 0f) == VeteranAndTacticsPatches.SituationalBayonetAction.None &&
+                           VeteranAndTacticsPatches.EvaluateSituationalBayonetState(true, true, 60f, false, false, false, false, 100f, 0f) == VeteranAndTacticsPatches.SituationalBayonetAction.Mount &&
+                           VeteranAndTacticsPatches.EvaluateSituationalBayonetState(false, true, 10f, false, false, false, false, 100f, 0f) == VeteranAndTacticsPatches.SituationalBayonetAction.Mount &&
+                           VeteranAndTacticsPatches.EvaluateSituationalBayonetState(false, false, 0f, true, false, false, false, 100f, 0f) == VeteranAndTacticsPatches.SituationalBayonetAction.Mount &&
+                           VeteranAndTacticsPatches.EvaluateSituationalBayonetState(false, true, 18f, false, true, false, false, 100f, 0f) == VeteranAndTacticsPatches.SituationalBayonetAction.Mount &&
+                           VeteranAndTacticsPatches.EvaluateSituationalBayonetState(false, false, 0f, false, false, false, true, 105f, 114f) == VeteranAndTacticsPatches.SituationalBayonetAction.None &&
+                           VeteranAndTacticsPatches.EvaluateSituationalBayonetState(false, true, 20f, false, false, false, true, 120f, 114f) == VeteranAndTacticsPatches.SituationalBayonetAction.None &&
+                           VeteranAndTacticsPatches.EvaluateSituationalBayonetState(false, true, 30f, false, false, false, true, 120f, 114f) == VeteranAndTacticsPatches.SituationalBayonetAction.Stow &&
+                           VeteranAndTacticsPatches.EvaluateSituationalBayonetState(false, false, 0f, false, false, false, true, 120f, 114f) == VeteranAndTacticsPatches.SituationalBayonetAction.Stow,
+                        "11AJ-C EvaluateSituationalBayonetState mount/hold/stow state machine failed!");
+
+                    // D: Scaled IMGUI rotation under GUI.matrix = S(uiScale) + BeginClip (1080p / 1440p / 4K off-map drift fix)
+                    float[] rotScales = new float[] { 1.0f, 1.3333334f, 2.0f };
+                    float[] rotAngles = new float[] { 90.0f, 37.0f };
+                    float px = 937.0f + 392.0f;
+                    float py = 89.0f + 467.0f;
+                    float armLen = 40.0f;
+                    for (int si = 0; si < rotScales.Length; si++)
+                    {
+                        float s = rotScales[si];
+                        for (int ai = 0; ai < rotAngles.Length; ai++)
+                        {
+                            float ang = rotAngles[ai];
+                            VeteranAndTacticsPatches.ComputeScaledGuiRotationParams(s, 0f, 0f, px, py, ang, out float tx, out float ty);
+                            double rad = ang * (Math.PI / 180.0);
+                            double c = Math.Cos(rad);
+                            double sn = Math.Sin(rad);
+
+                            double pivOutX = s * (c * px - sn * py) + tx;
+                            double pivOutY = s * (sn * px + c * py) + ty;
+                            Assert(Math.Abs(pivOutX - s * px) < 0.01 && Math.Abs(pivOutY - s * py) < 0.01,
+                                $"11AJ-D Scaled GUI rotation pivot drifted at scale={s}, ang={ang}: ({pivOutX},{pivOutY}) vs ({s * px},{s * py})");
+
+                            double qx = px + armLen;
+                            double qy = py;
+                            double endOutX = s * (c * qx - sn * qy) + tx;
+                            double endOutY = s * (sn * qx + c * qy) + ty;
+                            double expEndX = s * (px + armLen * c);
+                            double expEndY = s * (py + armLen * sn);
+                            Assert(Math.Abs(endOutX - expEndX) < 0.01 && Math.Abs(endOutY - expEndY) < 0.01,
+                                $"11AJ-D Scaled GUI rotation endpoint drifted at scale={s}, ang={ang}: ({endOutX},{endOutY}) vs ({expEndX},{expEndY})");
+                        }
+                    }
+
+                    // E: Friendly Gunfire Bearing Glance (player + nearby infantry -> direction-only StationaryWatch cue)
+                    Assert(!VisionPatches.EvaluateFriendlyGunfireGlanceEligibility(false, false, true, false, true, 0.5f, 0f, 100f, 10, 0, out _, out _) &&
+                           !VisionPatches.EvaluateFriendlyGunfireGlanceEligibility(true, true, true, false, true, 0.5f, 0f, 100f, 10, 0, out _, out _),
+                        "11AJ-E Friendly gunfire glance feature/active-contact gate failed!");
+
+                    Assert(VisionPatches.EvaluateFriendlyGunfireGlanceEligibility(true, false, true, false, true, 1.0f, 1.0f, 18.0f * 18.0f, 74, 9, out float pPlayerSq, out float jClamped) &&
+                           Math.Abs(jClamped - 7.0f) < 0.001f &&
+                           !VisionPatches.EvaluateFriendlyGunfireGlanceEligibility(true, false, true, false, true, 1.0f, 1.0f, 18.5f * 18.5f, 10, 0, out _, out _) &&
+                           !VisionPatches.EvaluateFriendlyGunfireGlanceEligibility(true, false, true, false, true, 1.0f, 1.0f, 100f, 75, 0, out _, out _),
+                        "11AJ-E Player same-squad 18m radius / 75% hash / jitter clamp failed!");
+
+                    Assert(VisionPatches.EvaluateFriendlyGunfireGlanceEligibility(true, false, false, false, false, 1.0f, 1.0f, 14.0f * 14.0f, 49, -12, out float pAiNeighbor, out float jMinClamped) &&
+                           Math.Abs(jMinClamped - (-7.0f)) < 0.001f &&
+                           !VisionPatches.EvaluateFriendlyGunfireGlanceEligibility(true, false, false, false, false, 1.0f, 1.0f, 14.5f * 14.5f, 10, 0, out _, out _) &&
+                           !VisionPatches.EvaluateFriendlyGunfireGlanceEligibility(true, false, false, false, false, 1.0f, 1.0f, 100f, 50, 0, out _, out _) &&
+                           pPlayerSq > 0f && pAiNeighbor > 0f,
+                        "11AJ-E AI/neighbor 14m radius / 50% hash / negative jitter clamp failed!");
+
+                    Assert(VisionPatches.EvaluateFriendlyGunfireGlanceEligibility(true, false, true, false, true, 0.5f, 0f, 100f, 10, 0, out float pSameDistPlayer, out _) &&
+                           VisionPatches.EvaluateFriendlyGunfireGlanceEligibility(true, false, false, false, false, 0.5f, 0f, 100f, 10, 0, out float pSameDistAi, out _) &&
+                           pSameDistPlayer < pSameDistAi,
+                        "11AJ-E Player same-squad priority should outrank cross-squad AI at equal distance!");
+
+                    Assert(VisionPatches.EvaluateFriendlyGunfireGlanceEligibility(true, false, true, true, true, 1.0f, 0f, 100f, 10, 0, out _, out _) &&
+                           !VisionPatches.EvaluateFriendlyGunfireGlanceEligibility(true, false, true, true, false, 1.0f, 0f, 100f, 10, 0, out _, out _) &&
+                           !VisionPatches.EvaluateFriendlyGunfireGlanceEligibility(true, false, true, false, true, 3.1f, 0f, 100f, 10, 0, out _, out _) &&
+                           !VisionPatches.EvaluateFriendlyGunfireGlanceEligibility(true, false, true, false, true, 1.0f, 5.0f, 100f, 10, 0, out _, out _),
+                        "11AJ-E Disguised squad-only / 3.0s expiry / 4.5m vertical separation failed!");
+
+                    // F: Strict Player M-Map Radio Link Modes & Cut-Off AI Squad Filtering
+                    Assert(VeteranAndTacticsPatches.EvaluatePlayerHqMapLinkMode(true, false, false, false, false, false) == VeteranAndTacticsPatches.PlayerHqMapLinkMode.Spectator &&
+                           VeteranAndTacticsPatches.EvaluatePlayerHqMapLinkMode(false, true, false, false, false, false) == VeteranAndTacticsPatches.PlayerHqMapLinkMode.Linked &&
+                           VeteranAndTacticsPatches.EvaluatePlayerHqMapLinkMode(true, true, true, false, false, false) == VeteranAndTacticsPatches.PlayerHqMapLinkMode.RunnerNet &&
+                           VeteranAndTacticsPatches.EvaluatePlayerHqMapLinkMode(true, true, false, false, false, false) == VeteranAndTacticsPatches.PlayerHqMapLinkMode.NoSignal &&
+                           VeteranAndTacticsPatches.EvaluatePlayerHqMapLinkMode(true, true, false, true, false, false) == VeteranAndTacticsPatches.PlayerHqMapLinkMode.Linked &&
+                           VeteranAndTacticsPatches.EvaluatePlayerHqMapLinkMode(true, true, false, false, true, false) == VeteranAndTacticsPatches.PlayerHqMapLinkMode.Linked &&
+                           VeteranAndTacticsPatches.EvaluatePlayerHqMapLinkMode(true, true, false, false, false, true) == VeteranAndTacticsPatches.PlayerHqMapLinkMode.Relayed,
+                        "11AJ-F EvaluatePlayerHqMapLinkMode state resolution failed!");
+
+                    Assert(!VeteranAndTacticsPatches.ShouldIncludeSquadInHqMapSnapshot(true, false, false, false) &&
+                           VeteranAndTacticsPatches.ShouldIncludeSquadInHqMapSnapshot(true, false, false, true) &&
+                           VeteranAndTacticsPatches.ShouldIncludeSquadInHqMapSnapshot(true, false, true, false) &&
+                           VeteranAndTacticsPatches.ShouldIncludeSquadInHqMapSnapshot(true, true, false, false) &&
+                           VeteranAndTacticsPatches.ShouldIncludeSquadInHqMapSnapshot(false, false, false, false),
+                        "11AJ-F ShouldIncludeSquadInHqMapSnapshot cut-off filtering failed!");
+
+                    // G: BloodWorks v2.0.0 Smoke Queue Sorting & AI Medic Syringe Approach Anti-Stuck
+                    Assert(VeteranAndTacticsPatches.SelectBloodMaterialTargetQueue("bloodpool_waw", "Universal Render Pipeline/Particles/Simple Lit", false) == 2910 &&
+                           VeteranAndTacticsPatches.SelectBloodMaterialTargetQueue("BloodSprayPatch", "ER2/BloodSprayPatch", false) == 2910 &&
+                           VeteranAndTacticsPatches.SelectBloodMaterialTargetQueue("Blood2_Right_Decal_Decal", "KriptoFX/BFX/BFX_Decal", false) == 2910 &&
+                           VeteranAndTacticsPatches.SelectBloodMaterialTargetQueue("AnyMat", "Universal Render Pipeline/Particles/Unlit", true) == 2910 &&
+                           VeteranAndTacticsPatches.SelectBloodMaterialTargetQueue("Front Squib", "Universal Render Pipeline/Particles/Simple Lit", false) == 2950 &&
+                           VeteranAndTacticsPatches.SelectBloodMaterialTargetQueue("LimbBurstSquib1", "Universal Render Pipeline/Particles/Unlit", false) == 2950,
+                        "11AJ-G SelectBloodMaterialTargetQueue sorting tier assignment failed!");
+
+                    Assert(!VeteranAndTacticsPatches.ShouldAbortStalledMedicApproach(true, 30.0f, 10.0f, 100.0f) &&
+                           VeteranAndTacticsPatches.ShouldAbortStalledMedicApproach(false, 24.5f, 1.0f, 1.0f) &&
+                           VeteranAndTacticsPatches.ShouldAbortStalledMedicApproach(false, 18.5f, 0.0f, 40.0f) &&
+                           !VeteranAndTacticsPatches.ShouldAbortStalledMedicApproach(false, 10.0f, 2.0f, 9.0f) &&
+                           VeteranAndTacticsPatches.ShouldAbortStalledMedicApproach(false, 8.0f, 6.2f, 9.0f),
+                        "11AJ-G ShouldAbortStalledMedicApproach timeout matrix failed!");
+
+                    Assert(VeteranAndTacticsPatches.EvaluateMedicApproachDecision(false, 1.0f, 1.0f, 0.1f, 0.1f, 1.0f, false, false) == VeteranAndTacticsPatches.MedicApproachDecision.AbortStalledOrNoSyringe &&
+                           VeteranAndTacticsPatches.EvaluateMedicApproachDecision(true, 1.6f, 1.6f, 0.2f, 0.2f, 2.0f, false, false) == VeteranAndTacticsPatches.MedicApproachDecision.TriggerSyringe &&
+                           VeteranAndTacticsPatches.EvaluateMedicApproachDecision(true, 1.6f, 1.6f, 0.2f, 1.0f, 2.0f, false, true) == VeteranAndTacticsPatches.MedicApproachDecision.WaitForReload &&
+                           VeteranAndTacticsPatches.EvaluateMedicApproachDecision(true, 1.6f, 1.6f, 0.2f, 3.2f, 4.0f, false, true) == VeteranAndTacticsPatches.MedicApproachDecision.TriggerSyringe &&
+                           VeteranAndTacticsPatches.EvaluateMedicApproachDecision(true, 4.0f, 4.0f, 0.2f, 1.0f, 3.0f, true, false) == VeteranAndTacticsPatches.MedicApproachDecision.PathfindApproach &&
+                           VeteranAndTacticsPatches.EvaluateMedicApproachDecision(true, 4.8f, 4.8f, 0.2f, 0.3f, 2.0f, false, false) == VeteranAndTacticsPatches.MedicApproachDecision.DirectMicroStep &&
+                           VeteranAndTacticsPatches.EvaluateMedicApproachDecision(true, 9.0f, 9.0f, 0.2f, 0.0f, 2.0f, false, false) == VeteranAndTacticsPatches.MedicApproachDecision.PathfindApproach,
+                        "11AJ-G EvaluateMedicApproachDecision obstacle/reload/range dispatch failed!");
+
+                    // H: #47 Lights-Out Death (< 1s vanish guard & obituary retention)
+                    Assert(ModCompatHarness.ShouldSuppressLightsOutHideOnSetPlayer(false, false, false) &&
+                           !ModCompatHarness.ShouldSuppressLightsOutHideOnSetPlayer(true, false, false) &&
+                           !ModCompatHarness.ShouldSuppressLightsOutHideOnSetPlayer(false, true, false) &&
+                           !ModCompatHarness.ShouldSuppressLightsOutHideOnSetPlayer(false, false, true) &&
+                           !ModCompatHarness.ShouldSuppressLightsOutHideOnSetPlayer(true, true, false) &&
+                           !ModCompatHarness.ShouldSuppressLightsOutHideOnSetPlayer(true, false, true) &&
+                           !ModCompatHarness.ShouldSuppressLightsOutHideOnSetPlayer(false, true, true) &&
+                           !ModCompatHarness.ShouldSuppressLightsOutHideOnSetPlayer(true, true, true),
+                        "11AJ-H ShouldSuppressLightsOutHideOnSetPlayer truth table failed!");
+
+                    Assert(!VeteranAndTacticsPatches.ShouldDismissDeathPanelForLightsOutEnd(false, false, 5.0f, true, false, false) &&
+                           !VeteranAndTacticsPatches.ShouldDismissDeathPanelForLightsOutEnd(true, true, 5.0f, true, false, false) &&
+                           !VeteranAndTacticsPatches.ShouldDismissDeathPanelForLightsOutEnd(true, false, 0.6f, false, false, false) &&
+                           VeteranAndTacticsPatches.ShouldDismissDeathPanelForLightsOutEnd(true, false, 0.6f, true, false, false) &&
+                           VeteranAndTacticsPatches.ShouldDismissDeathPanelForLightsOutEnd(true, false, 0.6f, false, true, false) &&
+                           VeteranAndTacticsPatches.ShouldDismissDeathPanelForLightsOutEnd(true, false, 0.6f, false, false, true) &&
+                           VeteranAndTacticsPatches.ShouldDismissDeathPanelForLightsOutEnd(true, false, 2.8f, false, false, false),
+                        "11AJ-H ShouldDismissDeathPanelForLightsOutEnd premature <1s vs valid transition failed!");
+
+                    // I: #46 Instant Action eligibility, non-repeating random pick & tail ordering
+                    Assert(VisionPatches.IsEligibleInstantActionCampaign(true, true, "normandy", "Normandy") &&
+                           !VisionPatches.IsEligibleInstantActionCampaign(false, true, "workshop_camp", "[Workshop] Foo") &&
+                           !VisionPatches.IsEligibleInstantActionCampaign(true, false, "unowned_dlc", "Tunisia") &&
+                           !VisionPatches.IsEligibleInstantActionCampaign(true, true, "conquest_gamemodes", "Operations") &&
+                           !VisionPatches.IsEligibleInstantActionCampaign(true, true, "aberdeen_training", "Aberdeen") &&
+                           !VisionPatches.IsEligibleInstantActionCampaign(true, true, "other", "Dynamic Operation Europe") &&
+                           !VisionPatches.IsEligibleInstantActionCampaign(true, true, "other", "Basic Training") &&
+                           !VisionPatches.IsEligibleInstantActionCampaign(true, true, "other", "Shooting Range"),
+                        "11AJ-I IsEligibleInstantActionCampaign filtering failed!");
+
+                    Assert(VisionPatches.IsEligibleInstantActionBattle("Anzio_1", true) &&
+                           !VisionPatches.IsEligibleInstantActionBattle("Anzio_1", false) &&
+                           !VisionPatches.IsEligibleInstantActionBattle("", true) &&
+                           !VisionPatches.IsEligibleInstantActionBattle("VirtualTraining_Infantry", true) &&
+                           !VisionPatches.IsEligibleInstantActionBattle("VirtualShootingRange_Allies", true),
+                        "11AJ-I IsEligibleInstantActionBattle filtering failed!");
+
+                    Assert(VisionPatches.SelectInstantActionCandidate(0, -1, 5) == -1 &&
+                           VisionPatches.SelectInstantActionCandidate(1, 0, 5) == 0,
+                        "11AJ-I SelectInstantActionCandidate edge-case count failed!");
+
+                    for (int roll = -3; roll < 15; roll++)
+                    {
+                        int picked = VisionPatches.SelectInstantActionCandidate(5, 2, roll);
+                        Assert(picked >= 0 && picked < 5 && picked != 2,
+                            $"11AJ-I SelectInstantActionCandidate picked invalid or active index {picked} for roll={roll}!");
+                    }
+
+                    // Verify remaining-campaign tail order preservation from chosen sorted index
+                    var sortedCamp = new string[] { "M1", "M2", "M3", "M4", "M5" };
+                    int startMission = VisionPatches.SelectInstantActionCandidate(sortedCamp.Length, 1, 2);
+                    var tail = new System.Collections.Generic.List<string>();
+                    for (int k = startMission; k < sortedCamp.Length; k++)
+                        tail.Add(sortedCamp[k]);
+                    Assert(startMission >= 0 && startMission < sortedCamp.Length &&
+                           tail.Count == (sortedCamp.Length - startMission) &&
+                           tail[0] == sortedCamp[startMission] &&
+                           tail[tail.Count - 1] == "M5",
+                        "11AJ-I Remaining-campaign tail ordering failed!");
                 }
                 finally
                 {

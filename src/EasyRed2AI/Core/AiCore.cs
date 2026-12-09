@@ -873,6 +873,7 @@ namespace EasyRed2HumanAI
             public float LiberateMoveStartTime;
             public float LiberateMoveCooldownUntil;
             public float NextBayonetCheckTime;
+            public float BayonetHoldUntil;
             public float NextMeleeAttemptTime;
             public float PriorityTargetLockUntil;
             public float NextMeleeStepTime;
@@ -927,6 +928,13 @@ namespace EasyRed2HumanAI
             public Vector3 PointBlankFaceDir;
             public float MovingFireSpeedMult;
             public Vector3 MovingFireTargetPos;
+            public bool WasInVehicleOrTransition;
+            public float PostDismountReadyWindowUntil;
+            public float NextAtGrenadeOppCheckTime;
+            public float NextGrenadeRetryAfterAbortTime;
+            public float LastCompletedGrenadeThrowTime;
+            public IntPtr AbortedThrowTargetPtr;
+            public float AbortedThrowReevalUntil;
         }
 
         internal struct SoldierGoapState
@@ -957,6 +965,8 @@ namespace EasyRed2HumanAI
             public float RemountCooldownUntil;
             public float BailoutShockUntil;
             public Vector3 BailoutWreckPos;
+            public float PlayerTankCrewShelterUntil;
+            public IntPtr PlayerTankCrewAnchorPlayerPtr;
         }
 
         internal static void SetBotMoveOverride(SoldierFastHandles h, BotMoveOverrideKind kind, Vector3 dest, float expireTime)
@@ -3912,6 +3922,26 @@ namespace EasyRed2HumanAI
             h.CachedHasSmoke = hasSmoke;
             h.CachedHasFrag = hasFrag;
             h.CachedHasUsableSmallArms = hasUsableSmallArms;
+        }
+
+        internal static bool HasUsableSyringe(Soldier soldier)
+        {
+            if (ReferenceEquals(soldier, null) || soldier == null || soldier.Pointer == IntPtr.Zero || !soldier.hasSyringe)
+                return false;
+
+            try
+            {
+                InventoryManager inv = soldier.inventory;
+                if (ReferenceEquals(inv, null) || inv == null)
+                    return false;
+
+                VirtualItem syr = inv.FindItemOfType<VirtualSyringe>();
+                return !ReferenceEquals(syr, null) && syr != null && syr.Pointer != IntPtr.Zero;
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         public static VehicleFastHandles GetOrCreateVehicleHandles(Vehicle v)

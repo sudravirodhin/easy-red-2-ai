@@ -358,6 +358,9 @@ namespace EasyRed2HumanAI
                                 if ((sqSnap.RefPos - vehPos).sqrMagnitude > 55.0f * 55.0f)
                                     continue;
 
+                                _squadBlackboards.TryGetValue(sqSnap.Ptr, out SquadBlackboard sqWarnBb1C);
+                                CountSquadEmplacementRoles(soldiers, in sqSnap, out int sqAlive1C, out int sqAt1C);
+
                                 int uEnd = sqSnap.UnitStartIndex + sqSnap.UnitCount;
                                 for (int uIdx = sqSnap.UnitStartIndex; uIdx < uEnd; uIdx++)
                                 {
@@ -383,6 +386,30 @@ namespace EasyRed2HumanAI
                                     if (_unreachableEmplacementUntil.TryGetValue(uSnap.Ptr, out float unUntil) && now < unUntil)
                                         continue;
 
+                                    if (ShouldSkipUnreachableEmplacementByLocalShout(
+                                            vehPtr,
+                                            uSnap.Pos.x, uSnap.Pos.y, uSnap.Pos.z,
+                                            now,
+                                            sqWarnBb1C.UnreachableEmpVehPtr0, sqWarnBb1C.UnreachableEmpUntil0,
+                                            sqWarnBb1C.UnreachableEmpWarnPos0.x, sqWarnBb1C.UnreachableEmpWarnPos0.y, sqWarnBb1C.UnreachableEmpWarnPos0.z,
+                                            sqWarnBb1C.UnreachableEmpVehPtr1, sqWarnBb1C.UnreachableEmpUntil1,
+                                            sqWarnBb1C.UnreachableEmpWarnPos1.x, sqWarnBb1C.UnreachableEmpWarnPos1.y, sqWarnBb1C.UnreachableEmpWarnPos1.z))
+                                    {
+                                        continue;
+                                    }
+
+                                    float roleMult1C = ComputeEmplacementRolePriorityMult(
+                                        isBailedCrew: false,
+                                        isAntiTankGun: false,
+                                        uSnap.IsMedic,
+                                        false,
+                                        uSnap.IsAntiTank,
+                                        sqAlive1C,
+                                        sqAt1C,
+                                        out bool rejectByRole1C);
+                                    if (rejectByRole1C || rawDistSq * roleMult1C >= bestGunnerDistSq)
+                                        continue;
+
                                     Soldier u = uSnap.Ref;
                                     if (u == null || !AiCore.IsLocallyOwnedBot(u))
                                         continue;
@@ -396,7 +423,7 @@ namespace EasyRed2HumanAI
                                     if (u.Params != null && (!u.Params.canMove || u.Params.neverLeaveVehicle))
                                         continue;
 
-                                    bestGunnerDistSq = rawDistSq;
+                                    bestGunnerDistSq = rawDistSq * roleMult1C;
                                     bestGunner = u;
                                 }
                             }
@@ -541,12 +568,12 @@ namespace EasyRed2HumanAI
                     if (empFlanked || empNearBlast)
                         continue;
 
+                    _squadBlackboards.TryGetValue(sqSnap.Ptr, out SquadBlackboard bb);
                     // Verify the turret can aim toward the squad's threat sector or enemy approach axis (fast blackboard lookup first!)
                     // Emergency AT-gun calls already verified enemy armor lies inside the gun's firing arc.
                     if (!canShoot360 && !isPlayerJoiningEmplacement && !emergencyAtGunCall)
                     {
-                        Vector3 threatDir = (_squadBlackboards.TryGetValue(sqSnap.Ptr, out SquadBlackboard bb) &&
-                                             bb.HasActiveThreat &&
+                        Vector3 threatDir = (bb.HasActiveThreat &&
                                              bb.ThreatDirection.sqrMagnitude > 0.01f)
                             ? bb.ThreatDirection
                             : GetEffectiveThreatDirection(leader, sq, vehPos, vehFwd);
@@ -555,6 +582,7 @@ namespace EasyRed2HumanAI
                             continue;
                     }
 
+                    CountSquadEmplacementRoles(soldiers, in sqSnap, out int sqAliveEmp, out int sqAtEmp);
                     int uEnd = sqSnap.UnitStartIndex + sqSnap.UnitCount;
                     float maxSoldierDistSq = emergencyAtGunCall
                         ? (75.0f * 75.0f)
@@ -575,16 +603,29 @@ namespace EasyRed2HumanAI
                         if (rawDistSq > maxSoldierDistSq)
                             continue;
 
-                        float scoreDistSq = isPlayerJoiningEmplacement
-                            ? rawDistSq * 0.25f
-                            : (isBailedCrew
-                                ? rawDistSq * 0.45f
-                                : (emergencyAtGunCall ? rawDistSq * 0.65f : rawDistSq));
-                        if (scoreDistSq >= bestScoreDistSq)
-                            continue;
-
                         // Allow bailed-out vehicle crew leaders to crew static guns/artillery, but keep infantry Squad Leaders free
                         if (uSnap.IsSquadLeader && !isBailedCrew)
+                            continue;
+
+                        float roleMult = ComputeEmplacementRolePriorityMult(
+                            isBailedCrew,
+                            isAntiTankGun,
+                            uSnap.IsMedic,
+                            false,
+                            uSnap.IsAntiTank,
+                            sqAliveEmp,
+                            sqAtEmp,
+                            out bool rejectByRole);
+                        if (rejectByRole)
+                            continue;
+
+                        float scoreDistSq = rawDistSq * roleMult;
+                        if (isPlayerJoiningEmplacement)
+                            scoreDistSq *= 0.25f;
+                        else if (!isBailedCrew && emergencyAtGunCall)
+                            scoreDistSq *= 0.65f;
+
+                        if (scoreDistSq >= bestScoreDistSq)
                             continue;
 
                         if (_assignedEmplacementUntil.TryGetValue(uSnap.Ptr, out float assignedUntil))
@@ -597,6 +638,18 @@ namespace EasyRed2HumanAI
 
                         if (_unreachableEmplacementUntil.TryGetValue(uSnap.Ptr, out float unreachableUntil) && now < unreachableUntil)
                             continue;
+
+                        if (ShouldSkipUnreachableEmplacementByLocalShout(
+                                vehPtr,
+                                uSnap.Pos.x, uSnap.Pos.y, uSnap.Pos.z,
+                                now,
+                                bb.UnreachableEmpVehPtr0, bb.UnreachableEmpUntil0,
+                                bb.UnreachableEmpWarnPos0.x, bb.UnreachableEmpWarnPos0.y, bb.UnreachableEmpWarnPos0.z,
+                                bb.UnreachableEmpVehPtr1, bb.UnreachableEmpUntil1,
+                                bb.UnreachableEmpWarnPos1.x, bb.UnreachableEmpWarnPos1.y, bb.UnreachableEmpWarnPos1.z))
+                        {
+                            continue;
+                        }
 
                         Soldier u = uSnap.Ref;
                         if (u == null || !AiCore.IsLocallyOwnedBot(u))
@@ -749,25 +802,197 @@ namespace EasyRed2HumanAI
             }
 
             if (_assignedEmplacementVehicle.TryGetValue(ptr, out IntPtr expectedVehPtr) &&
-                expectedVehPtr != IntPtr.Zero &&
-                soldier.targetDestination.Pointer != expectedVehPtr)
+                expectedVehPtr != IntPtr.Zero)
             {
-                ClearEmplacementAssignment(ptr, markUnreachable: !skipUnreachableBlacklist, 45.0f);
-                return false;
+                if (soldier.targetDestination.Pointer != expectedVehPtr)
+                {
+                    ClearEmplacementAssignment(ptr, markUnreachable: !skipUnreachableBlacklist, 45.0f);
+                    return false;
+                }
+
+                Vehicle destVeh = AiCore.TryGetVehicleHandles(expectedVehPtr, out AiCore.VehicleFastHandles tVh) && tVh.Ref != null
+                    ? tVh.Ref
+                    : soldier.targetDestination.TryCast<Vehicle>();
+                if (!AiCore.IsUnityAlive(destVeh) ||
+                    destVeh.IsLocked() ||
+                    destVeh.IsCoverDestroyed() ||
+                    destVeh.IsDisabled() ||
+                    destVeh.CanBeRepaired() ||
+                    !destVeh.HasSpace() ||
+                    (destVeh.TryCast<MovableVehicle>() == null && !TryGetAvailableEmplacementOrTurretSeatIndex(destVeh, out _, out _)) ||
+                    (!skipUnreachableBlacklist && destVeh.TryCast<MovableVehicle>() != null && !TryGetAvailableTurretSeatIndex(destVeh, out _)) ||
+                    HasHostileVehicleOccupant(destVeh, empSh != null ? AiCore.GetCachedFaction(empSh, now) : soldier.faction))
+                {
+                    soldier.CoverPosition(null);
+                    ClearEmplacementAssignment(ptr, markUnreachable: false);
+                    return false;
+                }
             }
 
             return true;
+        }
+
+        public const float UnreachableEmplacementShoutRadius = 32.0f;
+
+        internal static float ComputeEmplacementRolePriorityMult(
+            bool isBailedCrew,
+            bool isAntiTankGun,
+            bool isMedic,
+            bool isRadioman,
+            bool isAntiTankSoldier,
+            int squadAliveCount,
+            int squadAtCount,
+            out bool rejectCandidate)
+        {
+            if (isBailedCrew)
+            {
+                rejectCandidate = false;
+                return 0.45f;
+            }
+
+            if (isMedic || isRadioman)
+            {
+                rejectCandidate = true;
+                return 100.0f;
+            }
+
+            if (isAntiTankSoldier)
+            {
+                if (!isAntiTankGun && (squadAtCount <= 1 || squadAliveCount <= 4))
+                {
+                    rejectCandidate = true;
+                    return 100.0f;
+                }
+
+                rejectCandidate = false;
+                return isAntiTankGun ? 1.15f : 2.25f;
+            }
+
+            if (squadAliveCount > 0 && squadAliveCount <= 2)
+            {
+                rejectCandidate = !isAntiTankGun;
+                return rejectCandidate ? 100.0f : 1.50f;
+            }
+
+            rejectCandidate = false;
+            return 1.0f;
+        }
+
+        internal static bool ShouldSkipUnreachableEmplacementByLocalShout(
+            IntPtr vehPtr,
+            float candX,
+            float candY,
+            float candZ,
+            float now,
+            IntPtr warnVeh0,
+            float warnUntil0,
+            float w0X,
+            float w0Y,
+            float w0Z,
+            IntPtr warnVeh1,
+            float warnUntil1,
+            float w1X,
+            float w1Y,
+            float w1Z)
+        {
+            if (vehPtr == IntPtr.Zero)
+                return false;
+
+            const float rSq = UnreachableEmplacementShoutRadius * UnreachableEmplacementShoutRadius;
+            if (warnVeh0 == vehPtr && now < warnUntil0)
+            {
+                float dx = candX - w0X;
+                float dy = candY - w0Y;
+                float dz = candZ - w0Z;
+                if (dx * dx + dy * dy + dz * dz <= rSq)
+                    return true;
+            }
+
+            if (warnVeh1 == vehPtr && now < warnUntil1)
+            {
+                float dx = candX - w1X;
+                float dy = candY - w1Y;
+                float dz = candZ - w1Z;
+                if (dx * dx + dy * dy + dz * dz <= rSq)
+                    return true;
+            }
+
+            return false;
+        }
+
+        private static void CountSquadEmplacementRoles(
+            AiCore.SoldierSnapshot[] soldiers,
+            in AiCore.SquadSnapshot sqSnap,
+            out int aliveCount,
+            out int atCount)
+        {
+            aliveCount = 0;
+            atCount = 0;
+            int uEnd = sqSnap.UnitStartIndex + sqSnap.UnitCount;
+            for (int i = sqSnap.UnitStartIndex; i < uEnd; i++)
+            {
+                if (soldiers[i].HasSurrendered)
+                    continue;
+                aliveCount++;
+                if (soldiers[i].IsAntiTank)
+                    atCount++;
+            }
+        }
+
+        private static void RecordSquadUnreachableEmplacementShout(IntPtr soldierPtr, IntPtr vehPtr, float now, float cooldownSeconds)
+        {
+            if (soldierPtr == IntPtr.Zero || vehPtr == IntPtr.Zero || cooldownSeconds <= 0f)
+                return;
+
+            if (!AiCore.TryGetSoldierHandles(soldierPtr, out AiCore.SoldierFastHandles sh) ||
+                !AiCore.IsUnityAlive(sh.Ref) ||
+                !sh.Ref.IsAlive ||
+                sh.Ref.IsOnVehicle())
+            {
+                return;
+            }
+
+            Squad sq = AiCore.GetCachedSquad(sh, now);
+            if (sq == null || sq.Pointer == IntPtr.Zero)
+                return;
+
+            Vector3 shoutPos = sh.Tr != null ? sh.Tr.position : sh.Ref.transform.position;
+            _squadBlackboards.TryGetValue(sq.Pointer, out SquadBlackboard sb);
+            float expire = now + cooldownSeconds;
+            if (sb.UnreachableEmpVehPtr0 == vehPtr || (sb.UnreachableEmpVehPtr1 != vehPtr && now >= sb.UnreachableEmpUntil0))
+            {
+                sb.UnreachableEmpVehPtr0 = vehPtr;
+                sb.UnreachableEmpUntil0 = expire;
+                sb.UnreachableEmpWarnPos0 = shoutPos;
+            }
+            else if (sb.UnreachableEmpVehPtr1 == vehPtr || now >= sb.UnreachableEmpUntil1 || sb.UnreachableEmpUntil1 <= sb.UnreachableEmpUntil0)
+            {
+                sb.UnreachableEmpVehPtr1 = vehPtr;
+                sb.UnreachableEmpUntil1 = expire;
+                sb.UnreachableEmpWarnPos1 = shoutPos;
+            }
+            else
+            {
+                sb.UnreachableEmpVehPtr0 = vehPtr;
+                sb.UnreachableEmpUntil0 = expire;
+                sb.UnreachableEmpWarnPos0 = shoutPos;
+            }
+
+            _squadBlackboards[sq.Pointer] = sb;
         }
 
         private static void ClearEmplacementAssignment(IntPtr soldierPtr, bool markUnreachable, float cooldownSeconds = 120.0f)
         {
             if (soldierPtr == IntPtr.Zero)
                 return;
+            _assignedEmplacementVehicle.TryGetValue(soldierPtr, out IntPtr prevVehPtr);
             _assignedEmplacementUntil.Remove(soldierPtr);
             _assignedEmplacementVehicle.Remove(soldierPtr);
             if (markUnreachable)
             {
-                _unreachableEmplacementUntil[soldierPtr] = Time.time + cooldownSeconds;
+                float now = Time.time;
+                _unreachableEmplacementUntil[soldierPtr] = now + cooldownSeconds;
+                RecordSquadUnreachableEmplacementShout(soldierPtr, prevVehPtr, now, cooldownSeconds);
             }
         }
 
@@ -812,6 +1037,9 @@ namespace EasyRed2HumanAI
                     _reusableExpiredEmplacementBots.Add(botPtr);
                     continue;
                 }
+
+                if (bHandles.Ref.HasSurrended() || bHandles.Ref.isBleeding)
+                    continue;
 
                 inboundCount++;
                 if (bHandles.Tr != null)
@@ -1668,6 +1896,116 @@ namespace EasyRed2HumanAI
             }
         }
 
+        internal enum PlayerRepairOrderDispatch : byte
+        {
+            RunVanilla = 0,
+            FallbackAssignLocalAiMechanic = 1,
+            RelayToCoopHost = 2
+        }
+
+        internal static PlayerRepairOrderDispatch EvaluatePlayerRepairOrderDispatch(
+            bool foundLocalAiMechanic,
+            bool vanillaMechIsHumanPlayer,
+            bool inRoom,
+            bool isMasterClient,
+            bool hasRemoteOwnedBot)
+        {
+            if (foundLocalAiMechanic && !vanillaMechIsHumanPlayer)
+                return PlayerRepairOrderDispatch.RunVanilla;
+            if (foundLocalAiMechanic)
+                return PlayerRepairOrderDispatch.FallbackAssignLocalAiMechanic;
+            if (inRoom && !isMasterClient && hasRemoteOwnedBot)
+                return PlayerRepairOrderDispatch.RelayToCoopHost;
+            return PlayerRepairOrderDispatch.RunVanilla;
+        }
+
+        internal enum PlayerTankLeaveAction : byte
+        {
+            NormalLeave = 0,
+            AutoRouteMechanicRepairAndShelterCrew = 1,
+            AbandonShipShelterWithPlayer = 2
+        }
+
+        internal static PlayerTankLeaveAction EvaluatePlayerTankLeaveOrder(
+            bool isPlayerTankSquad,
+            bool isMovableVehicle,
+            bool canBeRepaired,
+            bool isDisabledOrBurning,
+            bool exitForced,
+            bool hasCloseThreatUnder25m,
+            bool hasLocalAiMechanic)
+        {
+            if (!isPlayerTankSquad || !isMovableVehicle)
+                return PlayerTankLeaveAction.NormalLeave;
+            if (!exitForced && canBeRepaired && !isDisabledOrBurning && !hasCloseThreatUnder25m && hasLocalAiMechanic)
+                return PlayerTankLeaveAction.AutoRouteMechanicRepairAndShelterCrew;
+            return PlayerTankLeaveAction.AbandonShipShelterWithPlayer;
+        }
+
+        private static Soldier FindBestLocalAiMechanic(Squad sq, Vehicle targetVeh)
+        {
+            if (sq == null || sq.Pointer == IntPtr.Zero || sq.units == null)
+                return null;
+
+            Soldier bestMech = null;
+            float bestScore = float.MaxValue;
+            IntPtr vehPtr = targetVeh != null ? targetVeh.Pointer : IntPtr.Zero;
+            Vector3 vehPos = (targetVeh != null && targetVeh.transform != null) ? targetVeh.transform.position : Vector3.zero;
+            var units = sq.units;
+            int uCount = units.Count;
+
+            for (int i = 0; i < uCount; i++)
+            {
+                Soldier u = units[i];
+                if (u == null ||
+                    u.Pointer == IntPtr.Zero ||
+                    !u.IsAlive ||
+                    u.IsInjured ||
+                    u.HasSurrended() ||
+                    !u.IsAI() ||
+                    AiCore.IsAnyHumanPlayerSoldier(u) ||
+                    !AiCore.IsLocallyOwnedBot(u))
+                {
+                    continue;
+                }
+
+                if (!u.hasTools && u.GetRepairTools() == null)
+                    continue;
+
+                Vehicle curV = u.IsOnVehicle() ? u.GetCurrentVehicle() : null;
+                bool insideTarget = curV != null && vehPtr != IntPtr.Zero && curV.Pointer == vehPtr;
+                float distSq = u.transform != null ? (u.transform.position - vehPos).sqrMagnitude : 9999f;
+                float score = insideTarget ? -1000f : distSq;
+                if (score < bestScore)
+                {
+                    bestScore = score;
+                    bestMech = u;
+                }
+            }
+            return bestMech;
+        }
+
+        [HarmonyPatch(typeof(InvokeOrder), nameof(InvokeOrder.OrderRepairVehicle))]
+        public static class InvokeOrder_OrderRepairVehicle_Patch
+        {
+            public static void Prefix(PlayerController __0)
+            {
+                try
+                {
+                    if (!VisionConfig.EnableMod.Value || __0 == null || __0.Pointer == IntPtr.Zero)
+                        return;
+
+                    if (__0.targetOrderVehicle == null &&
+                        __0.ControlledCharacter != null &&
+                        __0.ControlledCharacter.IsOnVehicle())
+                    {
+                        __0.targetOrderVehicle = __0.ControlledCharacter.GetCurrentVehicle();
+                    }
+                }
+                catch { }
+            }
+        }
+
         [HarmonyPatch(typeof(Squad), nameof(Squad.OrderLeaveVehicle))]
         public static class Squad_OrderLeaveVehicle_Patch
         {
@@ -1675,10 +2013,109 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
-                    if (__instance != null && __instance.Pointer != IntPtr.Zero)
+                    if (__instance == null || __instance.Pointer == IntPtr.Zero)
+                        return;
+
+                    _squadOrderedToVehicle.Remove(__instance.Pointer);
+                    TrySendCoopVehicleOrderToHost(__instance, __0, 1, __1);
+
+                    if (!VisionConfig.EnableMod.Value ||
+                        !ModCompat.IsEnabled(VisionConfig.EnableSmartTankCrewRepair, CompatYieldFlags.SmartTankCrewRepair) ||
+                        __0 == null ||
+                        __0.Pointer == IntPtr.Zero ||
+                        !AiCore.HasAnyHumanPlayerInSquad(__instance))
                     {
-                        _squadOrderedToVehicle.Remove(__instance.Pointer);
-                        TrySendCoopVehicleOrderToHost(__instance, __0, 1, __1);
+                        return;
+                    }
+
+                    MovableVehicle mov = __0.TryCast<MovableVehicle>();
+                    bool isPlayerTankSq = __instance.IsVehicleCrew || __0.TryCast<VehicleTank>() != null;
+                    if (!isPlayerTankSq || mov == null)
+                        return;
+
+                    bool isDisabledOrBurning = __0.IsDisabled() ||
+                                               __0.life <= 0 ||
+                                               __0.GetDamage() >= 90 ||
+                                               mov.GetPercentageDamageFor(VehicleInternalPart.fuelTank) <= 0.05f;
+                    bool canRepair = !isDisabledOrBurning && __0.CanBeRepaired();
+                    AiCore.VehicleFastHandles vh = AiCore.GetOrCreateVehicleHandles(__0);
+                    float now = Time.time;
+                    string fac = __instance.Leader != null ? AiCore.GetCachedFaction(__instance.Leader) : __0.GetVehicleFaction();
+                    Vector3 vehPos = __0.transform != null ? __0.transform.position : Vector3.zero;
+                    bool hasCloseThreat = (vh != null && now < vh.UnderFireUntil) ||
+                                          HasEnemySoldierNearPosition(vehPos, fac, 25.0f, 8.0f) ||
+                                          HasKnownEnemyClusterWithinRadius(vehPos, fac, 28.0f);
+
+                    Soldier bestMech = FindBestLocalAiMechanic(__instance, __0);
+                    PlayerTankLeaveAction action = EvaluatePlayerTankLeaveOrder(
+                        isPlayerTankSquad: true,
+                        isMovableVehicle: true,
+                        canBeRepaired: canRepair,
+                        isDisabledOrBurning: isDisabledOrBurning,
+                        exitForced: __1,
+                        hasCloseThreatUnder25m: hasCloseThreat,
+                        hasLocalAiMechanic: bestMech != null);
+
+                    if (action == PlayerTankLeaveAction.NormalLeave)
+                        return;
+
+                    IntPtr humanPtr = IntPtr.Zero;
+                    var units = __instance.units;
+                    int uCount = units != null ? units.Count : 0;
+                    for (int i = 0; i < uCount; i++)
+                    {
+                        Soldier u = units[i];
+                        if (u != null && u.Pointer != IntPtr.Zero && u.IsAlive && AiCore.IsAnyHumanPlayerSoldier(u))
+                        {
+                            humanPtr = u.Pointer;
+                            break;
+                        }
+                    }
+
+                    IntPtr mechPtr = IntPtr.Zero;
+                    if (action == PlayerTankLeaveAction.AutoRouteMechanicRepairAndShelterCrew && bestMech != null)
+                    {
+                        if (!bestMech.hasTools)
+                            bestMech.DetectAndUpdateRole();
+
+                        _assignedEmplacementUntil.Remove(bestMech.Pointer);
+                        _assignedEmplacementVehicle.Remove(bestMech.Pointer);
+                        var repairTask = new VehicleRepairTask(__0, true);
+                        bestMech.CoverPosition(repairTask.Cast<AiDestination>());
+                        mechPtr = bestMech.Pointer;
+                        BotActionTrace.RecordEvent(bestMech, BotTraceEventKind.VehicleBailout, "player_tank_crew_repair");
+                        if (VisionConfig.DebugLogging.Value)
+                        {
+                            AiCore.LogDebug("TrackRepair", $"Auto-routed dismounted mechanic '{bestMech.name}' to sheltered tank repair instead of pistol charge.", 4.0f);
+                        }
+                    }
+
+                    float shelterDuration = action == PlayerTankLeaveAction.AutoRouteMechanicRepairAndShelterCrew ? 22.0f : 24.0f;
+                    for (int i = 0; i < uCount; i++)
+                    {
+                        Soldier u = units[i];
+                        if (u == null ||
+                            u.Pointer == IntPtr.Zero ||
+                            u.Pointer == mechPtr ||
+                            !u.IsAlive ||
+                            u.IsInjured ||
+                            u.HasSurrended() ||
+                            !u.IsAI() ||
+                            AiCore.IsAnyHumanPlayerSoldier(u) ||
+                            !AiCore.IsLocallyOwnedBot(u))
+                        {
+                            continue;
+                        }
+
+                        if (AiCore.TryGetSoldierHandles(u.Pointer, out AiCore.SoldierFastHandles uh))
+                        {
+                            uh.Goap.PlayerTankCrewShelterUntil = now + shelterDuration;
+                            uh.Goap.PlayerTankCrewAnchorPlayerPtr = humanPtr;
+                            if (action == PlayerTankLeaveAction.AbandonShipShelterWithPlayer)
+                            {
+                                BotActionTrace.RecordEvent(u, BotTraceEventKind.VehicleBailout, "player_tank_crew_shelter");
+                            }
+                        }
                     }
                 }
                 catch { }
@@ -1788,13 +2225,21 @@ namespace EasyRed2HumanAI
         [HarmonyPatch(typeof(Squad), nameof(Squad.OrderRepairVehicle))]
         public static class Squad_OrderRepairVehicle_Patch
         {
-            public static void Prefix(Squad __instance, out bool __state)
+            public static void Prefix(Squad __instance, Vehicle __0, out bool __state)
             {
                 __state = false;
                 try
                 {
-                    if (VisionConfig.EnableMod.Value && __instance != null && __instance.Pointer != IntPtr.Zero)
-                        __state = __instance.GetMechanic() != null;
+                    if (!VisionConfig.EnableMod.Value || __instance == null || __instance.Pointer == IntPtr.Zero)
+                        return;
+
+                    Soldier localAiMech = FindBestLocalAiMechanic(__instance, __0);
+                    if (localAiMech != null)
+                    {
+                        if (!localAiMech.hasTools)
+                            localAiMech.DetectAndUpdateRole();
+                        __state = true;
+                    }
                 }
                 catch { }
             }
@@ -1804,7 +2249,6 @@ namespace EasyRed2HumanAI
                 try
                 {
                     if (!VisionConfig.EnableMod.Value ||
-                        __state ||
                         __instance == null ||
                         __instance.Pointer == IntPtr.Zero ||
                         __0 == null ||
@@ -1814,14 +2258,66 @@ namespace EasyRed2HumanAI
                         return;
                     }
 
-                    if (TrySendCoopVehicleOrderToHost(__instance, __0, 2, false))
+                    bool inRoom = Photon.Pun.PhotonNetwork.InRoom;
+                    bool isMaster = !inRoom || Photon.Pun.PhotonNetwork.IsMasterClient;
+                    Soldier vanillaMech = __state ? __instance.GetMechanic() : null;
+                    bool vanillaMechIsHuman = vanillaMech != null && AiCore.IsAnyHumanPlayerSoldier(vanillaMech);
+                    PlayerRepairOrderDispatch dispatch = EvaluatePlayerRepairOrderDispatch(
+                        foundLocalAiMechanic: __state,
+                        vanillaMechIsHumanPlayer: vanillaMechIsHuman,
+                        inRoom: inRoom,
+                        isMasterClient: isMaster,
+                        hasRemoteOwnedBot: !__state);
+
+                    if (dispatch == PlayerRepairOrderDispatch.RelayToCoopHost)
                     {
-                        Soldier leader = __instance.Leader;
-                        if (leader != null && leader.IsAlive)
+                        if (TrySendCoopVehicleOrderToHost(__instance, __0, 2, false))
                         {
-                            leader.Say(VoiceManager.VoiceClip.getOut, 0f, -1, null);
-                            leader.SyncSay(VoiceManager.VoiceClip.getOut, -1);
-                            leader.PlayOrderAnimSynched("order_anim_getIn", 1);
+                            Soldier leader = __instance.Leader;
+                            if (leader != null && leader.IsAlive)
+                            {
+                                leader.Say(VoiceManager.VoiceClip.getOut, 0f, -1, null);
+                                leader.SyncSay(VoiceManager.VoiceClip.getOut, -1);
+                                leader.PlayOrderAnimSynched("order_anim_getIn", 1);
+                            }
+                        }
+                        return;
+                    }
+
+                    if (!__state || !__0.CanBeRepaired())
+                        return;
+
+                    bool anyAiHasRepairTask = false;
+                    var units = __instance.units;
+                    int uCount = units != null ? units.Count : 0;
+                    for (int i = 0; i < uCount; i++)
+                    {
+                        Soldier u = units[i];
+                        if (u == null || u.Pointer == IntPtr.Zero || !u.IsAlive || !u.IsAI() || !AiCore.IsLocallyOwnedBot(u))
+                            continue;
+                        if (u.HasDestinationAssigned && u.targetDestination != null && u.targetDestination.TryCast<VehicleRepairTask>() != null)
+                        {
+                            anyAiHasRepairTask = true;
+                            break;
+                        }
+                    }
+
+                    if (!anyAiHasRepairTask)
+                    {
+                        Soldier bestMech = FindBestLocalAiMechanic(__instance, __0);
+                        if (bestMech != null)
+                        {
+                            if (!bestMech.hasTools)
+                                bestMech.DetectAndUpdateRole();
+                            Vehicle curV = bestMech.IsOnVehicle() ? bestMech.GetCurrentVehicle() : null;
+                            if (curV != null)
+                                curV.GetOffVehicle(bestMech);
+
+                            _assignedEmplacementUntil.Remove(bestMech.Pointer);
+                            _assignedEmplacementVehicle.Remove(bestMech.Pointer);
+                            var repairTask = new VehicleRepairTask(__0, true);
+                            bestMech.CoverPosition(repairTask.Cast<AiDestination>());
+                            BotActionTrace.RecordEvent(bestMech, BotTraceEventKind.VehicleBailout, "order_repair_fallback");
                         }
                     }
                 }
@@ -3012,6 +3508,75 @@ namespace EasyRed2HumanAI
         /// Relocate the displaced locally-owned AI bot into the player's previous seat (broadcasting its new seat
         /// across Photon), or cleanly dismount the bot when no spare seat exists (e.g., player taking over a full static gun).
         /// </summary>
+        internal static void ReleaseAiClaimsOnPlayerTakeoverVehicle(Vehicle veh, Soldier player)
+        {
+            if (veh == null || veh.Pointer == IntPtr.Zero || player == null)
+                return;
+
+            IntPtr vehPtr = veh.Pointer;
+            Squad playerSq = player.joinedSquad;
+            IntPtr playerSqPtr = playerSq != null ? playerSq.Pointer : IntPtr.Zero;
+            bool isStaticEmp = veh.TryCast<MovableVehicle>() == null &&
+                               veh.GetMainTurret(false) != null &&
+                               veh.GetMainTurret(false).WeaponsCount() > 0;
+            bool keepOwnSquadLoader = isStaticEmp &&
+                                      playerSqPtr != IntPtr.Zero &&
+                                      TryGetAvailableEmplacementOrTurretSeatIndex(veh, out _, out int openSeats) &&
+                                      openSeats > 0;
+
+            if (_assignedEmplacementVehicle.Count > 0)
+            {
+                _reusableExpiredEmplacementBots.Clear();
+                foreach (var kv in _assignedEmplacementVehicle)
+                {
+                    if (kv.Value != vehPtr)
+                        continue;
+
+                    if (keepOwnSquadLoader &&
+                        AiCore.TryGetSoldierHandles(kv.Key, out AiCore.SoldierFastHandles bh) &&
+                        bh.Ref != null &&
+                        bh.Ref.joinedSquad != null &&
+                        bh.Ref.joinedSquad.Pointer == playerSqPtr)
+                    {
+                        continue;
+                    }
+
+                    _reusableExpiredEmplacementBots.Add(kv.Key);
+                }
+
+                for (int i = 0; i < _reusableExpiredEmplacementBots.Count; i++)
+                {
+                    IntPtr botPtr = _reusableExpiredEmplacementBots[i];
+                    if (AiCore.TryGetSoldierHandles(botPtr, out AiCore.SoldierFastHandles bh) &&
+                        AiCore.IsUnityAlive(bh.Ref) &&
+                        !bh.Ref.IsOnVehicle() &&
+                        AiCore.ResolveTargetDestination(bh) != AiCore.CachedDestKind.None &&
+                        bh.CachedDestPtr == vehPtr)
+                    {
+                        bh.Ref.CoverPosition(null);
+                    }
+                    ClearEmplacementAssignment(botPtr, markUnreachable: false);
+                }
+                _reusableExpiredEmplacementBots.Clear();
+            }
+
+            if (_squadOrderedToVehicle.Count > 0)
+            {
+                _reusableExpiredEmplacementBots.Clear();
+                foreach (var kv in _squadOrderedToVehicle)
+                {
+                    if (kv.Value == vehPtr && (!keepOwnSquadLoader || kv.Key != playerSqPtr))
+                        _reusableExpiredEmplacementBots.Add(kv.Key);
+                }
+
+                for (int i = 0; i < _reusableExpiredEmplacementBots.Count; i++)
+                {
+                    _squadOrderedToVehicle.Remove(_reusableExpiredEmplacementBots[i]);
+                }
+                _reusableExpiredEmplacementBots.Clear();
+            }
+        }
+
         [HarmonyPatch(typeof(Vehicle), nameof(Vehicle.GetOnVehicle))]
         public static class Vehicle_GetOnVehicle_Patch
         {
@@ -3087,6 +3652,8 @@ namespace EasyRed2HumanAI
                         if (fvh != null)
                             fvh.LastKnownFaction = __1.faction;
                         RegisterVehicleCrewSquad(__instance, __1);
+                        if (AiCore.IsAnyHumanPlayerSoldier(__1))
+                            ReleaseAiClaimsOnPlayerTakeoverVehicle(__instance, __1);
                     }
 
                     if (__0 == 0 && __instance != null && __instance.IsAirVehicle() && __1 != null && __1.IsAlive)

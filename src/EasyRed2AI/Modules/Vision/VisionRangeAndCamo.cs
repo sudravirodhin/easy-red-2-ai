@@ -211,6 +211,190 @@ namespace EasyRed2HumanAI
             return true;
         }
 
+        private struct FriendlyFireCueEntry
+        {
+            public IntPtr ShooterPtr;
+            public IntPtr SquadPtr;
+            public Vector3 Pos;
+            public Vector3 FlatDir;
+            public string Faction;
+            public float FiredTime;
+            public bool IsHumanPlayer;
+            public bool IsDisguised;
+        }
+
+        private const int FriendlyCueRingSize = 16;
+        private const int FriendlyCueRingMask = FriendlyCueRingSize - 1;
+        private static readonly FriendlyFireCueEntry[] _friendlyCueRing = new FriendlyFireCueEntry[FriendlyCueRingSize];
+        private static int _friendlyCueRingHead;
+
+        internal static bool EvaluateFriendlyGunfireGlanceEligibility(
+            bool featureEnabled,
+            bool observerHasActiveContact,
+            bool cueIsHumanPlayer,
+            bool cueIsDisguised,
+            bool sameSquad,
+            float cueAgeSec,
+            float absDy,
+            float horizDistSq,
+            int botHashMod100,
+            int jitterSeedSigned7,
+            out float priorityScore,
+            out float jitterDeg)
+        {
+            priorityScore = float.MaxValue;
+            jitterDeg = 0f;
+            if (!featureEnabled || observerHasActiveContact)
+                return false;
+            if (cueAgeSec < 0f || cueAgeSec > 3.0f || absDy > 4.5f)
+                return false;
+            if (cueIsDisguised && !sameSquad)
+                return false;
+            if (horizDistSq < 0.01f)
+                return false;
+
+            float maxR = (cueIsHumanPlayer && sameSquad) ? 18.0f : 14.0f;
+            if (horizDistSq > maxR * maxR)
+                return false;
+
+            int acceptPct = (cueIsHumanPlayer && sameSquad) ? 75 : 50;
+            if (botHashMod100 < 0 || botHashMod100 >= acceptPct)
+                return false;
+
+            float weight = (cueIsHumanPlayer && sameSquad)
+                ? 0.25f
+                : ((cueIsHumanPlayer || sameSquad) ? 0.60f : 1.0f);
+            priorityScore = horizDistSq * weight;
+            int clampedSeed = jitterSeedSigned7 < -7 ? -7 : (jitterSeedSigned7 > 7 ? 7 : jitterSeedSigned7);
+            jitterDeg = clampedSeed;
+            return true;
+        }
+
+        private static void RecordFriendlyGunfireCue(
+            IntPtr shooterPtr,
+            IntPtr squadPtr,
+            Vector3 pos,
+            Vector3 flatDir,
+            string fac,
+            float now,
+            bool isHumanPlayer,
+            bool isDisguised)
+        {
+            if (shooterPtr == IntPtr.Zero || string.IsNullOrEmpty(fac))
+                return;
+
+            for (int i = 0; i < FriendlyCueRingSize; i++)
+            {
+                if (_friendlyCueRing[i].ShooterPtr == shooterPtr)
+                {
+                    _friendlyCueRing[i].SquadPtr = squadPtr;
+                    _friendlyCueRing[i].Pos = pos;
+                    _friendlyCueRing[i].FlatDir = flatDir;
+                    _friendlyCueRing[i].Faction = fac;
+                    _friendlyCueRing[i].FiredTime = now;
+                    _friendlyCueRing[i].IsHumanPlayer = isHumanPlayer;
+                    _friendlyCueRing[i].IsDisguised = isDisguised;
+                    return;
+                }
+            }
+
+            int slot = _friendlyCueRingHead & FriendlyCueRingMask;
+            _friendlyCueRingHead = (slot + 1) & FriendlyCueRingMask;
+            _friendlyCueRing[slot] = new FriendlyFireCueEntry
+            {
+                ShooterPtr = shooterPtr,
+                SquadPtr = squadPtr,
+                Pos = pos,
+                FlatDir = flatDir,
+                Faction = fac,
+                FiredTime = now,
+                IsHumanPlayer = isHumanPlayer,
+                IsDisguised = isDisguised
+            };
+        }
+
+        internal static bool TryGetFriendlyGunfireGlanceDirection(
+            IntPtr observerPtr,
+            Vector3 observerPos,
+            string observerFaction,
+            IntPtr observerSquadPtr,
+            float now,
+            out Vector3 glanceDir)
+        {
+            glanceDir = Vector3.zero;
+            if (!VisionConfig.EnableLocalContactCallouts.Value ||
+                observerPtr == IntPtr.Zero ||
+                string.IsNullOrEmpty(observerFaction))
+            {
+                return false;
+            }
+
+            int botHashMod100 = (AiCore.GetDeterministicHash(observerPtr, 131) & 0x7FFFFFFF) % 100;
+            int jitterSeed = ((AiCore.GetDeterministicHash(observerPtr, 173) & 0x7FFFFFFF) % 15) - 7;
+
+            float bestScore = float.MaxValue;
+            Vector3 bestFlatDir = Vector3.zero;
+            float bestJitterDeg = 0f;
+            bool found = false;
+
+            for (int i = 0; i < FriendlyCueRingSize; i++)
+            {
+                ref FriendlyFireCueEntry e = ref _friendlyCueRing[i];
+                if (e.ShooterPtr == IntPtr.Zero ||
+                    e.ShooterPtr == observerPtr ||
+                    string.IsNullOrEmpty(e.Faction) ||
+                    !AiCore.AreSameSideFactions(observerFaction, e.Faction))
+                {
+                    continue;
+                }
+
+                bool sameSquad = observerSquadPtr != IntPtr.Zero && e.SquadPtr == observerSquadPtr;
+                float age = now - e.FiredTime;
+                float absDy = Mathf.Abs(e.Pos.y - observerPos.y);
+                float dx = e.Pos.x - observerPos.x;
+                float dz = e.Pos.z - observerPos.z;
+                float horizDistSq = dx * dx + dz * dz;
+
+                if (EvaluateFriendlyGunfireGlanceEligibility(
+                        featureEnabled: true,
+                        observerHasActiveContact: false,
+                        cueIsHumanPlayer: e.IsHumanPlayer,
+                        cueIsDisguised: e.IsDisguised,
+                        sameSquad: sameSquad,
+                        cueAgeSec: age,
+                        absDy: absDy,
+                        horizDistSq: horizDistSq,
+                        botHashMod100: botHashMod100,
+                        jitterSeedSigned7: jitterSeed,
+                        out float score,
+                        out float jDeg) &&
+                    score < bestScore)
+                {
+                    bestScore = score;
+                    bestFlatDir = e.FlatDir;
+                    bestJitterDeg = jDeg;
+                    found = true;
+                }
+            }
+
+            if (!found)
+                return false;
+
+            double rad = bestJitterDeg * (Math.PI / 180.0);
+            float c = (float)Math.Cos(rad);
+            float sn = (float)Math.Sin(rad);
+            Vector3 rotated = new Vector3(
+                bestFlatDir.x * c + bestFlatDir.z * sn,
+                0f,
+                -bestFlatDir.x * sn + bestFlatDir.z * c);
+            float sq = rotated.sqrMagnitude;
+            if (sq <= 0.0001f)
+                return false;
+
+            glanceDir = rotated / Mathf.Sqrt(sq);
+            return true;
+        }
+
         public static void RecordSoldierFired(Soldier s)
         {
             if (s == null || s.Pointer == IntPtr.Zero) return;
@@ -228,6 +412,28 @@ namespace EasyRed2HumanAI
             Vector3 pos = h.Tr.position;
             string fac = AiCore.GetCachedFaction(h, now);
             RecordAcousticEventInternal(ptr, pos, fac, now, 200.0f, false);
+
+            if (VisionConfig.EnableLocalContactCallouts.Value)
+            {
+                Vector3 aimDir = AiCore.GetCachedForward(h, AiCore.FastFrameCount);
+                if (s.IsPlayer() &&
+                    AiCore.IsUnityAlive(ResourcesManager.mainCamera) &&
+                    ResourcesManager.mainCamera.transform != null)
+                {
+                    aimDir = ResourcesManager.mainCamera.transform.forward;
+                }
+
+                aimDir.y = 0f;
+                float dirSq = aimDir.sqrMagnitude;
+                if (dirSq > 0.0025f)
+                {
+                    Vector3 flatDir = aimDir / Mathf.Sqrt(dirSq);
+                    bool isHuman = AiCore.IsAnyHumanPlayerSoldier(h);
+                    bool isDisguised = isHuman && h.Vision.IsDisguisedInEnemyUniform;
+                    IntPtr sqPtr = s.joinedSquad != null ? s.joinedSquad.Pointer : IntPtr.Zero;
+                    RecordFriendlyGunfireCue(ptr, sqPtr, pos, flatDir, fac, now, isHuman, isDisguised);
+                }
+            }
         }
 
         public static void RecordTurretFired(TurretGun gun, Vehicle rootVeh, Soldier gunner)
@@ -937,6 +1143,8 @@ namespace EasyRed2HumanAI
             _lastExplosionRecordedTime = -999f;
             Array.Clear(_footstepRing, 0, FootstepRingSize);
             _footstepRingHead = 0;
+            Array.Clear(_friendlyCueRing, 0, FriendlyCueRingSize);
+            _friendlyCueRingHead = 0;
             _nextCleanupTime = 0f;
         }
 

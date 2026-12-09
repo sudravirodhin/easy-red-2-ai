@@ -361,6 +361,198 @@ namespace EasyRed2HumanAI
             return false;
         }
 
+        internal static bool ShouldInterruptForOpportunisticAtGrenade(
+            bool hasDedicatedAtGrenade,
+            float vehicleDist,
+            float maxThrowRange,
+            bool hasPersonalLosToVehicle,
+            bool hasCloseEnemyInfantryShootingMe,
+            float closestThreatInfantryDist,
+            bool hasSafeFriendlyClearance,
+            bool hasClearThrowArc,
+            float now,
+            float nextAllowedCheckTime)
+        {
+            if (!hasDedicatedAtGrenade || now < nextAllowedCheckTime)
+                return false;
+
+            if (hasCloseEnemyInfantryShootingMe && closestThreatInfantryDist < 12.0f)
+                return false;
+
+            if (vehicleDist < 5.5f || vehicleDist > maxThrowRange)
+                return false;
+
+            return hasPersonalLosToVehicle &&
+                   hasSafeFriendlyClearance &&
+                   hasClearThrowArc;
+        }
+
+        internal static bool TryOpportunisticAtGrenadeAgainstPassingVehicle(
+            Soldier soldier,
+            AiCore.SoldierFastHandles h,
+            SoldierAI ai,
+            float curTargetDist,
+            float now)
+        {
+            if (!AiCore.IsLocallyOwnedBot(soldier) ||
+                h == null ||
+                h.Tr == null ||
+                soldier.inventory == null ||
+                ai == null)
+            {
+                return false;
+            }
+
+            float prevCheckTime = h.Combat.NextAtGrenadeOppCheckTime;
+            if (now < prevCheckTime || now < h.Combat.NextGrenadeRetryAfterAbortTime)
+                return false;
+
+            if (soldier.HasMovementsSlowed() ||
+                soldier.isInBodyAnimation ||
+                soldier.isInHandsAnimation ||
+                now < soldier.stopHandsAnim_end ||
+                now < soldier.throw_end_time)
+            {
+                return false;
+            }
+
+            h.Combat.NextAtGrenadeOppCheckTime = now + 0.65f;
+
+            VirtualItem atGren = AiCore.FindThrowableGrenadeInInventory(soldier, findAtGrenade: true, findFragGrenade: false);
+            if (atGren == null)
+                return false;
+
+            float maxThrowRange = Mathf.Min(32.0f, soldier.GetGrenadeThrowRange(atGren));
+            if (maxThrowRange < 5.5f)
+                return false;
+
+            Vector3 myPos = h.Tr.position;
+            bool closeInfFire = false;
+            float closestInfDist = float.MaxValue;
+            if (now < h.Vision.UnderFireUntil &&
+                h.Vision.UnderFireAttackerPtr != IntPtr.Zero &&
+                AiCore.TryGetSoldierHandles(h.Vision.UnderFireAttackerPtr, out AiCore.SoldierFastHandles ufH) &&
+                ufH != null && ufH.Ref != null && ufH.Ref.IsAlive && !ufH.Ref.HasSurrended() && ufH.Tr != null)
+            {
+                float dUf = Vector3.Distance(myPos, ufH.Tr.position);
+                if (dUf < 12.0f)
+                {
+                    closeInfFire = true;
+                    closestInfDist = dUf;
+                }
+            }
+
+            IntPtr curVisPtr = AiCore.GetRawVisibleTargetPtr(ai);
+            if (!closeInfFire &&
+                curVisPtr != IntPtr.Zero &&
+                curTargetDist > 0.01f &&
+                curTargetDist < 12.0f &&
+                AiCore.TryGetSoldierHandles(curVisPtr, out AiCore.SoldierFastHandles cvH) &&
+                cvH != null && cvH.Ref != null && cvH.Ref.IsAlive && !cvH.Ref.HasSurrended() &&
+                (VisionPatches.HasFiredRecently(cvH.Ref, 2.0f) || (cvH.Ai != null && cvH.Ai.allowFireAtEnemy && cvH.Ref.IsAiming)))
+            {
+                closeInfFire = true;
+                closestInfDist = curTargetDist;
+            }
+
+            if (closeInfFire)
+                return false;
+
+            var allVehicles = Vehicle.allVehicles;
+            if (allVehicles == null || allVehicles.Count == 0)
+                return false;
+
+            string myFac = AiCore.GetCachedFaction(h, now);
+            Vehicle bestVeh = null;
+            float bestDist = float.MaxValue;
+            Vehicle secondVeh = null;
+            float secondDist = float.MaxValue;
+
+            int vCount = allVehicles.Count;
+            for (int i = 0; i < vCount; i++)
+            {
+                Vehicle v = allVehicles[i];
+                if (!AiCore.IsUnityAlive(v) ||
+                    v.IsDisabled() ||
+                    v.IsAirVehicle() ||
+                    v.transform == null ||
+                    !v.IsWheeledVehicleOrTank())
+                {
+                    continue;
+                }
+
+                string vFac = v.GetVehicleFaction();
+                if (string.IsNullOrEmpty(vFac) || !AiCore.AreEnemyFactions(myFac, vFac))
+                    continue;
+
+                float d = Vector3.Distance(myPos, v.transform.position);
+                if (d < 5.5f || d > maxThrowRange || d >= secondDist)
+                    continue;
+
+                if (VisionConfig.PreventSmallArmsFireAtTanks.Value &&
+                    !CanThrowableDamageOrFlushVehicle(soldier, atGren, v))
+                {
+                    continue;
+                }
+
+                if (d < bestDist)
+                {
+                    secondVeh = bestVeh;
+                    secondDist = bestDist;
+                    bestVeh = v;
+                    bestDist = d;
+                }
+                else
+                {
+                    secondVeh = v;
+                    secondDist = d;
+                }
+            }
+
+            for (int c = 0; c < 2; c++)
+            {
+                Vehicle cand = c == 0 ? bestVeh : secondVeh;
+                float candDist = c == 0 ? bestDist : secondDist;
+                if (cand == null)
+                    continue;
+
+                Spottable vSpot = cand.Cast<Spottable>();
+                bool hasLos = vSpot != null && AiCore.IsValidAliveSpottable(vSpot) && soldier.CanSee(vSpot);
+                Vector3 vehPos = cand.transform.position;
+                bool safeClearance = hasLos && IsSafeToThrowGrenadeAt(soldier, vehPos, candDist, 8.5f);
+                bool arcClear = safeClearance && HasClearBallisticThrowArc(soldier, atGren, cand.GetCenterOfUnit(), ignoreVehicles: true);
+                if (!ShouldInterruptForOpportunisticAtGrenade(
+                        hasDedicatedAtGrenade: true,
+                        candDist,
+                        maxThrowRange,
+                        hasLos,
+                        closeInfFire,
+                        closestInfDist,
+                        safeClearance,
+                        arcClear,
+                        now,
+                        prevCheckTime))
+                {
+                    continue;
+                }
+
+                if (!AiCore.TryConsumeBotRpcBudget(0.45f))
+                    return false;
+
+                soldier.Throw(atGren, vSpot);
+                AiCore.InvalidateSoldierInventoryCache(soldier);
+                bool isTank = cand.TryCast<VehicleTank>() != null;
+                TrySayTacticalVoice(
+                    soldier,
+                    soldier.joinedSquad,
+                    isTank ? VoiceManager.VoiceClip.attackThatTank : VoiceManager.VoiceClip.attackThatVehicle,
+                    0.08f);
+                return true;
+            }
+
+            return false;
+        }
+
         private static void TryThrowNormalGrenadeAtVehicle(Soldier soldier, Vehicle targetVeh, float dist)
         {
             if (!AiCore.IsLocallyOwnedBot(soldier) || targetVeh == null || targetVeh.transform == null || soldier.inventory == null)
@@ -982,6 +1174,14 @@ namespace EasyRed2HumanAI
             return hasFlatWheel || hasBrokenTrack;
         }
 
+        internal static bool ShouldRestoreBrokenTracksAfterPartRepair(
+            bool isTrackPart,
+            short tracksLifeAfter,
+            bool anyTrackPartBroken)
+        {
+            return isTrackPart && tracksLifeAfter > 0 && anyTrackPartBroken;
+        }
+
         private static void CheckBrokenWheelsOrTracks(
             Vehicle veh,
             AiCore.VehicleFastHandles vh,
@@ -1092,6 +1292,37 @@ namespace EasyRed2HumanAI
 
                     CheckBrokenWheelsOrTracks(__instance, vh, out bool flatWheel, out bool brokenTrack);
                     __result = ShouldTriggerWheelOrTrackRepair(__result, true, flatWheel, brokenTrack);
+                }
+                catch { }
+            }
+        }
+
+        [HarmonyPatch(typeof(MovableVehicle), nameof(MovableVehicle.RepairPart))]
+        public static class MovableVehicle_RepairPart_Patch
+        {
+            public static void Postfix(MovableVehicle __instance, VehicleInternalPart __0)
+            {
+                try
+                {
+                    if (!VisionConfig.EnableMod.Value ||
+                        !ModCompat.IsEnabled(VisionConfig.EnableSmartTankCrewRepair, CompatYieldFlags.SmartTankCrewRepair) ||
+                        __instance == null ||
+                        __instance.Pointer == IntPtr.Zero ||
+                        __0 != VehicleInternalPart.tracks)
+                    {
+                        return;
+                    }
+
+                    AiCore.VehicleFastHandles vh = AiCore.GetOrCreateVehicleHandles(__instance);
+                    if (vh == null)
+                        return;
+
+                    short tracksLifeAfter = __instance.GetDamageFor(VehicleInternalPart.tracks);
+                    CheckBrokenWheelsOrTracks(__instance, vh, out _, out bool brokenTrack);
+                    if (ShouldRestoreBrokenTracksAfterPartRepair(true, tracksLifeAfter, brokenTrack))
+                    {
+                        __instance.SetTracksMeshDestroyed(false);
+                    }
                 }
                 catch { }
             }

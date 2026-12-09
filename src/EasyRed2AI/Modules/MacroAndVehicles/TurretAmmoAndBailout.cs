@@ -146,6 +146,40 @@ namespace EasyRed2HumanAI
                             vh.CreditedDestroyed = false;
                             vh.CrewRetreatedFrom = false;
                         }
+                        if (VisionConfig.EnableMod.Value &&
+                            ModCompat.IsEnabled(VisionConfig.EnableSmartTankCrewRepair, CompatYieldFlags.SmartTankCrewRepair))
+                        {
+                            MovableVehicle mov = __instance.TryCast<MovableVehicle>();
+                            if (mov != null && mov.Pointer != IntPtr.Zero)
+                            {
+                                if (vh != null && !vh.MobilityPartsChecked)
+                                {
+                                    CheckBrokenWheelsOrTracks(mov, vh, out _, out _);
+                                }
+                                bool anyTrackStillBroken = false;
+                                if (vh != null && vh.CachedTrackParts != null)
+                                {
+                                    var tracks = vh.CachedTrackParts;
+                                    for (int i = 0; i < tracks.Length; i++)
+                                    {
+                                        VehicleDamageableTrackPart tp = tracks[i];
+                                        if (tp != null && tp.Pointer != IntPtr.Zero && tp.TrackIsBroken)
+                                        {
+                                            anyTrackStillBroken = true;
+                                            tp.SetTracksDestroyed(false);
+                                        }
+                                    }
+                                }
+                                if (mov.GetDamageFor(VehicleInternalPart.tracks) <= 0)
+                                {
+                                    mov.RepairPart(VehicleInternalPart.tracks, 100);
+                                }
+                                if (anyTrackStillBroken)
+                                {
+                                    mov.SetTracksMeshDestroyed(false);
+                                }
+                            }
+                        }
                         NotifyVehicleRepairedForPtfo(__instance.Pointer);
                     }
                 }

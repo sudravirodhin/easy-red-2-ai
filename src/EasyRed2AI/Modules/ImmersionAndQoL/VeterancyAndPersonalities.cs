@@ -1490,6 +1490,9 @@ namespace EasyRed2HumanAI
                         return allowSmoke;
                     }
 
+                    if (Time.time < h.Combat.NextGrenadeRetryAfterAbortTime)
+                        return false;
+
                     // AT/AP pressure mines are planted onto the ground (target == null), never thrown as hand grenades at targets
                     if (AiCore.IsPressureMineItem(__0, out bool isAtMine))
                     {
@@ -1505,13 +1508,13 @@ namespace EasyRed2HumanAI
                             return true;
                         }
 
-                        __instance.throw_end_time = Time.time + 3.0f;
+                        h.Combat.NextGrenadeRetryAfterAbortTime = Time.time + 1.0f;
                         return false;
                     }
 
                     if (__1 == null || __1.Pointer == IntPtr.Zero)
                     {
-                        __instance.throw_end_time = Time.time + 3.0f;
+                        h.Combat.NextGrenadeRetryAfterAbortTime = Time.time + 1.0f;
                         return false;
                     }
 
@@ -1521,7 +1524,7 @@ namespace EasyRed2HumanAI
                         Vehicle targetVeh = __1.TryCast<Vehicle>();
                         if (targetVeh != null && !CanThrowableDamageOrFlushVehicle(__instance, __0, targetVeh))
                         {
-                            __instance.throw_end_time = Time.time + 4.0f;
+                            h.Combat.NextGrenadeRetryAfterAbortTime = Time.time + 1.0f;
                             UselessTankFragsBlockedCount++;
                             if (VisionConfig.DebugLogging.Value)
                             {
@@ -1555,7 +1558,10 @@ namespace EasyRed2HumanAI
                         }
                         if (!IsSafeToThrowGrenadeAt(__instance, targetPos, dist, reqSafeRadius))
                         {
-                            __instance.throw_end_time = Time.time + 3.0f;
+                            float abortNow = Time.time;
+                            h.Combat.NextGrenadeRetryAfterAbortTime = abortNow + 0.85f;
+                            h.Combat.AbortedThrowTargetPtr = __1.Pointer;
+                            h.Combat.AbortedThrowReevalUntil = abortNow + 4.5f;
                             if (VisionConfig.DebugLogging.Value)
                             {
                                 AiCore.LogDebug(
@@ -1634,6 +1640,10 @@ namespace EasyRed2HumanAI
                         float holdUntil = now + (AiCore.IsInMultiplayerRoom() ? 4.55f : 3.15f);
                         if (holdUntil > h.Combat.ThrowFireHoldUntil)
                             h.Combat.ThrowFireHoldUntil = holdUntil;
+                        h.Combat.LastCompletedGrenadeThrowTime = now;
+                        h.Combat.AbortedThrowTargetPtr = IntPtr.Zero;
+                        h.Combat.AbortedThrowReevalUntil = 0f;
+                        h.Combat.NextGrenadeRetryAfterAbortTime = 0f;
                         h.Combat.RotateFireFrame.Frame = -1;
                         if (h.Ai != null)
                         {

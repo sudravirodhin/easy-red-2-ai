@@ -49,7 +49,7 @@ namespace EasyRed2HumanAI
     {
         public const string PluginGuid = "com.antigravity.easyred2.humanai";
         public const string PluginName = "Easy Red 2 - Battle Hardened";
-        public const string PluginVersion = "1.1.7";
+        public const string PluginVersion = "1.1.8";
 
         internal static Plugin Instance;
         internal static new ManualLogSource Log;
@@ -141,6 +141,7 @@ namespace EasyRed2HumanAI
             SafePatch(typeof(VeteranAndTacticsPatches.VehicleRepairTask_GetCoverPosition_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.VehicleRepairTask_IsReached_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.MovableVehicle_CanBeRepaired_Patch));
+            SafePatch(typeof(VeteranAndTacticsPatches.MovableVehicle_RepairPart_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.VehicleRepairTask_OnCoverReached_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Soldier_CoverPosition_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Squad_SendUnitsToCovers_Patch));
@@ -150,6 +151,7 @@ namespace EasyRed2HumanAI
             SafePatch(typeof(VeteranAndTacticsPatches.Soldier_Throw_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.SoldierAI_MortarTarget_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.KneeMortar_Use_Patch));
+            SafePatch(typeof(VeteranAndTacticsPatches.KneeMortar_Fire_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Explosion_CreateExplosion_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Bullet_BulletDamage_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.DeathPanel_ShowDeath_Patch));
@@ -172,6 +174,7 @@ namespace EasyRed2HumanAI
             SafePatch(typeof(VeteranAndTacticsPatches.Squad_SendUnitsToVehicle_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.SyncSoldier_SyncSay_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Squad_OrderLeaveVehicle_Patch));
+            SafePatch(typeof(VeteranAndTacticsPatches.InvokeOrder_OrderRepairVehicle_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Squad_OrderRepairVehicle_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Squad_GetMechanic_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.PlayerController_OpenOrdersMenu_Patch));
@@ -259,9 +262,12 @@ namespace EasyRed2HumanAI
             SafePatch(typeof(VeteranAndTacticsPatches.SquadSoldierLabel_BeginSpawnOnUnit_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.SyncSoldier_SetControlledByPlayer_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.PlayerController_SetPlayer_Patch));
+            SafePatch(typeof(VeteranAndTacticsPatches.PlayerController_SetPlayer_LightsOutGuard_Patch));
+            SafePatch(typeof(VeteranAndTacticsPatches.RespawnPanel_EnableRespawnPanel_Patch));
+            SafePatch(typeof(VeteranAndTacticsPatches.PlayerGUI_StartSquadSelection_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.MiniMapGUI_ShowPlayerList_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.PlayerGUI_RefreshSendAllOrSquadText_Patch));
-            SafePatch(typeof(VeteranAndTacticsPatches.Soldier_UseSyryngeCR_Patch));
+            SafePatch(typeof(VeteranAndTacticsPatches.Soldier_UseSyrynge_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.GameStatistics_OnAlliedRevived_Patch));
 
             // Bundle 6: Ballistics, Plane Audio De-Throbber & Battlefield Immersion
@@ -476,6 +482,7 @@ namespace EasyRed2HumanAI
                 SafePatch(typeof(VeteranAndTacticsPatches.VehiclePlane_FixedUpdate_Patch));
 
             ModCompat.EnsureBloodWorksV2BridgeArmed(_harmony, Log);
+            ModCompat.EnsureDeathScreenEffectBridgeArmed(_harmony, Log);
             ModCompat.RecordSmartDetourStats(_nativeDetoursInstalled, _smartDetourFallbacks, _skippedYieldedHotHooks);
 
             // HitchAutopsy Flight Recorder, Live Perf Overlay & Per-Bot JSONL Action Trace (all default OFF)

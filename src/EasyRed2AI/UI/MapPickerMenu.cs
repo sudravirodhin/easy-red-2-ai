@@ -34,7 +34,10 @@ namespace EasyRed2HumanAI
 
         private struct PickerCampaignEntry
         {
+            public string CampaignId;
             public string CampaignName;
+            public bool IsVanilla;
+            public bool IsOwned;
             public bool TopologySorted;
             public bool AllMetadataResolved;
             public List<PickerBattleEntry> Battles;
@@ -77,6 +80,60 @@ namespace EasyRed2HumanAI
         private static IntPtr _mpTransitionBannerOldBmPtr;
         private static int _mpTransitionBannerLastSec = -1;
         private static string _mpTransitionBannerCachedText = "";
+
+        internal static bool IsEligibleInstantActionCampaign(bool isVanilla, bool isOwned, string campaignId, string campaignName)
+        {
+            if (!isVanilla || !isOwned)
+                return false;
+
+            if (!string.IsNullOrEmpty(campaignId) &&
+                (string.Equals(campaignId, "conquest_gamemodes", StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(campaignId, "aberdeen_training", StringComparison.OrdinalIgnoreCase)))
+            {
+                return false;
+            }
+
+            if (!string.IsNullOrEmpty(campaignName) &&
+                (campaignName.IndexOf("Dynamic Operation", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 campaignName.IndexOf("Training", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 campaignName.IndexOf("Shooting Range", StringComparison.OrdinalIgnoreCase) >= 0))
+            {
+                return false;
+            }
+
+            return true;
+        }
+
+        internal static bool IsEligibleInstantActionBattle(string uniqueId, bool allowFullCampaignMode)
+        {
+            if (!allowFullCampaignMode || string.IsNullOrWhiteSpace(uniqueId))
+                return false;
+
+            if (uniqueId.StartsWith("VirtualTraining_", StringComparison.OrdinalIgnoreCase) ||
+                uniqueId.StartsWith("VirtualShootingRange_", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            return true;
+        }
+
+        internal static int SelectInstantActionCandidate(int candidateCount, int currentActiveIndex, int randomRoll)
+        {
+            if (candidateCount <= 0)
+                return -1;
+            if (candidateCount == 1)
+                return 0;
+
+            if (currentActiveIndex >= 0 && currentActiveIndex < candidateCount)
+            {
+                int span = candidateCount - 1;
+                int pick = ((randomRoll % span) + span) % span;
+                return pick >= currentActiveIndex ? pick + 1 : pick;
+            }
+
+            return ((randomRoll % candidateCount) + candidateCount) % candidateCount;
+        }
 
         private static string ResolveNextTransitionMapName(string fallback = null)
         {
@@ -400,13 +457,21 @@ namespace EasyRed2HumanAI
                 if (camp == null || camp.battles == null || camp.battles.Count == 0)
                     return;
 
+                string campId = camp.campaing_id ?? "";
                 string campName = camp.GetName();
                 if (string.IsNullOrEmpty(campName))
-                    campName = camp.campaing_id ?? $"Campaign #{fallbackIdx + 1}";
+                    campName = !string.IsNullOrEmpty(campId) ? campId : $"Campaign #{fallbackIdx + 1}";
                 if (!string.IsNullOrEmpty(prefix))
                     campName = $"{prefix} {campName}";
 
                 bool isVanillaCamp = string.IsNullOrEmpty(prefix);
+                bool isOwned = true;
+                if (isVanillaCamp)
+                {
+                    try { isOwned = ResourcesManager.OwnDLC(camp.needed_dlc); }
+                    catch { isOwned = true; }
+                }
+
                 List<PickerBattleEntry> bList = new List<PickerBattleEntry>(camp.battles.Count);
                 for (int j = 0; j < camp.battles.Count; j++)
                 {
@@ -435,7 +500,10 @@ namespace EasyRed2HumanAI
                 {
                     _mapPickerCampaigns.Add(new PickerCampaignEntry
                     {
+                        CampaignId = campId,
                         CampaignName = campName,
+                        IsVanilla = isVanillaCamp,
+                        IsOwned = isOwned,
                         TopologySorted = false,
                         AllMetadataResolved = false,
                         Battles = bList
@@ -2115,6 +2183,22 @@ namespace EasyRed2HumanAI
                 }
 
                 bool canControlMatch = !Photon.Pun.PhotonNetwork.InRoom || Photon.Pun.PhotonNetwork.IsMasterClient;
+
+                GUI.color = canControlMatch
+                    ? new Color(1.0f, 0.78f, 0.30f, 1.0f)
+                    : new Color(0.55f, 0.55f, 0.55f, 0.70f);
+                if (GUI.Button(new Rect(panelX + 476f, tabY, 174f, 24f), "Instant Action") && canControlMatch)
+                {
+                    TryTriggerInstantAction(launchNow: true, prog);
+                }
+
+                GUI.color = canControlMatch
+                    ? new Color(0.55f, 0.90f, 1.0f, 1.0f)
+                    : new Color(0.55f, 0.55f, 0.55f, 0.70f);
+                if (GUI.Button(new Rect(panelX + 658f, tabY, 182f, 24f), "Queue Instant Action") && canControlMatch)
+                {
+                    TryTriggerInstantAction(launchNow: false, prog);
+                }
                 GUI.color = canControlMatch
                     ? new Color(0.75f, 0.88f, 0.78f, 1.0f)
                     : new Color(1.0f, 0.65f, 0.55f, 1.0f);
@@ -2609,6 +2693,94 @@ namespace EasyRed2HumanAI
                 }
 
                 GUI.color = Color.white;
+            }
+
+            private static void TryTriggerInstantAction(bool launchNow, GameProgresses prog)
+            {
+                EnsureMapPickerCatalog();
+                GetActivePlayingBattleIdentifiers(out ActivePlayingBattleInfo active);
+
+                var candidates = new List<(int campIdx, string uniqueId)>(64);
+                int activeCandidateIdx = -1;
+
+                for (int cIdx = 0; cIdx < _mapPickerCampaigns.Count; cIdx++)
+                {
+                    PickerCampaignEntry camp = _mapPickerCampaigns[cIdx];
+                    if (!IsEligibleInstantActionCampaign(camp.IsVanilla, camp.IsOwned, camp.CampaignId, camp.CampaignName) ||
+                        camp.Battles == null)
+                    {
+                        continue;
+                    }
+
+                    for (int bIdx = 0; bIdx < camp.Battles.Count; bIdx++)
+                    {
+                        PickerBattleEntry b = camp.Battles[bIdx];
+                        bool allowFull = true;
+                        if (b.BattleRef != null)
+                        {
+                            try { allowFull = b.BattleRef.AllowFullCampaignMode(); }
+                            catch { allowFull = true; }
+                        }
+
+                        if (!IsEligibleInstantActionBattle(b.UniqueId, allowFull))
+                            continue;
+
+                        if (activeCandidateIdx < 0 && IsBattleEntryActive(in b, in active))
+                            activeCandidateIdx = candidates.Count;
+
+                        candidates.Add((cIdx, b.UniqueId));
+                    }
+                }
+
+                if (candidates.Count == 0)
+                {
+                    ShowToast("[Battle Hardened] No eligible vanilla campaign missions found for Instant Action.");
+                    return;
+                }
+
+                int roll = UnityEngine.Random.Range(0, int.MaxValue);
+                int chosenIdx = SelectInstantActionCandidate(candidates.Count, activeCandidateIdx, roll);
+                if (chosenIdx < 0 || chosenIdx >= candidates.Count)
+                    return;
+
+                int chosenCampIdx = candidates[chosenIdx].campIdx;
+                string chosenUid = candidates[chosenIdx].uniqueId;
+
+                StepResolveCampaignBattlesAtIndex(
+                    chosenCampIdx,
+                    startBattleOffset: 0,
+                    maxPerFrame: 999,
+                    budgetTicks: long.MaxValue,
+                    updateSelection: false);
+
+                PickerCampaignEntry chosenCamp = _mapPickerCampaigns[chosenCampIdx];
+                int sortedIdx = 0;
+                if (chosenCamp.Battles != null)
+                {
+                    for (int k = 0; k < chosenCamp.Battles.Count; k++)
+                    {
+                        if (string.Equals(chosenCamp.Battles[k].UniqueId, chosenUid, StringComparison.OrdinalIgnoreCase))
+                        {
+                            sortedIdx = k;
+                            break;
+                        }
+                    }
+                }
+
+                _selectedCampaignIdx = chosenCampIdx;
+                _campaignPage = chosenCampIdx / MapPickerRowsPerPage;
+                _selectedBattleIdx = sortedIdx;
+                _battlePage = sortedIdx / MapPickerRowsPerPage;
+                _mapPickerUserPickedBattle = true;
+
+                List<QueuedPickerEntry> campSeq = BuildCampaignFromIndexItems(chosenCamp.Battles, sortedIdx, prog, in active);
+                if (campSeq.Count == 0)
+                    return;
+
+                string labelSummary = campSeq.Count > 1
+                    ? $"Instant Action - {chosenCamp.CampaignName}: {campSeq[0].VisibleName} (+{campSeq.Count - 1})"
+                    : $"Instant Action - {chosenCamp.CampaignName}: {campSeq[0].VisibleName}";
+                ExecuteMapPickerLaunchOrQueue(campSeq, switchNow: launchNow, isCampaignFromHere: true, labelSummary);
             }
 
             private static void ExecuteMapPickerLaunchOrQueue(

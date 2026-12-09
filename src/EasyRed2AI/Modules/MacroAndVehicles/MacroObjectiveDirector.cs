@@ -1018,6 +1018,8 @@ namespace EasyRed2HumanAI
                     fb.NetDirectiveExpireTime = now + 26.0f;
                     fb.NetDirectiveTargetPos = flankTargetPos;
                     fb.NextHammerOrderTime = now + 28.0f;
+                    IntPtr fbTaskPtr = bestFlanker.currentTask != null ? bestFlanker.currentTask.Pointer : IntPtr.Zero;
+                    RecordPersistentFlankCorridor(ref fb, fbTaskPtr, sideSign >= 0f ? (sbyte)1 : (sbyte)-1, bestFlanker.Leader.transform.position, flankTargetPos, right, now);
                     _squadBlackboards[bestFlanker.Pointer] = fb;
                 }
                 GoapPinAndFlankCount++;
@@ -1153,6 +1155,8 @@ namespace EasyRed2HumanAI
                     ib.NetDirectiveExpireTime = now + 24.0f;
                     ib.NetDirectiveTargetPos = threatPos;
                     ib.NextHammerOrderTime = now + 28.0f;
+                    IntPtr ibTaskPtr = bestInterceptor.currentTask != null ? bestInterceptor.currentTask.Pointer : IntPtr.Zero;
+                    RecordPersistentFlankCorridor(ref ib, ibTaskPtr, sideSign >= 0f ? (sbyte)1 : (sbyte)-1, bestInterceptor.Leader.transform.position, threatPos, right, now);
                     _squadBlackboards[bestInterceptor.Pointer] = ib;
                 }
                 GoapPinAndFlankCount++;
@@ -1208,6 +1212,78 @@ namespace EasyRed2HumanAI
             }
 
             return CoordinatedCounterattackAction.DirectPush;
+        }
+
+        internal static bool ShouldReleaseStaleSectorCoverLocks(
+            bool taskChanged,
+            bool hasHumanPlayerInSquad,
+            bool explicitReleaseRequested)
+        {
+            return !hasHumanPlayerInSquad && (taskChanged || explicitReleaseRequested);
+        }
+
+        internal static bool EvaluateStagedCounterattackReassessment(
+            bool isConnectedToRadioNet,
+            bool supportStillAssignedToTarget,
+            int supportAliveCount,
+            int supportInitialAlive,
+            bool supportRecalledToGarrison,
+            float now,
+            float stageUntil)
+        {
+            if (now >= stageUntil)
+                return true;
+            if (!isConnectedToRadioNet)
+                return false;
+            if (!supportStillAssignedToTarget || supportRecalledToGarrison)
+                return true;
+            if (supportAliveCount <= 2)
+                return true;
+            if (supportInitialAlive >= 4 && supportAliveCount * 2 <= supportInitialAlive)
+                return true;
+            return false;
+        }
+
+        internal static bool ShouldKeepLastTwoSquadsRoleSticky(
+            int eligibleSquadCount,
+            bool candAlreadyGarrisoningTarget,
+            float currentGarrisonDistSq,
+            float challengerDistSq)
+        {
+            if (eligibleSquadCount > 2 || !candAlreadyGarrisoningTarget)
+                return false;
+            return !(challengerDistSq < 18.0f * 18.0f && currentGarrisonDistSq > 110.0f * 110.0f);
+        }
+
+        internal static bool IsTaskPtrRetiredFromPhase(
+            IntPtr taskPtr,
+            IntPtr[] activeTaskPtrs,
+            int activeCount)
+        {
+            if (taskPtr == IntPtr.Zero || activeTaskPtrs == null || activeCount <= 0)
+                return true;
+            for (int i = 0; i < activeCount; i++)
+            {
+                if (activeTaskPtrs[i] == taskPtr)
+                    return false;
+            }
+            return true;
+        }
+
+        internal static bool IsSquadUnavailableForHqReinforcement(
+            bool fullySpawned,
+            bool anyMemberInTransportOrTransition,
+            bool leaderCannotGiveOrdersOrMove,
+            bool hasScriptedHoldFire,
+            bool isPlayerSquad,
+            bool isVehicleCrew)
+        {
+            return !fullySpawned ||
+                   anyMemberInTransportOrTransition ||
+                   leaderCannotGiveOrdersOrMove ||
+                   hasScriptedHoldFire ||
+                   isPlayerSquad ||
+                   isVehicleCrew;
         }
 
         internal static bool ShouldUseAllLostRallyFocus(
@@ -1277,16 +1353,127 @@ namespace EasyRed2HumanAI
             return false;
         }
 
+        private static IntPtr _lastObservedBattlePhasePtr;
+        private static int _lastObservedObjectiveSetHash;
+        private static readonly IntPtr[] _reusableActiveTaskArray = new IntPtr[32];
+        private static int _reusableActiveTaskCount;
+        private static readonly List<IntPtr> _reusableRetiredGarrisonKeys = new List<IntPtr>(16);
+
+        private static void ReleaseStaleSectorCoverLocksForSquad(Squad sq, Vector3 newTargetPos, float keepRadius)
+        {
+            if (sq == null || sq.Pointer == IntPtr.Zero || AiCore.HasAnyHumanPlayerInSquad(sq) || sq.units == null)
+                return;
+
+            var units = sq.units;
+            int uCount = units.Count;
+            float keepSq = keepRadius > 0f ? keepRadius * keepRadius : -1f;
+
+            for (int i = 0; i < uCount; i++)
+            {
+                Soldier u = units[i];
+                if (u == null ||
+                    u.Pointer == IntPtr.Zero ||
+                    !u.IsAlive ||
+                    !u.IsAI() ||
+                    !AiCore.IsLocallyOwnedBot(u) ||
+                    AiCore.IsSoldierInVehicleOrTransition(u))
+                {
+                    continue;
+                }
+
+                AiCore.SoldierFastHandles h = AiCore.GetOrCreateSoldierHandles(u);
+                if (h == null || h.Tr == null)
+                    continue;
+
+                AiCore.CachedDestKind dk = AiCore.ResolveTargetDestination(h);
+                if (dk == AiCore.CachedDestKind.VehicleRepair || dk == AiCore.CachedDestKind.MedicHeal)
+                    continue;
+
+                bool isStale = keepSq < 0f || (h.Tr.position - newTargetPos).sqrMagnitude > keepSq;
+                if (!isStale && dk == AiCore.CachedDestKind.CombatCover && h.CachedCover != null)
+                {
+                    isStale = (h.CachedCover.GetCoverPosition() - newTargetPos).sqrMagnitude > keepSq;
+                }
+
+                if (!isStale)
+                    continue;
+
+                h.Stance.CoverSettledUntil = 0f;
+                h.Stance.LocalCoverProtectedUntil = 0f;
+                h.Stance.SettledCoverPtr = IntPtr.Zero;
+                AiCore.ReleaseCoverReservation(u.Pointer);
+                if (u.HasDestinationAssigned &&
+                    (dk == AiCore.CachedDestKind.CombatCover || dk == AiCore.CachedDestKind.DestinationWithoutCover) &&
+                    !_assignedEmplacementVehicle.ContainsKey(u.Pointer))
+                {
+                    u.CoverPosition(null);
+                }
+            }
+        }
+
+        private static bool IsSquadAnyMemberInTransportOrTransition(Squad sq)
+        {
+            if (sq == null || sq.units == null)
+                return false;
+            var units = sq.units;
+            int uCount = units.Count;
+            for (int i = 0; i < uCount; i++)
+            {
+                Soldier u = units[i];
+                if (u != null && u.Pointer != IntPtr.Zero && u.IsAlive && AiCore.IsSoldierInVehicleOrTransition(u))
+                    return true;
+            }
+            return false;
+        }
+
+        private static bool IsSquadUnloadingOrScripted(Squad sq, ref AiCore.SquadSnapshot sqSnap)
+        {
+            if (sq == null || sq.Pointer == IntPtr.Zero)
+                return true;
+
+            Soldier leader = sqSnap.Leader;
+            bool leaderCantCommand = leader == null ||
+                                     leader.dontLeaveVehicle ||
+                                     (leader.Params != null && (!leader.Params.canGiveOrders || !leader.Params.canMove));
+            bool hasAiCovert = _squadBlackboards.TryGetValue(sqSnap.Ptr, out SquadBlackboard sb) && sb.IsAiCovertHoldFireActive;
+            bool scriptedHold = sq.HoldFire && !hasAiCovert;
+
+            bool anyInVehicleOrTrans = leader != null && AiCore.IsSoldierInVehicleOrTransition(leader);
+            if (!anyInVehicleOrTrans && sqSnap.UnitCount > 0)
+            {
+                var soldiers = AiCore.WorldSoldiers;
+                int uStart = Math.Max(0, sqSnap.UnitStartIndex);
+                int uEnd = Math.Min(AiCore.WorldSoldierCount, uStart + sqSnap.UnitCount);
+                for (int uIdx = uStart; uIdx < uEnd; uIdx++)
+                {
+                    ref AiCore.SoldierSnapshot us = ref soldiers[uIdx];
+                    if (us.IsOnVehicle || (us.Ref != null && AiCore.IsSoldierInVehicleOrTransition(us.Ref)))
+                    {
+                        anyInVehicleOrTrans = true;
+                        break;
+                    }
+                }
+            }
+
+            return IsSquadUnavailableForHqReinforcement(
+                fullySpawned: sq.fullySpawned,
+                anyMemberInTransportOrTransition: anyInVehicleOrTrans,
+                leaderCannotGiveOrdersOrMove: leaderCantCommand,
+                hasScriptedHoldFire: scriptedHold,
+                isPlayerSquad: sqSnap.IsPlayerInSquad,
+                isVehicleCrew: sqSnap.IsVehicleCrew);
+        }
+
         private static bool IsSquadEligibleForCoordinatedCounterattack(Squad sq, float now)
         {
-            if (sq == null || sq.Pointer == IntPtr.Zero || AiCore.HasAnyHumanPlayerInSquad(sq))
+            if (sq == null || sq.Pointer == IntPtr.Zero || AiCore.HasAnyHumanPlayerInSquad(sq) || !sq.fullySpawned)
                 return false;
             Soldier leader = sq.Leader;
-            if (leader == null || !leader.IsAlive || !AiCore.IsLocallyOwnedBot(leader))
+            if (leader == null || !leader.IsAlive || !AiCore.IsLocallyOwnedBot(leader) || leader.dontLeaveVehicle)
                 return false;
             if (leader.Params != null && (!leader.Params.canGiveOrders || !leader.Params.canMove))
                 return false;
-            if (sq.isChargeSquad || sq.InChargeTime())
+            if (sq.isChargeSquad || sq.InChargeTime() || IsSquadAnyMemberInTransportOrTransition(sq))
                 return false;
             if (IsSquadActivelyRetreating(sq.Pointer, now) ||
                 IsSquadLockedInCloseFirefight(sq) ||
@@ -1429,6 +1616,8 @@ namespace EasyRed2HumanAI
 
                 bool hasInbound = false;
                 float minReinforcementGap = float.MaxValue;
+                IntPtr bestSupportSqPtr = IntPtr.Zero;
+                int bestSupportAlive = 0;
                 for (int r = 0; r < eligibleSquads.Count; r++)
                 {
                     if (r == s) continue;
@@ -1436,6 +1625,8 @@ namespace EasyRed2HumanAI
                     if (other == null || other.Pointer == IntPtr.Zero || (garrisonSquads != null && garrisonSquads.Contains(other.Pointer)))
                         continue;
                     if (other.currentTask == null || other.currentTask.Pointer != curTaskPtr)
+                        continue;
+                    if (!IsSquadEligibleForCoordinatedCounterattack(other, now))
                         continue;
                     if (other.Leader == null || !other.Leader.IsAlive || other.Leader.transform == null)
                         continue;
@@ -1446,7 +1637,11 @@ namespace EasyRed2HumanAI
                         hasInbound = true;
                         float gap = Vector3.Distance(leaderPos, other.Leader.transform.position);
                         if (gap < minReinforcementGap)
+                        {
                             minReinforcementGap = gap;
+                            bestSupportSqPtr = other.Pointer;
+                            bestSupportAlive = other.units != null ? other.units.Count : 0;
+                        }
                     }
                 }
 
@@ -1464,6 +1659,37 @@ namespace EasyRed2HumanAI
                     now,
                     b.CounterattackStageUntil,
                     urgent);
+
+                if (wasStaging && action == CoordinatedCounterattackAction.StageForReinforcements && b.CounterattackSupportSquadPtr != IntPtr.Zero)
+                {
+                    bool supStillAssigned = false;
+                    int supAliveNow = 0;
+                    bool supRecalled = garrisonSquads != null && garrisonSquads.Contains(b.CounterattackSupportSquadPtr);
+                    var wSquads = AiCore.WorldSquads;
+                    int wSqCount = AiCore.WorldSquadCount;
+                    for (int ws = 0; ws < wSqCount; ws++)
+                    {
+                        if (wSquads[ws].Ptr == b.CounterattackSupportSquadPtr)
+                        {
+                            supAliveNow = wSquads[ws].UnitCount;
+                            Squad sRef = wSquads[ws].Ref;
+                            supStillAssigned = sRef != null && sRef.currentTask != null && sRef.currentTask.Pointer == curTaskPtr;
+                            break;
+                        }
+                    }
+
+                    if (EvaluateStagedCounterattackReassessment(
+                        isConnectedToRadioNet: IsSquadConnectedToRadioNet(sq),
+                        supportStillAssignedToTarget: supStillAssigned,
+                        supportAliveCount: supAliveNow,
+                        supportInitialAlive: b.CounterattackSupportInitialAlive,
+                        supportRecalledToGarrison: supRecalled,
+                        now: now,
+                        stageUntil: b.CounterattackStageUntil))
+                    {
+                        action = CoordinatedCounterattackAction.ReleaseLaunch;
+                    }
+                }
 
                 if (action == CoordinatedCounterattackAction.StageForReinforcements)
                 {
@@ -1489,6 +1715,8 @@ namespace EasyRed2HumanAI
                         b.CounterattackTargetTaskPtr = curTaskPtr;
                         b.CounterattackStageAnchor = stageSpot;
                         b.CounterattackStageUntil = now + 15.0f;
+                        b.CounterattackSupportSquadPtr = bestSupportSqPtr;
+                        b.CounterattackSupportInitialAlive = bestSupportAlive;
                         _squadBlackboards[sq.Pointer] = b;
 
                         try
@@ -1523,6 +1751,8 @@ namespace EasyRed2HumanAI
                     b.IsStagingCounterattack = false;
                     b.CounterattackStageUntil = 0f;
                     b.CounterattackTargetTaskPtr = IntPtr.Zero;
+                    b.CounterattackSupportSquadPtr = IntPtr.Zero;
+                    b.CounterattackSupportInitialAlive = 0;
                     _squadBlackboards[sq.Pointer] = b;
                     AssignAiSquadMacroTask(sq, targetObj, now, 45.0f, releaseStaleCovers: true);
                     if (VisionConfig.DebugLogging.Value)
@@ -1550,6 +1780,91 @@ namespace EasyRed2HumanAI
 
             float now = AiCore.FastTime;
             UpdateObjectiveAttritionTelemetry(activeObjectives, now);
+
+            // Workstream D (#34): Detect BattlePhase transitions & retired objectives and sweep stale phase state cleanly.
+            IntPtr phasePtr = (phase != null && phase.Pointer != IntPtr.Zero) ? phase.Pointer : IntPtr.Zero;
+            int objHash = activeObjectives.Count;
+            _reusableActiveTaskCount = 0;
+            for (int i = 0; i < activeObjectives.Count; i++)
+            {
+                MissionObjective ao = activeObjectives[i];
+                if (ao != null && ao.missionTask != null && ao.missionTask.Pointer != IntPtr.Zero)
+                {
+                    IntPtr tp = ao.missionTask.Pointer;
+                    objHash = (objHash * 397) ^ tp.GetHashCode();
+                    if (_reusableActiveTaskCount < _reusableActiveTaskArray.Length)
+                        _reusableActiveTaskArray[_reusableActiveTaskCount++] = tp;
+                }
+            }
+            if (phasePtr != _lastObservedBattlePhasePtr || objHash != _lastObservedObjectiveSetHash)
+            {
+                _lastObservedBattlePhasePtr = phasePtr;
+                _lastObservedObjectiveSetHash = objHash;
+
+                if (_garrisonAssignedObjectiveBySquad.Count > 0)
+                {
+                    _reusableRetiredGarrisonKeys.Clear();
+                    foreach (var kv in _garrisonAssignedObjectiveBySquad)
+                    {
+                        if (IsTaskPtrRetiredFromPhase(kv.Value, _reusableActiveTaskArray, _reusableActiveTaskCount))
+                            _reusableRetiredGarrisonKeys.Add(kv.Key);
+                    }
+                    for (int k = 0; k < _reusableRetiredGarrisonKeys.Count; k++)
+                        _garrisonAssignedObjectiveBySquad.Remove(_reusableRetiredGarrisonKeys[k]);
+                    _reusableRetiredGarrisonKeys.Clear();
+                }
+
+                for (int pIdx = _pendingMacroSquadOrders.Count - 1; pIdx >= 0; pIdx--)
+                {
+                    if (IsTaskPtrRetiredFromPhase(_pendingMacroSquadOrders[pIdx].ExpectedTaskPtr, _reusableActiveTaskArray, _reusableActiveTaskCount))
+                        _pendingMacroSquadOrders.RemoveAt(pIdx);
+                }
+
+                var wSquadsPhase = AiCore.WorldSquads;
+                for (int sIdx = 0; sIdx < sqCount; sIdx++)
+                {
+                    ref AiCore.SquadSnapshot ss = ref wSquadsPhase[sIdx];
+                    if (ss.Ptr == IntPtr.Zero || ss.IsPlayerInSquad || ss.Ref == null)
+                        continue;
+
+                    if (_squadBlackboards.TryGetValue(ss.Ptr, out SquadBlackboard sbPhase))
+                    {
+                        bool modSb = false;
+                        if (sbPhase.IsStagingCounterattack &&
+                            IsTaskPtrRetiredFromPhase(sbPhase.CounterattackTargetTaskPtr, _reusableActiveTaskArray, _reusableActiveTaskCount))
+                        {
+                            sbPhase.IsStagingCounterattack = false;
+                            sbPhase.CounterattackStageUntil = 0f;
+                            sbPhase.CounterattackTargetTaskPtr = IntPtr.Zero;
+                            sbPhase.CounterattackSupportSquadPtr = IntPtr.Zero;
+                            sbPhase.CounterattackSupportInitialAlive = 0;
+                            modSb = true;
+                        }
+                        if (sbPhase.HasPersistentFlankCorridor &&
+                            IsTaskPtrRetiredFromPhase(sbPhase.FlankCorridorTaskPtr, _reusableActiveTaskArray, _reusableActiveTaskCount))
+                        {
+                            sbPhase.HasPersistentFlankCorridor = false;
+                            sbPhase.FlankCorridorInterruptedByContact = false;
+                            sbPhase.FlankCorridorTaskPtr = IntPtr.Zero;
+                            modSb = true;
+                        }
+                        if (modSb)
+                            _squadBlackboards[ss.Ptr] = sbPhase;
+                    }
+
+                    if (ss.Ref.currentTask != null &&
+                        ss.Ref.currentTask.Pointer != IntPtr.Zero &&
+                        IsTaskPtrRetiredFromPhase(ss.Ref.currentTask.Pointer, _reusableActiveTaskArray, _reusableActiveTaskCount) &&
+                        IsSquadConnectedToRadioNet(ss.Ref))
+                    {
+                        _squadTaskCommittedUntil.Remove(ss.Ptr);
+                        ReleaseStaleSectorCoverLocksForSquad(ss.Ref, ss.RefPos, 0f);
+                    }
+                }
+
+                if (VisionConfig.DebugLogging.Value)
+                    AiCore.LogDebug("HqPhaseClean", $"Phase transition swept stale HQ orders/locks (activeObjs:{_reusableActiveTaskCount}).", 3.0f);
+            }
 
             var squadsByFaction = _reusableSquadsByFaction;
             var playerSquadsByFaction = _reusablePlayerSquadsByFaction;
@@ -1607,7 +1922,7 @@ namespace EasyRed2HumanAI
                     continue;
                 }
 
-                if (leader.Params != null && (!leader.Params.canGiveOrders || !leader.Params.canMove))
+                if (IsSquadUnloadingOrScripted(sq, ref sqSnap))
                 {
                     _garrisonAssignedObjectiveBySquad.Remove(sqSnap.Ptr);
                     continue;
@@ -1722,6 +2037,30 @@ namespace EasyRed2HumanAI
                         Vector3 objPos = heldObj.GetTaskPosition();
                         Squad bestSquad = null;
                         float bestScore = float.MaxValue;
+                        float minChallengerDistSq = float.MaxValue;
+                        Squad incumbentGarrisonSq = null;
+                        float incumbentDistSq = float.MaxValue;
+                        if (eligibleSquads.Count == 2)
+                        {
+                            for (int sIdx = 0; sIdx < eligibleSquads.Count; sIdx++)
+                            {
+                                Squad cand2 = eligibleSquads[sIdx];
+                                if (assignedGarrisonSquads.Contains(cand2.Pointer))
+                                    continue;
+                                bool alrGar = (_garrisonAssignedObjectiveBySquad.TryGetValue(cand2.Pointer, out IntPtr curT2) && curT2 == heldTaskPtr) ||
+                                              (cand2.currentTask != null && cand2.currentTask.Pointer == heldTaskPtr);
+                                float cdSq = (cand2.Leader.transform.position - objPos).sqrMagnitude;
+                                if (alrGar)
+                                {
+                                    incumbentGarrisonSq = cand2;
+                                    incumbentDistSq = cdSq;
+                                }
+                                else if (cdSq < minChallengerDistSq)
+                                {
+                                    minChallengerDistSq = cdSq;
+                                }
+                            }
+                        }
 
                         for (int sIdx = 0; sIdx < eligibleSquads.Count; sIdx++)
                         {
@@ -1733,6 +2072,14 @@ namespace EasyRed2HumanAI
                                 (_garrisonAssignedObjectiveBySquad.TryGetValue(cand.Pointer, out IntPtr curTaskPtr) && curTaskPtr == heldTaskPtr) ||
                                 (cand.currentTask != null && cand.currentTask.Pointer == heldTaskPtr);
 
+                            if (eligibleSquads.Count == 2 &&
+                                incumbentGarrisonSq != null &&
+                                cand.Pointer != incumbentGarrisonSq.Pointer &&
+                                ShouldKeepLastTwoSquadsRoleSticky(eligibleSquads.Count, true, incumbentDistSq, minChallengerDistSq))
+                            {
+                                continue;
+                            }
+
                             // Never yank a squad that is already committed to attacking an active unheld objective,
                             // locked in an active close firefight, or contains the human player back to rear garrison duty!
                             if (!alreadyOnThisGarrison &&
@@ -1743,7 +2090,7 @@ namespace EasyRed2HumanAI
                             // Strong continuity bonus if this squad is already garrisoning this objective
                             if (alreadyOnThisGarrison)
                             {
-                                dSq *= 0.25f;
+                                dSq *= (eligibleSquads.Count <= 2 ? 0.04f : 0.25f);
                             }
 
                             if (dSq < bestScore)
@@ -2063,6 +2410,40 @@ namespace EasyRed2HumanAI
                     if (unheldObjectives.Count >= 2 && eligibleSquads.Count >= 2)
                     {
                         TryExecuteTeamNetAttritionPivot(faction, bd, unheldObjectives, eligibleSquads, null, now);
+                    }
+                }
+            }
+
+            // Expire local counterattack staging timers cleanly for CUT OFF squads without peeking at remote support losses
+            for (int s = 0; s < sqCount; s++)
+            {
+                ref AiCore.SquadSnapshot sqSnap = ref worldSquads[s];
+                if (sqSnap.Ptr == IntPtr.Zero || sqSnap.IsPlayerInSquad || sqSnap.Ref == null || !sqSnap.LeaderIsAlive)
+                    continue;
+                if (_squadBlackboards.TryGetValue(sqSnap.Ptr, out SquadBlackboard cb) &&
+                    cb.IsStagingCounterattack &&
+                    now >= cb.CounterattackStageUntil &&
+                    !IsSquadConnectedToRadioNet(sqSnap.Ref))
+                {
+                    cb.IsStagingCounterattack = false;
+                    cb.CounterattackStageUntil = 0f;
+                    IntPtr relPtr = cb.CounterattackTargetTaskPtr;
+                    cb.CounterattackTargetTaskPtr = IntPtr.Zero;
+                    cb.CounterattackSupportSquadPtr = IntPtr.Zero;
+                    cb.CounterattackSupportInitialAlive = 0;
+                    _squadBlackboards[sqSnap.Ptr] = cb;
+
+                    if (relPtr != IntPtr.Zero && !AiCore.IsAnyHumanPlayerSoldier(sqSnap.Leader) && AiCore.IsLocallyOwnedBot(sqSnap.Leader))
+                    {
+                        for (int o = 0; o < activeObjectives.Count; o++)
+                        {
+                            MissionObjective mObj = activeObjectives[o];
+                            if (mObj != null && mObj.missionTask != null && mObj.missionTask.Pointer == relPtr)
+                            {
+                                AssignAiSquadMacroTask(sqSnap.Ref, mObj, now, 45.0f, releaseStaleCovers: true);
+                                break;
+                            }
+                        }
                     }
                 }
             }
@@ -2604,19 +2985,34 @@ namespace EasyRed2HumanAI
 
             IntPtr newTaskPtr = obj.missionTask.Pointer;
             bool changed = sq.currentTask == null || sq.currentTask.Pointer != newTaskPtr;
+            bool shouldReleaseCovers = ShouldReleaseStaleSectorCoverLocks(
+                changed,
+                AiCore.HasAnyHumanPlayerInSquad(sq),
+                releaseStaleCovers);
             bool needsGarrisonHold = isGarrisonHold && !IsSquadProperlyHoldingGarrison(sq, obj, newTaskPtr);
             SquadTask squadTask = obj.missionTask.Cast<SquadTask>();
             sq.currentTask = squadTask;
             _squadTaskCommittedUntil[sq.Pointer] = now + (AiCore.HasAnyHumanPlayerInSquad(sq) ? Mathf.Max(commitDuration, 65.0f) : commitDuration);
 
+            if (shouldReleaseCovers)
+            {
+                float keepRad = Mathf.Max(22.0f, squadTask.GetTaskAreaRadius() + 6.0f);
+                ReleaseStaleSectorCoverLocksForSquad(sq, squadTask.GetTaskDestination(), keepRad);
+            }
+
             if (_squadBlackboards.TryGetValue(sq.Pointer, out SquadBlackboard clrBoard) &&
-                (clrBoard.IsOuterScreenSquad || clrBoard.IsStagingCounterattack))
+                (clrBoard.IsOuterScreenSquad || clrBoard.IsStagingCounterattack || (changed && clrBoard.HasPersistentFlankCorridor)))
             {
                 clrBoard.IsOuterScreenSquad = false;
                 clrBoard.OuterScreenUntil = 0f;
                 clrBoard.IsStagingCounterattack = false;
                 clrBoard.CounterattackStageUntil = 0f;
                 clrBoard.CounterattackTargetTaskPtr = IntPtr.Zero;
+                if (changed)
+                {
+                    clrBoard.HasPersistentFlankCorridor = false;
+                    clrBoard.FlankCorridorInterruptedByContact = false;
+                }
                 _squadBlackboards[sq.Pointer] = clrBoard;
             }
 
@@ -2652,13 +3048,13 @@ namespace EasyRed2HumanAI
                     RemovePendingMacroSquadOrder(sq.Pointer);
                     try
                     {
-                        ExecuteMacroSquadTaskOrder(sq, sq.Leader, squadTask, releaseStaleCovers, isGarrisonHold);
+                        ExecuteMacroSquadTaskOrder(sq, sq.Leader, squadTask, releaseStaleCovers || shouldReleaseCovers, isGarrisonHold);
                     }
                     catch { }
                 }
                 else
                 {
-                    EnqueuePendingMacroSquadOrder(sq, newTaskPtr, now, releaseStaleCovers, isGarrisonHold);
+                    EnqueuePendingMacroSquadOrder(sq, newTaskPtr, now, releaseStaleCovers || shouldReleaseCovers, isGarrisonHold);
                 }
             }
 

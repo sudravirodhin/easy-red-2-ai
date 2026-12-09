@@ -584,6 +584,8 @@ namespace EasyRed2HumanAI
             public bool HadRadioLink;
             public bool MiaStamped;
             public EmergentEngine.Tier2SquadDirective EmergentDirective;
+            public float DirectiveCommitUntil;
+            public float LastThreatSeenTime;
             public List<SimSoldier> Members = new List<SimSoldier>(8);
         }
 
@@ -1003,6 +1005,8 @@ namespace EasyRed2HumanAI
             var intents = useEmergent ? new[] { new EmergentEngine.IntentBoard(), new EmergentEngine.IntentBoard() } : null;
             float[] sideDesperation = new float[2];
             var lastSideLever = new EmergentEngine.Tier3NetLever[2];
+            var sideSmoothedHeat = new float[2];
+            var sideLeverCommitUntil = new float[2];
 
             string scLocLower = ((sc.Campaign ?? "") + " " + (sc.BattleName ?? "")).ToLowerInvariant();
             string scMapLower = sc.Map.ToString().ToLowerInvariant();
@@ -1559,7 +1563,20 @@ namespace EasyRed2HumanAI
                                     IsGyokusaiOrFinalStand = isTrueGyokusai,
                                     SectorDesperationBias = sideDesperation[sq.Side]
                                 };
-                                var t2Dec = EmergentEngine.EvaluateTier2Squad(in t2Inp, in prof);
+                                if (sq.Board.HasActiveThreat && !onBeachSurf)
+                                    sq.LastThreatSeenTime = now;
+                                bool hadRecentThreat = (sq.Board.HasActiveThreat && !onBeachSurf) ||
+                                                       (sq.LastThreatSeenTime > 0f && (now - sq.LastThreatSeenTime) <= 4.0f);
+                                var t2Cand = EmergentEngine.EvaluateTier2Squad(in t2Inp, in prof);
+                                var t2Dec = EmergentEngine.ApplyTier2DirectiveHysteresis(
+                                    sq.EmergentDirective,
+                                    sq.DirectiveCommitUntil,
+                                    hadRecentThreat,
+                                    in t2Cand,
+                                    in t2Inp,
+                                    in prof,
+                                    now,
+                                    out sq.DirectiveCommitUntil);
                                 sq.EmergentDirective = t2Dec.Directive;
                                 if (t2Dec.Directive == EmergentEngine.Tier2SquadDirective.BalkNeedSupport)
                                 {
@@ -1646,6 +1663,11 @@ namespace EasyRed2HumanAI
                         for (int sIdx = 0; sIdx < 2; sIdx++)
                         {
                             if (t3Active[sIdx] <= 0) continue;
+                            float rawHeatS = Mathf.Clamp01(t3Heat[sIdx] / t3Active[sIdx]);
+                            float smoothHeatS = sideSmoothedHeat[sIdx] <= 0f
+                                ? rawHeatS
+                                : Mathf.Lerp(sideSmoothedHeat[sIdx], rawHeatS, 0.25f);
+                            sideSmoothedHeat[sIdx] = smoothHeatS;
                             var profS = VeteranAndTacticsPatches.GetFactionCommandProfile(t3Fac[sIdx]);
                             var t3Inp = new EmergentEngine.Tier3NetInput
                             {
@@ -1653,7 +1675,7 @@ namespace EasyRed2HumanAI
                                 ActiveSquads = t3Active[sIdx],
                                 BalkingSquads = t3Balk[sIdx],
                                 MiaSilentTimeouts = t3Mia[sIdx],
-                                LaneHarmHeat = Mathf.Clamp01(t3Heat[sIdx] / t3Active[sIdx]),
+                                LaneHarmHeat = smoothHeatS,
                                 EnemyRelief = Mathf.Clamp01(t3Rel[sIdx] / t3Active[sIdx]),
                                 TicketRatio01 = t3MinTickets[sIdx],
                                 CriticalObjectiveThreat01 = Mathf.Max(t3MaxDefCap[sIdx], t3Balk[sIdx] > 0 ? 0.55f : 0.25f),
@@ -1664,11 +1686,17 @@ namespace EasyRed2HumanAI
                                 AtAssetsAvailable = true,
                                 InfantryBlockedByArmor = t3ArmorBlock[sIdx],
                                 AlternativeFlankOpen = true,
-                                FreshSpawnNeedsStaging = (t3Heat[sIdx] / t3Active[sIdx]) >= 0.45f,
+                                FreshSpawnNeedsStaging = smoothHeatS >= 0.45f,
                                 HasCollapsingFriendlyCap = t3Collapsing[sIdx],
                                 HasShreddedEncircledSquad = t3Balk[sIdx] >= 2
                             };
-                            var t3Dec = EmergentEngine.EvaluateTier3Net(in t3Inp, in profS);
+                            var t3Dec = EmergentEngine.EvaluateTier3NetWithHysteresis(
+                                in t3Inp,
+                                in profS,
+                                lastSideLever[sIdx],
+                                sideLeverCommitUntil[sIdx],
+                                now,
+                                out sideLeverCommitUntil[sIdx]);
                             sideDesperation[sIdx] = t3Dec.SectorDesperationBias;
                             if (t3Dec.PrimaryLever != lastSideLever[sIdx])
                             {
@@ -2704,7 +2732,7 @@ namespace EasyRed2HumanAI
             long qAdvTotal = 0, qAdvProg = 0, qAdvDied = 0, qAdvStall = 0;
             long qFlkTotal = 0, qFlkProg = 0, qFlkDied = 0, qFlkStall = 0;
             long qSmoke = 0, qFrag = 0, qMedHeal = 0, qResup = 0, qWasted = 0;
-            double minConqBuf = 1.0, sumDiv = 0;
+            double minConqBuf = 1.0, sumDiv = 0, totalBattleMin = 0;
             var allIssues = new List<BattleIssueSample>();
             var byMode = new Dictionary<SimGameMode, (int count, int inv, int def, int st)>();
 
@@ -2738,6 +2766,7 @@ namespace EasyRed2HumanAI
                 emReliefStamps += r.EmergentEnemyReliefStamps;
                 emMiaTimeouts += r.EmergentMiaTimeouts;
                 emT3Levers += r.EmergentTier3Levers;
+                totalBattleMin += Math.Max(0f, r.DurationSec - 10.0f) / 60.0;
                 qTotalDeaths += r.QualTotalDeaths;
                 qDeathsInCover += r.QualDeathsInCover;
                 qDeathsInOpen += r.QualDeathsInOpen;
@@ -2879,7 +2908,8 @@ namespace EasyRed2HumanAI
                 Console.WriteLine($"   * T1 Actions    : SeekCover={emActions[(int)EmergentEngine.EmergentActionId.SeekCover]:N0} | Engage={emActions[(int)EmergentEngine.EmergentActionId.HoldAndFight]:N0} | Advance={emActions[(int)EmergentEngine.EmergentActionId.AdvanceObjective]:N0} | Flank={emActions[(int)EmergentEngine.EmergentActionId.FlankManeuver]:N0} | Suppress={emActions[(int)EmergentEngine.EmergentActionId.SuppressPin]:N0} | Smoke={emActions[(int)EmergentEngine.EmergentActionId.PopSmoke]:N0}");
                 Console.WriteLine($"   * T1 Support/CQB: Bandage={emActions[(int)EmergentEngine.EmergentActionId.SelfBandage]:N0} | Frag={emActions[(int)EmergentEngine.EmergentActionId.FragFlush]:N0} | Resupply={emActions[(int)EmergentEngine.EmergentActionId.ResupplyAmmo]:N0} | Fallback={emActions[(int)EmergentEngine.EmergentActionId.FallbackRegroup]:N0} | CQB={emActions[(int)EmergentEngine.EmergentActionId.CloseBreach]:N0} | Medic={emActions[(int)EmergentEngine.EmergentActionId.MedicHeal]:N0} | Vehicle={vehTotal:N0}");
                 Console.WriteLine($"   * Fast Reflexes : DoorCas={emReflex[(int)EmergentEngine.EmergentReflexKind.DoorwayFreshCasualty]:N0} | HeavyFire={emReflex[(int)EmergentEngine.EmergentReflexKind.SuddenPenetratingFire]:N0} | CQB={emReflex[(int)EmergentEngine.EmergentReflexKind.PointBlankAmbush]:N0} | BleedCov={emReflex[(int)EmergentEngine.EmergentReflexKind.LethalBleedExposed]:N0} | Acoust={emReflex[(int)EmergentEngine.EmergentReflexKind.CloseAcousticAlert]:N0} | Prereqs={emPrereqChains:N0} (UnsafeRej:{emUnsafeRejects:N0})");
-                Console.WriteLine($"   * Shared Net    : DangerStamps={emDangerStamps:N0} | EnemyRelief={emReliefStamps:N0} | MIA_Timeouts={emMiaTimeouts:N0} | T3_LeverSwitches={emT3Levers:N0}");
+                double t3FlipsPerSideMin = totalBattleMin > 0.01 ? (emT3Levers / (2.0 * totalBattleMin)) : 0.0;
+                Console.WriteLine($"   * Shared Net    : DangerStamps={emDangerStamps:N0} | EnemyRelief={emReliefStamps:N0} | MIA_Timeouts={emMiaTimeouts:N0} | T3_LeverSwitches={emT3Levers:N0} ({t3FlipsPerSideMin:F2}/side-min across {totalBattleMin:F1}m)");
             }
 
             double qPlausiblePct = qTotalDeaths > 0 ? ((qTotalDeaths - qRedFlagDeaths) * 100.0 / qTotalDeaths) : 100.0;
@@ -2955,8 +2985,9 @@ namespace EasyRed2HumanAI
             {
                 opBalanceFail = opMode.inv < opMode.count * 0.35 || opMode.def < opMode.count * 0.15;
             }
+            bool t3ChurnFail = useEmergent && totalBattleMin > 1.0 && (emT3Levers / (2.0 * totalBattleMin)) > 2.0;
             bool fail = thrash > 0 || crisisFall > 0 || bad2Step > 0 || stuck > 0 || slBug > 0 || docBug > 0 || frozen > 0 || prisCrewBug > 0 ||
-                        detMatched != detChecked || (seeds >= 2 && railroadedTrios > 0) || stalemateGateFail || opBalanceFail;
+                        t3ChurnFail || detMatched != detChecked || (seeds >= 2 && railroadedTrios > 0) || stalemateGateFail || opBalanceFail;
             Console.WriteLine(fail ? " RESULT: FAILED (Loss Model detected issues above gate)" : " RESULT: PASSED (0 Loss Events | 100% Determinism | Healthy Emergence)");
             Console.WriteLine("===================================================================================");
             return (fail && !noGate) ? 1 : 0;

@@ -778,6 +778,8 @@ namespace EasyRed2HumanAI
             public bool NeedsTrackOrEngineRepair;
             public float PrereqBlockedUntil;
             public byte PrereqBlockedAction;
+            public float RejectedActionUntil;
+            public byte RejectedAction;
 
             public Tier2SquadDirective SquadDirective;
             public float SectorDesperationBias;
@@ -821,6 +823,8 @@ namespace EasyRed2HumanAI
             public float NextPlanTime;
             public float PrereqBlockedUntil;
             public EmergentActionId PrereqBlockedAction;
+            public float RejectedActionUntil;
+            public EmergentActionId RejectedAction;
             public EmergentDecision CurrentDecision;
 
             // Thrash Watchdog & Trace Dedup
@@ -1136,9 +1140,10 @@ namespace EasyRed2HumanAI
             }
 
             bool cqbLoaded = inp.HasVisibleEnemy && !inp.AmmoEmpty && inp.CanHarmTarget > 0.20f && inp.VisibleEnemyDist <= 9.0f;
+            bool suppressFleeForCqb = cqbLoaded || (inp.PointBlankThreat && inp.CanHarmTarget > 0.10f);
             bool ambushHold = inp.UnderFireCloseAmbush && !inp.AmmoEmpty && !inp.UncounterableArmorClose && !inp.HasImmediateSidestepCover;
 
-            if (inp.DoorwayFreshCasualtyAhead && !inp.InCover && !cqbLoaded && !ambushHold && harmTotal >= 0.30f &&
+            if (inp.DoorwayFreshCasualtyAhead && !inp.InCover && !suppressFleeForCqb && !ambushHold && harmTotal >= 0.30f &&
                 inp.CurrentStep0 != EmergentActionId.SeekCover &&
                 inp.CurrentStep0 != EmergentActionId.PopSmoke &&
                 inp.CurrentStep0 != EmergentActionId.EvadeGrenade &&
@@ -1150,7 +1155,7 @@ namespace EasyRed2HumanAI
                 return true;
             }
 
-            if (inp.SmoothedHarmNow >= 0.72f && !inp.InCover && !cqbLoaded && !ambushHold &&
+            if (inp.SmoothedHarmNow >= 0.72f && !inp.InCover && !suppressFleeForCqb && !ambushHold &&
                 inp.CurrentStep0 != EmergentActionId.SeekCover &&
                 inp.CurrentStep0 != EmergentActionId.PopSmoke &&
                 inp.CurrentStep0 != EmergentActionId.FallbackRegroup &&
@@ -1160,7 +1165,7 @@ namespace EasyRed2HumanAI
                 return true;
             }
 
-            if (inp.IsBleeding && inp.HasBandage && !inp.InCover && inp.CoverAvailable && !cqbLoaded && !ambushHold && inp.SmoothedHarmNow >= 0.45f &&
+            if (inp.IsBleeding && inp.HasBandage && !inp.InCover && inp.CoverAvailable && !suppressFleeForCqb && !ambushHold && inp.SmoothedHarmNow >= 0.45f &&
                 inp.CurrentStep0 != EmergentActionId.SeekCover &&
                 inp.CurrentStep0 != EmergentActionId.PopSmoke &&
                 inp.CurrentStep0 != EmergentActionId.SelfBandage &&
@@ -1171,6 +1176,7 @@ namespace EasyRed2HumanAI
                 return true;
             }
 
+            float acousticCd = (!ambushHold && inp.LastReflexKind == EmergentReflexKind.CloseAcousticAlert) ? 5.5f : 2.5f;
             if ((inp.CloseAcousticThreat || ambushHold) && !inp.HasVisibleEnemy && !inp.AmmoEmpty &&
                 !inp.UncounterableArmorClose &&
                 (ambushHold || !(harmTotal >= 0.70f && !inp.InCover)) &&
@@ -1182,7 +1188,7 @@ namespace EasyRed2HumanAI
                 inp.CurrentStep0 != EmergentActionId.MedicHeal &&
                 inp.CurrentStep0 != EmergentActionId.DragCasualty &&
                 inp.CurrentStep0 != EmergentActionId.FallbackRegroup &&
-                (inp.LastReflexTime <= 0f || (now - inp.LastReflexTime) >= 2.5f))
+                (inp.LastReflexTime <= 0f || (now - inp.LastReflexTime) >= acousticCd))
             {
                 decision = MakeReflexDecision(
                     EmergentActionId.HoldAndFight,
@@ -1191,7 +1197,7 @@ namespace EasyRed2HumanAI
                     ambushHold ? 0.85f : 0.74f,
                     inp,
                     now,
-                    0.85f,
+                    ambushHold ? 1.10f : 1.35f,
                     ambushHold ? "reflex_close_ambush" : "reflex_close_acoustic");
                 return true;
             }
@@ -1243,6 +1249,11 @@ namespace EasyRed2HumanAI
             float wSurv = w.WSurvive;
             float wWin = w.WWin;
             float wAid = w.WAid;
+            bool cqbImmediate = !inp.IsVehicle && inp.HasVisibleEnemy && !inp.AmmoEmpty && inp.CanHarmTarget > 0.20f && inp.VisibleEnemyDist <= 12.0f;
+            bool ambushFightBack = !inp.IsVehicle && inp.UnderFireCloseAmbush && !inp.AmmoEmpty && !inp.UncounterableArmorClose && !inp.HasImmediateSidestepCover;
+            float rejUntil = inp.RejectedActionUntil;
+            byte rejAct = inp.RejectedAction;
+            bool IsActionRejected(EmergentActionId a) => now < rejUntil && rejAct == (byte)a;
 
             float bestScore = -999f;
             EmergentActionId bestStep0 = EmergentActionId.None;
@@ -1264,6 +1275,24 @@ namespace EasyRed2HumanAI
                 float extraBonus,
                 string reason)
             {
+                if (IsActionRejected(act0) && act0 != EmergentActionId.HoldAndFight && act0 != EmergentActionId.EvadeGrenade)
+                {
+                    if (act0 == EmergentActionId.SeekCover ||
+                        act0 == EmergentActionId.FlankManeuver ||
+                        act0 == EmergentActionId.FragFlush ||
+                        act0 == EmergentActionId.PopSmoke ||
+                        act0 == EmergentActionId.AdvanceObjective ||
+                        act0 == EmergentActionId.MedicHeal ||
+                        act0 == EmergentActionId.DragCasualty ||
+                        act0 == EmergentActionId.LiberatePrisoner ||
+                        act0 == EmergentActionId.MaintainRadioLink ||
+                        act0 == EmergentActionId.PushAmmoDrop)
+                    {
+                        return;
+                    }
+                    extraBonus -= 0.65f;
+                }
+
                 float deltaSurvive = curHarm - afterHarm;
                 float swCost = (hasCommit && prevStep0 != act0)
                     ? 0.30f
@@ -1272,7 +1301,22 @@ namespace EasyRed2HumanAI
                                     ((prevStep0 == EmergentActionId.AdvanceObjective && act0 == EmergentActionId.FlankManeuver) ||
                                      (prevStep0 == EmergentActionId.FlankManeuver && act0 == EmergentActionId.AdvanceObjective));
                 if (movePeerFlip)
+                {
                     swCost += 0.07f;
+                }
+                else if (hasCommit || hasSoftTail)
+                {
+                    bool tacticalPeerFlip =
+                        (prevStep0 == EmergentActionId.SeekCover && act0 == EmergentActionId.AdvanceObjective) ||
+                        (prevStep0 == EmergentActionId.AdvanceObjective && act0 == EmergentActionId.SeekCover) ||
+                        (prevStep0 == EmergentActionId.SeekCover && act0 == EmergentActionId.HoldAndFight) ||
+                        (prevStep0 == EmergentActionId.HoldAndFight && act0 == EmergentActionId.SeekCover) ||
+                        (!cqbImmediate && !ambushFightBack &&
+                         ((prevStep0 == EmergentActionId.AdvanceObjective && act0 == EmergentActionId.HoldAndFight) ||
+                          (prevStep0 == EmergentActionId.HoldAndFight && act0 == EmergentActionId.AdvanceObjective)));
+                    if (tacticalPeerFlip)
+                        swCost += 0.06f;
+                }
                 float score = wSurv * deltaSurvive + wWin * winDelta + wAid * aidDelta + extraBonus - swCost;
 
                 if (score > bestScore)
@@ -1355,8 +1399,6 @@ namespace EasyRed2HumanAI
             {
                 // ---- INFANTRY ----
                 bool safeInCover = inp.InCover && !inp.ExposedSideOfWall;
-                bool cqbImmediate = inp.HasVisibleEnemy && !inp.AmmoEmpty && inp.CanHarmTarget > 0.20f && inp.VisibleEnemyDist <= 12.0f;
-                bool ambushFightBack = inp.UnderFireCloseAmbush && !inp.AmmoEmpty && !inp.UncounterableArmorClose && !inp.HasImmediateSidestepCover;
                 bool openFieldMidFireHold = !safeInCover &&
                                             !ambushFightBack &&
                                             !inp.AmmoEmpty &&
@@ -2065,7 +2107,7 @@ namespace EasyRed2HumanAI
             {
                 bool unsafeToMove = curHarm >= w.RiskThreshold * 0.65f || inp.InCover || inp.SquadDirective == Tier2SquadDirective.BalkNeedSupport;
                 bool hasEngageableVis = inp.HasVisibleEnemy && inp.CanHarmTarget > 0.05f;
-                if ((hasCommit || hasSoftTail) && prevStep0 == EmergentActionId.SeekCover && !inp.InCover && inp.CoverAvailable && !hasEngageableVis)
+                if ((hasCommit || hasSoftTail) && prevStep0 == EmergentActionId.SeekCover && !inp.InCover && inp.CoverAvailable && !hasEngageableVis && !IsActionRejected(EmergentActionId.SeekCover))
                 {
                     bestStep0 = EmergentActionId.SeekCover;
                     bestReason = "default_take_cover";
@@ -2075,18 +2117,19 @@ namespace EasyRed2HumanAI
                     bestStep0 = EmergentActionId.HoldAndFight;
                     bestReason = "default_hold_cover";
                 }
-                else if ((hasCommit || hasSoftTail) && prevStep0 == EmergentActionId.AdvanceObjective && inp.HasObjectiveTask && !inp.InsideObjectiveZone && !unsafeToMove)
+                else if ((hasCommit || hasSoftTail) && prevStep0 == EmergentActionId.AdvanceObjective && inp.HasObjectiveTask && !inp.InsideObjectiveZone && !unsafeToMove && !IsActionRejected(EmergentActionId.AdvanceObjective))
                 {
                     bestStep0 = EmergentActionId.AdvanceObjective;
                     bestReason = "default_advance";
                 }
-                else if (inp.HasObjectiveTask && !inp.InsideObjectiveZone && !unsafeToMove)
+                else if (inp.HasObjectiveTask && !inp.InsideObjectiveZone && !unsafeToMove && !IsActionRejected(EmergentActionId.AdvanceObjective))
                 {
                     bestStep0 = EmergentActionId.AdvanceObjective;
                     bestReason = "default_advance";
                 }
                 else if (!inp.InCover && inp.CoverAvailable && !hasEngageableVis &&
                          !inp.UnderFireCloseAmbush &&
+                         !IsActionRejected(EmergentActionId.SeekCover) &&
                          (inp.InsideObjectiveZone || inp.IsHomeGroundDefender || !inp.HasObjectiveTask))
                 {
                     bestStep0 = EmergentActionId.SeekCover;
@@ -2105,14 +2148,14 @@ namespace EasyRed2HumanAI
                            bestStep0 == EmergentActionId.MedicHeal ||
                            bestStep0 == EmergentActionId.DragCasualty ||
                            bestStep0 == EmergentActionId.FallbackRegroup)
-                ? 2.2f
+                ? 3.0f
                 : ((bestStep0 == EmergentActionId.AdvanceObjective || bestStep0 == EmergentActionId.SuppressPin)
-                    ? 2.0f
+                    ? 2.8f
                     : (bestStep0 == EmergentActionId.SelfBandage || bestStep0 == EmergentActionId.VehicleFieldRepair
                         ? 3.5f
                         : ((bestStep0 == EmergentActionId.HoldAndFight && inp.InCover && !inp.ExposedSideOfWall && (inp.PostKillOrContactHold || inp.CoverSettledHold))
                             ? 3.0f
-                            : 1.5f)));
+                            : 2.2f)));
 
             return new EmergentDecision
             {
@@ -2136,17 +2179,178 @@ namespace EasyRed2HumanAI
             };
         }
 
+        private static void ComputeTier2HarmAndTolerance(
+            in Tier2SquadInput inp,
+            in VeteranAndTacticsPatches.FactionCommandProfile prof,
+            out float harmTotal,
+            out float tolerance)
+        {
+            float squadHarm = Mathf.Clamp01(Mathf.Max(inp.AvgSquadHarm, inp.ProjectedLaneHarm * 0.85f) + inp.DecayedRecentDeaths * 0.14f - inp.EnemyRelief * 0.28f);
+            float armorBlocker = (inp.ThreatIsArmor && !inp.SquadHasAT) ? 0.45f : 0f;
+            harmTotal = Mathf.Clamp01(squadHarm + armorBlocker);
+
+            float pivotTol = Mathf.Clamp(prof.AttritionPivotThreshold / 7.5f, 0.75f, 1.45f);
+            tolerance = Mathf.Clamp(0.56f * pivotTol + inp.SectorDesperationBias * 0.38f + (inp.IsGyokusaiOrFinalStand ? 0.35f : 0f), 0.35f, 0.96f);
+        }
+
+        private static float GetTier2DirectiveHoldSeconds(Tier2SquadDirective dir)
+        {
+            switch (dir)
+            {
+                case Tier2SquadDirective.HammerFlank:
+                case Tier2SquadDirective.AnvilPin:
+                case Tier2SquadDirective.DecisiveBreach:
+                case Tier2SquadDirective.SquadSmokePush:
+                    return 12.0f;
+                case Tier2SquadDirective.BalkNeedSupport:
+                case Tier2SquadDirective.LocalFallback:
+                    return 8.0f;
+                default:
+                    return 6.0f;
+            }
+        }
+
+        internal static Tier2SquadDecision ApplyTier2DirectiveHysteresis(
+            Tier2SquadDirective prevDirective,
+            float prevCommitUntil,
+            bool hadRecentThreat,
+            in Tier2SquadDecision candidate,
+            in Tier2SquadInput inp,
+            in VeteranAndTacticsPatches.FactionCommandProfile prof,
+            float now,
+            out float nextCommitUntil)
+        {
+            if (prevCommitUntil <= 0f)
+            {
+                nextCommitUntil = now + GetTier2DirectiveHoldSeconds(candidate.Directive);
+                return candidate;
+            }
+
+            if (prevDirective == candidate.Directive)
+            {
+                nextCommitUntil = Mathf.Max(prevCommitUntil, now + 4.0f);
+                return candidate;
+            }
+
+            bool prevIsSurvival = prevDirective == Tier2SquadDirective.BalkNeedSupport ||
+                                  prevDirective == Tier2SquadDirective.LocalFallback;
+            bool candIsSurvival = candidate.Directive == Tier2SquadDirective.BalkNeedSupport ||
+                                  candidate.Directive == Tier2SquadDirective.LocalFallback ||
+                                  (candidate.Directive == Tier2SquadDirective.SquadSmokePush && candidate.BalkReason != Tier2BalkReason.None);
+            bool prevIsOffensiveManeuver = prevDirective == Tier2SquadDirective.HammerFlank ||
+                                           prevDirective == Tier2SquadDirective.AnvilPin ||
+                                           prevDirective == Tier2SquadDirective.DecisiveBreach ||
+                                           prevDirective == Tier2SquadDirective.SquadSmokePush;
+
+            // Immediate survival preemption when entering danger
+            if (!prevIsSurvival && candIsSurvival)
+            {
+                nextCommitUntil = now + GetTier2DirectiveHoldSeconds(candidate.Directive);
+                return candidate;
+            }
+
+            // Survival -> survival transitions (allow urgent collapse to escalate immediately to LocalFallback)
+            if (prevIsSurvival && candIsSurvival)
+            {
+                if (prevDirective == Tier2SquadDirective.BalkNeedSupport &&
+                    candidate.Directive == Tier2SquadDirective.LocalFallback &&
+                    (inp.AliveMembers <= 2 || inp.DecayedRecentDeaths >= 2.8f))
+                {
+                    nextCommitUntil = now + GetTier2DirectiveHoldSeconds(candidate.Directive);
+                    return candidate;
+                }
+                if (now < prevCommitUntil)
+                {
+                    nextCommitUntil = prevCommitUntil;
+                    return new Tier2SquadDecision
+                    {
+                        Directive = prevDirective,
+                        BalkReason = candidate.BalkReason,
+                        SurviveUtility = candidate.SurviveUtility,
+                        WinUtility = candidate.WinUtility,
+                        RequestSmoke = candidate.RequestSmoke,
+                        RequestArmorOrArty = prevDirective == Tier2SquadDirective.BalkNeedSupport || candidate.RequestArmorOrArty,
+                        Reason = "sl_hold_survival_hysteresis"
+                    };
+                }
+                nextCommitUntil = now + GetTier2DirectiveHoldSeconds(candidate.Directive);
+                return candidate;
+            }
+
+            // Schmitt-trigger exit from BalkNeedSupport / LocalFallback
+            if (prevIsSurvival && !candIsSurvival)
+            {
+                ComputeTier2HarmAndTolerance(in inp, in prof, out float harmTotal, out float tolerance);
+                bool allowExitNow = now < prevCommitUntil
+                    ? (!hadRecentThreat && !inp.SquadOutOfAmmo)
+                    : (!inp.HasActiveThreat || harmTotal < tolerance - 0.10f);
+
+                if (!allowExitNow)
+                {
+                    nextCommitUntil = now < prevCommitUntil ? prevCommitUntil : (now + 4.0f);
+                    return new Tier2SquadDecision
+                    {
+                        Directive = prevDirective,
+                        BalkReason = (inp.ThreatIsArmor && !inp.SquadHasAT)
+                            ? Tier2BalkReason.BlockedByArmor
+                            : (inp.SquadOutOfAmmo ? Tier2BalkReason.OutOfAmmo : Tier2BalkReason.PinnedByMG),
+                        SurviveUtility = harmTotal,
+                        WinUtility = candidate.WinUtility,
+                        RequestArmorOrArty = prevDirective == Tier2SquadDirective.BalkNeedSupport,
+                        Reason = "sl_hold_balk_hysteresis"
+                    };
+                }
+
+                nextCommitUntil = now + GetTier2DirectiveHoldSeconds(candidate.Directive);
+                return candidate;
+            }
+
+            // Offensive breakout preemption
+            if ((prevDirective == Tier2SquadDirective.AnvilPin || prevDirective == Tier2SquadDirective.AdvanceBound) &&
+                candidate.Directive == Tier2SquadDirective.DecisiveBreach &&
+                (inp.IsGyokusaiOrFinalStand || inp.EnemyRelief >= 0.30f))
+            {
+                nextCommitUntil = now + 12.0f;
+                return candidate;
+            }
+
+            // Offensive maneuver stickiness while threat remains recent
+            if (prevIsOffensiveManeuver && now < prevCommitUntil && hadRecentThreat)
+            {
+                nextCommitUntil = prevCommitUntil;
+                return new Tier2SquadDecision
+                {
+                    Directive = prevDirective,
+                    SurviveUtility = candidate.SurviveUtility,
+                    WinUtility = candidate.WinUtility,
+                    Reason = "sl_hold_maneuver_hysteresis"
+                };
+            }
+
+            // AdvanceBound stickiness against non-crisis HammerFlank / AnvilPin / DecisiveBreach flips
+            if (prevDirective == Tier2SquadDirective.AdvanceBound && now < prevCommitUntil)
+            {
+                nextCommitUntil = prevCommitUntil;
+                return new Tier2SquadDecision
+                {
+                    Directive = Tier2SquadDirective.AdvanceBound,
+                    SurviveUtility = candidate.SurviveUtility,
+                    WinUtility = candidate.WinUtility,
+                    Reason = "sl_hold_advance_hysteresis"
+                };
+            }
+
+            nextCommitUntil = now + GetTier2DirectiveHoldSeconds(candidate.Directive);
+            return candidate;
+        }
+
         internal static Tier2SquadDecision EvaluateTier2Squad(
             in Tier2SquadInput inp,
             in VeteranAndTacticsPatches.FactionCommandProfile prof)
         {
             // Tier 2: Balanced (Win while keeping the squad alive; Approve vs Balk Pushback)
-            float squadHarm = Mathf.Clamp01(Mathf.Max(inp.AvgSquadHarm, inp.ProjectedLaneHarm * 0.85f) + inp.DecayedRecentDeaths * 0.14f - inp.EnemyRelief * 0.28f);
+            ComputeTier2HarmAndTolerance(in inp, in prof, out float harmTotal, out float tolerance);
             float armorBlocker = (inp.ThreatIsArmor && !inp.SquadHasAT) ? 0.45f : 0f;
-            float harmTotal = Mathf.Clamp01(squadHarm + armorBlocker);
-
-            float pivotTol = Mathf.Clamp(prof.AttritionPivotThreshold / 7.5f, 0.75f, 1.45f);
-            float tolerance = Mathf.Clamp(0.56f * pivotTol + inp.SectorDesperationBias * 0.38f + (inp.IsGyokusaiOrFinalStand ? 0.35f : 0f), 0.35f, 0.96f);
 
             if (inp.IsVehicleCrew)
             {
@@ -2259,39 +2463,82 @@ namespace EasyRed2HumanAI
             };
         }
 
-        internal static Tier3NetDecision EvaluateTier3Net(
+        private static float GetTier3LeverHoldSeconds(Tier3NetLever lev)
+        {
+            switch (lev)
+            {
+                case Tier3NetLever.MassAssault:
+                case Tier3NetLever.AnvilAssign:
+                case Tier3NetLever.ShiftAxisFlank:
+                case Tier3NetLever.HoldAndFormUp:
+                case Tier3NetLever.ArmorInfantryPair:
+                    return 30.0f;
+                case Tier3NetLever.SmokeBarrage:
+                case Tier3NetLever.ArtilleryHE:
+                case Tier3NetLever.TankDispatch:
+                case Tier3NetLever.AtCounterRoute:
+                case Tier3NetLever.CasVector:
+                    return 24.0f;
+                case Tier3NetLever.FireBrigade:
+                case Tier3NetLever.SectorDesperationBias:
+                case Tier3NetLever.AuthorizeWithdraw:
+                    return 18.0f;
+                default:
+                    return 0f;
+            }
+        }
+
+        private static void ScoreTier3Levers(
             in Tier3NetInput inp,
-            in VeteranAndTacticsPatches.FactionCommandProfile prof)
+            in VeteranAndTacticsPatches.FactionCommandProfile prof,
+            Tier3NetLever trackPrevLever,
+            out Tier3NetLever bestPrimary,
+            out float bestScore,
+            out Tier3NetLever bestSecondary,
+            out string bestReason,
+            out float prevLeverScore,
+            out string prevLeverReason,
+            out float sectorDesp,
+            out float netHarm,
+            out float netWinUrgency)
         {
             // Tier 3: Win first, bounded by Force Preservation (Survive) — Never sits idle!
             float attritionScale = prof.AttritionPivotThreshold > 1f ? (7.5f / prof.AttritionPivotThreshold) : 1.0f;
-            float netHarm = Mathf.Clamp01(
+            netHarm = Mathf.Clamp01(
                 inp.LaneHarmHeat * 0.65f * attritionScale +
                 Mathf.Clamp01(inp.MiaSilentTimeouts * 0.28f) +
                 Mathf.Clamp01(inp.BalkingSquads * 0.18f) -
                 inp.EnemyRelief * 0.30f);
-            float netWinUrgency = Mathf.Clamp01(0.45f + (1.0f - inp.TicketRatio01) * 0.35f + inp.CriticalObjectiveThreat01 * 0.45f);
+            netWinUrgency = Mathf.Clamp01(0.45f + (1.0f - inp.TicketRatio01) * 0.35f + inp.CriticalObjectiveThreat01 * 0.45f);
 
-            Tier3NetLever bestPrimary = Tier3NetLever.MassAssault;
-            Tier3NetLever bestSecondary = Tier3NetLever.None;
-            float bestScore = -999f;
+            Tier3NetLever locBestPrimary = Tier3NetLever.MassAssault;
+            Tier3NetLever locBestSecondary = Tier3NetLever.None;
+            float locBestScore = -999f;
             float secondScore = -999f;
-            string reason = "t3_mass_assault";
+            string locReason = "t3_mass_assault";
+            float locPrevScore = -1f;
+            string locPrevReason = null;
 
             void ConsiderLever(Tier3NetLever lev, float score, string r)
             {
-                if (score > bestScore)
+                if (lev == trackPrevLever && score > locPrevScore)
                 {
-                    secondScore = bestScore;
-                    bestSecondary = bestPrimary;
-                    bestScore = score;
-                    bestPrimary = lev;
-                    reason = r;
+                    locPrevScore = score;
+                    locPrevReason = r;
                 }
-                else if (score > secondScore && lev != bestPrimary)
+
+                if (score > locBestScore)
+                {
+                    secondScore = locBestScore;
+                    locBestSecondary = locBestPrimary;
+                    locBestScore = score;
+                    locBestPrimary = lev;
+                    locReason = r;
+                }
+                else if (score > secondScore && lev != locBestPrimary)
                 {
                     secondScore = score;
-                    bestSecondary = lev;
+                    locBestSecondary = lev;
                 }
             }
 
@@ -2311,21 +2558,21 @@ namespace EasyRed2HumanAI
             if (inp.TankNeedsInfantryScreen && inp.ActiveSquads >= 2)
                 ConsiderLever(Tier3NetLever.ArmorInfantryPair, 0.76f + netHarm * 0.30f, "t3_armor_inf_pair");
 
-            if (netHarm >= 0.38f || inp.BalkingSquads > 0 || inp.MiaSilentTimeouts > 0)
+            bool supportActive = netHarm >= 0.38f || inp.BalkingSquads > 0 || inp.MiaSilentTimeouts > 0;
+            if (inp.ArtilleryAvailable && (supportActive || (trackPrevLever == Tier3NetLever.ArtilleryHE && netHarm >= 0.28f)))
             {
-                if (inp.ArtilleryAvailable)
-                {
-                    float heScore = 0.73f + netHarm * 0.50f
-                                  + (prof.NationSpecial == VeteranAndTacticsPatches.NationSpecialKind.UsFireSupportPrep ? 0.06f : 0f);
-                    ConsiderLever(Tier3NetLever.ArtilleryHE, heScore, "t3_arty_he");
-                }
-                if (inp.SmokeAvailable && (netHarm >= 0.44f || inp.BalkingSquads > 0))
-                {
-                    float smokeLeverScore = 0.66f + netHarm * 0.46f + (prof.SmokeCostMult <= 0.78f ? 0.08f : 0f);
-                    ConsiderLever(Tier3NetLever.SmokeBarrage, smokeLeverScore, "t3_smoke_barrage");
-                }
-                if (inp.AlternativeFlankOpen)
-                    ConsiderLever(Tier3NetLever.ShiftAxisFlank, 0.70f + netHarm * 0.48f + (inp.MiaSilentTimeouts > 0 ? 0.22f : 0f), inp.MiaSilentTimeouts > 0 ? "t3_shift_axis_mia" : "t3_shift_axis");
+                float heScore = 0.73f + netHarm * 0.50f
+                              + (prof.NationSpecial == VeteranAndTacticsPatches.NationSpecialKind.UsFireSupportPrep ? 0.06f : 0f);
+                ConsiderLever(Tier3NetLever.ArtilleryHE, heScore, "t3_arty_he");
+            }
+            if (inp.SmokeAvailable && ((supportActive && (netHarm >= 0.44f || inp.BalkingSquads > 0)) || (trackPrevLever == Tier3NetLever.SmokeBarrage && netHarm >= 0.32f)))
+            {
+                float smokeLeverScore = 0.66f + netHarm * 0.46f + (prof.SmokeCostMult <= 0.78f ? 0.08f : 0f);
+                ConsiderLever(Tier3NetLever.SmokeBarrage, smokeLeverScore, "t3_smoke_barrage");
+            }
+            if (inp.AlternativeFlankOpen && (supportActive || (trackPrevLever == Tier3NetLever.ShiftAxisFlank && netHarm >= 0.28f)))
+            {
+                ConsiderLever(Tier3NetLever.ShiftAxisFlank, 0.70f + netHarm * 0.48f + (inp.MiaSilentTimeouts > 0 ? 0.22f : 0f), inp.MiaSilentTimeouts > 0 ? "t3_shift_axis_mia" : "t3_shift_axis");
             }
 
             if (inp.ActiveSquads >= 2 && inp.HasShreddedEncircledSquad && netHarm >= 0.65f)
@@ -2340,12 +2587,38 @@ namespace EasyRed2HumanAI
             ConsiderLever(Tier3NetLever.MassAssault, 0.52f + netWinUrgency * 0.42f + inp.EnemyRelief * 0.35f - netHarm * 0.25f, inp.EnemyRelief >= 0.20f ? "t3_exploit_relief" : "t3_mass_assault");
 
             bool assetsExhausted = !inp.SmokeAvailable && !inp.ArtilleryAvailable && !inp.TanksAvailable && !inp.CasAvailable;
-            float sectorDesp = 0f;
+            sectorDesp = 0f;
             if ((inp.TicketRatio01 <= 0.30f || inp.CriticalObjectiveThreat01 >= 0.65f) && (assetsExhausted || inp.BalkingSquads > 0))
             {
                 sectorDesp = Mathf.Clamp((1.0f - inp.TicketRatio01) * 0.35f + inp.CriticalObjectiveThreat01 * 0.25f, 0.15f, 0.52f);
                 ConsiderLever(Tier3NetLever.SectorDesperationBias, 0.82f + sectorDesp, "t3_desperation_bias");
             }
+
+            bestPrimary = locBestPrimary;
+            bestScore = locBestScore;
+            bestSecondary = locBestSecondary;
+            bestReason = locReason;
+            prevLeverScore = locPrevScore;
+            prevLeverReason = locPrevReason;
+        }
+
+        internal static Tier3NetDecision EvaluateTier3Net(
+            in Tier3NetInput inp,
+            in VeteranAndTacticsPatches.FactionCommandProfile prof)
+        {
+            ScoreTier3Levers(
+                in inp,
+                in prof,
+                Tier3NetLever.None,
+                out Tier3NetLever bestPrimary,
+                out _,
+                out Tier3NetLever bestSecondary,
+                out string reason,
+                out _,
+                out _,
+                out float sectorDesp,
+                out float netHarm,
+                out float netWinUrgency);
 
             return new Tier3NetDecision
             {
@@ -2355,6 +2628,94 @@ namespace EasyRed2HumanAI
                 NetHarm = netHarm,
                 NetWin = netWinUrgency,
                 Reason = reason
+            };
+        }
+
+        internal static Tier3NetDecision EvaluateTier3NetWithHysteresis(
+            in Tier3NetInput inp,
+            in VeteranAndTacticsPatches.FactionCommandProfile prof,
+            Tier3NetLever prevLever,
+            float prevCommitUntil,
+            float now,
+            out float nextCommitUntil)
+        {
+            ScoreTier3Levers(
+                in inp,
+                in prof,
+                prevLever,
+                out Tier3NetLever bestPrimary,
+                out float bestScore,
+                out Tier3NetLever bestSecondary,
+                out string reason,
+                out float prevLeverScore,
+                out string prevLeverReason,
+                out float sectorDesp,
+                out float netHarm,
+                out float netWinUrgency);
+
+            bool crisisPreempt =
+                (bestPrimary == Tier3NetLever.FireBrigade && inp.HasCollapsingFriendlyCap && inp.CriticalObjectiveThreat01 >= 0.60f) ||
+                bestPrimary == Tier3NetLever.SectorDesperationBias ||
+                (bestPrimary == Tier3NetLever.AuthorizeWithdraw && inp.HasShreddedEncircledSquad) ||
+                ((bestPrimary == Tier3NetLever.TankDispatch || bestPrimary == Tier3NetLever.AtCounterRoute) &&
+                 inp.InfantryBlockedByArmor &&
+                 prevLever != Tier3NetLever.TankDispatch &&
+                 prevLever != Tier3NetLever.AtCounterRoute);
+
+            Tier3NetLever chosenPrimary = bestPrimary;
+            Tier3NetLever chosenSecondary = bestSecondary;
+            string chosenReason = reason;
+
+            if (prevLever == Tier3NetLever.None || crisisPreempt)
+            {
+                nextCommitUntil = now + GetTier3LeverHoldSeconds(bestPrimary);
+            }
+            else if (bestPrimary == prevLever)
+            {
+                nextCommitUntil = prevCommitUntil > 0f ? prevCommitUntil : (now + GetTier3LeverHoldSeconds(prevLever));
+            }
+            else
+            {
+                bool keepPrev;
+                if (now < prevCommitUntil)
+                {
+                    keepPrev = true;
+                    nextCommitUntil = prevCommitUntil;
+                }
+                else
+                {
+                    if (prevLeverScore >= 0f && bestScore < prevLeverScore + 0.08f)
+                    {
+                        keepPrev = true;
+                        nextCommitUntil = now + 10.0f;
+                    }
+                    else
+                    {
+                        keepPrev = false;
+                        nextCommitUntil = now + GetTier3LeverHoldSeconds(bestPrimary);
+                    }
+                }
+
+                if (keepPrev)
+                {
+                    chosenPrimary = prevLever;
+                    chosenReason = prevLeverReason ?? (now < prevCommitUntil ? "t3_hold_commit" : "t3_hold_sticky");
+                    if (chosenSecondary == chosenPrimary)
+                        chosenSecondary = bestPrimary;
+                }
+            }
+
+            if (chosenSecondary == chosenPrimary)
+                chosenSecondary = Tier3NetLever.None;
+
+            return new Tier3NetDecision
+            {
+                PrimaryLever = chosenPrimary,
+                SecondaryLever = chosenSecondary,
+                SectorDesperationBias = sectorDesp,
+                NetHarm = netHarm,
+                NetWin = netWinUrgency,
+                Reason = chosenReason
             };
         }
 

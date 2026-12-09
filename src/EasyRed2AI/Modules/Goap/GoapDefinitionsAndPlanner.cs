@@ -153,10 +153,67 @@ namespace EasyRed2HumanAI
             public bool BuildingBunkerDown;
             public float BuildingBunkerDownUntil;
 
+            // Workstream C (#2): Persistent HQ flank corridor across mid-route contact
+            public bool HasPersistentFlankCorridor;
+            public sbyte FlankCorridorSideSign;
+            public IntPtr FlankCorridorTaskPtr;
+            public Vector3 FlankCorridorAnchor;
+            public Vector3 FlankCorridorTargetPos;
+            public float FlankCorridorExpireTime;
+            public bool FlankCorridorInterruptedByContact;
+            public float FlankCorridorLastContactTime;
+
+            // Workstream D (#29): Staged counterattack reinforcement tracking
+            public IntPtr CounterattackSupportSquadPtr;
+            public int CounterattackSupportInitialAlive;
+
+            // Workstream E (#22): Squad-scoped unreachable-gun shout memory (2-slot ring)
+            public IntPtr UnreachableEmpVehPtr0;
+            public float UnreachableEmpUntil0;
+            public Vector3 UnreachableEmpWarnPos0;
+            public IntPtr UnreachableEmpVehPtr1;
+            public float UnreachableEmpUntil1;
+            public Vector3 UnreachableEmpWarnPos1;
+
             public bool IsThreatBeingPinned(float now)
             {
                 return now < SuppressHoldUntil && (Suppressor0Ptr != IntPtr.Zero || Suppressor1Ptr != IntPtr.Zero);
             }
+        }
+
+        internal enum FlankCorridorAction : byte
+        {
+            None = 0,
+            HoldInContactKeepCorridor = 1,
+            ResumeFlankCorridor = 2,
+            ClearCorridor = 3
+        }
+
+        internal static FlankCorridorAction EvaluateFlankCorridorPersistence(
+            bool hasCorridor,
+            IntPtr corridorTaskPtr,
+            IntPtr currentTaskPtr,
+            float now,
+            float expireTime,
+            bool hasActiveContact,
+            bool isInterrupted,
+            float lastContactTime,
+            bool isRetreating,
+            bool isGarrison,
+            bool corridorBlocked,
+            float distToTarget)
+        {
+            if (!hasCorridor)
+                return FlankCorridorAction.None;
+            if (now >= expireTime || isRetreating || isGarrison || corridorBlocked || distToTarget <= 18.0f)
+                return FlankCorridorAction.ClearCorridor;
+            if (corridorTaskPtr != IntPtr.Zero && currentTaskPtr != IntPtr.Zero && corridorTaskPtr != currentTaskPtr)
+                return FlankCorridorAction.ClearCorridor;
+            if (hasActiveContact)
+                return FlankCorridorAction.HoldInContactKeepCorridor;
+            if (isInterrupted && (now - lastContactTime) >= 1.5f)
+                return FlankCorridorAction.ResumeFlankCorridor;
+            return FlankCorridorAction.None;
         }
 
         internal static readonly Dictionary<IntPtr, float> _nextSquadVoiceTime = new Dictionary<IntPtr, float>(64);

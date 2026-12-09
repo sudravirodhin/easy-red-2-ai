@@ -1948,6 +1948,12 @@ namespace EasyRed2HumanAI
                     : 14.0f;
 
                 Squad covSq = AiCore.GetCachedSquad(h, now);
+                bool isDefenderSpread = isDefenderOrGarrison ||
+                                        inObjExposedDefender ||
+                                        (covSq != null && covSq.order == Order.defend);
+                IntPtr currentDestPtr = (soldier.HasDestinationAssigned && soldier.targetDestination != null)
+                    ? soldier.targetDestination.Pointer
+                    : IntPtr.Zero;
                 bool hasBldgStrongpoint = false;
                 SquadBlackboard bldgBoard = default;
                 bool isBldgAssaulter = false;
@@ -2057,7 +2063,8 @@ namespace EasyRed2HumanAI
                                     checkLiveSoldiers: true,
                                     out bool exactResv,
                                     out bool hardOverlap,
-                                    out float nearestFriendlySq);
+                                    out float nearestFriendlySq,
+                                    isDefenderSpread ? AiCore.DefenderSpreadPreferredRadius : AiCore.CoverPreferredSpacingRadius);
                                 if (exactResv)
                                 {
                                     AiCore.CoverReservationsBlockedCount++;
@@ -2180,8 +2187,27 @@ namespace EasyRed2HumanAI
                                     }
                                 }
 
-                                AiCore.ComputeCoverCrowdingPenalty(hardOverlap, nearestFriendlySq, out float crowdMult, out float crowdAdd);
-                                scoreSq = scoreSq * crowdMult + crowdAdd;
+                                bool isIncumbent = (currentDestPtr != IntPtr.Zero && destPtr == currentDestPtr) ||
+                                                   (h.Stance.SettledCoverPtr != IntPtr.Zero && destPtr == h.Stance.SettledCoverPtr);
+                                if (hardOverlap || !isDefenderSpread)
+                                {
+                                    AiCore.ComputeCoverCrowdingPenalty(hardOverlap, nearestFriendlySq, out float crowdMult, out float crowdAdd);
+                                    scoreSq = scoreSq * crowdMult + crowdAdd;
+                                }
+                                else if (nearestFriendlySq < AiCore.DefenderSpreadPreferredRadius * AiCore.DefenderSpreadPreferredRadius)
+                                {
+                                    AiCore.EvaluateDefenderCoverSpread3D(
+                                        Mathf.Sqrt(Mathf.Max(0f, nearestFriendlySq)),
+                                        0f,
+                                        0f,
+                                        true,
+                                        isIncumbent,
+                                        out bool spreadPen,
+                                        out float spreadMult,
+                                        out float spreadAdd);
+                                    if (spreadPen)
+                                        scoreSq = scoreSq * spreadMult + spreadAdd;
+                                }
                                 if (scoreSq >= bestCovScore2)
                                     continue;
 
@@ -3499,11 +3525,83 @@ namespace EasyRed2HumanAI
 
                     CheckAndApplyFieldPromotion(soldier);
 
-                    if (!AiCore.IsLocallyOwnedBot(h) || AiCore.IsSoldierInVehicleOrTransition(soldier) || soldier.HasSurrended())
+                    if (!AiCore.IsLocallyOwnedBot(h) || soldier.HasSurrended())
                         return;
+
+                    if (AiCore.IsSoldierInVehicleOrTransition(soldier))
+                    {
+                        h.Combat.WasInVehicleOrTransition = true;
+                        return;
+                    }
+
+                    if (h.Combat.WasInVehicleOrTransition)
+                    {
+                        h.Combat.WasInVehicleOrTransition = false;
+                        float dismountNow = Time.time;
+                        h.Combat.PostDismountReadyWindowUntil = dismountNow + 2.5f;
+                        if (!soldier.isSprinting && soldier.pointGunEndTime < dismountNow + 1.5f)
+                            soldier.pointGunEndTime = dismountNow + 2.5f;
+                        if (EvaluatePostDismountShotTimerClamp(
+                                inPostDismountWindow: true,
+                                dismountNow,
+                                h.Combat.ThrowFireHoldUntil,
+                                __instance.nextAvailableShotFires,
+                                out float dismountClampedShot))
+                        {
+                            __instance.nextAvailableShotFires = dismountClampedShot;
+                        }
+                    }
 
                     if (ModCompat.IsExternalRescueBot(soldier))
                         return;
+
+                    float shelterNow = Time.time;
+                    if (h.Goap.PlayerTankCrewShelterUntil > 0f)
+                    {
+                        if (shelterNow >= h.Goap.PlayerTankCrewShelterUntil ||
+                            soldier.joinedSquad == null ||
+                            !AiCore.HasAnyHumanPlayerInSquad(soldier.joinedSquad))
+                        {
+                            h.Goap.PlayerTankCrewShelterUntil = 0f;
+                        }
+                        else if (AiCore.ResolveTargetDestination(h) != AiCore.CachedDestKind.VehicleRepair &&
+                                 !HasRealPrimaryWithAmmo(soldier))
+                        {
+                            AiCore.SoldierFastHandles anchorH = null;
+                            bool hasAnchor = h.Goap.PlayerTankCrewAnchorPlayerPtr != IntPtr.Zero &&
+                                             AiCore.TryGetSoldierHandles(h.Goap.PlayerTankCrewAnchorPlayerPtr, out anchorH) &&
+                                             anchorH != null && anchorH.Ref != null && anchorH.Ref.IsAlive &&
+                                             !anchorH.Ref.IsOnVehicle() && anchorH.Tr != null;
+                            if (hasAnchor && (anchorH.Tr.position - h.Tr.position).sqrMagnitude > 16.0f * 16.0f)
+                            {
+                                if (shelterNow >= h.Goap.NextIndividualFallbackTime)
+                                {
+                                    h.Goap.NextIndividualFallbackTime = shelterNow + 2.5f;
+                                    Vector3 anchorPos = anchorH.Tr.position;
+                                    Vector3 backDir = (h.Tr.position - anchorPos);
+                                    backDir.y = 0f;
+                                    Vector3 rawRegroup = anchorPos + (backDir.sqrMagnitude > 0.25f ? backDir.normalized : -anchorH.Tr.forward) * 7.5f;
+                                    bool hasW = AiCore.TryGetActiveWaterLevel(out float wY);
+                                    Vector3 destPt = AiCore.TrySnapWalkableGroundProbe(h.Tr.position, rawRegroup, 4.0f, 12.0f, 0.45f, 3.0f, hasW, wY, out Vector3 snapped)
+                                        ? snapped
+                                        : rawRegroup;
+                                    AiCore.AssignBotCoverOrDestination(__instance, soldier, new DestinationWithoutCover(destPt, SoldierPose.Crouch).Cast<AiDestination>());
+                                    h.Stance.LocalCoverProtectedUntil = Mathf.Max(h.Stance.LocalCoverProtectedUntil, shelterNow + 3.5f);
+                                }
+                            }
+                            else if (!soldier.IsOnCover())
+                            {
+                                if (TrySeekNearbyCover(__instance, soldier))
+                                {
+                                    h.Stance.LocalCoverProtectedUntil = Mathf.Max(h.Stance.LocalCoverProtectedUntil, shelterNow + 4.0f);
+                                }
+                            }
+                            else
+                            {
+                                h.Stance.LocalCoverProtectedUntil = Mathf.Max(h.Stance.LocalCoverProtectedUntil, shelterNow + 4.0f);
+                            }
+                        }
+                    }
 
                     TickBotInventoryWeightAndDelayedWeaponRefill(h, soldier, Time.time);
 
@@ -4107,6 +4205,94 @@ namespace EasyRed2HumanAI
                         }
                     }
 
+                    bool threwOrRetriedGrenade = false;
+                    if (h.Combat.AbortedThrowTargetPtr != IntPtr.Zero)
+                    {
+                        float reevalNow = Time.time;
+                        Spottable retryTarget = (curVisPtr == h.Combat.AbortedThrowTargetPtr && curVis != null)
+                            ? curVis
+                            : AiCore.GetCachedSpottableByPtr(h.Combat.AbortedThrowTargetPtr);
+                        if (retryTarget == null &&
+                            AiCore.TryResolveSpottableByPtr(h.Combat.AbortedThrowTargetPtr, out AiCore.SoldierFastHandles abSolH, out AiCore.VehicleFastHandles abVehH, out _))
+                        {
+                            if (abSolH != null && AiCore.IsUnityAlive(abSolH.Ref))
+                                retryTarget = abSolH.Ref.Cast<Spottable>();
+                            else if (abVehH != null && AiCore.IsUnityAlive(abVehH.Ref))
+                                retryTarget = abVehH.Ref.Cast<Spottable>();
+                        }
+
+                        bool isVehRetry = false;
+                        VirtualItem retryItem = null;
+                        Vector3 retryPos = default;
+                        float retryDist = 0f;
+                        bool targetValid = retryTarget != null &&
+                                           AiCore.IsValidAliveSpottable(retryTarget) &&
+                                           !retryTarget.IsAirVehicle();
+                        if (targetValid)
+                        {
+                            isVehRetry = retryTarget.IsWheeledVehicleOrTank();
+                            retryItem = isVehRetry
+                                ? AiCore.FindThrowableGrenadeInInventory(soldier, findAtGrenade: true, findFragGrenade: false)
+                                : AiCore.FindThrowableGrenadeInInventory(soldier, findAtGrenade: false, findFragGrenade: true);
+                            if (isVehRetry && retryItem == null)
+                                retryItem = AiCore.FindThrowableGrenadeInInventory(soldier, findAtGrenade: false, findFragGrenade: true);
+                            if (retryItem == null)
+                            {
+                                targetValid = false;
+                            }
+                            else
+                            {
+                                retryPos = retryTarget.GetCenterOfUnit();
+                                retryDist = Vector3.Distance(h.Tr.position, retryPos);
+                                float maxRetryRange = Mathf.Min(32.0f, soldier.GetGrenadeThrowRange(retryItem));
+                                if (retryDist < 4.5f ||
+                                    retryDist > maxRetryRange ||
+                                    (isVehRetry && VisionConfig.PreventSmallArmsFireAtTanks.Value && !CanThrowableDamageOrFlushVehicle(soldier, retryItem, retryTarget.TryCast<Vehicle>())))
+                                {
+                                    targetValid = false;
+                                }
+                            }
+                        }
+
+                        bool animReadyForRetry = !soldier.HasMovementsSlowed() &&
+                                                 !soldier.isInBodyAnimation &&
+                                                 !soldier.isInHandsAnimation &&
+                                                 reevalNow >= soldier.stopHandsAnim_end &&
+                                                 reevalNow >= soldier.throw_end_time;
+                        bool laneClearForRetry = targetValid &&
+                                                 animReadyForRetry &&
+                                                 reevalNow >= h.Combat.NextGrenadeRetryAfterAbortTime &&
+                                                 IsSafeToThrowGrenadeAt(soldier, retryPos, retryDist, ComputeThrowableFriendlySafeRadius(retryItem)) &&
+                                                 HasClearBallisticThrowArc(soldier, retryItem, retryPos, isVehRetry);
+                        GrenadeReevalDecision reevalDecision = EvaluateAbortedGrenadeReeval(
+                            hasPendingAbortedTarget: true,
+                            reevalNow,
+                            h.Combat.AbortedThrowReevalUntil,
+                            h.Combat.NextGrenadeRetryAfterAbortTime,
+                            h.Combat.LastCompletedGrenadeThrowTime,
+                            targetValid,
+                            laneClearForRetry);
+                        if (reevalDecision == GrenadeReevalDecision.ExpirePending)
+                        {
+                            h.Combat.AbortedThrowTargetPtr = IntPtr.Zero;
+                            h.Combat.AbortedThrowReevalUntil = 0f;
+                        }
+                        else if (reevalDecision == GrenadeReevalDecision.RetryThrowNow &&
+                                 AiCore.TryConsumeBotRpcBudget(0.45f))
+                        {
+                            h.Combat.AbortedThrowTargetPtr = IntPtr.Zero;
+                            h.Combat.AbortedThrowReevalUntil = 0f;
+                            soldier.Throw(retryItem, retryTarget);
+                            AiCore.InvalidateSoldierInventoryCache(soldier);
+                            threwOrRetriedGrenade = true;
+                        }
+                    }
+
+                    if (!threwOrRetriedGrenade && !isEvadingArmor && curVisVehH == null)
+                    {
+                        TryOpportunisticAtGrenadeAgainstPassingVehicle(soldier, h, __instance, __instance.distFromTarget, Time.time);
+                    }
+
                     bool isGunner = IsMachineGunnerOrHasBipod(soldier, out AttachmentBipod bipod);
                     bool isHighBipodStanding = Time.time < h.Stance.BipodStandUntil;
                     float dist = __instance.distFromTarget;
@@ -4144,18 +4330,44 @@ namespace EasyRed2HumanAI
                         VisionConfig.EnablePointBlankMelee.Value)
                     {
                         bool hasTargetForBayonet = __instance.HasEnemyAndCanFireAtHim || curVisPtr != IntPtr.Zero;
-                        bool closeThreatForBayonet =
-                            (hasTargetForBayonet && dist > 0.01f && dist <= 48f) ||
-                            (Time.time < h.Vision.UnderFireUntil && h.Tr != null &&
-                             (h.Tr.position - h.Vision.UnderFireFromPos).sqrMagnitude <= 45f * 45f);
-                        bool fanaticAssaultForBayonet =
-                            soldier.isAlerted &&
-                            (!hasTargetForBayonet || dist <= 85f) &&
-                            GetFactionCommandProfile(AiCore.GetCachedFaction(h, Time.time)).BayonetBreachCostMult <= 0.78f;
+                        bool underCloseFireForBayonet =
+                            Time.time < h.Vision.UnderFireUntil &&
+                            h.Tr != null &&
+                            (h.Tr.position - h.Vision.UnderFireFromPos).sqrMagnitude <= 14.0f * 14.0f;
+                        GenericGun heldBayonetGun = soldier.GetHeldGun(0);
+                        bool isDryPrimaryForBayonet =
+                            heldBayonetGun != null &&
+                            heldBayonetGun.GetCurrentAmmoCount() <= 0 &&
+                            soldier.IsOutOfAmmosFor(heldBayonetGun);
+                        bool hasStowableBayonetNow = HasStowableMountedBayonet(heldBayonetGun);
+                        Squad bayonetSq = soldier.joinedSquad;
+                        bool isChargingForBayonet =
+                            soldier.IsCharging() ||
+                            AiCore.IsSquadInChargeTimeFast(bayonetSq, Time.time);
+                        bool inMeleeForBayonet =
+                            h.Combat.CachedInPointBlankMelee ||
+                            (hasTargetForBayonet && dist > 0.01f && dist <= 5.5f);
 
-                        if (soldier.IsCharging() || closeThreatForBayonet || fanaticAssaultForBayonet)
+                        SituationalBayonetAction bayAction = EvaluateSituationalBayonetState(
+                            isChargingForBayonet,
+                            hasTargetForBayonet,
+                            dist,
+                            underCloseFireForBayonet,
+                            isDryPrimaryForBayonet,
+                            inMeleeForBayonet,
+                            hasStowableBayonetNow,
+                            Time.time,
+                            h.Combat.BayonetHoldUntil);
+
+                        if (bayAction == SituationalBayonetAction.Mount)
                         {
-                            TryEnsureBayonetMounted(soldier);
+                            h.Combat.BayonetHoldUntil = Time.time + 14.0f;
+                            if (!HasMountedBayonet(heldBayonetGun))
+                                TryEnsureBayonetMounted(soldier);
+                        }
+                        else if (bayAction == SituationalBayonetAction.Stow)
+                        {
+                            TryStowBayonetWhenCalm(soldier);
                         }
                     }
 
@@ -5143,6 +5355,67 @@ namespace EasyRed2HumanAI
             return totalDelay;
         }
 
+        internal static bool EvaluateCloseThreatChainSwitch(
+            bool isNewTarget,
+            float dist,
+            float turnDeg,
+            float timeSinceLastSeen,
+            bool hasPersonalLos,
+            bool isGunner)
+        {
+            return isNewTarget &&
+                   hasPersonalLos &&
+                   !isGunner &&
+                   dist <= 16.0f &&
+                   turnDeg <= 26.0f &&
+                   timeSinceLastSeen >= 0f &&
+                   timeSinceLastSeen <= 1.8f;
+        }
+
+        internal static void EvaluateFriendlyFireBlockRecovery(
+            bool currentlyBlocked,
+            bool lineStillBlocked,
+            float now,
+            float existingBlockedUntil,
+            out bool shouldBlockFire,
+            out float nextCheckTime,
+            out float nextBlockedUntil,
+            out bool laneJustCleared)
+        {
+            if (lineStillBlocked)
+            {
+                shouldBlockFire = true;
+                nextCheckTime = now + 0.10f;
+                nextBlockedUntil = now + 0.14f;
+                laneJustCleared = false;
+                return;
+            }
+
+            shouldBlockFire = false;
+            nextCheckTime = now + 0.22f;
+            nextBlockedUntil = 0f;
+            laneJustCleared = currentlyBlocked && now < existingBlockedUntil;
+        }
+
+        internal static bool EvaluatePostDismountShotTimerClamp(
+            bool inPostDismountWindow,
+            float now,
+            float throwFireHoldUntil,
+            float currentNextShotFires,
+            out float clampedNextShotFires)
+        {
+            if (inPostDismountWindow &&
+                now >= throwFireHoldUntil &&
+                currentNextShotFires > now + 0.15f)
+            {
+                clampedNextShotFires = now + 0.15f;
+                return true;
+            }
+
+            clampedNextShotFires = currentNextShotFires;
+            return false;
+        }
+
         // =====================================================================
         // PATCH 5: SoldierAI.RotateAndFireToward
         // =====================================================================
@@ -5455,6 +5728,21 @@ namespace EasyRed2HumanAI
                         __instance.actualPose = soldier.m_pose;
                     }
 
+                    if (now < h.Combat.PostDismountReadyWindowUntil)
+                    {
+                        if (!soldier.isSprinting && soldier.pointGunEndTime < now + 1.0f)
+                            soldier.pointGunEndTime = now + 2.0f;
+                        if (EvaluatePostDismountShotTimerClamp(
+                                inPostDismountWindow: true,
+                                now,
+                                h.Combat.ThrowFireHoldUntil,
+                                __instance.nextAvailableShotFires,
+                                out float dismountShot))
+                        {
+                            __instance.nextAvailableShotFires = dismountShot;
+                        }
+                    }
+
                     // Dynamic Human Reaction Time ("Watching vs. Caught Out"):
                     // Single authoritative timer across all ranges anchored to FirstSpotTime; physically rotates
                     // body, shoulders weapon, and acquires a sight picture before pulling the trigger.
@@ -5469,8 +5757,29 @@ namespace EasyRed2HumanAI
                         if (isNewTarget || isColdReacquire)
                         {
                             bool inActiveFirefight = !isColdReacquire && rState.LastSeenTime > 0f && (now - rState.LastSeenTime) <= 1.8f;
-                            bool rapidCqbSwitch = dist <= 14.0f && rState.LastSeenTime > 0f && (now - rState.LastSeenTime) <= 1.5f;
+                            float sinceLastSeen = rState.LastSeenTime > 0f ? (now - rState.LastSeenTime) : -1f;
                             float turnDeg = AiCore.HorizontalAngleToDirection(soldier, AiCore.VecSub(in __0, in myPos));
+                            bool preConeEligible = isNewTarget &&
+                                                   !isGunner &&
+                                                   dist <= 16.0f &&
+                                                   turnDeg <= 26.0f &&
+                                                   sinceLastSeen >= 0f &&
+                                                   sinceLastSeen <= 1.8f &&
+                                                   __instance.allowFireAtEnemy &&
+                                                   curTgtPtr == AiCore.GetRawVisibleTargetPtr(__instance);
+                            Spottable preConeSpot = preConeEligible ? GetVisTarget() : null;
+                            bool hasPersonalLosForChain = preConeEligible &&
+                                                          preConeSpot != null &&
+                                                          soldier.CanSee(preConeSpot);
+                            bool forwardConeChain = EvaluateCloseThreatChainSwitch(
+                                isNewTarget,
+                                dist,
+                                turnDeg,
+                                sinceLastSeen,
+                                hasPersonalLosForChain,
+                                isGunner);
+                            bool rapidCqbSwitch = forwardConeChain ||
+                                                  (dist <= 14.0f && rState.LastSeenTime > 0f && (now - rState.LastSeenTime) <= 1.5f);
                             bool isWatchingSector = !isMoving &&
                                                     turnDeg <= 32.0f &&
                                                     (AiCore.IsOnCoverFast(h) || AiCore.UsingBipodFast(soldier) || now < soldier.pointGunEndTime || h.Vision.StationaryWatch.HasWatchDir);
@@ -5496,6 +5805,8 @@ namespace EasyRed2HumanAI
                                 curSuppForReact,
                                 jitter01,
                                 eliteCqbReflex);
+                            if (forwardConeChain)
+                                totalDelay = AiCore.Min(totalDelay, 0.08f);
 
                             spotAnchor = (rState.FirstSpotTargetPtr == curTgtPtr &&
                                           rState.FirstSpotTime > 0f &&
@@ -5510,7 +5821,7 @@ namespace EasyRed2HumanAI
                             if (__instance.nextAvailableShotFires < targetFireAt)
                             {
                                 __instance.nextAvailableShotFires = targetFireAt;
-                                if (!inActiveFirefight || turnDeg > 12.0f)
+                                if ((!inActiveFirefight || turnDeg > 12.0f) && !forwardConeChain)
                                 {
                                     __instance.shotFiresEnd = 0f;
                                     soldier.SetGunTriggerPressed(false);
@@ -5858,24 +6169,40 @@ namespace EasyRed2HumanAI
 
                     if (VisionConfig.EnableFriendlyFireAvoidance.Value)
                     {
+                        bool wasFFBlocked = now < h.Combat.FFBlockedUntil;
                         if (now >= h.Combat.NextFFCheckTime)
                         {
-                            h.Combat.NextFFCheckTime = now + 0.25f;
-                            if (IsFriendlyInLineOfFire(soldier, __0, dist, vet01, out _, out Soldier blockingFriend))
+                            bool lineHitFriendly = IsFriendlyInLineOfFire(soldier, __0, dist, vet01, out _, out Soldier blockingFriend);
+                            bool shootingDisguisedPlayer = lineHitFriendly &&
+                                                           AiCore.HasAnyDisguisedHuman &&
+                                                           AiCore.IsUnityAlive(blockingFriend) &&
+                                                           blockingFriend.Pointer == curVisPtr &&
+                                                           AiCore.IsNonSquadSameFactionAttackingDisguisedHuman(soldier, blockingFriend);
+                            bool effectiveBlock = lineHitFriendly && !shootingDisguisedPlayer;
+                            EvaluateFriendlyFireBlockRecovery(
+                                wasFFBlocked,
+                                effectiveBlock,
+                                now,
+                                h.Combat.FFBlockedUntil,
+                                out _,
+                                out float nextCheckTime,
+                                out float nextBlockedUntil,
+                                out bool laneJustCleared);
+                            h.Combat.NextFFCheckTime = nextCheckTime;
+                            h.Combat.FFBlockedUntil = nextBlockedUntil;
+                            if (effectiveBlock)
                             {
-                                bool shootingDisguisedPlayer = AiCore.HasAnyDisguisedHuman &&
-                                                               AiCore.IsUnityAlive(blockingFriend) &&
-                                                               blockingFriend.Pointer == curVisPtr &&
-                                                               AiCore.IsNonSquadSameFactionAttackingDisguisedHuman(soldier, blockingFriend);
-                                if (!shootingDisguisedPlayer)
+                                FriendlyFirePrevented++;
+                                if (AiCore.IsUnityAlive(blockingFriend))
                                 {
-                                    h.Combat.FFBlockedUntil = now + 0.30f;
-                                    FriendlyFirePrevented++;
-                                    if (AiCore.IsUnityAlive(blockingFriend))
-                                    {
-                                        TryNudgeFriendlyOutOfFireCone(soldier, blockingFriend, __0);
-                                    }
+                                    TryNudgeFriendlyOutOfFireCone(soldier, blockingFriend, __0);
                                 }
+                            }
+                            else if (laneJustCleared &&
+                                     __instance.nextAvailableShotFires > now + 0.06f &&
+                                     now >= h.Combat.ThrowFireHoldUntil)
+                            {
+                                __instance.nextAvailableShotFires = now + 0.04f;
                             }
                         }
 

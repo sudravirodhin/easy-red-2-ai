@@ -2284,17 +2284,45 @@ namespace EasyRed2HumanAI
             }
         }
 
-        [HarmonyPatch(typeof(Soldier), nameof(Soldier.UseSyryngeCR))]
-        public static class Soldier_UseSyryngeCR_Patch
+        [HarmonyPatch(typeof(Soldier), nameof(Soldier.UseSyrynge))]
+        public static class Soldier_UseSyrynge_Patch
         {
-            public static void Prefix(Soldier __instance, Creature __1)
+            public static bool Prefix(Soldier __instance, VirtualSyringe __0, Creature __1)
             {
                 try
                 {
                     if (__instance == null || __instance.Pointer == IntPtr.Zero)
-                        return;
+                        return true;
 
                     AiCore.SoldierFastHandles docH = AiCore.GetOrCreateSoldierHandles(__instance);
+                    if (ReferenceEquals(__0, null) || __0 == null || __0.Pointer == IntPtr.Zero)
+                    {
+                        if (AiCore.IsLocallyOwnedBot(docH))
+                        {
+                            if (__1 != null && __1.Pointer != IntPtr.Zero)
+                                ReleaseMedicClaimForSoldier(__instance.Pointer, __1.Pointer);
+                            if (docH != null)
+                            {
+                                docH.Goap.MedicCloseApproachSince = 0f;
+                                docH.Goap.MedicHealStartTime = 0f;
+                                docH.Goap.MedicHealTargetPtr = IntPtr.Zero;
+                            }
+                            __instance.CoverPosition(null);
+                            AiCore.InvalidateTargetDestinationCache(__instance);
+                            return false;
+                        }
+                        return true;
+                    }
+
+                    if (!__instance.CanPlaySpecialAnim() ||
+                        ReferenceEquals(__1, null) ||
+                        __1 == null ||
+                        __1.Pointer == IntPtr.Zero ||
+                        !__1.IsInjured)
+                    {
+                        return true;
+                    }
+
                     if (docH != null)
                     {
                         docH.Goap.ActiveSyringeHealUntil = Time.time + 5.2f;
@@ -2303,7 +2331,7 @@ namespace EasyRed2HumanAI
                         docH.Goap.MedicHealTargetPtr = IntPtr.Zero;
                     }
 
-                    Soldier patSol = __1 != null ? __1.TryCast<Soldier>() : null;
+                    Soldier patSol = __1.TryCast<Soldier>();
                     if (VisionConfig.EnableMod.Value &&
                         patSol != null &&
                         patSol.Pointer != IntPtr.Zero &&
@@ -2328,7 +2356,7 @@ namespace EasyRed2HumanAI
                     if (!IsOnlinePtfoScoringActive() ||
                         !IsPlayerCharacter(__instance))
                     {
-                        return;
+                        return true;
                     }
 
                     _pendingLocalFriendlySyringePatientPtr = IntPtr.Zero;
@@ -2339,7 +2367,7 @@ namespace EasyRed2HumanAI
                         (!patSol.IsAlive && !patSol.IsInjured) ||
                         patSol.HasSurrended())
                     {
-                        return;
+                        return true;
                     }
 
                     string docFac = AiCore.GetCachedFaction(__instance);
@@ -2348,7 +2376,7 @@ namespace EasyRed2HumanAI
                         string.IsNullOrEmpty(patFac) ||
                         !AiCore.AreSameSideFactions(docFac, patFac))
                     {
-                        return;
+                        return true;
                     }
 
                     bool needsHeal = patSol.IsInjured ||
@@ -2356,20 +2384,21 @@ namespace EasyRed2HumanAI
                                      patSol.GetBleedValue() > 0.01f ||
                                      patSol.life_total.Value < 95;
                     if (!needsHeal)
-                        return;
+                        return true;
 
                     float now = Time.time;
                     if (_recentPtfoRevivedPatients.TryGetValue(patSol.Pointer, out float lastRevTime) &&
                         now >= lastRevTime &&
                         (now - lastRevTime) <= 15.0f)
                     {
-                        return;
+                        return true;
                     }
 
                     _pendingLocalFriendlySyringePatientPtr = patSol.Pointer;
                     _pendingLocalFriendlySyringeExpireTime = now + 12.0f;
                 }
                 catch { }
+                return true;
             }
         }
 

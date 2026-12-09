@@ -22,6 +22,8 @@ namespace EasyRed2HumanAI
             public EmergentEngine.Tier2BalkReason BalkReason;
             public float SectorDesperationBias;
             public EmergentEngine.Tier3NetLever LastT3Lever;
+            public float DirectiveCommitUntil;
+            public float LastThreatSeenTime;
         }
 
         private static float ComputeWeaponEffectiveRangeWeight(
@@ -180,6 +182,8 @@ namespace EasyRed2HumanAI
             => sideIdx == 0 ? _lastSide0Lever : (sideIdx == 1 ? _lastSide1Lever : EmergentEngine.Tier3NetLever.None);
         private static float _side0Desperation;
         private static float _side1Desperation;
+        private static readonly float[] _sideSmoothedHeat = new float[2];
+        private static readonly float[] _sideLeverCommitUntil = new float[2];
         private static float _nextMatchPulseTime;
         private static int _lastPulseS0Act;
         private static int _lastPulseS1Act;
@@ -226,6 +230,8 @@ namespace EasyRed2HumanAI
             _lastSide1Lever = EmergentEngine.Tier3NetLever.None;
             _side0Desperation = 0f;
             _side1Desperation = 0f;
+            Array.Clear(_sideSmoothedHeat, 0, 2);
+            Array.Clear(_sideLeverCommitUntil, 0, 2);
             _nextMatchPulseTime = 0f;
             _lastPulseS0Act = 0;
             _lastPulseS1Act = 0;
@@ -669,6 +675,10 @@ namespace EasyRed2HumanAI
             if (h == null || h.Tr == null || !AiCore.IsLocallyOwnedBot(h))
                 return;
 
+            float earlyNow = Time.time;
+            if (earlyNow < h.Goap.ActiveSyringeHealUntil)
+                return;
+
             if (AiCore.IsCarryingBodyFast(soldier))
             {
                 VeteranAndTacticsPatches.EmergentHandleCarryTick(ai, soldier, h.Ptr, Time.time);
@@ -949,7 +959,7 @@ namespace EasyRed2HumanAI
                 out wallThreatDir,
                 out wallRearPoint);
 
-            bool isMedic = AiCore.IsMedicSoldierOrPersonality(soldier, personality) && soldier.hasSyringe;
+            bool isMedic = AiCore.IsMedicSoldierOrPersonality(soldier, personality) && AiCore.HasUsableSyringe(soldier);
             bool hasInjuredAlly = false;
             bool injuredInOpen = false;
             bool injuredSameSq = false;
@@ -1659,6 +1669,8 @@ namespace EasyRed2HumanAI
                 NationSpecial = (byte)facProfile.NationSpecial,
                 PrereqBlockedUntil = h.Emergent.PrereqBlockedUntil,
                 PrereqBlockedAction = (byte)h.Emergent.PrereqBlockedAction,
+                RejectedActionUntil = h.Emergent.RejectedActionUntil,
+                RejectedAction = (byte)h.Emergent.RejectedAction,
                 SquadDirective = sqDir,
                 SectorDesperationBias = desp,
                 CurrentStep0 = h.Emergent.HasDecision ? h.Emergent.CurrentDecision.Step0 : EmergentEngine.EmergentActionId.None,
@@ -1843,8 +1855,20 @@ namespace EasyRed2HumanAI
                     break;
 
                 case EmergentEngine.EmergentActionId.SeekCover:
+                {
+                    IntPtr preSeekDestPtr = soldier.targetDestination != null ? soldier.targetDestination.Pointer : IntPtr.Zero;
                     VeteranAndTacticsPatches.EmergentRunSeekCover(ai, soldier, sq, h, ref board, ref plan, suppression, myPos, isOnBridge, rawHarmNow, dec.Step1 == EmergentEngine.EmergentActionId.FallbackRegroup, now);
+                    if (!soldier.isBleeding &&
+                        !plan.LockUnitCoverChange &&
+                        !plan.HasMoveOverride &&
+                        !soldier.IsOnCover() &&
+                        !ai.IsMoving() &&
+                        (soldier.targetDestination == null || soldier.targetDestination.Pointer == preSeekDestPtr))
+                    {
+                        actionRejected = true;
+                    }
                     break;
+                }
 
                 case EmergentEngine.EmergentActionId.RepositionWallSide:
                     VeteranAndTacticsPatches.EmergentRunWallSide(ai, soldier, sq, h, ref board, ref plan, myPos, now, wallThreatDir, exposedWall, wallRearPoint);
@@ -1920,9 +1944,11 @@ namespace EasyRed2HumanAI
                 case EmergentEngine.EmergentActionId.MedicHeal:
                     _troopInteractionsCount++;
                     intents.PostCanAid(EmergentEngine.IntentKind.CanAidOverwatchMedic, PtrToKey(h.Ptr), PtrToKey(h.Ptr), myPos, 2, 5.0f, now, sqId);
-                    if (VeteranAndTacticsPatches.IsActivelyHealingTeammate(soldier, out MedicHealingDestination healDest) && healDest != null)
+                    bool activelyHealing = VeteranAndTacticsPatches.IsActivelyHealingTeammate(soldier, out MedicHealingDestination healDest);
+                    if (activelyHealing)
                     {
-                        VeteranAndTacticsPatches.DriveMedicHealingApproach(ai, soldier, h, healDest, now);
+                        if (healDest != null)
+                            VeteranAndTacticsPatches.DriveMedicHealingApproach(ai, soldier, h, healDest, now);
                     }
                     else if (injuredTargetSoldier != null &&
                              injuredTargetSoldier.Pointer != IntPtr.Zero &&
@@ -2242,8 +2268,10 @@ namespace EasyRed2HumanAI
 
             if (actionRejected || plan.PlanExpireTime <= 0f)
             {
+                h.Emergent.RejectedAction = dec.Step0;
+                h.Emergent.RejectedActionUntil = now + 3.0f;
                 h.Emergent.CurrentDecision.CommitUntil = 0f;
-                h.Emergent.NextPlanTime = now;
+                h.Emergent.NextPlanTime = now + 0.15f;
                 plan.PlanExpireTime = 0f;
             }
             else if (plan.PlanExpireTime < h.Emergent.CurrentDecision.CommitUntil)
@@ -2689,7 +2717,20 @@ namespace EasyRed2HumanAI
                     SectorDesperationBias = sIdx == 0 ? _side0Desperation : _side1Desperation
                 };
 
-                var t2Dec = EmergentEngine.EvaluateTier2Squad(in t2Inp, in prof);
+                if (board.HasActiveThreat)
+                    hb.LastThreatSeenTime = now;
+                bool hadRecentThreat = board.HasActiveThreat || (hb.LastThreatSeenTime > 0f && (now - hb.LastThreatSeenTime) <= 4.0f);
+                var t2Cand = EmergentEngine.EvaluateTier2Squad(in t2Inp, in prof);
+                var t2Dec = EmergentEngine.ApplyTier2DirectiveHysteresis(
+                    hb.Directive,
+                    hb.DirectiveCommitUntil,
+                    hadRecentThreat,
+                    in t2Cand,
+                    in t2Inp,
+                    in prof,
+                    now,
+                    out float nextDirCommit);
+                hb.DirectiveCommitUntil = nextDirCommit;
                 hb.Directive = t2Dec.Directive;
                 hb.BalkReason = t2Dec.BalkReason;
                 hb.SectorDesperationBias = t2Inp.SectorDesperationBias;
@@ -2714,23 +2755,24 @@ namespace EasyRed2HumanAI
                 }
 
                 // Sync Tier 2 Directive onto SquadBlackboard so spectator overlays & Hammer/Anvil stay unified
+                float netOrderUntil = Mathf.Max(hb.DirectiveCommitUntil, now + 10.0f);
                 if (t2Dec.Directive == EmergentEngine.Tier2SquadDirective.HammerFlank)
                 {
                     board.NetDirective = VeteranAndTacticsPatches.SquadNetDirective.Hammer_WideFlankEnvelopment;
-                    board.NetDirectiveExpireTime = now + 4.5f;
+                    board.NetDirectiveExpireTime = netOrderUntil;
                     if (board.HasActiveThreat) board.NetDirectiveTargetPos = board.ThreatPosition;
                     else if (board.HasActiveObjectiveTask) board.NetDirectiveTargetPos = board.ObjectivePosition;
                 }
                 else if (t2Dec.Directive == EmergentEngine.Tier2SquadDirective.AnvilPin)
                 {
                     board.NetDirective = VeteranAndTacticsPatches.SquadNetDirective.Anvil_PinAndCallSupport;
-                    board.NetDirectiveExpireTime = now + 4.5f;
+                    board.NetDirectiveExpireTime = netOrderUntil;
                     if (board.HasActiveThreat) board.NetDirectiveTargetPos = board.ThreatPosition;
                 }
                 else if (t2Dec.Directive == EmergentEngine.Tier2SquadDirective.LocalFallback)
                 {
                     board.NetDirective = VeteranAndTacticsPatches.SquadNetDirective.Regroup_SectorWithdrawal;
-                    board.NetDirectiveExpireTime = now + 4.5f;
+                    board.NetDirectiveExpireTime = netOrderUntil;
                 }
                 else if (board.IsConnectedToRadioNet)
                 {
@@ -2872,9 +2914,13 @@ namespace EasyRed2HumanAI
                     continue;
 
                 var prof = VeteranAndTacticsPatches.GetFactionCommandProfile(sideFaction[sIdx]);
-                float frontlineHeat = sideHotSquads[sIdx] > 0
+                float rawFrontlineHeat = sideHotSquads[sIdx] > 0
                     ? AiCore.Clamp01(AiCore.Max(sidePeakHeat[sIdx] * 0.72f, (sideHotHeatSum[sIdx] / sideHotSquads[sIdx]) * 0.85f))
                     : AiCore.Clamp01(sideHeat[sIdx] / AiCore.MaxInt(1, sideActive[sIdx]));
+                float frontlineHeat = _sideSmoothedHeat[sIdx] <= 0f
+                    ? rawFrontlineHeat
+                    : Mathf.Lerp(_sideSmoothedHeat[sIdx], rawFrontlineHeat, 0.25f);
+                _sideSmoothedHeat[sIdx] = frontlineHeat;
                 sideFrontlineHeat[sIdx] = frontlineHeat;
                 float avgRelief = AiCore.Clamp01(sideRelief[sIdx] / AiCore.MaxInt(1, sideActive[sIdx]));
 
@@ -2901,11 +2947,18 @@ namespace EasyRed2HumanAI
                     HasShreddedEncircledSquad = sideBalking[sIdx] >= 2
                 };
 
-                var t3Dec = EmergentEngine.EvaluateTier3Net(in t3Inp, in prof);
+                EmergentEngine.Tier3NetLever prevLev = sIdx == 0 ? _lastSide0Lever : _lastSide1Lever;
+                var t3Dec = EmergentEngine.EvaluateTier3NetWithHysteresis(
+                    in t3Inp,
+                    in prof,
+                    prevLev,
+                    _sideLeverCommitUntil[sIdx],
+                    now,
+                    out float nextLeverCommit);
+                _sideLeverCommitUntil[sIdx] = nextLeverCommit;
                 if (sIdx == 0) _side0Desperation = t3Dec.SectorDesperationBias;
                 else _side1Desperation = t3Dec.SectorDesperationBias;
 
-                EmergentEngine.Tier3NetLever prevLev = sIdx == 0 ? _lastSide0Lever : _lastSide1Lever;
                 if (t3Dec.PrimaryLever != prevLev)
                 {
                     if (sIdx == 0) _lastSide0Lever = t3Dec.PrimaryLever;

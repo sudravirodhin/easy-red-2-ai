@@ -187,6 +187,84 @@ namespace EasyRed2HumanAI
                 hasWoundedFriendlyNearby);
         }
 
+        internal enum MedicApproachDecision
+        {
+            AbortStalledOrNoSyringe,
+            WaitForReload,
+            TriggerSyringe,
+            DirectMicroStep,
+            PathfindApproach
+        }
+
+        internal static bool ShouldAbortStalledMedicApproach(
+            bool isActivelySyringing,
+            float totalElapsed,
+            float closeElapsed,
+            float flatDistSq)
+        {
+            if (isActivelySyringing)
+                return false;
+
+            if (totalElapsed > 24.0f)
+                return true;
+
+            if (flatDistSq > 36.0f)
+                return totalElapsed > 18.0f;
+
+            return closeElapsed > 6.0f;
+        }
+
+        internal static MedicApproachDecision EvaluateMedicApproachDecision(
+            bool hasUsableSyringe,
+            float flatDistSq,
+            float dist3DSq,
+            float vertDelta,
+            float closeElapsed,
+            float totalElapsed,
+            bool solidBlocked,
+            bool isReloading)
+        {
+            if (!hasUsableSyringe ||
+                ShouldAbortStalledMedicApproach(isActivelySyringing: false, totalElapsed, closeElapsed, flatDistSq))
+            {
+                return MedicApproachDecision.AbortStalledOrNoSyringe;
+            }
+
+            if ((dist3DSq <= 1.80f * 1.80f || (flatDistSq <= 2.45f * 2.45f && closeElapsed >= 0.70f)) &&
+                vertDelta <= 2.2f &&
+                (!solidBlocked || flatDistSq <= 1.35f * 1.35f))
+            {
+                return (isReloading && closeElapsed < 3.0f)
+                    ? MedicApproachDecision.WaitForReload
+                    : MedicApproachDecision.TriggerSyringe;
+            }
+
+            if (flatDistSq <= 2.50f * 2.50f && vertDelta <= 1.6f && !solidBlocked)
+                return MedicApproachDecision.DirectMicroStep;
+
+            return MedicApproachDecision.PathfindApproach;
+        }
+
+        private static void ClearMedicHealDestinationState(Soldier medic, AiCore.SoldierFastHandles medH, SoldierAI ai)
+        {
+            if (medH != null)
+            {
+                medH.Goap.MedicHealStartTime = 0f;
+                medH.Goap.MedicHealTargetPtr = IntPtr.Zero;
+                medH.Goap.MedicCloseApproachSince = 0f;
+            }
+            if (medic != null && medic.Pointer != IntPtr.Zero)
+            {
+                medic.CoverPosition(null);
+                AiCore.InvalidateTargetDestinationCache(medic);
+            }
+            if (ai != null && ai.Pointer != IntPtr.Zero)
+            {
+                ai.moveDirectlyToward_end = 0f;
+                ai.Stop(true);
+            }
+        }
+
         internal static bool IsActivelyHealingTeammate(Soldier soldier, out MedicHealingDestination healDest)
         {
             healDest = null;
@@ -221,6 +299,7 @@ namespace EasyRed2HumanAI
             if (healDest == null)
                 return false;
 
+            bool isLocalBot = medH != null && AiCore.IsLocallyOwnedBot(medH);
             Soldier patient = healDest.soldierToHealUp;
             if (patient == null ||
                 patient.Pointer == IntPtr.Zero ||
@@ -229,33 +308,25 @@ namespace EasyRed2HumanAI
                 patient.IsCarried() ||
                 patient.HasSurrended() ||
                 healDest.coverReached ||
-                !(patient.IsInjured || patient.isBleeding || patient.GetBleedValue() > 0.01f))
+                !patient.IsInjured ||
+                (isLocalBot && !AiCore.HasUsableSyringe(soldier)))
             {
-                if (medH != null)
-                {
-                    medH.Goap.MedicHealStartTime = 0f;
-                    medH.Goap.MedicHealTargetPtr = IntPtr.Zero;
-                    medH.Goap.MedicCloseApproachSince = 0f;
-                }
-                soldier.CoverPosition(null);
-                AiCore.InvalidateTargetDestinationCache(soldier);
+                if (patient != null && patient.Pointer != IntPtr.Zero)
+                    ReleaseMedicClaimForSoldier(soldier.Pointer, patient.Pointer);
+                ClearMedicHealDestinationState(soldier, medH, medH != null ? medH.Ai : null);
                 healDest = null;
                 return false;
             }
 
-            if (medH != null && AiCore.IsLocallyOwnedBot(medH))
+            if (isLocalBot)
             {
                 string medFac = AiCore.GetCachedFaction(medH, now);
                 string patFac = AiCore.GetCachedFaction(patient);
                 if (AiCore.AreEnemyFactions(medFac, patFac) &&
                     !IsMedicConfidentlySafeToHealEnemy(medH.Ai, soldier, medH, patient, now))
                 {
-                    medH.Goap.MedicHealStartTime = 0f;
-                    medH.Goap.MedicHealTargetPtr = IntPtr.Zero;
-                    medH.Goap.MedicCloseApproachSince = 0f;
                     ReleaseMedicClaimForSoldier(soldier.Pointer, patient.Pointer);
-                    soldier.CoverPosition(null);
-                    AiCore.InvalidateTargetDestinationCache(soldier);
+                    ClearMedicHealDestinationState(soldier, medH, medH.Ai);
                     healDest = null;
                     return false;
                 }
@@ -272,19 +343,16 @@ namespace EasyRed2HumanAI
                 {
                     if (medH != null)
                     {
-                        medH.Goap.MedicHealStartTime = 0f;
-                        medH.Goap.MedicHealTargetPtr = IntPtr.Zero;
-                        medH.Goap.MedicCloseApproachSince = 0f;
                         medH.Goap.MedicUnreachablePatientPtr = patient.Pointer;
                         medH.Goap.MedicUnreachableUntil = now + 12.0f;
                     }
-                    soldier.CoverPosition(null);
-                    AiCore.InvalidateTargetDestinationCache(soldier);
+                    ReleaseMedicClaimForSoldier(soldier.Pointer, patient.Pointer);
+                    ClearMedicHealDestinationState(soldier, medH, medH != null ? medH.Ai : null);
                     healDest = null;
                     return false;
                 }
 
-                // Guard against unreachable patients while allowing medics within 6m to finish their final step
+                // Abort unreachable or close-obstacle-stalled heal attempts cleanly instead of hovering forever
                 if (medH != null)
                 {
                     if (medH.Goap.MedicHealTargetPtr != patient.Pointer || medH.Goap.MedicHealStartTime <= 0f)
@@ -293,17 +361,34 @@ namespace EasyRed2HumanAI
                         medH.Goap.MedicHealStartTime = now;
                         medH.Goap.MedicCloseApproachSince = 0f;
                     }
-                    else if (now - medH.Goap.MedicHealStartTime > 18.0f && flatDistSq > 6.0f * 6.0f)
+                    else
                     {
-                        medH.Goap.MedicHealStartTime = 0f;
-                        medH.Goap.MedicHealTargetPtr = IntPtr.Zero;
-                        medH.Goap.MedicCloseApproachSince = 0f;
-                        medH.Goap.MedicUnreachablePatientPtr = patient.Pointer;
-                        medH.Goap.MedicUnreachableUntil = now + 12.0f;
-                        soldier.CoverPosition(null);
-                        AiCore.InvalidateTargetDestinationCache(soldier);
-                        healDest = null;
-                        return false;
+                        if (flatDistSq <= 36.0f)
+                        {
+                            if (medH.Goap.MedicCloseApproachSince <= 0f)
+                                medH.Goap.MedicCloseApproachSince = now;
+                        }
+                        else if (flatDistSq > 49.0f)
+                        {
+                            medH.Goap.MedicCloseApproachSince = 0f;
+                        }
+
+                        float closeElapsed = medH.Goap.MedicCloseApproachSince > 0f
+                            ? (now - medH.Goap.MedicCloseApproachSince)
+                            : 0f;
+                        if (ShouldAbortStalledMedicApproach(
+                                isActivelySyringing: false,
+                                now - medH.Goap.MedicHealStartTime,
+                                closeElapsed,
+                                flatDistSq))
+                        {
+                            medH.Goap.MedicUnreachablePatientPtr = patient.Pointer;
+                            medH.Goap.MedicUnreachableUntil = now + 12.0f;
+                            ReleaseMedicClaimForSoldier(soldier.Pointer, patient.Pointer);
+                            ClearMedicHealDestinationState(soldier, medH, medH.Ai);
+                            healDest = null;
+                            return false;
+                        }
                     }
                 }
             }
@@ -337,6 +422,9 @@ namespace EasyRed2HumanAI
                 patient.IsOnVehicle() ||
                 patient.HasSurrended())
             {
+                if (patient != null && patient.Pointer != IntPtr.Zero)
+                    ReleaseMedicClaimForSoldier(medic.Pointer, patient.Pointer);
+                ClearMedicHealDestinationState(medic, medH, ai);
                 return;
             }
 
@@ -347,14 +435,8 @@ namespace EasyRed2HumanAI
                 if (AiCore.AreEnemyFactions(medFac, patFac) &&
                     !IsMedicConfidentlySafeToHealEnemy(ai, medic, medH, patient, now))
                 {
-                    medH.Goap.MedicCloseApproachSince = 0f;
-                    medH.Goap.MedicHealStartTime = 0f;
-                    medH.Goap.MedicHealTargetPtr = IntPtr.Zero;
                     ReleaseMedicClaimForSoldier(medic.Pointer, patient.Pointer);
-                    medic.CoverPosition(null);
-                    AiCore.InvalidateTargetDestinationCache(medic);
-                    ai.moveDirectlyToward_end = 0f;
-                    ai.Stop(true);
+                    ClearMedicHealDestinationState(medic, medH, ai);
                     return;
                 }
             }
@@ -385,62 +467,113 @@ namespace EasyRed2HumanAI
             float dist3DSq = flatDistSq + dy * dy;
             float vertDelta = Mathf.Abs(dy);
 
-            if (flatDistSq <= 3.6f * 3.6f && vertDelta <= 2.4f)
+            float totalElapsed = 0f;
+            float closeElapsed = 0f;
+            if (medH != null)
             {
-                if (medH != null && medH.Goap.MedicCloseApproachSince <= 0f)
+                if (medH.Goap.MedicHealTargetPtr != patient.Pointer || medH.Goap.MedicHealStartTime <= 0f)
                 {
-                    medH.Goap.MedicCloseApproachSince = now;
+                    medH.Goap.MedicHealTargetPtr = patient.Pointer;
+                    medH.Goap.MedicHealStartTime = now;
+                    medH.Goap.MedicCloseApproachSince = 0f;
+                }
+                else
+                {
+                    totalElapsed = now - medH.Goap.MedicHealStartTime;
                 }
 
-                // Clear any concurrent weapon reload or bayonet/hands animation when stepping up to the casualty
-                // so Soldier.UseSyrynge -> CanPlaySpecialAnim() (0x180742920) never aborts the syringe coroutine!
-                if (dist3DSq <= 2.6f * 2.6f)
+                if (flatDistSq <= 36.0f && vertDelta <= 2.4f)
                 {
-                    if (medic.IsReloading)
-                        medic.IsReloading = false;
-                    if (medic.stopHandsAnim_end > now)
-                        medic.stopHandsAnim_end = now - 0.01f;
-                    if (medic.stopBodyAnim_end > now)
-                        medic.stopBodyAnim_end = now - 0.01f;
+                    if (medH.Goap.MedicCloseApproachSince <= 0f)
+                        medH.Goap.MedicCloseApproachSince = now;
+                    closeElapsed = now - medH.Goap.MedicCloseApproachSince;
                 }
-
-                float closeElapsed = medH != null && medH.Goap.MedicCloseApproachSince > 0f
-                    ? (now - medH.Goap.MedicCloseApproachSince)
-                    : 0f;
-
-                if (dist3DSq <= 1.80f * 1.80f ||
-                    (flatDistSq <= 2.45f * 2.45f && closeElapsed >= 0.70f))
+                else if (flatDistSq > 49.0f)
                 {
-                    if (medic.IsReloading)
+                    medH.Goap.MedicCloseApproachSince = 0f;
+                }
+            }
+
+            bool hasUsableSyringe = AiCore.HasUsableSyringe(medic);
+            bool solidBlocked = false;
+            if (flatDistSq <= 3.6f * 3.6f &&
+                vertDelta <= 2.4f &&
+                Physics.Linecast(
+                    medicPos + Vector3.up * 0.85f,
+                    patPos + Vector3.up * 0.55f,
+                    out RaycastHit blockHit,
+                    AiCore.GetMovementObstacleMask(),
+                    QueryTriggerInteraction.Ignore))
+            {
+                solidBlocked = !AiCore.IsTerrainCollider(blockHit.collider) || Mathf.Abs(blockHit.normal.y) < 0.62f;
+            }
+
+            MedicApproachDecision decision = EvaluateMedicApproachDecision(
+                hasUsableSyringe,
+                flatDistSq,
+                dist3DSq,
+                vertDelta,
+                closeElapsed,
+                totalElapsed,
+                solidBlocked,
+                medic.IsReloading);
+
+            switch (decision)
+            {
+                case MedicApproachDecision.AbortStalledOrNoSyringe:
+                    if (medH != null && hasUsableSyringe)
+                    {
+                        medH.Goap.MedicUnreachablePatientPtr = patient.Pointer;
+                        medH.Goap.MedicUnreachableUntil = now + 12.0f;
+                    }
+                    ReleaseMedicClaimForSoldier(medic.Pointer, patient.Pointer);
+                    ClearMedicHealDestinationState(medic, medH, ai);
+                    return;
+
+                case MedicApproachDecision.WaitForReload:
+                    ai.moveDirectlyToward_end = 0f;
+                    ai.Stop(true);
+                    return;
+
+                case MedicApproachDecision.TriggerSyringe:
+                    if (medic.IsReloading && closeElapsed >= 3.0f)
                         medic.IsReloading = false;
-                    if (medic.stopHandsAnim_end > now)
+                    if (medic.stopHandsAnim_end >= now)
                         medic.stopHandsAnim_end = now - 0.01f;
-                    if (medic.stopBodyAnim_end > now)
+                    if (medic.stopBodyAnim_end >= now && (medH == null || now >= medH.Goap.ActiveSyringeHealUntil))
                         medic.stopBodyAnim_end = now - 0.01f;
 
                     ai.moveDirectlyToward_end = 0f;
                     ai.Stop(true);
                     healDest.OnCoverReached(medic);
+
+                    if (!medic.isInBodyAnimation && (medH == null || now >= medH.Goap.ActiveSyringeHealUntil))
+                    {
+                        if (medH != null)
+                        {
+                            medH.Goap.MedicUnreachablePatientPtr = patient.Pointer;
+                            medH.Goap.MedicUnreachableUntil = now + 6.0f;
+                        }
+                        ReleaseMedicClaimForSoldier(medic.Pointer, patient.Pointer);
+                        ClearMedicHealDestinationState(medic, medH, ai);
+                    }
                     return;
-                }
 
-                // Bridge the 1.5m-3.6m CPathFinding final-node grid gap so medics never kneel frozen
-                // just outside MedicHealingDestination.IsReached's 1.5m sphere ("stuck when diagnosing")!
-                if (!ai.IsMoving() || closeElapsed >= 0.35f)
-                {
-                    ai.MoveDirectlyToward(patPos, 0.65f);
-                }
-            }
-            else
-            {
-                if (medH != null)
-                    medH.Goap.MedicCloseApproachSince = 0f;
+                case MedicApproachDecision.DirectMicroStep:
+                    if (!ai.IsMoving() || closeElapsed >= 0.35f)
+                        ai.MoveDirectlyToward(patPos, 0.55f);
+                    return;
 
-                if (!ai.IsMoving() && !ai.HasPathRequest && AiCore.CanBotMoveAutonomously(medic))
-                {
-                    ai.moveDirectlyToward_end = 0f;
-                    ai.UpdatePath();
-                }
+                case MedicApproachDecision.PathfindApproach:
+                default:
+                    if (ai.moveDirectlyToward_end > now)
+                        ai.moveDirectlyToward_end = 0f;
+                    if (!ai.IsMoving() && !ai.HasPathRequest && AiCore.CanBotMoveAutonomously(medic))
+                    {
+                        ai.moveDirectlyToward_end = 0f;
+                        ai.UpdatePath();
+                    }
+                    return;
             }
         }
 
@@ -511,10 +644,8 @@ namespace EasyRed2HumanAI
                 return false;
 
             Vehicle veh = s.GetCurrentVehicle();
-            if (veh == null || veh.Pointer == IntPtr.Zero || veh.IsAirVehicle() || veh.TryCast<VehicleParachute>() != null)
-                return false;
-
-            return true;
+            AiCore.VehicleFastHandles vh = AiCore.GetOrCreateVehicleHandles(veh);
+            return vh != null && !vh.IsParachute && !vh.IsStaticEmplacement && vh.IsWheeledOrTank;
         }
 
         internal static bool HasLiveRadioOrRelayLink(Squad sq)
@@ -529,17 +660,14 @@ namespace EasyRed2HumanAI
             if (AiCore.TryGetSquadSnapshot(sq.Pointer, out AiCore.SquadSnapshot snap))
                 return snap.HasRadioOrRelay;
 
-            if (sq.RadioRequestActiveAndConfirmed())
-                return true;
-
             bool isPlayerSq = AiCore.HasAnyHumanPlayerInSquad(sq);
             Soldier leader = sq.Leader;
             bool leaderAlive = leader != null && leader.IsAlive && leader.transform != null;
 
             if (leaderAlive && leader.IsOnVehicle())
             {
-                Vehicle veh = leader.GetCurrentVehicle();
-                if (veh != null && veh.TryCast<VehicleParachute>() == null)
+                AiCore.VehicleFastHandles lvh = AiCore.GetOrCreateVehicleHandles(leader.GetCurrentVehicle());
+                if (lvh != null && !lvh.IsParachute && !lvh.IsStaticEmplacement && (lvh.IsWheeledOrTank || lvh.IsAir))
                     return true;
             }
 
@@ -2875,6 +3003,25 @@ namespace EasyRed2HumanAI
                 durationSeconds: 35.0f);
         }
 
+        internal static void RecordPersistentFlankCorridor(
+            ref SquadBlackboard b,
+            IntPtr taskPtr,
+            sbyte sideSign,
+            Vector3 leaderPos,
+            Vector3 targetPos,
+            Vector3 perpRight,
+            float now)
+        {
+            b.HasPersistentFlankCorridor = true;
+            b.FlankCorridorSideSign = sideSign >= 0 ? (sbyte)1 : (sbyte)-1;
+            b.FlankCorridorTaskPtr = taskPtr;
+            b.FlankCorridorTargetPos = targetPos;
+            b.FlankCorridorAnchor = Vector3.Lerp(leaderPos, targetPos, 0.5f) + perpRight * (b.FlankCorridorSideSign * 30.0f);
+            b.FlankCorridorExpireTime = now + 45.0f;
+            b.FlankCorridorInterruptedByContact = false;
+            b.FlankCorridorLastContactTime = 0f;
+        }
+
         internal static void ExecuteEmergentSquadLeaderOrders(
             Squad sq,
             Soldier leader,
@@ -2972,6 +3119,78 @@ namespace EasyRed2HumanAI
                 else
                 {
                     return;
+                }
+            }
+
+            // B2b. Workstream C (#2): Flank Route Persistence After Mid-Route Contact
+            if (board.HasPersistentFlankCorridor)
+            {
+                IntPtr curTaskPtrFlank = sq.currentTask != null ? sq.currentTask.Pointer : IntPtr.Zero;
+                bool isGarFlank = _garrisonAssignedObjectiveBySquad.ContainsKey(sqPtr);
+                bool hasContactNow = board.HasActiveThreat || sq.IsEnemyAwareOfThisSquad || leaderSupp >= 12.0f;
+                float distToFlankTgt = Vector3.Distance(leaderPos, board.FlankCorridorTargetPos);
+                FlankCorridorAction flankAct = EvaluateFlankCorridorPersistence(
+                    board.HasPersistentFlankCorridor,
+                    board.FlankCorridorTaskPtr,
+                    curTaskPtrFlank,
+                    now,
+                    board.FlankCorridorExpireTime,
+                    hasContactNow,
+                    board.FlankCorridorInterruptedByContact,
+                    board.FlankCorridorLastContactTime,
+                    IsSquadActivelyRetreating(sqPtr, now),
+                    isGarFlank,
+                    board.ConsecutiveStallCount >= 2,
+                    distToFlankTgt);
+
+                if (flankAct == FlankCorridorAction.ClearCorridor)
+                {
+                    board.HasPersistentFlankCorridor = false;
+                    board.FlankCorridorInterruptedByContact = false;
+                }
+                else if (flankAct == FlankCorridorAction.HoldInContactKeepCorridor)
+                {
+                    board.FlankCorridorInterruptedByContact = true;
+                    board.FlankCorridorLastContactTime = now;
+                    board.FlankCorridorExpireTime = Mathf.Min(board.FlankCorridorExpireTime + 1.5f, now + 35.0f);
+                    board.NetDirective = SquadNetDirective.Hammer_WideFlankEnvelopment;
+                    board.NetDirectiveTargetPos = board.FlankCorridorTargetPos;
+                    board.NetDirectiveExpireTime = Mathf.Max(board.NetDirectiveExpireTime, now + 8.0f);
+                }
+                else if (flankAct == FlankCorridorAction.ResumeFlankCorridor && !issuedSquadCoverOrderThisTick)
+                {
+                    if (DoesStraightLineCrossDeepWater(leaderPos, board.FlankCorridorAnchor))
+                    {
+                        board.HasPersistentFlankCorridor = false;
+                        board.FlankCorridorInterruptedByContact = false;
+                    }
+                    else if (!syncOnline || AiCore.TryConsumeBotRpcBudget(0.45f))
+                    {
+                        Vector3 toTgt = board.FlankCorridorTargetPos - leaderPos;
+                        toTgt.y = 0f;
+                        if (toTgt.sqrMagnitude > 4.0f)
+                        {
+                            Vector3 fAxis = toTgt.normalized;
+                            Vector3 fPerp = new Vector3(fAxis.z, 0f, -fAxis.x);
+                            float fBias = GetFactionCommandProfile(leader.faction).FlankLateralBias;
+                            float fFwd = Mathf.Sqrt(Mathf.Max(0.1f, 1f - fBias * fBias));
+                            Vector3 resumeFlankDir = (fAxis * fFwd + fPerp * (board.FlankCorridorSideSign * fBias)).normalized;
+                            try
+                            {
+                                sq.AttackFromSide(resumeFlankDir, board.FlankCorridorTargetPos, 20.0f);
+                                issuedSquadCoverOrderThisTick = true;
+                            }
+                            catch { }
+                        }
+                        board.FlankCorridorInterruptedByContact = false;
+                        board.NetDirective = SquadNetDirective.Hammer_WideFlankEnvelopment;
+                        board.NetDirectiveTargetPos = board.FlankCorridorTargetPos;
+                        board.NetDirectiveExpireTime = now + 24.0f;
+                        if (VisionConfig.DebugLogging.Value)
+                        {
+                            AiCore.LogDebug("FlankPersist", $"{leader.faction} squad '{sq.squadName}' resumed persistent flank corridor after mid-route contact.", 4.0f);
+                        }
+                    }
                 }
             }
 
@@ -3875,6 +4094,8 @@ namespace EasyRed2HumanAI
                             hBoard.NetDirectiveExpireTime = now + 24.0f;
                             hBoard.NetDirectiveTargetPos = threatPos;
                             hBoard.NextHammerOrderTime = now + 26.0f;
+                            IntPtr bTaskPtr = bestHammerSq.currentTask != null ? bestHammerSq.currentTask.Pointer : IntPtr.Zero;
+                            RecordPersistentFlankCorridor(ref hBoard, bTaskPtr, side >= 0f ? (sbyte)1 : (sbyte)-1, hammerPos, threatPos, perpRight, now);
                             _squadBlackboards[bestHammerSq.Pointer] = hBoard;
                         }
                         ConsumeInitialHqSpawnBriefingIfNoRadio(bestHammerSq);
@@ -3953,6 +4174,8 @@ namespace EasyRed2HumanAI
                             hBoard.NetDirectiveExpireTime = now + 24.0f;
                             hBoard.NetDirectiveTargetPos = threatPos;
                             hBoard.NextHammerOrderTime = now + 26.0f;
+                            IntPtr bTaskPtr = bestHammerSq.currentTask != null ? bestHammerSq.currentTask.Pointer : IntPtr.Zero;
+                            RecordPersistentFlankCorridor(ref hBoard, bTaskPtr, side >= 0f ? (sbyte)1 : (sbyte)-1, hammerPos, threatPos, perpRight, now);
                             _squadBlackboards[bestHammerSq.Pointer] = hBoard;
                         }
                         ConsumeInitialHqSpawnBriefingIfNoRadio(bestHammerSq);
@@ -4035,6 +4258,7 @@ namespace EasyRed2HumanAI
                     board.PincerOrderedTaskPtr = taskPtr;
                     board.PincerOrderedUntil = now + 28.0f;
                     board.NextHammerOrderTime = now + 28.0f;
+                    RecordPersistentFlankCorridor(ref board, taskPtr, (sbyte)(-sideSign), leader.transform.position, taskPos, perpRight, now);
                     _squadBlackboards[sq.Pointer] = board;
                     ConsumeInitialHqSpawnBriefingIfNoRadio(sq);
                     GoapPinAndFlankCount++;

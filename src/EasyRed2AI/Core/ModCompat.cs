@@ -252,6 +252,10 @@ namespace EasyRed2HumanAI
         // Live Lights-Out Death Effect bridge (zero-alloc static bool field access)
         private static bool _hasDeathScreenEffectBridge;
         private static AccessTools.FieldRef<bool> _deathScreenEffectActiveRef;
+        private static Action _deathScreenEffectHideFn;
+        private static MethodInfo _deathScreenSetPlayerPrefixMethod;
+        private static bool _deathScreenBridgePatchAttempted;
+        private static bool _suppressLightsOutNullSetPlayer;
 
         // Live Cochonnes ER2ImmersiveHUD bridge (zero-alloc static field/delegate access)
         private static bool _hasImmersiveHudBridge;
@@ -271,7 +275,17 @@ namespace EasyRed2HumanAI
         private static FieldInfo _bwSprayMatField;
         private static FieldInfo _bwDriverFluidsField;
         private static FieldInfo _bwDriverDecalsField;
+        private static FieldInfo _bwPluginEntrySprayField;
+        private static FieldInfo _bwPluginHeavySprayField;
+        private static FieldInfo _bwPluginExitSprayField;
+        private static FieldInfo _bwPluginHeavyExitSprayField;
+        private static FieldInfo _bwPluginPoolPrefabField;
+        private static FieldInfo _bwPluginVolGushPrefabsField;
         private static readonly HashSet<IntPtr> _bwNormalizedMatPtrs = new HashSet<IntPtr>(32);
+        private static readonly HashSet<IntPtr> _bwNormalizedPrefabPtrs = new HashSet<IntPtr>(32);
+        private static bool _bwLoggedSprayMatNorm;
+        private static bool _bwLoggedPoolPrefabNorm;
+        private static bool _bwLoggedGorePrefabNorm;
 
         public static bool HasHeavyOverhaul { get; private set; }
         public static bool HasBloodWorksV2 => _impactFxPluginInfo != null || _gorePluginInfo != null;
@@ -605,6 +619,10 @@ namespace EasyRed2HumanAI
         {
             _hasDeathScreenEffectBridge = false;
             _deathScreenEffectActiveRef = null;
+            _deathScreenEffectHideFn = null;
+            _deathScreenSetPlayerPrefixMethod = null;
+            _deathScreenBridgePatchAttempted = false;
+            _suppressLightsOutNullSetPlayer = false;
         }
 
         private static void TryBindDeathScreenEffectBridge(PluginInfo deathScreenPlugin, ManualLogSource log)
@@ -629,13 +647,82 @@ namespace EasyRed2HumanAI
                 _deathScreenEffectActiveRef = AccessTools.StaticFieldRefAccess<bool>(activeField);
                 _hasDeathScreenEffectBridge = _deathScreenEffectActiveRef != null;
                 if (_hasDeathScreenEffectBridge)
+                {
+                    try
+                    {
+                        MethodInfo hideMethod = effectType.GetMethod("Hide", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static, null, Type.EmptyTypes, null);
+                        if (hideMethod != null)
+                            _deathScreenEffectHideFn = (Action)Delegate.CreateDelegate(typeof(Action), hideMethod);
+                    }
+                    catch { _deathScreenEffectHideFn = null; }
+
+                    try
+                    {
+                        Type setPlayerPatchType = dsAsm.GetType("ER2DeathScreenEffect.PlayerControllerSetPlayerPatch", false)
+                            ?? effectType.GetNestedType("PlayerControllerSetPlayerPatch", BindingFlags.Public | BindingFlags.NonPublic);
+                        if (setPlayerPatchType == null)
+                        {
+                            foreach (Type t in dsAsm.GetTypes())
+                            {
+                                if (t != null && string.Equals(t.Name, "PlayerControllerSetPlayerPatch", StringComparison.Ordinal))
+                                {
+                                    setPlayerPatchType = t;
+                                    break;
+                                }
+                            }
+                        }
+                        _deathScreenSetPlayerPrefixMethod = setPlayerPatchType?.GetMethod("Prefix", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+                    }
+                    catch { _deathScreenSetPlayerPrefixMethod = null; }
+
                     log?.LogInfo("[ModCompat] Lights-Out Death Effect live bridge: ACTIVE (DeathPanel attribution preserved over blackout)");
+                }
             }
             catch (Exception ex)
             {
                 ResetDeathScreenEffectBridge();
                 log?.LogWarning($"[ModCompat] Lights-Out Death Effect live bridge skipped: {ex.Message}");
             }
+        }
+
+        internal static bool ShouldSuppressLightsOutHideOnSetPlayer(bool hasLivingTargetUnit, bool respawnPanelEnabled, bool isSelectingSquad)
+            => !hasLivingTargetUnit && !respawnPanelEnabled && !isSelectingSquad;
+
+        internal static void SetSuppressLightsOutNullSetPlayer(bool suppress)
+            => _suppressLightsOutNullSetPlayer = suppress;
+
+        private static bool DeathScreenSetPlayerGuardPrefix()
+            => !(_suppressLightsOutNullSetPlayer && IsAutoCompatEnabled);
+
+        internal static void EnsureDeathScreenEffectBridgeArmed(Harmony harmony, ManualLogSource log)
+        {
+            if (_deathScreenBridgePatchAttempted || harmony == null || !_hasDeathScreenEffectBridge || _deathScreenSetPlayerPrefixMethod == null)
+                return;
+
+            _deathScreenBridgePatchAttempted = true;
+            try
+            {
+                harmony.Patch(
+                    _deathScreenSetPlayerPrefixMethod,
+                    prefix: new HarmonyMethod(typeof(ModCompat), nameof(DeathScreenSetPlayerGuardPrefix)));
+                log?.LogInfo("[ModCompat] Lights-Out Death Effect SetPlayer(null) guard: ARMED (premature <1s blackout vanish prevented)");
+            }
+            catch (Exception ex)
+            {
+                log?.LogWarning($"[ModCompat] Lights-Out Death Effect SetPlayer(null) guard skipped: {ex.Message}");
+            }
+        }
+
+        internal static void ReleaseDeathScreenEffectIfActive()
+        {
+            if (!_hasDeathScreenEffectBridge || !IsAutoCompatEnabled || _deathScreenEffectHideFn == null || !IsDeathScreenEffectActive())
+                return;
+
+            try
+            {
+                _deathScreenEffectHideFn();
+            }
+            catch { }
         }
 
         private static void ResetImmersiveHudBridge()
@@ -659,7 +746,17 @@ namespace EasyRed2HumanAI
             _bwSprayMatField = null;
             _bwDriverFluidsField = null;
             _bwDriverDecalsField = null;
+            _bwPluginEntrySprayField = null;
+            _bwPluginHeavySprayField = null;
+            _bwPluginExitSprayField = null;
+            _bwPluginHeavyExitSprayField = null;
+            _bwPluginPoolPrefabField = null;
+            _bwPluginVolGushPrefabsField = null;
             _bwNormalizedMatPtrs.Clear();
+            _bwNormalizedPrefabPtrs.Clear();
+            _bwLoggedSprayMatNorm = false;
+            _bwLoggedPoolPrefabNorm = false;
+            _bwLoggedGorePrefabNorm = false;
         }
 
         internal static void EnsureBloodWorksV2BridgeArmed(Harmony harmony, ManualLogSource log)
@@ -679,6 +776,21 @@ namespace EasyRed2HumanAI
 
             if (impactAsm != null)
             {
+                try
+                {
+                    Type impactPlugin = impactAsm.GetType("ER2_ImpactFX.Plugin", false);
+                    if (impactPlugin != null)
+                    {
+                        _bwPluginEntrySprayField = impactPlugin.GetField("EntrySprayPrefab", anyStatic);
+                        _bwPluginHeavySprayField = impactPlugin.GetField("HeavySprayPrefab", anyStatic);
+                        _bwPluginExitSprayField = impactPlugin.GetField("ExitSprayPrefab", anyStatic);
+                        _bwPluginHeavyExitSprayField = impactPlugin.GetField("HeavyExitSprayPrefab", anyStatic);
+                        _bwPluginPoolPrefabField = impactPlugin.GetField("PoolPrefab", anyStatic);
+                        _bwPluginVolGushPrefabsField = impactPlugin.GetField("VolumetricGushPrefabs", anyStatic);
+                    }
+                }
+                catch { }
+
                 try
                 {
                     Type exitBridge = impactAsm.GetType("ER2_ImpactFX.ExitSprayBridge", false);
@@ -731,10 +843,28 @@ namespace EasyRed2HumanAI
                         harmony.Patch(mApplyTuning, postfix: new HarmonyMethod(typeof(ModCompat), nameof(BwApplyMaterialTuningPostfix)));
                         armed++;
                     }
+                    MethodInfo mSetTemplate = sprayPatches?.GetMethod("SetTemplate", anyStatic);
+                    if (mSetTemplate != null)
+                    {
+                        harmony.Patch(mSetTemplate, postfix: new HarmonyMethod(typeof(ModCompat), nameof(BwApplyMaterialTuningPostfix)));
+                        armed++;
+                    }
                     if (_bwSprayMatField != null)
                         BwApplyMaterialTuningPostfix();
                 }
                 catch (Exception ex) { log?.LogWarning($"[ModCompat] BloodWorks SprayPatches patch skipped: {ex.Message}"); }
+
+                try
+                {
+                    Type settlePool = impactAsm.GetType("ER2_ImpactFX.Soldier_Kill_BodySettlePool", false);
+                    MethodInfo mSpawnUnder = settlePool?.GetMethod("SpawnUnder", anyStatic);
+                    if (mSpawnUnder != null)
+                    {
+                        harmony.Patch(mSpawnUnder, prefix: new HarmonyMethod(typeof(ModCompat), nameof(BwBodySettlePoolPrefix)));
+                        armed++;
+                    }
+                }
+                catch (Exception ex) { log?.LogWarning($"[ModCompat] BloodWorks BodySettlePool patch skipped: {ex.Message}"); }
 
                 try
                 {
@@ -764,11 +894,118 @@ namespace EasyRed2HumanAI
                     }
                 }
                 catch (Exception ex) { log?.LogWarning($"[ModCompat] BloodWorks Gore FogFade patch skipped: {ex.Message}"); }
+
+                try
+                {
+                    Type clipBundle = goreAsm.GetType("ER2_Gore.WoundClipBundle", false);
+                    MethodInfo mLoadPrefab = clipBundle?.GetMethod("LoadPrefabTemplate", anyStatic);
+                    if (mLoadPrefab != null)
+                    {
+                        harmony.Patch(mLoadPrefab, postfix: new HarmonyMethod(typeof(ModCompat), nameof(BwGoreLoadPrefabPostfix)));
+                        armed++;
+                    }
+                }
+                catch (Exception ex) { log?.LogWarning($"[ModCompat] BloodWorks Gore WoundClipBundle patch skipped: {ex.Message}"); }
+
+                try
+                {
+                    Type decapState = goreAsm.GetType("ER2_Gore.DecapitationState", false);
+                    MethodInfo mNeckBlood = decapState?.GetMethod("OnNeckBloodLoaded", anyStatic);
+                    if (mNeckBlood != null)
+                    {
+                        harmony.Patch(mNeckBlood, prefix: new HarmonyMethod(typeof(ModCompat), nameof(BwGoreNeckBloodPrefix)));
+                        armed++;
+                    }
+                }
+                catch (Exception ex) { log?.LogWarning($"[ModCompat] BloodWorks Gore NeckBlood patch skipped: {ex.Message}"); }
+
+                try
+                {
+                    Type headBurst = goreAsm.GetType("ER2_Gore.HeadBurstState", false);
+                    MethodInfo mTrySpawnHead = headBurst?.GetMethod("TrySpawn", anyStatic);
+                    if (mTrySpawnHead != null)
+                    {
+                        harmony.Patch(mTrySpawnHead, prefix: new HarmonyMethod(typeof(ModCompat), nameof(BwGoreHeadBurstPrefix)));
+                        armed++;
+                    }
+                }
+                catch (Exception ex) { log?.LogWarning($"[ModCompat] BloodWorks Gore HeadBurst patch skipped: {ex.Message}"); }
+
+                try
+                {
+                    Type limbBurst = goreAsm.GetType("ER2_Gore.LimbBurstState", false);
+                    MethodInfo mSpawnLimbBurst = limbBurst?.GetMethod("Spawn", anyStatic);
+                    if (mSpawnLimbBurst != null)
+                    {
+                        harmony.Patch(mSpawnLimbBurst, prefix: new HarmonyMethod(typeof(ModCompat), nameof(BwGoreLimbBurstPrefix)));
+                        armed++;
+                    }
+                }
+                catch (Exception ex) { log?.LogWarning($"[ModCompat] BloodWorks Gore LimbBurst patch skipped: {ex.Message}"); }
+
+                try
+                {
+                    Type limbTrail = goreAsm.GetType("ER2_Gore.LimbTrailState", false);
+                    MethodInfo mSpawnLimbTrail = limbTrail?.GetMethod("Spawn", anyStatic);
+                    if (mSpawnLimbTrail != null)
+                    {
+                        harmony.Patch(mSpawnLimbTrail, prefix: new HarmonyMethod(typeof(ModCompat), nameof(BwGoreLimbTrailPrefix)));
+                        armed++;
+                    }
+                }
+                catch (Exception ex) { log?.LogWarning($"[ModCompat] BloodWorks Gore LimbTrail patch skipped: {ex.Message}"); }
             }
 
             _bloodWorksV2HooksArmed = armed;
             if (armed > 0)
                 log?.LogInfo($"[ModCompat] BloodWorks v2.0.0 detected: armed {armed} blood smoke/water occlusion bridge hook(s).");
+        }
+
+        private static bool BwNormalizePrefabIfNew(UnityEngine.GameObject go, int defaultTargetQueue, bool boostSortingFudge)
+        {
+            if (go == null || go.Pointer == IntPtr.Zero || !_bwNormalizedPrefabPtrs.Add(go.Pointer))
+                return false;
+
+            return VeteranAndTacticsPatches.NormalizeBloodPrefabRenderers(go, defaultTargetQueue, boostSortingFudge) > 0;
+        }
+
+        private static void EnsureBwImpactPrefabsNormalized()
+        {
+            if (!VisionConfig.EnableMod.Value || !VisionConfig.EnableBloodSmokeWaterOcclusion.Value)
+                return;
+
+            try
+            {
+                if (_bwPluginPoolPrefabField != null)
+                {
+                    var poolGo = _bwPluginPoolPrefabField.GetValue(null) as UnityEngine.GameObject;
+                    if (BwNormalizePrefabIfNew(poolGo, 2910, boostSortingFudge: true) && !_bwLoggedPoolPrefabNorm)
+                    {
+                        _bwLoggedPoolPrefabNorm = true;
+                        AiCore.LogDebug("BloodVfx", "Normalized BloodWorks PoolPrefab -> queue 2910, order -20, fudge 50", 10.0f);
+                    }
+                }
+
+                if (_bwPluginEntrySprayField != null)
+                    BwNormalizePrefabIfNew(_bwPluginEntrySprayField.GetValue(null) as UnityEngine.GameObject, 2950, boostSortingFudge: true);
+                if (_bwPluginHeavySprayField != null)
+                    BwNormalizePrefabIfNew(_bwPluginHeavySprayField.GetValue(null) as UnityEngine.GameObject, 2950, boostSortingFudge: true);
+                if (_bwPluginExitSprayField != null)
+                    BwNormalizePrefabIfNew(_bwPluginExitSprayField.GetValue(null) as UnityEngine.GameObject, 2950, boostSortingFudge: true);
+                if (_bwPluginHeavyExitSprayField != null)
+                    BwNormalizePrefabIfNew(_bwPluginHeavyExitSprayField.GetValue(null) as UnityEngine.GameObject, 2950, boostSortingFudge: true);
+
+                if (_bwPluginVolGushPrefabsField != null &&
+                    _bwPluginVolGushPrefabsField.GetValue(null) is UnityEngine.GameObject[] gushes)
+                {
+                    for (int i = 0; i < gushes.Length; i++)
+                        BwNormalizePrefabIfNew(gushes[i], 2910, boostSortingFudge: false);
+                }
+
+                if (_bwSprayMatField != null)
+                    BwApplyMaterialTuningPostfix();
+            }
+            catch { }
         }
 
         private static bool IsBloodPointOccluded(UnityEngine.Vector3 worldPos)
@@ -789,13 +1026,19 @@ namespace EasyRed2HumanAI
 
         private static bool BwSpawnExitPrefix(UnityEngine.Vector3 __0)
         {
-            try { return !IsBloodPointOccluded(__0); } catch { return true; }
+            try
+            {
+                EnsureBwImpactPrefabsNormalized();
+                return !IsBloodPointOccluded(__0);
+            }
+            catch { return true; }
         }
 
         private static bool BwVolumetricTrySpawnPrefix(UnityEngine.Vector3 __0, ref bool __result)
         {
             try
             {
+                EnsureBwImpactPrefabsNormalized();
                 if (IsBloodPointOccluded(__0))
                 {
                     __result = false;
@@ -810,6 +1053,7 @@ namespace EasyRed2HumanAI
         {
             try
             {
+                EnsureBwImpactPrefabsNormalized();
                 if (__0 != null && __0.Pointer != IntPtr.Zero && IsBloodPointOccluded(__0.transform.position))
                     return false;
             }
@@ -819,7 +1063,17 @@ namespace EasyRed2HumanAI
 
         private static bool BwSprayOnSoldierHitPrefix(UnityEngine.Vector3 __0)
         {
-            try { return !IsBloodPointOccluded(__0); } catch { return true; }
+            try
+            {
+                EnsureBwImpactPrefabsNormalized();
+                return !IsBloodPointOccluded(__0);
+            }
+            catch { return true; }
+        }
+
+        private static void BwBodySettlePoolPrefix()
+        {
+            try { EnsureBwImpactPrefabsNormalized(); } catch { }
         }
 
         private static void BwApplyMaterialTuningPostfix()
@@ -831,7 +1085,15 @@ namespace EasyRed2HumanAI
 
                 UnityEngine.Material mat = _bwSprayMatField.GetValue(null) as UnityEngine.Material;
                 if (mat != null && mat.Pointer != IntPtr.Zero)
+                {
+                    int origQ = mat.renderQueue;
                     VeteranAndTacticsPatches.NormalizeSingleBloodMaterial(mat, targetQueue: 2910, trackForRestore: false);
+                    if (!_bwLoggedSprayMatNorm && origQ > 2910)
+                    {
+                        _bwLoggedSprayMatNorm = true;
+                        AiCore.LogDebug("BloodVfx", $"Normalized BloodWorks SprayPatches '{mat.name}': queue {origQ}->{mat.renderQueue}", 10.0f);
+                    }
+                }
             }
             catch { }
         }
@@ -892,6 +1154,65 @@ namespace EasyRed2HumanAI
                 VeteranAndTacticsPatches.NormalizeLimbLeftoverBloodRenderers(__0);
             }
             catch { }
+        }
+
+        private static void BwGoreLoadPrefabPostfix(UnityEngine.GameObject __result)
+        {
+            try
+            {
+                if (!VisionConfig.EnableMod.Value || !VisionConfig.EnableBloodSmokeWaterOcclusion.Value)
+                    return;
+
+                if (BwNormalizePrefabIfNew(__result, 2950, boostSortingFudge: true) && !_bwLoggedGorePrefabNorm)
+                {
+                    _bwLoggedGorePrefabNorm = true;
+                    AiCore.LogDebug("BloodVfx", $"Normalized BloodWorks Gore prefab '{__result.name}' -> queue <=2950", 10.0f);
+                }
+            }
+            catch { }
+        }
+
+        private static void BwGoreNeckBloodPrefix(UnityEngine.GameObject __0)
+        {
+            try
+            {
+                if (!VisionConfig.EnableMod.Value || !VisionConfig.EnableBloodSmokeWaterOcclusion.Value)
+                    return;
+
+                BwNormalizePrefabIfNew(__0, 2910, boostSortingFudge: false);
+            }
+            catch { }
+        }
+
+        private static bool BwGoreHeadBurstPrefix(Soldier __0, UnityEngine.Transform __2, UnityEngine.Transform __3)
+        {
+            try
+            {
+                UnityEngine.Transform tr = (__2 != null && __2.Pointer != IntPtr.Zero) ? __2 : (__3 ?? (__0 != null ? __0.transform : null));
+                return tr == null || tr.Pointer == IntPtr.Zero || !IsBloodPointOccluded(tr.position);
+            }
+            catch { return true; }
+        }
+
+        private static bool BwGoreLimbBurstPrefix(Soldier __0, UnityEngine.Transform __1)
+        {
+            try
+            {
+                UnityEngine.Transform tr = (__1 != null && __1.Pointer != IntPtr.Zero) ? __1 : (__0 != null ? __0.transform : null);
+                return tr == null || tr.Pointer == IntPtr.Zero || !IsBloodPointOccluded(tr.position);
+            }
+            catch { return true; }
+        }
+
+        private static bool BwGoreLimbTrailPrefix(UnityEngine.GameObject __0, UnityEngine.Transform __2)
+        {
+            try
+            {
+                if (VisionConfig.EnableMod.Value && VisionConfig.EnableBloodSmokeWaterOcclusion.Value)
+                    BwNormalizePrefabIfNew(__0, 2950, boostSortingFudge: true);
+                return __2 == null || __2.Pointer == IntPtr.Zero || !IsBloodPointOccluded(__2.position);
+            }
+            catch { return true; }
         }
 
         private static void TryBindImmersiveHudBridge(PluginInfo ihPlugin, ManualLogSource log)

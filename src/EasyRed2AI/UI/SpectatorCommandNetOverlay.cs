@@ -699,8 +699,9 @@ namespace EasyRed2HumanAI
                 bool isGar = modEnabled && _garrisonAssignedObjectiveBySquad.ContainsKey(sqSnap.Ptr);
                 bool isFlank = modEnabled &&
                                _squadBlackboards.TryGetValue(sqSnap.Ptr, out SquadBlackboard b) &&
-                               b.NetDirective == SquadNetDirective.Hammer_WideFlankEnvelopment &&
-                               now < b.NetDirectiveExpireTime;
+                               b.NetDirective != SquadNetDirective.Regroup_SectorWithdrawal &&
+                               ((b.NetDirective == SquadNetDirective.Hammer_WideFlankEnvelopment && now < b.NetDirectiveExpireTime) ||
+                                (b.HasPersistentFlankCorridor && now < b.FlankCorridorExpireTime));
 
                 if (isY)
                 {
@@ -848,7 +849,7 @@ namespace EasyRed2HumanAI
             Matrix4x4 prevMatrix = GUI.matrix;
             Color prevColor = GUI.color;
             GUI.color = color;
-            GUIUtility.RotateAroundPivot(angle, a);
+            ApplyScaledGuiRotation(a, angle);
             GUI.DrawTexture(new Rect(a.x, a.y - width * 0.5f, len, width), Texture2D.whiteTexture);
             GUI.matrix = prevMatrix;
             GUI.color = prevColor;
@@ -991,11 +992,13 @@ namespace EasyRed2HumanAI
 
                     if (modEnabled &&
                         _squadBlackboards.TryGetValue(sqSnap.Ptr, out SquadBlackboard b) &&
-                        b.NetDirective == SquadNetDirective.Hammer_WideFlankEnvelopment &&
-                        now < b.NetDirectiveExpireTime &&
-                        b.NetDirectiveTargetPos.sqrMagnitude > 1f)
+                        b.NetDirective != SquadNetDirective.Regroup_SectorWithdrawal &&
+                        ((b.NetDirective == SquadNetDirective.Hammer_WideFlankEnvelopment && now < b.NetDirectiveExpireTime && b.NetDirectiveTargetPos.sqrMagnitude > 1f) ||
+                         (b.HasPersistentFlankCorridor && now < b.FlankCorridorExpireTime && b.FlankCorridorTargetPos.sqrMagnitude > 1f)))
                     {
-                        destPos = b.NetDirectiveTargetPos + new Vector3(0f, 1.4f, 0f);
+                        destPos = ((b.NetDirective == SquadNetDirective.Hammer_WideFlankEnvelopment && now < b.NetDirectiveExpireTime && b.NetDirectiveTargetPos.sqrMagnitude > 1f)
+                            ? b.NetDirectiveTargetPos
+                            : b.FlankCorridorTargetPos) + new Vector3(0f, 1.4f, 0f);
                         hasDest = true;
                         lineWidth = 2.4f;
                         routeCol = new Color(1.00f, 0.18f, 0.86f, 0.92f);

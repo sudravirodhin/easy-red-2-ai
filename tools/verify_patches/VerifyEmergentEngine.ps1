@@ -1309,6 +1309,255 @@ $partB
                 Check("25e. 16-30m open-field under-fire with distant >8m cover chooses HoldAndFight ('under_fire_orient_engage') over sprinting away",
                     decOpenMid.Step0 == EmergentEngine.EmergentActionId.HoldAndFight && decOpenMid.Reason == "under_fire_orient_engage",
                     $"{decOpenMid.Step0} ({decOpenMid.Reason})");
+
+                // [Group 26] #48 Tier 3 HQ Lever Hysteresis + Heat EMA Stress (180s @ 0.85s ticks)
+                Console.WriteLine("[Group 26] #48 Tier 3 HQ Lever Hysteresis + Heat EMA Stress");
+                var t3Prof = VeteranAndTacticsPatches.GetFactionCommandProfile("Germany_axis");
+                float smoothedHeat26 = 0f;
+                float t3Commit26 = 0f;
+                EmergentEngine.Tier3NetLever prevLev26 = EmergentEngine.Tier3NetLever.None;
+                int t3Flips26 = 0;
+                for (int tick = 0; tick < 212; tick++)
+                {
+                    float now = 100f + tick * 0.85f;
+                    bool hiPulse = ((int)((now - 100f) / 2.0f) % 2) == 1;
+                    float rawHeat = hiPulse ? 0.72f : 0.15f;
+                    smoothedHeat26 = smoothedHeat26 <= 0f ? rawHeat : UnityEngine.Mathf.Lerp(smoothedHeat26, rawHeat, 0.25f);
+                    int miaPulse = (tick % 12 == 0) ? 1 : 0;
+                    var t3Inp = new EmergentEngine.Tier3NetInput
+                    {
+                        Now = now,
+                        ActiveSquads = 5,
+                        BalkingSquads = hiPulse ? 1 : 0,
+                        MiaSilentTimeouts = miaPulse,
+                        LaneHarmHeat = smoothedHeat26,
+                        EnemyRelief = 0.05f,
+                        TicketRatio01 = 0.65f,
+                        CriticalObjectiveThreat01 = 0.45f,
+                        SmokeAvailable = true,
+                        ArtilleryAvailable = true,
+                        TanksAvailable = true,
+                        CasAvailable = false,
+                        AtAssetsAvailable = true,
+                        AlternativeFlankOpen = true,
+                        FreshSpawnNeedsStaging = smoothedHeat26 >= 0.45f
+                    };
+                    var dec = EmergentEngine.EvaluateTier3NetWithHysteresis(in t3Inp, in t3Prof, prevLev26, t3Commit26, now, out t3Commit26);
+                    if (tick > 0 && dec.PrimaryLever != prevLev26)
+                        t3Flips26++;
+                    prevLev26 = dec.PrimaryLever;
+                }
+                double t3FlipsPerMin26 = t3Flips26 / 3.0;
+                Check("26a. Tier 3 oscillating heat + MIA pulses yields <= 2.0 lever flips/min",
+                    t3FlipsPerMin26 <= 2.0,
+                    $"flips={t3Flips26} ({t3FlipsPerMin26:F2}/min)");
+
+                var crisisCapInp = new EmergentEngine.Tier3NetInput
+                {
+                    Now = 300f, ActiveSquads = 5, LaneHarmHeat = 0.30f, TicketRatio01 = 0.50f,
+                    HasCollapsingFriendlyCap = true, CriticalObjectiveThreat01 = 0.75f,
+                    SmokeAvailable = true, ArtilleryAvailable = true, AlternativeFlankOpen = true
+                };
+                var decCrisisCap = EmergentEngine.EvaluateTier3NetWithHysteresis(
+                    in crisisCapInp, in t3Prof, EmergentEngine.Tier3NetLever.MassAssault, 320f, 300f, out _);
+                Check("26b. Tier 3 FireBrigade crisis preempts committed MassAssault in 1 tick",
+                    decCrisisCap.PrimaryLever == EmergentEngine.Tier3NetLever.FireBrigade,
+                    $"{decCrisisCap.PrimaryLever} ({decCrisisCap.Reason})");
+
+                var crisisArmorInp = new EmergentEngine.Tier3NetInput
+                {
+                    Now = 301f, ActiveSquads = 5, LaneHarmHeat = 0.40f, TicketRatio01 = 0.60f,
+                    InfantryBlockedByArmor = true, TanksAvailable = true, ArtilleryAvailable = true, AlternativeFlankOpen = true
+                };
+                var decCrisisArmor = EmergentEngine.EvaluateTier3NetWithHysteresis(
+                    in crisisArmorInp, in t3Prof, EmergentEngine.Tier3NetLever.ArtilleryHE, 315f, 301f, out _);
+                Check("26c. Tier 3 TankDispatch armor-blocker crisis preempts committed ArtilleryHE in 1 tick",
+                    decCrisisArmor.PrimaryLever == EmergentEngine.Tier3NetLever.TankDispatch,
+                    $"{decCrisisArmor.PrimaryLever} ({decCrisisArmor.Reason})");
+
+                // [Group 27] #48 Tier 2 Squad Directive Hysteresis + Boundary-Harm Stress (120s @ 0.85s ticks)
+                Console.WriteLine("[Group 27] #48 Tier 2 Squad Directive Hysteresis Stress");
+                var t2Prof = VeteranAndTacticsPatches.GetFactionCommandProfile("Germany_axis");
+                float t2PivotTol = UnityEngine.Mathf.Clamp(t2Prof.AttritionPivotThreshold / 7.5f, 0.75f, 1.45f);
+                float t2BoundaryTol = UnityEngine.Mathf.Clamp(0.56f * t2PivotTol, 0.35f, 0.96f);
+                EmergentEngine.Tier2SquadDirective prevDir27 = EmergentEngine.Tier2SquadDirective.AdvanceBound;
+                float t2Commit27 = 0f;
+                float lastT2FlipAt = -999f;
+                int t2Flips27 = 0;
+                int t2RapidNonCrisis27 = 0;
+                for (int tick = 0; tick < 142; tick++)
+                {
+                    float now = 400f + tick * 0.85f;
+                    bool flipFlag = (tick % 2) == 1;
+                    float harmOsc = UnityEngine.Mathf.Clamp01(t2BoundaryTol + (flipFlag ? 0.04f : -0.04f));
+                    var t2Inp = new EmergentEngine.Tier2SquadInput
+                    {
+                        Now = now,
+                        AliveMembers = 5,
+                        AvgSquadHarm = harmOsc,
+                        ProjectedLaneHarm = harmOsc * 0.80f,
+                        DecayedRecentDeaths = flipFlag ? 1.35f : 0.40f,
+                        EnemyRelief = 0.05f,
+                        ObjectiveDist = 55f,
+                        ObjectiveUrgency = 0.55f,
+                        HasActiveThreat = true,
+                        ThreatDist = 65f,
+                        SquadHasAT = true,
+                        SquadHasSmoke = false,
+                        AllySquadPinning = flipFlag,
+                        FlankCoverAvailable = flipFlag,
+                        HasIntactRadio = true
+                    };
+                    var cand = EmergentEngine.EvaluateTier2Squad(in t2Inp, in t2Prof);
+                    var dec = EmergentEngine.ApplyTier2DirectiveHysteresis(
+                        prevDir27, t2Commit27, true, in cand, in t2Inp, in t2Prof, now, out t2Commit27);
+                    if (tick > 0 && dec.Directive != prevDir27)
+                    {
+                        t2Flips27++;
+                        bool isCrisisNow = dec.Directive == EmergentEngine.Tier2SquadDirective.BalkNeedSupport ||
+                                           dec.Directive == EmergentEngine.Tier2SquadDirective.LocalFallback;
+                        if (!isCrisisNow && lastT2FlipAt > 0f && (now - lastT2FlipAt) <= 6.0f)
+                            t2RapidNonCrisis27++;
+                        lastT2FlipAt = now;
+                    }
+                    prevDir27 = dec.Directive;
+                }
+                double t2FlipsPerMin27 = t2Flips27 / 2.0;
+                Check("27a. Tier 2 flicker + boundary harm yields <= 2.5 flips/sq-min and 0 rapid <=6s non-crisis ping-pongs",
+                    t2FlipsPerMin27 <= 2.5 && t2RapidNonCrisis27 == 0,
+                    $"flips={t2Flips27} ({t2FlipsPerMin27:F2}/min), rapidNonCrisis={t2RapidNonCrisis27}");
+
+                var t2ArmorInp = new EmergentEngine.Tier2SquadInput
+                {
+                    Now = 600f, AliveMembers = 6, AvgSquadHarm = 0.35f, HasActiveThreat = true,
+                    ThreatDist = 50f, ThreatIsArmor = true, SquadHasAT = false, FlankCoverAvailable = true, HasIntactRadio = true
+                };
+                var t2ArmorCand = EmergentEngine.EvaluateTier2Squad(in t2ArmorInp, in t2Prof);
+                var t2ArmorHyst = EmergentEngine.ApplyTier2DirectiveHysteresis(
+                    EmergentEngine.Tier2SquadDirective.HammerFlank, 610f, true, in t2ArmorCand, in t2ArmorInp, in t2Prof, 600f, out _);
+                var t2AmmoInp = new EmergentEngine.Tier2SquadInput
+                {
+                    Now = 601f, AliveMembers = 6, AvgSquadHarm = 0.25f, HasActiveThreat = true,
+                    ThreatDist = 40f, SquadOutOfAmmo = true, HasIntactRadio = true
+                };
+                var t2AmmoCand = EmergentEngine.EvaluateTier2Squad(in t2AmmoInp, in t2Prof);
+                var t2AmmoHyst = EmergentEngine.ApplyTier2DirectiveHysteresis(
+                    EmergentEngine.Tier2SquadDirective.AdvanceBound, 610f, true, in t2AmmoCand, in t2AmmoInp, in t2Prof, 601f, out _);
+                Check("27b. Tier 2 BlockedByArmor and OutOfAmmo balk preempt offensive directives in 1 tick",
+                    (t2ArmorHyst.Directive == EmergentEngine.Tier2SquadDirective.LocalFallback || t2ArmorHyst.Directive == EmergentEngine.Tier2SquadDirective.BalkNeedSupport) &&
+                    t2ArmorHyst.BalkReason == EmergentEngine.Tier2BalkReason.BlockedByArmor &&
+                    t2AmmoHyst.Directive == EmergentEngine.Tier2SquadDirective.BalkNeedSupport &&
+                    t2AmmoHyst.BalkReason == EmergentEngine.Tier2BalkReason.OutOfAmmo,
+                    $"armor={t2ArmorHyst.Directive}/{t2ArmorHyst.BalkReason}, ammo={t2AmmoHyst.Directive}/{t2AmmoHyst.BalkReason}");
+
+                // [Group 28] #48 Tier 1 Analysis-Paralysis, Reject-Backoff & CloseAcousticAlert Stress (60s @ 0.30s ticks)
+                Console.WriteLine("[Group 28] #48 Tier 1 Analysis-Paralysis, Reject-Backoff & CloseAcousticAlert Stress");
+                EmergentEngine.EmergentDecision prevT1 = default;
+                int t1Flips28 = 0;
+                int t1RapidFlips28 = 0;
+                float lastT1FlipAt = -999f;
+                for (int tick = 0; tick < 200; tick++)
+                {
+                    float now = 700f + tick * 0.30f;
+                    bool hi = (tick % 2) == 1;
+                    float harmOsc = hi ? 0.36f : 0.24f;
+                    var t1Inp = new EmergentEngine.EmergentInput
+                    {
+                        Now = now,
+                        InCover = false,
+                        CoverAvailable = true,
+                        HasObjectiveTask = true,
+                        ObjectiveDist = 65f,
+                        ObjectiveUrgency = 0.52f,
+                        HasVisibleEnemy = false,
+                        HasLastKnownThreat = true,
+                        LastKnownThreatDist = 42f,
+                        RawHarmNow = harmOsc,
+                        SmoothedHarmNow = harmOsc,
+                        ProjectedHarm = 0.08f,
+                        CurrentStep0 = prevT1.Step0
+                    };
+                    var dec = EmergentEngine.EvaluateDeliberative(in t1Inp, in w25, in prevT1, now);
+                    if (tick > 0 && dec.Step0 != prevT1.Step0)
+                    {
+                        t1Flips28++;
+                        if (lastT1FlipAt > 0f && (now - lastT1FlipAt) <= 2.5f)
+                            t1RapidFlips28++;
+                        lastT1FlipAt = now;
+                    }
+                    prevT1 = dec;
+                }
+                Check("28a. Tier 1 mid-range harm oscillation yields <= 6.0 flips/bot-min and <= 2.0 rapid <=2.5s flips/bot-min",
+                    t1Flips28 <= 6 && t1RapidFlips28 <= 2,
+                    $"flips={t1Flips28}/min, rapid={t1RapidFlips28}/min");
+
+                var rejInp = new EmergentEngine.EmergentInput
+                {
+                    Now = 800f,
+                    InCover = false,
+                    CoverAvailable = true,
+                    HasObjectiveTask = false,
+                    InsideObjectiveZone = true,
+                    RawHarmNow = 0.42f,
+                    SmoothedHarmNow = 0.42f,
+                    ProjectedHarm = 0.15f,
+                    RejectedAction = (byte)EmergentEngine.EmergentActionId.SeekCover,
+                    RejectedActionUntil = 803.0f
+                };
+                bool anySeekDuringBackoff = false;
+                for (int tick = 0; tick < 10; tick++)
+                {
+                    float now = 800f + tick * 0.30f;
+                    rejInp.Now = now;
+                    var dec = EmergentEngine.EvaluateDeliberative(in rejInp, in w25, default, now);
+                    if (dec.Step0 == EmergentEngine.EmergentActionId.SeekCover)
+                        anySeekDuringBackoff = true;
+                }
+                Check("28b. SeekCover rejection backoff prevents SeekCover reselection (including default_take_cover fallback) for 3.0s",
+                    !anySeekDuringBackoff);
+
+                int acFires = 0;
+                float lastAcAt = -999f;
+                float minAcGap = 999f;
+                EmergentEngine.EmergentReflexKind lastRefKind = EmergentEngine.EmergentReflexKind.None;
+                float lastRefAt = 0f;
+                EmergentEngine.EmergentActionId curStepAc = EmergentEngine.EmergentActionId.AdvanceObjective;
+                float acNextPlan = 0f;
+                for (int tick = 0; tick < 200; tick++)
+                {
+                    float now = 900f + tick * 0.30f;
+                    var acInp = new EmergentEngine.EmergentInput
+                    {
+                        Now = now,
+                        CloseAcousticThreat = true,
+                        HasVisibleEnemy = false,
+                        AmmoEmpty = false,
+                        RawHarmNow = 0.20f,
+                        SmoothedHarmNow = 0.20f,
+                        LastReflexKind = lastRefKind,
+                        LastReflexTime = lastRefAt,
+                        CurrentStep0 = curStepAc
+                    };
+                    if (EmergentEngine.EvaluateFastReflex(in acInp, in w25, now, out var acDec))
+                    {
+                        acFires++;
+                        if (lastAcAt > 0f && (now - lastAcAt) < minAcGap)
+                            minAcGap = now - lastAcAt;
+                        lastAcAt = now;
+                        lastRefKind = acDec.Reflex;
+                        lastRefAt = now;
+                        curStepAc = acDec.Step0;
+                        acNextPlan = UnityEngine.Mathf.Max(acNextPlan, acDec.CommitUntil);
+                    }
+                    else if (now >= acNextPlan)
+                    {
+                        curStepAc = EmergentEngine.EmergentActionId.AdvanceObjective;
+                        acNextPlan = now + 0.30f;
+                    }
+                }
+                Check("28c. CloseAcousticAlert fires <= 1 per 5.5s under persistent acoustic threat",
+                    acFires <= 11 && minAcGap >= 5.49f,
+                    $"fires={acFires}/60s, minGap={minAcGap:F2}s");
             }
             finally
             {

@@ -11,6 +11,165 @@ namespace EasyRed2HumanAI
         // =====================================================================
         // Point-Blank Bayonet, Melee & Butt-Stroke CQB Combat
         // =====================================================================
+        internal enum SituationalBayonetAction : byte
+        {
+            None = 0,
+            Mount = 1,
+            Stow = 2
+        }
+
+        internal static SituationalBayonetAction EvaluateSituationalBayonetState(
+            bool isCharging,
+            bool hasTarget,
+            float enemyDist,
+            bool underCloseFire,
+            bool isDryPrimary,
+            bool inMelee,
+            bool isMountedNow,
+            float now,
+            float holdUntil)
+        {
+            // Situational bayonet doctrine (vros): fix bayonets only on active charge orders,
+            // close-quarters / melee threats, or emergency dry-gun self-defense; stow once calm.
+            bool shouldFixNow =
+                isCharging ||
+                inMelee ||
+                (hasTarget && enemyDist > 0.01f && enemyDist <= 12.0f) ||
+                underCloseFire ||
+                (isDryPrimary && hasTarget && enemyDist > 0.01f && enemyDist <= 20.0f);
+
+            if (shouldFixNow)
+                return SituationalBayonetAction.Mount;
+
+            if (!isMountedNow)
+                return SituationalBayonetAction.None;
+
+            bool calmEnoughToStow =
+                now >= holdUntil &&
+                (!hasTarget || enemyDist >= 26.0f) &&
+                !underCloseFire;
+
+            return calmEnoughToStow ? SituationalBayonetAction.Stow : SituationalBayonetAction.None;
+        }
+
+        private static bool HasMountedBayonet(GenericGun heldGun)
+        {
+            if (heldGun == null || heldGun.Pointer == IntPtr.Zero)
+                return false;
+            if (heldGun.integratedBayonet != null)
+                return heldGun.integratedBayonet.IsMounted;
+            return heldGun.HasAttachmentInstalled(AttachmentType.bayonet);
+        }
+
+        private static bool HasStowableMountedBayonet(GenericGun heldGun)
+        {
+            if (heldGun == null || heldGun.Pointer == IntPtr.Zero)
+                return false;
+            if (heldGun.integratedBayonet != null)
+                return heldGun.integratedBayonet.IsMounted && heldGun.integratedBayonet.foldable;
+            if (!heldGun.HasAttachmentInstalled(AttachmentType.bayonet))
+                return false;
+            Attachment bayAtt = heldGun.GetInstalledAttachment(AttachmentType.bayonet);
+            return bayAtt != null && !heldGun.IsIntegrated(bayAtt);
+        }
+
+        private static void TryStowBayonetWhenCalm(Soldier soldier)
+        {
+            if (!AiCore.IsLocallyOwnedBot(soldier) ||
+                AiCore.IsSoldierInVehicleOrTransition(soldier) ||
+                soldier.IsDead || soldier.IsInjured ||
+                !AiCore.CanBotMoveAutonomously(soldier))
+            {
+                return;
+            }
+
+            try
+            {
+                GenericGun heldGun = soldier.GetHeldGun(0);
+                if (heldGun == null || heldGun.Pointer == IntPtr.Zero || heldGun.IsPistol() || heldGun.IsAtWeapon())
+                    return;
+
+                AiCore.SoldierFastHandles bayH = AiCore.GetOrCreateSoldierHandles(soldier);
+                float now = Time.time;
+                if (bayH == null ||
+                    AiCore.IsSoldierNonCombatantOrSurrendered(soldier, bayH) ||
+                    now < bayH.Combat.NextBayonetCheckTime)
+                {
+                    return;
+                }
+
+                bayH.Combat.NextBayonetCheckTime = now + 1.50f;
+
+                if (heldGun.integratedBayonet != null)
+                {
+                    if (heldGun.integratedBayonet.IsMounted && heldGun.integratedBayonet.foldable)
+                    {
+                        if (AiCore.IsInMultiplayerRoom())
+                        {
+                            if (!AiCore.TryConsumeBotRpcBudget(0.45f))
+                                return;
+                            SyncSoldier syncher = bayH.Syncher ?? soldier.soldierSyncher ?? soldier.GetSyncher();
+                            if (syncher != null)
+                                syncher.SetIntegratedBayonet(heldGun, false);
+                            else
+                                heldGun.integratedBayonet.SetMounted(false);
+                        }
+                        else
+                        {
+                            heldGun.integratedBayonet.SetMounted(false);
+                        }
+
+                        bayH.Combat.LastBayonetCheckedGunPtr = IntPtr.Zero;
+                        bayH.Combat.BayonetHoldUntil = 0f;
+                    }
+                    return;
+                }
+
+                if (heldGun.HasAttachmentInstalled(AttachmentType.bayonet))
+                {
+                    Attachment bayAtt = heldGun.GetInstalledAttachment(AttachmentType.bayonet);
+                    if (bayAtt == null || heldGun.IsIntegrated(bayAtt))
+                        return;
+
+                    SupportedAttachment baySlot = heldGun.GetInstalledAttachmentPosition(AttachmentType.bayonet);
+                    string attId = !string.IsNullOrEmpty(bayAtt.item_id)
+                        ? bayAtt.item_id
+                        : (baySlot != null ? baySlot.GetAttachmentId(heldGun) : null);
+                    if (string.IsNullOrEmpty(attId))
+                        return;
+
+                    var inv = soldier.inventory != null ? soldier.inventory.inventory : null;
+                    if (inv == null)
+                        return;
+
+                    if (AiCore.IsInMultiplayerRoom() && !AiCore.TryConsumeBotRpcBudget(0.45f))
+                        return;
+
+                    VirtualItem stowedBay = bayAtt.ToVirtualItem();
+                    if (!heldGun.RemoveAttachment(attId))
+                        return;
+
+                    if (stowedBay != null)
+                        inv.AddVirtualItem(stowedBay);
+
+                    if (AiCore.IsInMultiplayerRoom())
+                    {
+                        SyncSoldier syncher = bayH.Syncher ?? soldier.soldierSyncher ?? soldier.GetSyncher();
+                        if (syncher != null)
+                            syncher.OnEquipmentChanged();
+                    }
+
+                    bayH.Combat.LastBayonetCheckedGunPtr = IntPtr.Zero;
+                    bayH.Combat.BayonetHoldUntil = 0f;
+                    AiCore.LogDebug("Bayonet", $"{AiCore.GetCachedFaction(soldier)} stowed detachable bayonet '{attId}' on '{heldGun.name}'.");
+                }
+            }
+            catch (Exception ex)
+            {
+                AiCore.ReportPatchException("TryStowBayonetWhenCalm", ex);
+            }
+        }
+
         private static void TryEnsureBayonetMounted(Soldier soldier)
         {
             if (!AiCore.IsLocallyOwnedBot(soldier) ||
@@ -2009,6 +2168,104 @@ namespace EasyRed2HumanAI
             return true;
         }
 
+        internal static float ComputeThrowableFriendlySafeRadius(VirtualItem item, float baseRadius = 11.5f)
+        {
+            float reqSafeRadius = baseRadius;
+            if (item != null && AiCore.TryGetThrowablePrefabInfo(item, out AiCore.ThrowablePrefabInfo tInfo) && tInfo.IsValid)
+            {
+                if (tInfo.Type == GrenadeType.phosporusGrenade)
+                {
+                    reqSafeRadius = Mathf.Max(14.0f, tInfo.ExplosionRadius + 5.0f);
+                }
+                else if (tInfo.ExplosionRadius > 0.1f)
+                {
+                    reqSafeRadius = Mathf.Max(baseRadius, tInfo.ExplosionRadius + 3.5f);
+                    if (tInfo.IsSatchelOrHeavyDemo)
+                        reqSafeRadius = Mathf.Max(reqSafeRadius, 16.0f);
+                }
+            }
+            return reqSafeRadius;
+        }
+
+        internal static bool HasClearBallisticThrowArc(
+            Soldier soldier,
+            VirtualItem grenadeItem,
+            Vector3 targetPos,
+            bool ignoreVehicles)
+        {
+            if (soldier == null || soldier.transform == null || grenadeItem == null)
+                return false;
+
+            float maxRange = Mathf.Max(4.0f, soldier.GetGrenadeThrowRange(grenadeItem));
+            float g = Mathf.Max(1.0f, Mathf.Abs(Physics.gravity.y));
+            float maxSpeed = Mathf.Sqrt(maxRange * g * 1.10f);
+            Transform tr = soldier.transform;
+            Vector3 startPos = tr.position + Vector3.up * 1.45f + tr.forward * 0.35f;
+
+            float dx = targetPos.x - startPos.x;
+            float dz = targetPos.z - startPos.z;
+            float flatDistSq = dx * dx + dz * dz;
+            if (flatDistSq < 0.25f)
+                return true;
+
+            float flatDist = MathF.Sqrt(flatDistSq);
+            Vector3 flatDir = AiCore.Vec3(dx / flatDist, 0f, dz / flatDist);
+            float dy = targetPos.y - startPos.y;
+            float elevAngleDeg = MathF.Atan2(dy, flatDist) * 57.2957795f;
+            float optDeg = AiCore.Clamp(45.0f + 0.5f * elevAngleDeg, 28.0f, 70.0f);
+            float defaultAngle = 40.0f;
+            try
+            {
+                if (Soldier.aiThrowAngleDeg > 1.0f)
+                    defaultAngle = AiCore.Clamp(Soldier.aiThrowAngleDeg, 25.0f, 65.0f);
+            }
+            catch { }
+
+            Transform prevRoot = _activeBallisticIgnoreRoot;
+            bool prevIgnoreVeh = _activeBallisticIgnoreVehicles;
+            _activeBallisticIgnoreRoot = tr.root;
+            _activeBallisticIgnoreVehicles = ignoreVehicles;
+            try
+            {
+                for (int c = 0; c < 6; c++)
+                {
+                    float candAngle = c == 0
+                        ? defaultAngle
+                        : (c == 1 ? optDeg : _ballisticCandidateAngles[c - 2]);
+                    if (!TrySolveFixedAngleBallistic(flatDir, flatDist, dy, maxSpeed, g, candAngle, out Vector3 candVel, out float flightTime))
+                        continue;
+
+                    bool arcBlocked = false;
+                    Vector3 prev = startPos;
+                    for (int seg = 0; seg < 4; seg++)
+                    {
+                        float frac = seg == 3 ? 0.92f : ((seg + 1) * 0.25f);
+                        float t = flightTime * frac;
+                        Vector3 next = AiCore.Vec3(
+                            startPos.x + candVel.x * t,
+                            startPos.y + candVel.y * t - 0.5f * g * t * t,
+                            startPos.z + candVel.z * t);
+                        if (_activeBallisticSegmentBlockedCheck(prev, next))
+                        {
+                            arcBlocked = true;
+                            break;
+                        }
+                        prev = next;
+                    }
+
+                    if (!arcBlocked)
+                        return true;
+                }
+            }
+            finally
+            {
+                _activeBallisticIgnoreRoot = prevRoot;
+                _activeBallisticIgnoreVehicles = prevIgnoreVeh;
+            }
+
+            return false;
+        }
+
         internal static bool TryHandleBotSmokeThrowAim(Soldier soldier, VirtualItem item, ref Spottable aimTarget)
         {
             try
@@ -2377,8 +2634,8 @@ namespace EasyRed2HumanAI
                         return true;
 
                     float now = Time.time;
-                    // Match vanilla Squad.MedicRoutine (@ 0x1808079B0): check !hasSyringe FIRST before pruning global medic claims!
-                    if (!character.hasSyringe ||
+                    // Match vanilla Squad.MedicRoutine (@ 0x1808079B0), verifying an actual VirtualSyringe item exists in inventory
+                    if (!AiCore.HasUsableSyringe(character) ||
                         !character.IsAlive ||
                         character.IsInjured ||
                         (character.Params != null && (!character.Params.canDoMedic || !character.Params.canMove)) ||
@@ -2601,6 +2858,15 @@ namespace EasyRed2HumanAI
                     if (ReferenceEquals(patient, null) || patient == null || patient.Pointer == IntPtr.Zero)
                         return true;
 
+                    if (!AiCore.HasUsableSyringe(__0))
+                    {
+                        __instance.coverReached = true;
+                        ReleaseMedicClaimForSoldier(__0.Pointer, patient.Pointer);
+                        __0.CoverPosition(null);
+                        AiCore.InvalidateTargetDestinationCache(__0);
+                        return false;
+                    }
+
                     float now = Time.time;
                     string medFac = AiCore.GetCachedFaction(medH, now);
                     string patFac = AiCore.GetCachedFaction(patient);
@@ -2716,6 +2982,144 @@ namespace EasyRed2HumanAI
             }
         }
 
+        internal enum KneeMortarFireSafety : byte
+        {
+            Safe = 0,
+            TooCloseSelf = 1,
+            TooCloseFriendly = 2
+        }
+
+        internal static KneeMortarFireSafety EvaluateKneeMortarFollowUpSafety(
+            float impactDistFromShooter,
+            float closestFriendlyDistToImpact,
+            float minSafeSelfDist = 26.0f,
+            float minSafeFriendlyDist = 18.0f)
+        {
+            if (impactDistFromShooter < minSafeSelfDist)
+                return KneeMortarFireSafety.TooCloseSelf;
+            if (closestFriendlyDistToImpact >= 0f && closestFriendlyDistToImpact < minSafeFriendlyDist)
+                return KneeMortarFireSafety.TooCloseFriendly;
+            return KneeMortarFireSafety.Safe;
+        }
+
+        internal enum GrenadeReevalDecision : byte
+        {
+            None = 0,
+            WaitRetryCooldown = 1,
+            RetryThrowNow = 2,
+            ExpirePending = 3
+        }
+
+        internal static GrenadeReevalDecision EvaluateAbortedGrenadeReeval(
+            bool hasPendingAbortedTarget,
+            float now,
+            float reevalUntil,
+            float nextRetryTime,
+            float lastCompletedThrowTime,
+            bool targetStillValidInRange,
+            bool laneAndArcClear)
+        {
+            if (!hasPendingAbortedTarget)
+                return GrenadeReevalDecision.None;
+
+            if ((lastCompletedThrowTime > 0f && now - lastCompletedThrowTime < 1.25f) ||
+                now >= reevalUntil ||
+                !targetStillValidInRange)
+            {
+                return GrenadeReevalDecision.ExpirePending;
+            }
+
+            if (now < nextRetryTime || !laneAndArcClear)
+                return GrenadeReevalDecision.WaitRetryCooldown;
+
+            return GrenadeReevalDecision.RetryThrowNow;
+        }
+
+        private static float FindClosestFriendlyDistToPointForMortar(string myFaction, IntPtr shooterPtr, Vector3 impactPos)
+        {
+            AiCore.EnsureWorldSnapshot();
+            float bestSq = float.MaxValue;
+
+            var soldiers = AiCore.WorldSoldiers;
+            int count = AiCore.WorldSoldierCount;
+            for (int i = 0; i < count; i++)
+            {
+                ref AiCore.SoldierSnapshot ss = ref soldiers[i];
+                if (ss.Ptr == IntPtr.Zero || ss.Ptr == shooterPtr || !AiCore.AreSameSideFactions(myFaction, ss.Faction))
+                    continue;
+                float dSq = (ss.Pos - impactPos).sqrMagnitude;
+                if (dSq < bestSq)
+                    bestSq = dSq;
+            }
+
+            var injured = AiCore.WorldInjuredSoldiers;
+            int injCount = AiCore.WorldInjuredSoldierCount;
+            for (int i = 0; i < injCount; i++)
+            {
+                ref AiCore.SoldierSnapshot inj = ref injured[i];
+                if (inj.Ptr == IntPtr.Zero || inj.Ptr == shooterPtr || !AiCore.AreSameSideFactions(myFaction, inj.Faction))
+                    continue;
+                float dSq = (inj.Pos - impactPos).sqrMagnitude;
+                if (dSq < bestSq)
+                    bestSq = dSq;
+            }
+
+            return bestSq < float.MaxValue ? Mathf.Sqrt(bestSq) : -1f;
+        }
+
+        private static bool IsKneeMortarAimDangerCloseForBot(KneeMortar mortar, Soldier shooter)
+        {
+            if (mortar == null || shooter == null || shooter.transform == null || string.IsNullOrEmpty(shooter.faction))
+                return false;
+
+            Vector3 shooterPos = shooter.transform.position;
+            Vector3 flatFwd = shooter.transform.forward;
+            flatFwd.y = 0f;
+            flatFwd = flatFwd.sqrMagnitude > 0.001f ? flatFwd.normalized : Vector3.forward;
+
+            float range = mortar.CurrentRange;
+            if (range <= 1.0f)
+                range = mortar.rangeMeters;
+            if (range <= 1.0f)
+            {
+                try { range = KneeMortar.TargetDistance(shooter); }
+                catch { }
+            }
+            if (range <= 1.0f)
+                range = 20.0f;
+
+            string myFac = shooter.faction;
+            IntPtr shooterPtr = shooter.Pointer;
+
+            for (int s = 0; s < 3; s++)
+            {
+                float mult = s == 0 ? 0.90f : (s == 1 ? 1.0f : 1.10f);
+                float sampleDist = range * mult;
+                Vector3 predictedImpact = shooterPos + flatFwd * sampleDist;
+                float closestFriend = FindClosestFriendlyDistToPointForMortar(myFac, shooterPtr, predictedImpact);
+                if (EvaluateKneeMortarFollowUpSafety(sampleDist, closestFriend) != KneeMortarFireSafety.Safe ||
+                    AiCore.IsIndirectFireImpactDangerClose(myFac, predictedImpact, shooterPtr, 27.0f, 34.0f))
+                {
+                    return true;
+                }
+            }
+
+            Spottable vis = shooter.aiController != null ? shooter.aiController.visibleTarget : null;
+            if (vis != null && AiCore.IsValidAliveSpottable(vis) && !vis.IsAirVehicle())
+            {
+                Vector3 visPos = vis.GetCenterOfUnit();
+                float visDist = Vector3.Distance(shooterPos, visPos);
+                float visClosestFriend = FindClosestFriendlyDistToPointForMortar(myFac, shooterPtr, visPos);
+                if (EvaluateKneeMortarFollowUpSafety(visDist, visClosestFriend) != KneeMortarFireSafety.Safe ||
+                    AiCore.IsIndirectFireImpactDangerClose(myFac, visPos, shooterPtr, 27.0f, 34.0f))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         [HarmonyPatch(typeof(KneeMortar), nameof(KneeMortar.Use))]
         public static class KneeMortar_Use_Patch
         {
@@ -2732,16 +3136,41 @@ namespace EasyRed2HumanAI
                     }
 
                     Soldier soldier = __0.TryCast<Soldier>();
-                    if (!AiCore.IsLocallyOwnedBot(soldier) || soldier.transform == null || string.IsNullOrEmpty(soldier.faction))
+                    if (!AiCore.IsLocallyOwnedBot(soldier))
                         return true;
 
-                    float range = Mathf.Max(20.0f, __instance.CurrentRange);
-                    Vector3 flatFwd = soldier.transform.forward;
-                    flatFwd.y = 0f;
-                    flatFwd = flatFwd.sqrMagnitude > 0.001f ? flatFwd.normalized : Vector3.forward;
+                    if (IsKneeMortarAimDangerCloseForBot(__instance, soldier))
+                    {
+                        FriendlyFirePrevented++;
+                        __result = false;
+                        return false;
+                    }
+                }
+                catch { }
+                return true;
+            }
+        }
 
-                    Vector3 predictedImpact = soldier.transform.position + flatFwd * range;
-                    if (AiCore.IsIndirectFireImpactDangerClose(soldier.faction, predictedImpact, soldier.Pointer, 27.0f, 34.0f))
+        [HarmonyPatch(typeof(KneeMortar), nameof(KneeMortar.Fire))]
+        public static class KneeMortar_Fire_Patch
+        {
+            public static bool Prefix(KneeMortar __instance, Creature __0, ref bool __result)
+            {
+                try
+                {
+                    if (!VisionConfig.EnableMod.Value ||
+                        VisionConfig.FriendlyFireConeDegrees.Value <= 0.1f ||
+                        __instance == null ||
+                        __0 == null)
+                    {
+                        return true;
+                    }
+
+                    Soldier soldier = __0.TryCast<Soldier>();
+                    if (!AiCore.IsLocallyOwnedBot(soldier))
+                        return true;
+
+                    if (IsKneeMortarAimDangerCloseForBot(__instance, soldier))
                     {
                         FriendlyFirePrevented++;
                         __result = false;
