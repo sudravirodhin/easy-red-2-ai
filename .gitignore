@@ -17,6 +17,7 @@ docs/*
 !docs/doctrines-and-personalities.md
 !docs/MACOS_EXPERIMENTAL.md
 !docs/PERFORMANCE_BENCHMARKING.md
+!docs/technical-reference.md
 !docs/images/
 tools/*
 !tools/verify_patches/

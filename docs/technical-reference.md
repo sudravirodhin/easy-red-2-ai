@@ -1,0 +1,152 @@
+# Easy Red 2: Battle Hardened — Technical Reference & Benchmarks (`v1.1.8`)
+
+This document holds the engine internals, architecture diagrams, Photon (`PUN2`) network matrix, `ModCompat` plugin-ID reference, automated verification suites, and live `1920x1080` benchmark tables moved out of the player-facing [README](../README.md).
+
+**Related Docs:** **[Player README](../README.md)** · **[Doctrines & Personalities](doctrines-and-personalities.md)** · **[Engineering Design & Justifications](design-and-justifications.md)** · **[Benchmarking Guide](PERFORMANCE_BENCHMARKING.md)** · **[Changelog](../CHANGELOG.md)**
+
+---
+
+## Why Vanilla Easy Red 2 Needed That Extra Push
+
+Vanilla *Easy Red 2* puts **140+ infantry, tanks, halftracks, artillery, and aircraft** onto large destructible battlefields at 60 FPS using lightweight stateless shortcuts in `GameAssembly.dll`. Under inspection, several structural gaps appear:
+
+| Area | What Vanilla Does Under the Hood | How *Battle Hardened* Fixes It |
+| :--- | :--- | :--- |
+| **Reaction & Brain Ticks** | `Creature.ProcessSequentialUpdates` ticks **only 1 unit per frame**, leaves unengaged bots waiting `1–2s+` round-robin, hides behind a `2.5s` `alertStartTime` freeze, stalls `aimingEnemy` a full cycle after turning onto target, and gates moving shots with a 2s ON/OFF parity flip. | **Single-Authority Human Reaction (`0.12s–0.65s`)**: live `aimingEnemy` refresh upon muzzle alignment, single-pass `SetAlertedFor` cold-alert unlock, close frontal (`<= 25m`, `±85°`) & acoustic (`<= 18m`) urgent wakes (leaving rear stealth crouch/prone flankers untouched), moving off-axis (`<= 10m`) halt & forward (`<= 14m`) CQB fire, and `0.12s–0.28s` point-blank human reflex floor (`<= 0.35s` CQB, `<= 0.65s` mid/long). |
+| **Sight Cones, Footsteps & Stealth** | When hidden, prone visibility is `37m`. The instant *any* squadmate fires (`IsEnemyAwareOfThisSquad`), every member jumps to **`300m` detection** and alerted bots skip FOV checks completely (**360° eyes in the back of their head**, even inside buttoned tanks!). | Preserves stance stealth (`150m` Standing / `80m` Crouched / `40m` Prone), reveals **only the soldier who fired** for `4.0s`, applies a continuous human **"Squint" cone** (`<= 12m` close awareness narrowing smoothly to `±32°` long range), adds **player-parity acoustics** (`<= 17m`/`9.5m` crouch-silent footsteps, `200m` small arms / `340m` tank guns, `9.5m`/`12m` near-miss cracks, `<= 155m` enemy tank engines damped by rain & volume-scaled gunfire, grenades & artillery blasts — never hearing farther than players), and gives enclosed tank gunners narrow optical slits fed by a **`0.65s–1.48s` Commander Intercom handoff**. |
+| **Self-Preservation & Pathing** | Bots holster rifles to bandage in front of shooters, throw blind smoke backward along `LookRotation()`, `<InstantiateAndThrowAfter>d__594` falls back when `aimTarget == null`, bots get trapped on 2nd-story ruined floors or inside deep trenches, stand on the *enemy-facing side* of walls, walk under rolling friendly tanks, and mag-dump rifles & frag grenades at Tiger armor. | **Survival comes first**: **H.A.R.M.** two-speed reflexes, ballistic smoke screening toward verified ground threats, gunfire-driven leeward walls, cover-before-bandaging (`CanSafelyBandageNow`), `Layer 14` (`InvisibleTrepassableWall`) vaulting + `<= 6.2m` elevated drop-off (matching `groundLeaveY`) & trench escape (+ last-resort `"stuck_trapped"` surrender), moving-tank danger corridors, threat-arc Tank Fear, and shell-shock surrender/liberation. |
+| **Teamwork & Macro Play** | Squads fight with static distance checks, abandon flags the second they're captured, camp *outside* capture circles, charge blindly into doorway conga-line killzones, and never depend on a Radioman to talk to HQ or armor. | **H.A.R.M. 3-Tier Chain of Command** with radio-honest asymmetric **Danger Stamps** (`H_proj`), Squad Leader **Bravery Aura & SL-Death Shock**, strict missing-SL **Command Succession**, Radioman-gated **Command Net**, inside-circle garrisons, NCO balks & smoke pivots, 3-tier order-churn hysteresis, and combined-arms armor/air support. |
+
+---
+
+## H.A.R.M. Emergent Decision Engine and Personalities
+
+Instead of static `if HP < 50 -> bandage` rule trees or blind cost tables, **H.A.R.M. (*Heuristic Action & Risk Model*)** models every agent around two drives (**`Survive`**, **`Win`**), modulated by live **Projected Harm (`H_proj`)** from radio-honest `DangerStampRing` impulses, platform lethality (**`CanHarm > 0`**), **Two-Speed Survival Reflexes**, **3-tier commitment hysteresis**, and bounded **`2–3` ply prerequisite chains** with `Safe(x, T)` gating and `IntentBoard` mutexes:
+
+```mermaid
+flowchart TD
+    T3["Tier 3: HQ Command Net (SmokeBarrage, ArtilleryHE, ArmorInfantryPair, ShiftAxisFlank, SectorDesperationBias)"]
+    NET{"Squad Has Live Radio Link or Vehicle Relay?"}
+    CUT["Autonomous Cut-Off Mode (Local Flank or Seek Fallen Radio)"]
+    T2["Tier 2: Squad Blackboard + SL Bravery Aura / SL-Death Shock / Strict Missing-SL Command Succession"]
+    BALK{"Casualties or Pinned H_proj Too High?"}
+    REFLEX{"Two-Speed Survival Reflex? (LiveGrenade, VehicleEvade, DoorwayCasualty, HeavyFire, HullDoom, Bleed)"}
+    T1["Tier 1: H.A.R.M. 2-3 Ply Chains + Safe(x,T) + IntentBoard Mutexes"]
+    MOD["30 Locked Spawn Personalities, 21 Historical Doctrines, 15-Min Veterancy & Micro-Variance"]
+
+    T3 -->|Advisory Levers & Anvil/Hammer Pairs| NET
+    NET -->|Connected| T2
+    NET -->|Cut Off| CUT
+    CUT --> T2
+    T2 -->|Assign Roles, Danger Stamps & Aura| REFLEX
+    T2 -->|Balk & Smoke Pivot if Crushed| BALK
+    BALK --> REFLEX
+    REFLEX -->|Instant Crisis Reflex| T1
+    REFLEX -->|Deliberation w/ Hysteresis| T1
+    MOD -.-> T1
+```
+
+No two soldiers of the same nation fight identically: MurmurHash3 bit-mixing generates per-soldier continuous micro-variance (`RiskThreshold`, `Individualism`, voice pitch `0.92x–1.08x`, suppressed grit) layered beneath locked **Spawn Role Personalities**, **21 Historical Doctrines**, **9 Battle Atmosphere Directives**, and **15-Minute Veterancy**.
+
+> **Full Reference Guide:** See **[`docs/doctrines-and-personalities.md`](doctrines-and-personalities.md)** for exact stats across all **21 Faction Doctrines**, **4 Era/Elite overrides**, **9 Battle Atmosphere Directives**, and **30 Role Personalities** (including H.A.R.M. utility weights & combat/optic modifiers).
+
+<details>
+<summary><b>Click to expand the 30 Role-Based AI Personalities reference table</b></summary>
+
+| Role | Personality 1 | Personality 2 | Personality 3 |
+| :--- | :--- | :--- | :--- |
+| **1. Squad Leader** | **`[Spearhead]`**: Strongest forward Bravery Aura & suppression grit. | **`[Tactician]`**: Faster artillery/radio support checks and tight cover discipline. | **`[Old Guard]`**: Defensive anchor; prioritizes squad survival and rescues pinned comrades. |
+| **2. Assaulter / SMG** | **`[Shock]`**: Resists dropping `Prone` until extreme suppression (`>= 68`) and bounds aggressively. | **`[Breacher]`**: Rapid `2.0s` peek cooldown (`<= 38` suppression) and eagerly tosses frag grenades. | **`[Skirmisher]`**: Expands lateral spacing (`1.45x`) to flank wide into CQB. |
+| **3. Rifleman** | **`[Regular]`**: Balanced baseline fire-and-maneuver (`35` suppression threshold). | **`[Cautious]`**: Drops low at light suppression (`>= 18`), stays ducked longer, sheds jitter as `[Composed]` Vet. | **`[Grenadier]`**: Prioritizes rifle-grenades and hand grenades within throwing range. |
+| **4. Machine Gunner** | **`[Anchor]`**: Prioritizes wall/parapet bipods and holds under heavy fire (`>= 60` suppression). | **`[Assault MG]`**: Advances with the rifle squad and deploys ground bipods in `Crouch`/`Prone`. | **`[Overwatch]`**: Holds medium-long range (`50m–160m`) overwatch cover to pin threats. |
+| **5. Marksman / Sniper** | **`[Deadeye]`**: `12%` tighter accuracy when firing from `Crouch` or `Prone`. | **`[Stalker]`**: `35%` shorter firing-reveal duration from concealed cover. | **`[Spotter]`**: `+5°` wider scoped optic cone for counter-sniping. |
+| **6. Anti-Tank / Sapper** | **`[Tank Hunter]`**: Stalks armor in crouch stealth and aims for tracks/weak spots. | **`[Ambusher]`**: Holds fire behind cover until armor enters kill range (`< 68m`). | **`[Demo]`**: High suppression grit (`>= 60`) when closing for AT/satchel/grenade attacks. |
+| **7. Field Medic** | **`[Heroic]`**: Braver under fire (`<= 52` suppression) and searches `1.5x` wider (`45m`) to rescue/liberate. | **`[Combat Medic]`**: Balanced combat-first medic (`35` suppression); clears close threats before treating. | **`[Triage]`**: High self-preservation (`20` suppression, longer cover-seek) to stay alive for the squad. |
+| **8. Tank / Armor Crew** | **`[Brawler Crew]`**: `20%` faster turret target switching, higher H.A.R.M. close-support risk tolerance & fastest bailout recovery. | **`[Sniper Crew]`**: `+5°` wider long-range turret optic cone & standoff-weighted fire discipline. | **`[Support Crew]`**: Faster radio-request target switching & infantry-support repair/bailout discipline. |
+| **9. Light Vehicle / AA** | **`[Outrider]`**: Fast-reacting mobile gunner/driver (`20%` faster turret refresh). | **`[Escort]`**: Cautious standoff support and higher self-preservation when repairing. | **`[Flak Watch]`**: `+12°` wider scan sector in `TurretAI.CanSee` for tracking aircraft. |
+| **10. Aircraft Pilot** | **`[Ace]`**: Extended dogfight pursuit leash (`fighterDogfightExtraLeash = 450m`). | **`[Daredevil]`**: Commits closer on CAS dive-bombing runs (`0.90x diveAlignDistance`). | **`[Disciplined]`**: Pulls out of dives earlier (`1.08x diveAlignDistance`) for safer bomb releases. |
+
+</details>
+
+For native `GameAssembly.dll` RVAs, architecture notes, and settled invariants across all **36 C# files**, see **[`docs/design-and-justifications.md`](design-and-justifications.md)** and **[`CHANGELOG.md`](../CHANGELOG.md)**.
+
+---
+
+## Full Multiplayer Compatibility Matrix (Photon `PUN2`)
+
+Whether you are **joining a 100% vanilla server as a modded client**, **hosting a server for vanilla friends**, or running the mod on **both Host and Clients**, here is how every system behaves over Photon (`PUN2`):
+
+| Feature / System | Category | Joining a Vanilla Server (Client-Only Mod) | Hosting for Vanilla Friends (Host-Only Mod) | Host + Clients Both Modded |
+| :--- | :--- | :--- | :--- | :--- |
+| **Plane Engine Loop De-Throbber** (`EnablePlaneAudioSmoothing`) & **Individualistic Voice Pitch** (`EnableDynamicSoldierVoicePitch`) | **100% Client-Side Audio** | **Works 100%** for you | Host hears smoothed plane audio & deterministic soldier voice pitch; vanilla clients hear vanilla audio | **Everyone** hears smoothed plane audio & per-bot pitch |
+| **Death Screen Kill Attribution (`Bled out` on delayed bleed-outs, clean weapon/hit-zone cause on direct kills) + Age & `F7` Dogtag Archive** | **100% Client-Side** | **Works 100%** for you | Host sees full obituary & archive; vanilla clients see vanilla death screen | **Everyone** sees full obituary & archive |
+| **Quick-Tap `Tab` Spotting & 64-Char Room Names** | **Client UI / Host Room Name** | **Works 100%** for you | Vanilla clients see your full 64-char server name! | **Works 100%** for everyone |
+| **3D Veteran Badges, Revived Roster Fix, `[RALLIED SL]`/`[SL SHOCK]`, Spectator HUD (`F`), Free-Cam Stabilization, 4K UI Scale & `F5`–`F10`** | **100% Client-Side UI / Camera** | **Works 100%** on your HUD | Host only (vanilla clients see **3D uniform shoulder rank decals** synced by Host) | **Everyone** sees HUD tags, 3D badges & decals |
+| **HQ Objective Command, Garrisons, Attrition Pivots, Emplacements & Smart APCs** | **Host-Driven (Synced to All)** | Inactive (Host controls autonomous squads) | **Vanilla clients experience 100%!** Host assigns squad tasks and Photon syncs movements & dismounts to vanilla players. | **Works 100%** for everyone |
+| **All Autonomous AI Squads (H.A.R.M. Engine, Vision, Footsteps, Radios, Ballistic Smoke, SL Bravery Aura/Shock, Voice Callouts, CQB & Tank Bailouts)** | **Host-Driven (Synced to All)** | Inactive for host-owned bots | **Vanilla clients experience 100%!** Even a vanilla client's **own on-foot AI squadmates** remain simulated by the Host (`0x180A71EE2`) and emit native Photon `SyncSay` voice lines! | **Works 100%** for everyone |
+| **Vehicle & Aircraft Physics / Flight & Photon Sync** | **Vanilla Sync + Anti-Desync Safety** | Pure vanilla network sync | **100% wire-compatible ~8.3 Hz pilot sync & remote anti-ground-smash fix!** Remote client planes glide smoothly on Host without false ground-locks or crash desyncs. | **100% synchronized** on Host & Clients |
+| **AI Crewmates Inside a Client-Driven Tank/Vehicle** | **Client-Owned Vehicle Crew** | **Works 100%** for your vehicle's AI gunners/repair crew! | Vanilla client's own tank crew uses vanilla AI while that client drives | **Works 100%** for everyone |
+| **Thin-Cover Wood Penetration, Human Over-Penetration & Aircraft Top-Attack AP (`"bh_ver"` Host-Assist)** | **Per-Shooter + Host-Assist** | Works for you & locally owned units | **Vanilla clients experience 100%!** Host applies thin-wood, human over-penetration & top-attack penetrations for unmodded teammates without double-damage. | **Works 100%** for everyone |
+| **Multiplayer Scoreboard (`Kills`/`Deaths`/`Score`), Client Roadkills, Targeted Host MOTD & Battle Stat Sync** | **Host-Authoritative / Synced** | Scoreboard fix works for your kills/deaths; Roadkills & match stats sync when Host runs mod | **Vanilla clients experience 100%!** Unmodded friends can roadkill enemy bots, see sorted scoreboards, and receive faction-language welcome briefings & targeted WWII radio chat. | **100% synchronized** on Host & Clients |
+| **Enclosed Tank Crew Blast & Airplane Canopy/Belly Armor** | **Per-Victim Owner** | Protects you & locally owned crew | Protects Host + **all Host-owned AI tank crews & pilots** | **Works 100%** for all players and AI |
+
+---
+
+## Automatic Multi-Mod Compatibility (`ModCompat`) Plugin-ID Reference
+
+*Battle Hardened* defers initial scanning onto `IL2CPPChainloader.Finished` via [`ModCompat.cs`](../src/EasyRed2AI/Core/ModCompat.cs) so late-loading plugins are caught and overlapping hooks **non-destructively yield** without modifying your `.cfg` file:
+
+* **Gameplay Companions (Auto-Yield + Live Delegation Bridges):**
+  * **`AI Rescue System`** (`2ndarium.Rescue.System`): Auto-yields *Buddy Casualty Dragging* & *Anti-Dogpile Medic Triage* toggles AND connects a zero-allocation live delegation bridge (`ByRescuer`, `ByEscort`, `MedicCalls`) so *Battle Hardened* hands full locomotion/stance control of active rescuers, escorts, and dispatched medics to *AI Rescue System*.
+  * ***Stix's UngodlyBallistics*** (`com.stixsworldhd.easyred2.ungodlyballistics`): Auto-yields *Realistic Vehicle Armor & Top-Attack AP* so its penetration, armor, and spall math has full priority.
+  * ***Cochonnes Dynamic ER2 — Immersive HUD*** (`cochonnes.er2.immersivehud`): Auto-yields overlapping human reload-cancel while preserving `20/20 NativeDetours`, and connects a zero-alloc live bridge so the *HQ Radio Net* command overlay projects onto the Topographic / Atlas Map (`FullMap` + `TacticalMapApi.MapRect`) with live pan/zoom clipping.
+* **Clean Companions (`0` yields needed):** *Gunplay Overhaul*, *Official BloodWorks v2.0.0* (*ImpactFX*, *Flesh Wounds*, *Gore*, *Death Animations*, *Reactive Ragdoll*, *Remove Stains* — with automatic smoke/water blood occlusion & render-queue normalization), *Realistic Effects*, *Cinematic Bleedout*, *Lights-Out Death Effect* (`ER2DeathScreenEffect` blackout `< 1s` death vanish guard + clean respawn release), *SSM v2.0.0*, *Cochonnes Dynamic ER2* modules (*Dynamic Weather*, *Immersive Effects*, *Advanced Medic*, *Enhanced Actions*, *Enhanced TPS*, *ER2 Rebuild*, *Score Tracker*), *Better Scopes*, *Turret Traverse Speeds*, *UngodlyGFX*, *Killstreak Announcer*, *CustomAudio*, *Audio Workbench*, and *ER2 Mod Manager*.
+* **Heavy Overhauls** (*Realism Overhaul*, *UngodlyAI*, *Advanced Combat Movement*): `ModCompat` inspects each `INativeDetour` target individually via `Harmony.GetPatchInfo()`, keeping Win64 native detours active on all uncontested methods (`20/20` when untouched) while falling back to HarmonyX only on methods shared with another plugin, skipping managed A\* node Harmony wrappers when pathing hooks yield, and yielding overlapping AI/vehicle hooks cleanly (`[YIELDED: <Mod>]` indicators + click-to-override in `F6`).
+
+---
+
+## Automated Verification and Performance Profiling
+
+Every edit compiles through a two-stage verification pipeline and is soak-tested in multi-hour live playtests (`0` mod errors):
+
+### 1. Static Signature Checks, Memory-Leak Audit & Headless Simulations (`.\build.ps1 -Test`)
+| Verification Stage | Scope | Verified Result |
+| :--- | :--- | :--- |
+| **IL2CPP Harmony, Native Detours & Animator Verifier** ([`VerifyPatches.cs`](../tools/verify_patches/VerifyPatches.cs)) | All `[HarmonyPatch]` classes, `Plugin.Load` duplicate/registration audit, `Win64` pure-AI `INativeDetour` targets (`shared=1`), `8` `_d__` coroutine targets (incl. Lee-Enfield / stripper-clip reload cancel), and Animator parameter/state literals vs. native `Soldier.asm` | **`237` HarmonyPatch signatures (`237` SafePatch classes) + `20` native `INativeDetour` hooks verified (`0` mismatches)**; **`9` Animator string literals verified (`0` mismatches)** |
+| **Static Memory-Leak & IL2CPP Safety Audit** ([`VerifyPatches.cs`](../tools/verify_patches/VerifyPatches.cs)) | All static `Dictionary<IntPtr, ...>` / `HashSet<IntPtr>` caches checked for `Clear`/`Remove`/`Prune` eviction paths + forbidden stripped/generic IL2CPP traps | **`68` dictionaries & `28` sets verified (`0` leaks)**; **`14` Co-op bot-RPC call sites (`0` unthrottled)**; **`0` IL2CPP footguns** |
+| **Emergent H.A.R.M. Core Suite** ([`VerifyEmergentEngine.ps1`](../tools/verify_patches/VerifyEmergentEngine.ps1)) | `28` test groups covering doorway conga-line reflexes, `DangerStamp` harm relief, `CanHarm` armor immunity, `Safe(x,T)` gating, 2–3 ply chains, `IntentBoard`, `CanAid`, SL Bravery Aura & SL-death shock, doctrines (late-war Kuribayashi & 11 nation specials), CQB lock, `<= 16m` close-ambush fight-back & open-field resistance, air CAS/CAP, crew weapon upgrades, scavenging, Co-op squadmate parity, human SL orders, bleed-out urgency, armor evasion, `CoverDiscipline` presets, cover settling / post-kill holds, anti-solo-charge cohesion & Tier 3/2/1 churn hysteresis stress gates | **`93 passed, 0 failed`** |
+| **11-Suite Physics, Geometry, Vision & Armor Matrix** ([`VerifyPhysicsAndAcoustics.ps1`](../tools/verify_patches/VerifyPhysicsAndAcoustics.ps1)) | Zero-allocation acoustic ring buffer, player-parity gunfire/turret/near-miss & enemy vehicle engine acoustics + rain masking, ground probes, CQB standoff capsules, 9 Battle Atmosphere profiles, human bullet over-penetration, stealth-crouch & prone-for-safety, medic enemy-heal safety, blind-smoke traversal risk, `1.5m–180m` over-wall & auto-peek geometry, vision/camo curves, Night Light difficulty slider (`0.17x–0.42x`), Enemy Uniform Disguise state machine (`20s > 35m` cooldown), armor scoring, large-group/Co-op/satchel/helmet-cone FF clearance, WP/parabolic throwable arc checks, adaptive ballistic throw solver & barrier anti-clip vertical-pop guards, `M`-map viewport clip & macro clustering, HQ Map Net `v1` payload (incl. Defensive Line) & Artillery status formatting, Lee-Enfield clip clamp, calmer cover dwell & local threat gate, tracked tank hull facing, screen-aware & SPA indirect standoff bands, custom mission JSON overrides & bounds clamping, HQ Defensive Line breach / frontline alertness, Coordinated Counterattacks staging / single-target rally, 3-layer hotkey dedup & canal A\* detour yield, `v1.1.8` Suite `11AI` (tank track repair & crew protection, 3D defender spread, flank corridor persistence, Radio-Net HQ counterattack/transition hardening, emplacement role protection & 32m shout, forward-cone CQB chain / FF fast-recovery / post-dismount readiness, knee-mortar/AT-grenade/abort re-eval), plus Suite `11AJ` (`11AJ-A`..`I`: ammo-first & Full-Auto SMG > Semi-Auto > Bolt-Action scavenging, situational bayonets, `1080p`/`1440p`/`4K` scaled IMGUI M-map rotation invariance, friendly gunfire bearing glance, strict M-map radio link / cut-off squad filtering, BloodWorks smoke queue sorting & medic syringe anti-stuck, `#47` Lights-Out `< 1s` guard, and `#46` `Instant Action` pool filtering) | **`860 assertions passed (0 failures)`** |
+| **Deterministic Battle Loss & Emergence Model + Emergent Path Auditor** ([`Run-BattleLossModel.ps1`](../tools/verify_patches/Run-BattleLossModel.ps1), [`Run-EmergentPathAudit.ps1`](../tools/verify_patches/Run-EmergentPathAudit.ps1)) | **`687` battles** (`229` scenarios × `3` seeds across **`215` real campaign missions**, **`21/21` doctrines**, **`9` atmosphere directives**) + 5-pass contract/convergence & churn auditor | **`5,738,143` Emergent plans**; **`0` across all `8` zero-tolerance loss counters** (`5,737` live-state audits); **`8/8` determinism**; **`229/229` cross-seed emergence**; `InvaderWins=408`, `DefenderWins=214`, `65` stalemates (`9.5%`); **`99.1%` plausible combat deaths** (`374,030` deaths, Tier 3 levers `1.81/side-min`); **Path Audit: `CRITICAL:0 HIGH:0 MEDIUM:0`** (`REFLEX_REPEAT:0`, `T23_CHURN:0`) |
+
+### 2. Live `1920x1080` Benchmarks (`v1.1.8` & `F8` A/B Baselines)
+
+* **`v1.1.8` Live Metrics (`1920x1080`, Steam Public Build `921`, `PatchErrs=0`, `0` pre-quit errors):**
+  * **Private MP `Anzio` `UiShowcase`:** **`307.9 FPS`** (`3.25ms` avg, `P99 151 FPS / 6.6ms`, `0.41ms/f` Mod CPU over `1,523` focused frames, `0` focused hitches, `REAL_F6_OPEN=True`, visually verified `F5 Instant Action` + `HQ Radio Net` beside `PlayerList`).
+  * **Unlocked `Anzio` (`-EnableTrace`, `90s`, `1,859` trace events):** Live `#48` churn audit — Tier 3 **`1.96/side-min`** (`6` events across 2 sides vs `~10/min` baseline), Tier 2 rapid `<= 6s` **`0.36/sq-min`** (vs `0.85/sq-min`), Tier 1 **`4.85/bot-min`** / rapid `<= 2.5s` **`2.76/bot-min`** (vs `12.8` / `10.5`, `CloseAcousticAlert` min gap `10.51s`).
+  * **Locked 30 FPS `Shanghai #1`:** **`30.0 FPS`** (`33.32ms`, `P99 29 FPS / 34.4ms`, `0.93ms/f` Mod CPU, `0` `.NET 6` GCs, `0` hitches).
+* **`v1.1.7` Live Metrics (`1920x1080`, Build `921`, `PatchErrs=0`, `0` pre-quit errors):** Locked 30 FPS `Shanghai` **`29.3 FPS`** (settling to **`30.0 FPS`** / `33.32ms`, `1.18ms/f` Mod CPU, `0` `.NET 6` GCs) · Uncapped `Anzio` **`154.6 FPS`** (`0.86ms/f`) · Private MP `Anzio` **`198.3 FPS`** (`0.47ms/f`) · `Roi Namur` (`Landing at Namur`, `0` pre-quit errors) · Official BloodWorks v2.0.0 6-Mod Stack `Anzio` **`172.2 FPS`** (`0.43ms/f`, `0` `.NET 6` GCs, `6 Clean Companions / 0 yields`, `7` occlusion bridge hooks armed).
+
+Live uncapped `F8` Mid-Match A/B benchmarks captured via `EasyRed2BenchRunner` (`NativeDetours: 28`, `PatchErrs: 0`, `aiCoreFocused=1`) across `1.0x` standard scale (`90s ON -> 90s OFF`) and `2.0x` heavy stress (`120s ON -> 120s OFF`):
+
+| Map & Bot Scale | Pure Vanilla (`F8 OFF`) | Battle Hardened (`F8 ON`) | Mod CPU / `.NET 6` GC (`F8 ON`) |
+| :--- | :---: | :---: | :---: |
+| **Omaha Beach** (`1.0x`) | `217.5 FPS` (`4.60ms`, `P99 108 FPS`) | `208.9 FPS` (`4.79ms`, **`P99 109 FPS`**) | `0.48 ms/f` / `1.40 KB/f` (**`0` GCs**) |
+| **Cutting off Bastogne** (`1.0x`) | `172.3 FPS` (`5.80ms`, `P99 102 FPS`) | `195.3 FPS` (`5.12ms`, **`P99 112 FPS`**) | `0.46 ms/f` / `1.20 KB/f` (**`0` GCs**) |
+| **Struggle for Mamayev** (`1.0x`) | `219.2 FPS` (`4.56ms`, `P99 126 FPS`) | `256.0 FPS` (`3.91ms`, **`P99 135 FPS`**) | `0.41 ms/f` / `1.02 KB/f` (**`0` GCs**) |
+| **Cutting off Bastogne** (`2.0x`, `171–253` bots) | `136.3 FPS` (`7.34ms`, `P99 78 FPS`) | `185.1 FPS` (`5.40ms`, **`P99 95 FPS`**) | `0.56 ms/f` / `1.53 KB/f` (**`0` GCs**) |
+| **Struggle for Mamayev** (`2.0x`, `146–261` bots) | `138.4 FPS` (`7.22ms`, `P99 80 FPS`) | `206.9 FPS` (`4.83ms`, **`P99 101 FPS`**) | `0.56 ms/f` / `1.36 KB/f` (**`0` GCs**) |
+
+### 3. In-Game Flight Recorder Telemetry & Zero-Trust Verification
+* **Opt-In Diagnostics:** `43`-bucket [`HitchProfiler`](../src/EasyRed2AI/Core/HitchProfiler.cs) (`HitchAutopsy` + `15s` `[HitchSummary]`), **Live Performance & Mod CPU Overlay**, lock-free [`BotActionTrace`](../src/EasyRed2AI/Core/BotActionTrace.cs) (`InspectInterop.dll --trace <BotId|sq:SqId|ev:Kind>`), `[MatchSummary]`, `PatchErrs`, and a `6`-detector runtime `AnomalyWatchdog` — all **`OFF` by default**.
+* **Reproducible CLI Compare:** Run `dotnet tools/gen_interop/InspectInterop.dll --hitch-compare` to output a Markdown/BBCode `F8 OFF` vs. `F8 ON` comparison from `LogOutput.log`. Full guide in **[`docs/PERFORMANCE_BENCHMARKING.md`](PERFORMANCE_BENCHMARKING.md)**.
+* **Test Hardware Transparency:** Live profiling runs captured on **AMD Ryzen 7 9800X3D, Radeon RX 7900 XTX, 64 GB RAM, Windows 11 Pro**. Engine optimizations use primitive `IntPtr` handle caches (`SoldierFastHandles` / `VehicleFastHandles`), stride-capped cover scans & octant-cached cover probes (`<= 16` uncached/frame), background JIT prewarming, progressive vault slope backoff, automatic `< 40 FPS` brain-tick backoff, RPC rate-limiting, and `45 FPS` unfocused Co-op Host cap. Keep `F5` **Bot Scale** near `100%` on older CPUs.
+
+---
+
+## Building From Source
+
+Run [`build.ps1`](../build.ps1) from PowerShell (auto-discovers your Steam `Easy Red 2` installation and `.NET 6` Roslyn compiler, compiles all **36 files** under [`src/EasyRed2AI/`](../src/EasyRed2AI/), runs [`VerifyPatches.cs`](../tools/verify_patches/VerifyPatches.cs), and refreshes `tools/er2_cache/mod_index.md`). Add `-Test` to run `VerifyEmergentEngine.ps1`, `VerifyPhysicsAndAcoustics.ps1`, and the **687-battle Deterministic Battle Loss & Emergence Model**:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build.ps1 -Test -Deploy
+```
