@@ -5,7 +5,18 @@ For pre-compiled downloads, see **[GitHub Releases](https://github.com/sudraviro
 
 ---
 
-## `v1.1.9` — Universal Stable + Experimental Beta Build, Drag-to-Cover Medics, WWII Artillery Discipline, Solid-Cover Blast Shielding, CQB Fixes & `ER-V` Compatibility
+## `v1.1.10` — Binary-Verified `ER-V 2.0` & `Artillery Cooldown` Auto-Compat Hotfix
+
+### Multi-Mod Compatibility & Hotkey Interop (`ModCompat.cs`, `Plugin.cs`, `BallisticsAndArmorRealism.cs`, `TeamNetAndSquadCommand.cs`, `ConfigMenuAndHud.cs`)
+* **`ER-V 2.0` (`ER2 Battle HUD` v2.0.42 & `ER-V Decal Drop`):** Upgraded `KnownModRules` and `Plugin.cs` `[BepInDependency(..., SoftDependency)]` to exact metadata GUIDs (`local.er2.battlehud`, `local.erv.decaldrop`, retaining `NamePrefix` fallback), added `CompatYieldFlags.PlaneAudioSmoothing` (auto-yielding Battle Hardened's `VehiclePlane.UpdateMotorSound` loop de-throbber to `ER-V`'s custom `PlaneEngineAudioPatch` / `MatchedPlaneEnginePatch` curves), and updated the shared-hotkey notice to `F7/F8/F10 (ER-V HUD/Reload/Splash)`.
+* **`Artillery Cooldown` (`easyred2.artillerycooldown` v1.2.0 — Draxemir):** Replaced the inaccurate `"ER2 Artillery System Cooldown"` prefix rule with exact GUID `"easyred2.artillerycooldown"` + `"Artillery Cooldown"` fallback as `GameplayCompanion` (`CompatYieldFlags.AiArtilleryFactionCooldown`). Battle Hardened now auto-yields its `AiArtilleryFactionCooldownSeconds` timer (`0s`) to *Artillery Cooldown* (with `[YIELDED]` / Shift-click `[OVERRIDE]` support in `F6` Tab 1), while `[HarmonyPriority(Priority.High)]` on `Squad_GiveRadioRequest_Patch.Prefix` ensures danger-close and target-value rejections execute *before* `Artillery Cooldown` starts its 120s team cooldown timer.
+
+### Verification (`v1.1.10`)
+* **Automated (`.\build.ps1 -Test` & `--review-map`):** `36` C# files (`131` config options), **`241` HarmonyPatch signatures**, `20` Win64 `INativeDetour` hooks, `377` TypeRefs, and `2079` MemberRefs verified against **both `stable_interop` and `beta_interop` (`0` mismatches)**; `9` Animator literals (`0` mismatches); `68` dicts & `29` sets (`0` leaks); `14` Co-op RPC sites (`0` unthrottled); **`94/94` Emergent H.A.R.M. tests**; **`900` Physics/Geometry/Vision/Armor/Compat assertions (`0` failures)**; **`726` deterministic battle simulations** (`0/8` zero-tolerance loss counters across `6,157` live-state audits, `8/8` determinism, `242/242` cross-seed emergence, **`99.1%` plausible deaths**); Path Auditor `CRITICAL:0 HIGH:0 MEDIUM:0` (`Checksum:0x910CDE1F30040F11`).
+
+---
+
+## `v1.1.9` — Universal Steam Public + Experimental Beta Build, Drag-to-Cover Medics, WWII Artillery Discipline, Solid-Cover Blast Shielding, CQB Fixes & `ER-V` Compatibility
 
 ### 1. Universal Steam Public (`Build 921`) + Experimental Steam `publicbeta` Compatibility (`lovlxshed` — `AiCore.cs`, `MapPickerMenu.cs`, `CloseCombatAndSupport.cs`, `LocomotionAndVaulting.cs`, `ThreatMemoryAndWatchSectors.cs`, `Plugin.cs`, `ConfigMenuAndHud.cs`, `VerifyPatches.cs`)
 * Replaced hardcoded IL2CPP compiler coroutine state-machine numbers (`EndBattleGUI._WaitAnthemEnd_d__46`, `Soldier._MeleeDamageCR_d__489`, `Soldier._InstantiateAndThrowAfter_d__594`) with `[HarmonyTargetMethod]` prefix lookup (`ResolveCoroutineMoveNext`) so a single `EasyRed2HumanAI.dll` patches both Steam `public` (Stable, Build `921`) and `publicbeta` (`Iwo Jima` / `_47`, `_492`, `_597`) with `0` failures.

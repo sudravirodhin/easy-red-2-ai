@@ -215,7 +215,7 @@ namespace EasyRed2HumanAI
                 try
                 {
                     if (!VisionConfig.EnableMod.Value ||
-                        !VisionConfig.EnablePlaneAudioSmoothing.Value ||
+                        !ModCompat.IsEnabled(VisionConfig.EnablePlaneAudioSmoothing, CompatYieldFlags.PlaneAudioSmoothing) ||
                         !AiCore.IsUnityAlive(__instance))
                     {
                         return;

@@ -1649,12 +1649,40 @@ namespace EasyRed2HumanAI
                                 : (artyCd < 100f
                                     ? "[SET] AI Artillery Faction Cooldown: 75s (Balanced) [Click to Cycle]"
                                     : "[SET] AI Artillery Faction Cooldown: 120s (Scarce) [Click to Cycle]"));
-                        DrawCycleButton(colRightX, ref yR, colW, rowH, artyCdText, new Color(0.55f, 0.88f, 1.0f, 1.0f), () =>
+                        Action cycleArtyCooldown = () =>
                         {
                             if (VisionConfig.AiArtilleryFactionCooldownSeconds == null) return;
                             float cur = VisionConfig.AiArtilleryFactionCooldownSeconds.Value;
                             VisionConfig.AiArtilleryFactionCooldownSeconds.Value = cur <= 0.5f ? 45f : (cur < 60f ? 75f : (cur < 100f ? 120f : 0f));
-                        });
+                        };
+                        if (ModCompat.TryGetFlagYieldStatus(CompatYieldFlags.AiArtilleryFactionCooldown, out string artyOwner, out bool artyOverridden, out _))
+                        {
+                            if (!artyOverridden)
+                            {
+                                DrawCycleButton(colRightX, ref yR, colW, rowH, "[YIELDED: " + artyOwner + "] AI Artillery Faction Cooldown", new Color(0.68f, 0.68f, 0.60f, 0.86f), () =>
+                                {
+                                    if (ModCompat.ToggleFlagSessionOverride(CompatYieldFlags.AiArtilleryFactionCooldown, out string ovOwner, out _))
+                                        ShowToast("Override ON: 'AI Artillery Faction Cooldown' forced active alongside " + ovOwner + " (session only; Shift-click to restore Auto-Yield).");
+                                });
+                            }
+                            else
+                            {
+                                DrawCycleButton(colRightX, ref yR, colW, rowH, "[OVERRIDE] " + artyCdText, new Color(1.0f, 0.78f, 0.30f, 1.0f), () =>
+                                {
+                                    if (IsAnyShiftHeld())
+                                    {
+                                        if (ModCompat.ToggleFlagSessionOverride(CompatYieldFlags.AiArtilleryFactionCooldown, out string ovOwner, out _))
+                                            ShowToast("Restored Auto-Yield to " + ovOwner + " for 'AI Artillery Faction Cooldown'.");
+                                        return;
+                                    }
+                                    cycleArtyCooldown();
+                                });
+                            }
+                        }
+                        else
+                        {
+                            DrawCycleButton(colRightX, ref yR, colW, rowH, artyCdText, new Color(0.55f, 0.88f, 1.0f, 1.0f), cycleArtyCooldown);
+                        }
                         break;
 
                     case 1: // 2. Vanilla Fixes

@@ -45,11 +45,14 @@ namespace EasyRed2HumanAI
     [BepInDependency("cochonnes.er2.enhancedtps", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("cochonnes.er2.rebuild", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("cochonnes.er2.scoretracker", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("local.er2.battlehud", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("local.erv.decaldrop", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("easyred2.artillerycooldown", BepInDependency.DependencyFlags.SoftDependency)]
     public class Plugin : BasePlugin
     {
         public const string PluginGuid = "com.antigravity.easyred2.humanai";
         public const string PluginName = "Easy Red 2 - Battle Hardened";
-        public const string PluginVersion = "1.1.9";
+        public const string PluginVersion = "1.1.10";
         public const string DisplayVersion = PluginVersion;
 
         internal static Plugin Instance;

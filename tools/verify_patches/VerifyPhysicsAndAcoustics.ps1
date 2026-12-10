@@ -500,6 +500,13 @@ if ($cfgHudRaw -notmatch '\[MethodImpl\(MethodImplOptions\.NoInlining\)\][\s\S]{
     $pluginRaw -notmatch 'IsLegacyBepInEx6Runtime\(\)[\s\S]*?legacyBepInEx6') {
     throw "Regression: ConfigMenuAndHud NoInlining UnityInput guard, Squad_GiveRadioRequest_Patch __runOriginal check, or Plugin.IsLegacyBepInEx6Runtime guard is missing!"
 }
+$balRaw = Get-Content $balFile -Raw
+if ($modCompatRaw -notmatch 'private\s+const\s+int\s+BitCount\s*=\s*20;' -or
+    $tnRaw -notmatch 'Squad_GiveRadioRequest_Patch[\s\S]{0,140}\[HarmonyPriority\(Priority\.High\)\][\s\S]{0,140}Prefix' -or
+    $tnRaw -notmatch 'Squad_GiveRadioRequest_Patch[\s\S]*?CompatYieldFlags\.AiArtilleryFactionCooldown' -or
+    $balRaw -notmatch 'VehiclePlane_UpdateMotorSound_Patch[\s\S]*?ModCompat\.IsEnabled\(VisionConfig\.EnablePlaneAudioSmoothing,\s*CompatYieldFlags\.PlaneAudioSmoothing\)') {
+    throw "Regression: BitCount=20, Squad_GiveRadioRequest_Patch Priority.High/AiArtilleryFactionCooldown yield, or PlaneAudioSmoothing yield guard is missing!"
+}
 $activeHealFnMatch = [regex]::Match($tnRaw, 'internal static bool IsActivelyHealingTeammate[\s\S]*?\r?\n        \}')
 if (-not $activeHealFnMatch.Success -or
     $activeHealFnMatch.Value -match 'patient\.isBleeding' -or
@@ -3555,21 +3562,28 @@ $mcDeathScreenGuardPart
                            ModCompatHarness.GetRuleTier(tankIdx) == CompatModTier.CleanCompanion,
                         "11AB Issue #1 plugin NamePrefix rules must classify all expected community plugins!");
 
+                    int ervHudGuidIdx = ModCompatHarness.MatchKnownModRuleIndex("local.er2.battlehud", "Different Name");
                     int ervHudIdx = ModCompatHarness.MatchKnownModRuleIndex("unknown.erv", "ER2 Battle HUD");
+                    int ervDecalIdx = ModCompatHarness.MatchKnownModRuleIndex("local.erv.decaldrop", "Any");
                     int ervAudioIdx = ModCompatHarness.MatchKnownModRuleIndex("unknown.erv2", "ER V Company Gun Audio");
                     int rockIdx = ModCompatHarness.MatchKnownModRuleIndex("unknown.rock", "ER2 Rock Traversal Trial");
-                    int artyCdIdx = ModCompatHarness.MatchKnownModRuleIndex("unknown.artycd", "ER2 Artillery System Cooldown");
-                    Assert(ervHudIdx >= 0 &&
+                    int artyCdGuidIdx = ModCompatHarness.MatchKnownModRuleIndex("easyred2.artillerycooldown", "Any");
+                    int artyCdIdx = ModCompatHarness.MatchKnownModRuleIndex("unknown.artycd", "Artillery Cooldown");
+                    Assert(ervHudGuidIdx >= 0 && ervHudGuidIdx == ervHudIdx &&
                            ModCompatHarness.GetRuleTier(ervHudIdx) == CompatModTier.HeavyOverhaul &&
                            (ModCompatHarness.GetRuleYieldFlags(ervHudIdx) & CompatYieldFlags.NativeDetours) != 0 &&
                            (ModCompatHarness.GetRuleYieldFlags(ervHudIdx) & CompatYieldFlags.RealisticVehicleArmor) != 0 &&
+                           (ModCompatHarness.GetRuleYieldFlags(ervHudIdx) & CompatYieldFlags.PlaneAudioSmoothing) != 0 &&
+                           ervDecalIdx >= 0 && ModCompatHarness.GetRuleTier(ervDecalIdx) == CompatModTier.CleanCompanion &&
+                           ModCompatHarness.GetRuleYieldFlags(ervDecalIdx) == CompatYieldFlags.None &&
                            ervAudioIdx >= 0 && ModCompatHarness.GetRuleTier(ervAudioIdx) == CompatModTier.CleanCompanion &&
                            ModCompatHarness.GetRuleYieldFlags(ervAudioIdx) == CompatYieldFlags.None &&
                            rockIdx >= 0 && ModCompatHarness.GetRuleTier(rockIdx) == CompatModTier.CleanCompanion &&
                            ModCompatHarness.GetRuleYieldFlags(rockIdx) == CompatYieldFlags.None &&
-                           artyCdIdx >= 0 && ModCompatHarness.GetRuleTier(artyCdIdx) == CompatModTier.CleanCompanion &&
-                           ModCompatHarness.GetRuleYieldFlags(artyCdIdx) == CompatYieldFlags.None,
-                        "11AB Issue #2 ER-V Battle HUD must yield NativeDetours + armor hooks while companion/cooldown mods remain CleanCompanion!");
+                           artyCdGuidIdx >= 0 && artyCdGuidIdx == artyCdIdx &&
+                           ModCompatHarness.GetRuleTier(artyCdIdx) == CompatModTier.GameplayCompanion &&
+                           ModCompatHarness.GetRuleYieldFlags(artyCdIdx) == CompatYieldFlags.AiArtilleryFactionCooldown,
+                        "11AB ER-V Battle HUD (GUID + prefix) must yield NativeDetours/Armor/PlaneAudio, DecalDrop remains CleanCompanion, and Artillery Cooldown (GUID + prefix) must yield AiArtilleryFactionCooldown!");
                     Assert(unknownIdx == -1, "11AB Unregistered third-party plugin must return -1!");
                     Assert(VeteranAndTacticsPatches.TryParseHqSnapshotPayload("v1|0|1|1|Able,0,10,20,30,40", out var legacySnap) &&
                            legacySnap.SquadCount == 1 &&

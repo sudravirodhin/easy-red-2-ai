@@ -32,7 +32,9 @@ namespace EasyRed2HumanAI
         AdaptiveAiTickScaling = 1u << 14,
         MacroObjectiveDirector = 1u << 15,
         AntiStacking = 1u << 16,
-        TacticalRetreatsAndRegroup = 1u << 17
+        TacticalRetreatsAndRegroup = 1u << 17,
+        PlaneAudioSmoothing = 1u << 18,
+        AiArtilleryFactionCooldown = 1u << 19
     }
 
     public enum CompatModTier
@@ -49,7 +51,7 @@ namespace EasyRed2HumanAI
     /// </summary>
     public static class ModCompat
     {
-        private const int BitCount = 18;
+        private const int BitCount = 20;
         private const string AiRescueGuid = "2ndarium.Rescue.System";
         private const string DeathScreenEffectGuid = "er2.deathscreen.effect";
         private const string ImmersiveHudGuid = "cochonnes.er2.immersivehud";
@@ -183,22 +185,29 @@ namespace EasyRed2HumanAI
 
             // Third-party AI & combat plugins observed in community logs (NamePrefix fallback covers arbitrary author GUIDs)
             new ModRule(
-                null,
+                "local.er2.battlehud",
                 "ER-V Battle HUD",
                 CompatModTier.HeavyOverhaul,
                 CompatYieldFlags.NativeDetours |
                 CompatYieldFlags.RealisticVehicleArmor |
                 CompatYieldFlags.SmartTankCrewRepair |
                 CompatYieldFlags.TacticalReloadAndBipodCancel |
-                CompatYieldFlags.QuickTapSpot,
-                "F7/F8 (ER-V HUD Toggle/Reload)",
+                CompatYieldFlags.QuickTapSpot |
+                CompatYieldFlags.PlaneAudioSmoothing,
+                "F7/F8/F10 (ER-V HUD/Reload/Splash)",
                 "ER2 Battle HUD"),
             new ModRule(null, "ER-V Gun Audio", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER V Company Gun Audio"),
             new ModRule(null, "ER-V Color Grading", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER V Map Color Grading"),
-            new ModRule(null, "ER-V Decal Drop", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER V Decal Drag Import"),
+            new ModRule("local.erv.decaldrop", "ER-V Decal Drop", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER V Decal Drag Import"),
             new ModRule(null, "Rock Traversal", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Rock Traversal"),
             new ModRule(null, "Op Underground Media", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "Operation Underground"),
-            new ModRule(null, "Artillery Cooldown", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Artillery System Cooldown"),
+            new ModRule(
+                "easyred2.artillerycooldown",
+                "Artillery Cooldown",
+                CompatModTier.GameplayCompanion,
+                CompatYieldFlags.AiArtilleryFactionCooldown,
+                null,
+                "Artillery Cooldown"),
             new ModRule(null, "Grenade Avoidance", CompatModTier.GameplayCompanion, CompatYieldFlags.LiveGrenadeReflexes, null, "ER2 Grenade Avoidance"),
             new ModRule(null, "AI Tank Ignore", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "AI Tank Ignore"),
             new ModRule(null, "ER2 Survivability", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Survivability"),
@@ -450,6 +459,7 @@ namespace EasyRed2HumanAI
             MapEntry(VisionConfig.EnableAntiStacking, CompatYieldFlags.AntiStacking);
             MapEntry(VisionConfig.EnableTacticalRetreatsAndRegroup, CompatYieldFlags.TacticalRetreatsAndRegroup);
             MapEntry(VisionConfig.EnableCoordinatedChargeDiscipline, CompatYieldFlags.TacticalRetreatsAndRegroup);
+            MapEntry(VisionConfig.EnablePlaneAudioSmoothing, CompatYieldFlags.PlaneAudioSmoothing);
         }
 
         private static void MapEntry(ConfigEntry<bool> entry, CompatYieldFlags flag)
@@ -1490,6 +1500,22 @@ namespace EasyRed2HumanAI
                 return false;
             if (!_entryToFlag.TryGetValue(entry, out CompatYieldFlags flag))
                 return false;
+
+            return TryGetFlagYieldStatus(flag, out ownerShort, out isUserOverridden, out isStartupOnly);
+        }
+
+        public static bool TryGetFlagYieldStatus(
+            CompatYieldFlags flag,
+            out string ownerShort,
+            out bool isUserOverridden,
+            out bool isStartupOnly)
+        {
+            ownerShort = null;
+            isUserOverridden = false;
+            isStartupOnly = false;
+
+            if (!_initialized || flag == CompatYieldFlags.None || !IsAutoCompatEnabled)
+                return false;
             if ((_detectedYieldMask & flag) == 0u)
                 return false;
 
@@ -1519,6 +1545,20 @@ namespace EasyRed2HumanAI
             if (!_initialized || entry == null || !IsAutoCompatEnabled)
                 return false;
             if (!_entryToFlag.TryGetValue(entry, out CompatYieldFlags flag))
+                return false;
+
+            return ToggleFlagSessionOverride(flag, out ownerShort, out nowOverridden);
+        }
+
+        public static bool ToggleFlagSessionOverride(
+            CompatYieldFlags flag,
+            out string ownerShort,
+            out bool nowOverridden)
+        {
+            ownerShort = null;
+            nowOverridden = false;
+
+            if (!_initialized || flag == CompatYieldFlags.None || !IsAutoCompatEnabled)
                 return false;
             if ((_detectedYieldMask & flag) == 0u)
                 return false;

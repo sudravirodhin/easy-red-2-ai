@@ -1,4 +1,4 @@
-# Easy Red 2: Battle Hardened (`v1.1.9`)
+# Easy Red 2: Battle Hardened (`v1.1.10`)
 *Tactical AI realism, human sight & hearing, squad radio teamwork, vehicle tactics, and Co-op QoL for Easy Red 2*
 
 > **Compatibility:** Built & tested on **Easy Red 2 Steam Public (Stable)** (`Build 921`), with **experimental Steam `publicbeta` (`Iwo Jima`) compatibility** from the same universal DLL via dual-interop verification and dynamic coroutine/path resolution.
@@ -49,23 +49,23 @@ Download **[`Launch-BattleHardened.bat`](Launch-BattleHardened.bat)** and run it
 * Automatically finds your Steam *Easy Red 2* folder, checks GitHub for updates (`< 1s` with checksum verification), installs or updates the mod cleanly, and **launches *Easy Red 2* via Steam**.
 * Want to update without launching? Run **[`Update-BattleHardened.bat`](Update-BattleHardened.bat)** instead.
 
-### Option 2 — Quartermaster Mod Manager or Existing BepInEx (`EasyRed2HumanAI-v1.1.9-Plugin-Only.zip`)
-* **Using [Quartermaster - ER2 Mod Manager](https://www.nexusmods.com/easyred2/mods/107):** Let Quartermaster set up BepInEx 6 IL2CPP, download **`EasyRed2HumanAI-v1.1.9-Plugin-Only.zip`**, and import it directly in Quartermaster's Mods tab (*do not* import the `with-BepInEx` zip).
+### Option 2 — Quartermaster Mod Manager or Existing BepInEx (`EasyRed2HumanAI-v1.1.10-Plugin-Only.zip`)
+* **Using [Quartermaster - ER2 Mod Manager](https://www.nexusmods.com/easyred2/mods/107):** Let Quartermaster set up BepInEx 6 IL2CPP, download **`EasyRed2HumanAI-v1.1.10-Plugin-Only.zip`**, and import it directly in Quartermaster's Mods tab (*do not* import the `with-BepInEx` zip).
 * **Already have BepInEx 6 BE (`Unity.IL2CPP-win-x64`) installed manually?** Place `EasyRed2HumanAI.dll` at:
   ```text
   Easy Red 2\BepInEx\plugins\EasyRed2HumanAI.dll
   ```
 
-### Option 3 — Manual Fresh Install (`EasyRed2HumanAI-v1.1.9-with-BepInEx.zip`)
+### Option 3 — Manual Fresh Install (`EasyRed2HumanAI-v1.1.10-with-BepInEx.zip`)
 1. Open your **Easy Red 2** folder (e.g., `Steam\steamapps\common\Easy Red 2`, next to `Easy Red 2.exe`).
-2. Extract **`EasyRed2HumanAI-v1.1.9-with-BepInEx.zip`** directly into that folder.
+2. Extract **`EasyRed2HumanAI-v1.1.10-with-BepInEx.zip`** directly into that folder.
 3. Launch the game via Steam or `Launch-BattleHardened.bat`.
 
 <details>
 <summary><b>Linux &amp; Steam Deck (Proton) + Experimental macOS Setup</b></summary>
 
 1. In Steam: right-click **Easy Red 2** -> **Properties** -> **Compatibility** -> check **Force the use of a specific Steam Play compatibility tool** -> select **Proton Experimental** or **Proton 9.0+**.
-2. Open **Manage** -> **Browse local files** and extract **`EasyRed2HumanAI-v1.1.9-with-BepInEx.zip`** directly into that folder.
+2. Open **Manage** -> **Browse local files** and extract **`EasyRed2HumanAI-v1.1.10-with-BepInEx.zip`** directly into that folder.
 3. Under **Properties** -> **General** -> **Launch Options**, paste:
    ```bash
    WINEDLLOVERRIDES="winhttp=n,b" %command%
@@ -152,7 +152,7 @@ Download **[`Launch-BattleHardened.bat`](Launch-BattleHardened.bat)** and run it
 4. **Do all my friends need to install it for Co-op Multiplayer?**  
    No! **Host-only works out of the box** — only the lobby Host needs *Battle Hardened* for vanilla friends to experience the smarter AI, tactics, and briefings (having both Host and Clients install it just adds local HUD/obituary extras for everyone).
 5. **Does it work with *BloodWorks*, *ER-V*, *AI Rescue System*, *Cochonnes Dynamic ER2*, *Lights-Out Death Effect*, *SSM*, *ACM*, or *Realism Overhaul*?**  
-   Yes. At startup, *Battle Hardened* detects installed companion mods and automatically yields any overlapping hooks without touching your config file (shown as `[YIELDED]` in `F6`): *BloodWorks v2.0.0* (with smoke/water blood fixes), *ER-V 2.0* (`ER2 Battle HUD` — automatically yields `NativeDetours` upfront so deferred HUD/combat hooks coexist cleanly; `BepInEx 6.0.0-be.791+` recommended), *AI Rescue System* (with live rescuer handoff), *Cochonnes Dynamic ER2* (including live Topographic Map overlay), *Lights-Out Death Effect* (preserving full death blackouts), *SSM*, *ER2 Artillery System Cooldown*, *Gunplay Overhaul*, *Better Scopes*, *Realism Overhaul*, and *ACM*.
+   Yes. At startup, *Battle Hardened* detects installed companion mods and automatically yields any overlapping hooks without touching your config file (shown as `[YIELDED]` in `F6`): *BloodWorks v2.0.0* (with smoke/water blood fixes), *ER-V 2.0* (`ER2 Battle HUD` — automatically yields `NativeDetours` + `PlaneAudioSmoothing` upfront so deferred HUD/combat hooks coexist cleanly; `BepInEx 6.0.0-be.791+` recommended), *Artillery Cooldown* (auto-yields BH's AI artillery timer while keeping danger-close safety ordering), *AI Rescue System* (with live rescuer handoff), *Cochonnes Dynamic ER2* (including live Topographic Map overlay), *Lights-Out Death Effect* (preserving full death blackouts), *SSM*, *Gunplay Overhaul*, *Better Scopes*, *Realism Overhaul*, and *ACM*.
 6. **Why does my `M` Map say `"NO SIGNAL"` or hide some squads?**  
    That's intentional Radio-Net Realism: you only see HQ Command Net orders and live friendly routes when your squad has a live radioman/radio link or you are within `22m` of another linked friendly radio or crewed vehicle. When you're cut off alone, your map switches cleanly to `"NO SIGNAL"`, and AI squads without radio links are hidden from HQ until reconnected (missions with zero radiomen automatically switch to `HQ RUNNER NET`).
 7. **Is this a "hardcore laser-bot" mod? Will it kill my FPS?**  
@@ -201,5 +201,5 @@ Looking for `GameAssembly.dll` internals, the H.A.R.M. flowchart, the 11-row Pho
 **Credit & Inspiration:**  
 Special credit and thanks to **[AtlasActual (`Easy-Red-2-Realism-Overhaul`)](https://github.com/AtlasActual/Easy-Red-2-Realism-Overhaul)** for pioneering several of the combined-arms, objective-coordination, and tactical realism concepts that inspired parts of this project's roadmap, and the **[BepInEx Team](https://github.com/BepInEx/BepInEx)** for the IL2CPP mod loader.
 
-**Community Contributors & Testers (`v1.1.0–v1.1.9`):**  
+**Community Contributors & Testers (`v1.1.0–v1.1.10`):**  
 Warm thanks to **`sysuah` / `naruto6440752`** (GitHub Issue `#1` post-chainloader ModCompat report & version-in-filename suggestion), **`Muruyamaliangshu`** (`ER-V` / `ER2 Battle HUD` multi-mod compatibility & `BepInEx be.755` log diagnostics), **`BerenOneHand`** (Steam Discussions `v1.1.7` + BloodWorks immersion feedback), **`Animal Xavier`** (Shanghai & Budapest playtesting — grenade accuracy, barrier teleport-pop, frame pacing, and doorway-peek aim feedback), **`YouMoMCallME` / `YouMoMCallMee` / `YOUMOMCALLMEE`** (CQB cap-point reaction, tracked tank frontal hull facing, unsupported vs. infantry-screened standoff, `M8 Scott` / `Katyusha` indirect artillery standoff, **Coordinated Counterattacks**, and `v1.1.9` infantry/armor/transport realism feedback), **`Placeholder`** (combined-arms vehicle combat, CQB engagement, target priority, artillery spam & `Mageret Assault` cooldown feedback), **`2ndarium`** (author of *AI Rescue System*, hand-drawn WWII frontline & route map symbol pack, zoomed `M`-map arrow/pill feedback, Tank MG sweeping / infantry-tank escort ideas, HQ Defensive Line, no-radioman runner net / mission JSON override architecture, artillery barrage surge timing, and generous playtesting on halftracks, WP/smoke arcs, helmet FF, building strongpoints, and nation doctrines), **`vros`** (multi-mod compatibility stress-testing, `F6` / Field Guide Main Menu & hotkey catch, semantic `M`-map zoom LOD suggestion, historical Kuribayashi doctrine research, cover commitment / multi-vehicle standoff fanning feedback, `v1.1.8` ammo-first scavenging & situational-only bayonet suggestions, plus `v1.1.9` artillery splash-down safety), **`TheCalcMan`** (close-ambush fight-back, reload-audio cutoff, Spacebar death-skip cursor lock, and 1P grenade hand reports), **`Monsieur`** (broken-wheel vehicle crew repair catch), **`Ineloquent Reverie`** (custom Workshop map frame-pacing testing & Cochonnes Dynamic ER2 / Topographic Map compatibility feedback), **`maggotnum`** (ammo carrier under-fire drop & bolt-action sprint-cancel feedback), **`Se7enupMustang`** (MG42 barrel-swap reload-cancel catch), **`lovlxshed`** (maintainer of *Advanced Combat Movement* (continuation), *Lights-Out Death Effect*, ACM + Battle Hardened multi-mod FPS benchmarking, sub-50 FPS feedback & Steam `publicbeta` `Iwo Jima` diagnostics), and **`MeguminAura`**, **`kijin13`** (`v1.1.8` Full-Auto/SMG > Semi-Auto > Bolt-Action weapon scavenging priority), **`Disconnect`**, and **`Quentin | Jagdpanzer IV`** (community testing & profiling).

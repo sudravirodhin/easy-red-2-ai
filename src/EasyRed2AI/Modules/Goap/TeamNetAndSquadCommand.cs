@@ -4953,6 +4953,7 @@ namespace EasyRed2HumanAI
         [HarmonyPatch(typeof(Squad), nameof(Squad.GiveRadioRequest))]
         public static class Squad_GiveRadioRequest_Patch
         {
+            [HarmonyPriority(Priority.High)]
             public static bool Prefix(Squad __instance, Vector3 __0, RadioRequest __1, bool __2)
             {
                 try
@@ -4972,9 +4973,11 @@ namespace EasyRed2HumanAI
                     string fac = AiCore.GetCachedFaction(leader);
                     int sideIdx = EmergentRuntimeBridge.ResolveSideIndex(fac);
                     float now = Time.time;
-                    float cooldownSec = VisionConfig.AiArtilleryFactionCooldownSeconds != null
-                        ? Mathf.Max(0f, VisionConfig.AiArtilleryFactionCooldownSeconds.Value)
-                        : 75.0f;
+                    float cooldownSec = ModCompat.IsYielded(CompatYieldFlags.AiArtilleryFactionCooldown)
+                        ? 0f
+                        : (VisionConfig.AiArtilleryFactionCooldownSeconds != null
+                            ? Mathf.Max(0f, VisionConfig.AiArtilleryFactionCooldownSeconds.Value)
+                            : 75.0f);
                     bool dangerClose = !string.IsNullOrEmpty(fac) &&
                                        AiCore.IsIndirectFireImpactDangerClose(fac, __0, IntPtr.Zero, 45.0f, 55.0f);
                     bool highValue = !dangerClose && HasHighValueArtilleryTargetNear(fac, __0);
