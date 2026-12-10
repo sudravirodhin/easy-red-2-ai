@@ -182,6 +182,23 @@ namespace EasyRed2HumanAI
             new ModRule("cochonnes.er2.scoretracker", "Score Tracker", CompatModTier.CleanCompanion, CompatYieldFlags.None),
 
             // Third-party AI & combat plugins observed in community logs (NamePrefix fallback covers arbitrary author GUIDs)
+            new ModRule(
+                null,
+                "ER-V Battle HUD",
+                CompatModTier.HeavyOverhaul,
+                CompatYieldFlags.NativeDetours |
+                CompatYieldFlags.RealisticVehicleArmor |
+                CompatYieldFlags.SmartTankCrewRepair |
+                CompatYieldFlags.TacticalReloadAndBipodCancel |
+                CompatYieldFlags.QuickTapSpot,
+                "F7/F8 (ER-V HUD Toggle/Reload)",
+                "ER2 Battle HUD"),
+            new ModRule(null, "ER-V Gun Audio", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER V Company Gun Audio"),
+            new ModRule(null, "ER-V Color Grading", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER V Map Color Grading"),
+            new ModRule(null, "ER-V Decal Drop", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER V Decal Drag Import"),
+            new ModRule(null, "Rock Traversal", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Rock Traversal"),
+            new ModRule(null, "Op Underground Media", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "Operation Underground"),
+            new ModRule(null, "Artillery Cooldown", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Artillery System Cooldown"),
             new ModRule(null, "Grenade Avoidance", CompatModTier.GameplayCompanion, CompatYieldFlags.LiveGrenadeReflexes, null, "ER2 Grenade Avoidance"),
             new ModRule(null, "AI Tank Ignore", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "AI Tank Ignore"),
             new ModRule(null, "ER2 Survivability", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Survivability"),

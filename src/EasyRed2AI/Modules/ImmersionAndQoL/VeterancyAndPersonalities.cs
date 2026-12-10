@@ -286,7 +286,7 @@ namespace EasyRed2HumanAI
             if (h == null)
                 return default;
 
-            float now = Time.time;
+            float now = AiCore.FastTime;
             ref SoldierRecord rec = ref h.Veterancy.Record;
             if (!rec.Initialized)
             {
@@ -297,11 +297,12 @@ namespace EasyRed2HumanAI
 
                 byte roleCat = DetermineRoleCategory(s);
                 SoldierPersonality rolledPers = RollPersonalityForRole(s, roleCat);
+                Squad jSq = s.joinedSquad;
                 bool spawnedAsLeader = roleCat == 1 ||
                                        s.IsSquadLeader() ||
-                                       (s.joinedSquad != null && s.joinedSquad.Leader != null && s.joinedSquad.Leader.Pointer == s.Pointer);
+                                       (!ReferenceEquals(jSq, null) && jSq.Pointer != IntPtr.Zero && AiCore.IsUnityAlive(jSq.Leader) && jSq.Leader.Pointer == s.Pointer);
                 float startVet01 = RollStartingTourVet01(s, roleCat, spawnedAsLeader);
-                float fullSeconds = Mathf.Max(60f, VisionConfig.VeteranFullMaturitySeconds.Value);
+                float fullSeconds = AiCore.Max(60f, VisionConfig.VeteranFullMaturitySeconds.Value);
                 float startTourSec = startVet01 * fullSeconds;
                 int initialTier = startVet01 >= 0.80f ? 3 : (startVet01 >= 0.50f ? 2 : (startVet01 >= 0.20f ? 1 : 0));
                 float jitter = (AiCore.GetDeterministicHash(h.Ptr, 43) & 63) * 0.04f;
@@ -689,9 +690,9 @@ namespace EasyRed2HumanAI
                 case SoldierPersonality.Rifleman_Cautious:
                 case SoldierPersonality.Medic_Triage:
                     float cure = VisionConfig.VeterancyCuresSkittishness.Value ? vet01 : 0f;
-                    maxPeekSuppression = Mathf.Lerp(30f, 46f, cure);
-                    duckBackSuppression = Mathf.Lerp(38f, 58f, cure);
-                    peekCooldown = Mathf.Lerp(4.8f, 2.6f, cure);
+                    maxPeekSuppression = AiCore.Lerp(30f, 46f, cure);
+                    duckBackSuppression = AiCore.Lerp(38f, 58f, cure);
+                    peekCooldown = AiCore.Lerp(4.8f, 2.6f, cure);
                     break;
                 case SoldierPersonality.Marksman_Stalker:
                     peekCooldown = 3.6f;
@@ -705,9 +706,9 @@ namespace EasyRed2HumanAI
                 return 0f;
 
             SoldierRecord rec = GetOrCreateRecord(s);
-            float fullSeconds = Mathf.Max(60f, VisionConfig.VeteranFullMaturitySeconds.Value);
-            float effectiveAlive = Mathf.Max(0f, Time.time - rec.SpawnTime) + rec.StartingTourSeconds + rec.BonusSeconds;
-            return Mathf.Clamp01(effectiveAlive / fullSeconds);
+            float fullSeconds = AiCore.Max(60f, VisionConfig.VeteranFullMaturitySeconds.Value);
+            float effectiveAlive = AiCore.Max(0f, AiCore.FastTime - rec.SpawnTime) + rec.StartingTourSeconds + rec.BonusSeconds;
+            return AiCore.Clamp01(effectiveAlive / fullSeconds);
         }
 
         public static int GetVeteranTier(Soldier s)

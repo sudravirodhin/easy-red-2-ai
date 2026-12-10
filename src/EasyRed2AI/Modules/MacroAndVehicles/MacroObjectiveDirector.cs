@@ -2972,6 +2972,11 @@ namespace EasyRed2HumanAI
             }
         }
 
+        internal static bool ShouldAllowMacroTaskAssignment(bool isSquadRetreating)
+        {
+            return !isSquadRetreating;
+        }
+
         private static void AssignAiSquadMacroTask(
             Squad sq,
             MissionObjective obj,
@@ -2981,6 +2986,9 @@ namespace EasyRed2HumanAI
             bool isGarrisonHold = false)
         {
             if (sq == null || obj == null || obj.missionTask == null)
+                return;
+
+            if (!ShouldAllowMacroTaskAssignment(IsSquadOnRetreatTask(sq) || IsSquadActivelyRetreating(sq.Pointer, now)))
                 return;
 
             IntPtr newTaskPtr = obj.missionTask.Pointer;
@@ -3087,6 +3095,58 @@ namespace EasyRed2HumanAI
             TacticalFlank = 2
         }
 
+        internal enum PlayerHqOrderPostDecision
+        {
+            AllowNew = 0,
+            RefreshSameTarget = 1,
+            SuppressCooldown = 2,
+            SuppressActiveOrder = 3,
+            SuppressCommitted = 4
+        }
+
+        internal static PlayerHqOrderPostDecision EvaluatePlayerHqOrderPostGate(
+            float now,
+            bool hasActivePending,
+            PendingHqOrderKind activeKind,
+            bool activeIsUrgentDefend,
+            bool sameTarget,
+            PendingHqOrderKind incomingKind,
+            bool isUrgentDefend,
+            float nextNormalAllowedTime,
+            float nextUrgentAllowedTime,
+            float taskCommittedUntil)
+        {
+            if (hasActivePending && activeKind == incomingKind && sameTarget)
+                return PlayerHqOrderPostDecision.RefreshSameTarget;
+
+            if (hasActivePending)
+            {
+                if (isUrgentDefend &&
+                    incomingKind == PendingHqOrderKind.ObjectiveTask &&
+                    !activeIsUrgentDefend &&
+                    now >= nextUrgentAllowedTime)
+                {
+                    return PlayerHqOrderPostDecision.AllowNew;
+                }
+                return PlayerHqOrderPostDecision.SuppressActiveOrder;
+            }
+
+            if (isUrgentDefend)
+            {
+                return now < nextUrgentAllowedTime
+                    ? PlayerHqOrderPostDecision.SuppressCooldown
+                    : PlayerHqOrderPostDecision.AllowNew;
+            }
+
+            if (now < nextNormalAllowedTime)
+                return PlayerHqOrderPostDecision.SuppressCooldown;
+
+            if (now < taskCommittedUntil)
+                return PlayerHqOrderPostDecision.SuppressCommitted;
+
+            return PlayerHqOrderPostDecision.AllowNew;
+        }
+
         internal struct PlayerPendingHqOrderState
         {
             public bool IsActive;
@@ -3098,6 +3158,7 @@ namespace EasyRed2HumanAI
             public Vector3 WorldPos;
             public Vector3 FlankDirection;
             public bool IsAttackObjective;
+            public bool IsUrgentDefend;
             public string ShortActionLabel;
             public string MapBadgeText;
             public float CreatedTime;
@@ -3105,6 +3166,9 @@ namespace EasyRed2HumanAI
         }
 
         private static PlayerPendingHqOrderState _pendingPlayerHqOrder;
+        private static float _nextPlayerHqOrderAllowedTime;
+        private static float _nextPlayerHqUrgentAllowedTime;
+        private static float _lastPlayerHqOrderAcceptedUntil;
         private static readonly Dictionary<IntPtr, float> _playerBalkedTaskUntil = new Dictionary<IntPtr, float>(8);
         private static float _playerBalkedFlankUntil;
         private static Vector3 _playerBalkedFlankPos;
@@ -3148,6 +3212,7 @@ namespace EasyRed2HumanAI
             float now = AiCore.FastTime;
             if (now >= _pendingPlayerHqOrder.ExpiresTime)
             {
+                _nextPlayerHqOrderAllowedTime = Mathf.Max(_nextPlayerHqOrderAllowedTime, now + 30.0f);
                 _pendingPlayerHqOrder = default;
                 return false;
             }
@@ -3161,10 +3226,17 @@ namespace EasyRed2HumanAI
 
             Squad sq = localPlayer.joinedSquad;
             if (sq == null || sq.Pointer != _pendingPlayerHqOrder.SquadPtr ||
-                sq.Leader == null || sq.Leader.Pointer != localPlayer.Pointer ||
-                !IsSquadConnectedToRadioNet(sq) ||
+                sq.Leader == null || sq.Leader.Pointer != localPlayer.Pointer)
+            {
+                _pendingPlayerHqOrder = default;
+                return false;
+            }
+
+            if (!IsSquadConnectedToRadioNet(sq) ||
                 (_pendingPlayerHqOrder.Kind == PendingHqOrderKind.TacticalFlank && !HasLiveRadioOrRelayLink(sq)))
             {
+                // Avoid re-toasting immediately if a Radioman link flickers out and reconnects.
+                _nextPlayerHqOrderAllowedTime = Mathf.Max(_nextPlayerHqOrderAllowedTime, now + 30.0f);
                 _pendingPlayerHqOrder = default;
                 return false;
             }
@@ -3223,7 +3295,8 @@ namespace EasyRed2HumanAI
             string shortActionLabel,
             string toastLabel,
             string mapBadgeText,
-            float durationSeconds)
+            float durationSeconds,
+            bool isUrgentDefend = false)
         {
             Soldier localPlayer = Soldier.CurrentControlledSoldierOrNull();
             if (playerSq == null || playerSq.Pointer == IntPtr.Zero ||
@@ -3240,23 +3313,48 @@ namespace EasyRed2HumanAI
             float now = AiCore.FastTime;
             IntPtr taskPtr = targetTask != null ? targetTask.Pointer : IntPtr.Zero;
 
-            if (TryGetActivePendingPlayerHqOrder(out PlayerPendingHqOrderState existing) &&
+            bool hasActivePending = TryGetActivePendingPlayerHqOrder(out PlayerPendingHqOrderState existing);
+            bool sameTarget = false;
+            if (hasActivePending &&
                 existing.Kind == kind &&
                 existing.SquadPtr == playerSq.Pointer)
             {
-                bool sameTarget = kind == PendingHqOrderKind.ObjectiveTask
+                sameTarget = kind == PendingHqOrderKind.ObjectiveTask
                     ? (existing.TargetTaskPtr == taskPtr && existing.IsAttackObjective == isAttackObjective)
                     : ((existing.WorldPos - worldPos).sqrMagnitude <= 22.0f * 22.0f);
-
-                if (sameTarget)
-                {
-                    _pendingPlayerHqOrder.WorldPos = worldPos;
-                    _pendingPlayerHqOrder.FlankDirection = flankDir;
-                    _pendingPlayerHqOrder.ShortActionLabel = shortActionLabel;
-                    _pendingPlayerHqOrder.ExpiresTime = Mathf.Max(_pendingPlayerHqOrder.ExpiresTime, now + durationSeconds);
-                    return;
-                }
             }
+
+            float committedUntil = _lastPlayerHqOrderAcceptedUntil;
+            if (kind == PendingHqOrderKind.ObjectiveTask &&
+                _squadTaskCommittedUntil.TryGetValue(playerSq.Pointer, out float sqCommittedUntil) &&
+                sqCommittedUntil > committedUntil)
+            {
+                committedUntil = sqCommittedUntil;
+            }
+
+            PlayerHqOrderPostDecision gate = EvaluatePlayerHqOrderPostGate(
+                now,
+                hasActivePending,
+                existing.Kind,
+                existing.IsUrgentDefend,
+                sameTarget,
+                kind,
+                isUrgentDefend,
+                _nextPlayerHqOrderAllowedTime,
+                _nextPlayerHqUrgentAllowedTime,
+                committedUntil);
+
+            if (gate == PlayerHqOrderPostDecision.RefreshSameTarget)
+            {
+                _pendingPlayerHqOrder.WorldPos = worldPos;
+                _pendingPlayerHqOrder.FlankDirection = flankDir;
+                _pendingPlayerHqOrder.ShortActionLabel = shortActionLabel;
+                _pendingPlayerHqOrder.ExpiresTime = Mathf.Max(_pendingPlayerHqOrder.ExpiresTime, now + durationSeconds);
+                return;
+            }
+
+            if (gate != PlayerHqOrderPostDecision.AllowNew)
+                return;
 
             _pendingPlayerHqOrder = new PlayerPendingHqOrderState
             {
@@ -3269,11 +3367,16 @@ namespace EasyRed2HumanAI
                 WorldPos = worldPos,
                 FlankDirection = flankDir,
                 IsAttackObjective = isAttackObjective,
+                IsUrgentDefend = isUrgentDefend,
                 ShortActionLabel = shortActionLabel,
                 MapBadgeText = mapBadgeText,
                 CreatedTime = now,
                 ExpiresTime = now + durationSeconds
             };
+
+            _nextPlayerHqOrderAllowedTime = Mathf.Max(_nextPlayerHqOrderAllowedTime, now + 40.0f);
+            _nextPlayerHqUrgentAllowedTime = Mathf.Max(_nextPlayerHqUrgentAllowedTime, now + 20.0f);
+            _nextPlayerTier3RadioTime = Mathf.Max(_nextPlayerTier3RadioTime, now + 40.0f);
 
             string hintSubject = string.IsNullOrEmpty(toastLabel) ? shortActionLabel : toastLabel;
             AiCore.TryShowLocalPlayerRadioHint(
@@ -3282,7 +3385,7 @@ namespace EasyRed2HumanAI
                 requireLeader: true,
                 minInterval: 8.0f,
                 notifyRemoteVanillaSquadmates: false,
-                bypassCooldown: true);
+                bypassCooldown: isUrgentDefend);
             RefreshSquadHeaderLabel();
 
             // Play Radioman / NCO radio voice cue when available.
@@ -3333,6 +3436,10 @@ namespace EasyRed2HumanAI
                 {
                     playerSq.currentTask = state.TargetTask;
                     _squadTaskCommittedUntil[playerSq.Pointer] = now + 75.0f;
+                    _nextPlayerHqOrderAllowedTime = Mathf.Max(_nextPlayerHqOrderAllowedTime, now + 60.0f);
+                    _nextPlayerHqUrgentAllowedTime = Mathf.Max(_nextPlayerHqUrgentAllowedTime, now + 20.0f);
+                    _lastPlayerHqOrderAcceptedUntil = Mathf.Max(_lastPlayerHqOrderAcceptedUntil, now + 60.0f);
+                    _nextPlayerTier3RadioTime = Mathf.Max(_nextPlayerTier3RadioTime, now + 60.0f);
 
                     if (_squadBlackboards.TryGetValue(playerSq.Pointer, out SquadBlackboard clrBoard) && clrBoard.IsOuterScreenSquad)
                     {
@@ -3389,6 +3496,10 @@ namespace EasyRed2HumanAI
                         : Vector3.forward;
                     playerSq.formationDirection = flankDir;
                     playerSq.AttackFromSide(flankDir, state.WorldPos, 24.0f);
+                    _nextPlayerHqOrderAllowedTime = Mathf.Max(_nextPlayerHqOrderAllowedTime, now + 50.0f);
+                    _nextPlayerHqUrgentAllowedTime = Mathf.Max(_nextPlayerHqUrgentAllowedTime, now + 20.0f);
+                    _lastPlayerHqOrderAcceptedUntil = Mathf.Max(_lastPlayerHqOrderAcceptedUntil, now + 50.0f);
+                    _nextPlayerTier3RadioTime = Mathf.Max(_nextPlayerTier3RadioTime, now + 50.0f);
                     localPlayer.Say(VoiceManager.VoiceClip.attackThere, 0.05f);
                     if (Photon.Pun.PhotonNetwork.InRoom)
                     {
@@ -3417,6 +3528,10 @@ namespace EasyRed2HumanAI
                 _playerBalkedFlankUntil = now + 75.0f;
                 _playerBalkedFlankPos = state.WorldPos;
             }
+
+            _nextPlayerHqOrderAllowedTime = Mathf.Max(_nextPlayerHqOrderAllowedTime, now + 45.0f);
+            _nextPlayerHqUrgentAllowedTime = Mathf.Max(_nextPlayerHqUrgentAllowedTime, now + 20.0f);
+            _nextPlayerTier3RadioTime = Mathf.Max(_nextPlayerTier3RadioTime, now + 45.0f);
 
             _pendingPlayerHqOrder = default;
             RequestImmediateMacroReevaluation(preferTeamNet: state.Kind == PendingHqOrderKind.TacticalFlank);
@@ -3543,9 +3658,18 @@ namespace EasyRed2HumanAI
                             shortActionLabel: $"Defend {shortPoint}",
                             toastLabel: $"Urgent: Defend {fullLabel}",
                             mapBadgeText: "[HQ]",
-                            durationSeconds: 55.0f);
+                            durationSeconds: 55.0f,
+                            isUrgentDefend: true);
                         return;
                     }
+                }
+
+                if (isLocalSl &&
+                    (now < _nextPlayerHqOrderAllowedTime ||
+                     now < _lastPlayerHqOrderAcceptedUntil ||
+                     (_squadTaskCommittedUntil.TryGetValue(playerSq.Pointer, out float sqCommUntil) && now < sqCommUntil)))
+                {
+                    return;
                 }
 
                 // 2. Check for HQ Attrition Pivot if player squad is grinding on a heavily stalled meatgrinder objective.

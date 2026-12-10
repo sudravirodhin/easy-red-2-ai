@@ -1,8 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
+using System.Reflection.PortableExecutable;
 
 internal static class VerifyPatches
 {
@@ -18,6 +22,19 @@ internal static class VerifyPatches
         string interopDir = args[1];
         string coreDir = args[2];
         string dotnetDir = args[3];
+        string workspaceDir = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(modDll), ".."));
+        string cacheDir = Path.Combine(workspaceDir, "tools", "er2_cache");
+        bool isSecondary = false;
+        for (int i = 4; i < args.Length; i++)
+        {
+            if (string.Equals(args[i], "--secondary", StringComparison.OrdinalIgnoreCase))
+                isSecondary = true;
+            else if (!string.IsNullOrWhiteSpace(args[i]))
+                cacheDir = Path.GetFullPath(args[i]);
+        }
+        string interopLabel = new DirectoryInfo(interopDir).Name;
+        if (string.Equals(interopLabel, "interop", StringComparison.OrdinalIgnoreCase) && Directory.GetParent(interopDir) != null)
+            interopLabel = Directory.GetParent(interopDir).Name + "\\" + interopLabel;
 
         AppDomain.CurrentDomain.AssemblyResolve += (_, e) =>
         {
@@ -36,8 +53,6 @@ internal static class VerifyPatches
         int mismatchCount = 0;
         var coroutineTargets = new SortedSet<string>(StringComparer.Ordinal);
         var verifiedPatches = new List<(string TargetType, string TargetMethod, string PatchClass, string Hooks)>();
-
-        string workspaceDir = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(modDll), ".."));
 
         HashSet<Type> registeredInLoad = new HashSet<Type>();
         Type pluginType = modAsm.GetType("EasyRed2HumanAI.Plugin");
@@ -117,35 +132,66 @@ internal static class VerifyPatches
                 }
             }
 
+            MethodInfo targetMethod = null;
+            string lookupMethodName = null;
             if (targetType == null || methodName == null)
-                continue;
-
-            string lookupMethodName = methodType == 1 ? "get_" + methodName
-                                    : methodType == 2 ? "set_" + methodName
-                                    : methodName;
-
-            var methods = targetType.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly)
-                .Where(m => m.Name == lookupMethodName)
-                .ToList();
-            if (argTypes != null)
-                methods = methods.Where(m => m.GetParameters().Select(p => p.ParameterType).SequenceEqual(argTypes)).ToList();
-
-            if (methods.Count == 0)
             {
-                Console.Error.WriteLine($"  [HARMONY ERROR] Missing target: {t.FullName} -> {targetType.FullName}.{lookupMethodName}");
-                mismatchCount++;
-                continue;
-            }
+                MethodInfo targetMethodFinder = t.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
+                    .FirstOrDefault(m => m.GetCustomAttributesData().Any(a => a.AttributeType.Name == "HarmonyTargetMethod"));
+                if (targetMethodFinder == null)
+                    continue;
 
-            MethodInfo targetMethod = methods[0];
-            if (methodType == 1 || methodType == 2)
-            {
-                bool hasCallerCount = targetMethod.GetCustomAttributesData().Any(ca => ca.AttributeType.Name == "CallerCountAttribute");
-                if (!hasCallerCount)
+                try
                 {
-                    Console.Error.WriteLine($"  [HARMONY ERROR] Non-native IL2CPP field accessor cannot be Harmony-patched: {t.FullName} -> {targetType.FullName}.{lookupMethodName}");
+                    targetMethod = targetMethodFinder.Invoke(null, null) as MethodInfo;
+                }
+                catch (Exception ex)
+                {
+                    Console.Error.WriteLine($"  [HARMONY ERROR] {t.FullName}.TargetMethod() threw: {ex.InnerException?.Message ?? ex.Message}");
                     mismatchCount++;
                     continue;
+                }
+
+                if (targetMethod == null)
+                {
+                    Console.Error.WriteLine($"  [HARMONY ERROR] {t.FullName}.TargetMethod() returned null.");
+                    mismatchCount++;
+                    continue;
+                }
+
+                targetType = targetMethod.DeclaringType;
+                methodName = targetMethod.Name;
+                lookupMethodName = targetMethod.Name;
+            }
+            else
+            {
+                lookupMethodName = methodType == 1 ? "get_" + methodName
+                                 : methodType == 2 ? "set_" + methodName
+                                 : methodName;
+
+                var methods = targetType.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly)
+                    .Where(m => m.Name == lookupMethodName)
+                    .ToList();
+                if (argTypes != null)
+                    methods = methods.Where(m => m.GetParameters().Select(p => p.ParameterType).SequenceEqual(argTypes)).ToList();
+
+                if (methods.Count == 0)
+                {
+                    Console.Error.WriteLine($"  [HARMONY ERROR] Missing target: {t.FullName} -> {targetType.FullName}.{lookupMethodName}");
+                    mismatchCount++;
+                    continue;
+                }
+
+                targetMethod = methods[0];
+                if (methodType == 1 || methodType == 2)
+                {
+                    bool hasCallerCount = targetMethod.GetCustomAttributesData().Any(ca => ca.AttributeType.Name == "CallerCountAttribute");
+                    if (!hasCallerCount)
+                    {
+                        Console.Error.WriteLine($"  [HARMONY ERROR] Non-native IL2CPP field accessor cannot be Harmony-patched: {t.FullName} -> {targetType.FullName}.{lookupMethodName}");
+                        mismatchCount++;
+                        continue;
+                    }
                 }
             }
             ParameterInfo[] targetParams = targetMethod.GetParameters();
@@ -315,11 +361,11 @@ internal static class VerifyPatches
 
                 detourCheckedCount++;
                 string fullDisasmBase = (targetType.FullName ?? targetType.Name).Replace('+', '.');
-                string disasmPath = Path.Combine(workspaceDir, "tools", "er2_cache", "disasm", fullDisasmBase + ".asm");
+                string disasmPath = Path.Combine(cacheDir, "disasm", fullDisasmBase + ".asm");
                 string hdrTypePrefix = fullDisasmBase;
                 if (!File.Exists(disasmPath))
                 {
-                    disasmPath = Path.Combine(workspaceDir, "tools", "er2_cache", "disasm", targetType.Name + ".asm");
+                    disasmPath = Path.Combine(cacheDir, "disasm", targetType.Name + ".asm");
                     hdrTypePrefix = targetType.Name;
                 }
                 if (File.Exists(disasmPath))
@@ -380,25 +426,31 @@ internal static class VerifyPatches
         if (mismatchCount > 0)
             return 1;
 
-        Console.WriteLine($"  -> Verified {checkedCount} HarmonyPatch signatures against IL2CPP interop (0 mismatches)");
+        Console.WriteLine($"  -> [{interopLabel}] Verified {checkedCount} HarmonyPatch signatures against IL2CPP interop (0 mismatches)");
         if (detourCheckedCount > 0)
-            Console.WriteLine($"  -> Verified {detourCheckedCount} NativeDetourTarget(s) against IL2CPP interop & disasm (0 mismatches)");
+            Console.WriteLine($"  -> [{interopLabel}] Verified {detourCheckedCount} NativeDetourTarget(s) against IL2CPP interop & disasm (0 mismatches)");
         if (coroutineTargets.Count > 0)
-            Console.WriteLine($"  -> Coroutine patch watch-list ({coroutineTargets.Count}): {string.Join(", ", coroutineTargets)}");
+            Console.WriteLine($"  -> [{interopLabel}] Coroutine patch watch-list ({coroutineTargets.Count}): {string.Join(", ", coroutineTargets)}");
 
-        if (VerifyAnimatorStrings(workspaceDir) > 0)
-            return 1;
-        if (VerifyStaticCodeSafety(workspaceDir) > 0)
+        if (VerifyMetadataReferences(modDll, interopDir, coreDir, dotnetDir, interopLabel) > 0)
             return 1;
 
-        try
+        if (!isSecondary)
         {
-            GenerateModIndex(workspaceDir, verifiedPatches);
-            GenerateModStateAndConfigIndex(modAsm, workspaceDir, verifiedPatches);
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"  [WARN] Failed to update mod indexes: {ex.Message}");
+            if (VerifyAnimatorStrings(workspaceDir, cacheDir) > 0)
+                return 1;
+            if (VerifyStaticCodeSafety(workspaceDir) > 0)
+                return 1;
+
+            try
+            {
+                GenerateModIndex(workspaceDir, verifiedPatches);
+                GenerateModStateAndConfigIndex(modAsm, workspaceDir, verifiedPatches);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"  [WARN] Failed to update mod indexes: {ex.Message}");
+            }
         }
 
         return 0;
@@ -1068,9 +1120,9 @@ internal static class VerifyPatches
         return sb.ToString();
     }
 
-    private static int VerifyAnimatorStrings(string workspaceDir)
+    private static int VerifyAnimatorStrings(string workspaceDir, string cacheDir)
     {
-        string disasmDir = Path.Combine(workspaceDir, @"tools\er2_cache\disasm");
+        string disasmDir = Path.Combine(cacheDir, "disasm");
         string soldierAsm = Path.Combine(disasmDir, "Soldier.asm");
         if (!File.Exists(soldierAsm))
         {
@@ -1524,5 +1576,426 @@ internal static class VerifyPatches
 
         Console.WriteLine($"  -> Verified {dictCount} static IntPtr dictionaries & {setCount} sets (0 leaks), {checkedBotRpcCalls} Co-op bot-RPC call sites (0 unthrottled) & 0 IL2CPP footguns");
         return 0;
+    }
+
+    private sealed class GenericParamMarker
+    {
+        public bool IsMethod { get; }
+        public int Index { get; }
+        public GenericParamMarker(bool isMethod, int index) { IsMethod = isMethod; Index = index; }
+    }
+
+    private sealed class SigTypeContext
+    {
+        public Type[] TypeArgs { get; }
+        public Type[] MethodArgs { get; }
+        public SigTypeContext(Type[] typeArgs, Type[] methodArgs) { TypeArgs = typeArgs; MethodArgs = methodArgs; }
+    }
+
+    private sealed class MetadataTypeRefProvider : ISignatureTypeProvider<object, SigTypeContext>
+    {
+        private readonly Dictionary<string, Assembly> _interopByName;
+        private readonly Dictionary<string, Assembly> _allByName;
+        private readonly HashSet<string> _unresolvedTypes;
+
+        public MetadataTypeRefProvider(
+            Dictionary<string, Assembly> interopByName,
+            Dictionary<string, Assembly> allByName,
+            HashSet<string> unresolvedTypes)
+        {
+            _interopByName = interopByName;
+            _allByName = allByName;
+            _unresolvedTypes = unresolvedTypes;
+        }
+
+        public object GetPrimitiveType(PrimitiveTypeCode typeCode) => typeCode switch
+        {
+            PrimitiveTypeCode.Void => typeof(void),
+            PrimitiveTypeCode.Boolean => typeof(bool),
+            PrimitiveTypeCode.Char => typeof(char),
+            PrimitiveTypeCode.SByte => typeof(sbyte),
+            PrimitiveTypeCode.Byte => typeof(byte),
+            PrimitiveTypeCode.Int16 => typeof(short),
+            PrimitiveTypeCode.UInt16 => typeof(ushort),
+            PrimitiveTypeCode.Int32 => typeof(int),
+            PrimitiveTypeCode.UInt32 => typeof(uint),
+            PrimitiveTypeCode.Int64 => typeof(long),
+            PrimitiveTypeCode.UInt64 => typeof(ulong),
+            PrimitiveTypeCode.Single => typeof(float),
+            PrimitiveTypeCode.Double => typeof(double),
+            PrimitiveTypeCode.String => typeof(string),
+            PrimitiveTypeCode.IntPtr => typeof(IntPtr),
+            PrimitiveTypeCode.UIntPtr => typeof(UIntPtr),
+            PrimitiveTypeCode.Object => typeof(object),
+            PrimitiveTypeCode.TypedReference => typeof(TypedReference),
+            _ => null
+        };
+
+        public object GetTypeFromDefinition(MetadataReader reader, TypeDefinitionHandle handle, byte rawTypeKind)
+        {
+            TypeDefinition td = reader.GetTypeDefinition(handle);
+            string fullName = BuildTypeDefFullName(reader, td);
+            foreach (Assembly a in _allByName.Values)
+            {
+                Type t = a.GetType(fullName, throwOnError: false);
+                if (t != null)
+                    return t;
+            }
+            return null;
+        }
+
+        public object GetTypeFromReference(MetadataReader reader, TypeReferenceHandle handle, byte rawTypeKind)
+        {
+            return ResolveTypeReference(reader, handle, _interopByName, _allByName, out bool isInterop, out string fullName, out string asmName)
+                ?? (isInterop ? RecordMissing(fullName, asmName) : null);
+        }
+
+        private object RecordMissing(string fullName, string asmName)
+        {
+            _unresolvedTypes.Add($"{asmName}!{fullName}");
+            return null;
+        }
+
+        public object GetTypeFromSpecification(MetadataReader reader, SigTypeContext genericContext, TypeSpecificationHandle handle, byte rawTypeKind)
+        {
+            TypeSpecification ts = reader.GetTypeSpecification(handle);
+            return ts.DecodeSignature(this, genericContext);
+        }
+
+        public object GetSZArrayType(object elementType) => elementType is Type t ? t.MakeArrayType() : null;
+
+        public object GetArrayType(object elementType, ArrayShape shape) => elementType is Type t ? t.MakeArrayType(shape.Rank) : null;
+
+        public object GetByReferenceType(object elementType) => elementType is Type t ? t.MakeByRefType() : null;
+
+        public object GetPointerType(object elementType) => elementType is Type t ? t.MakePointerType() : null;
+
+        public object GetPinnedType(object elementType) => elementType;
+
+        public object GetModifiedType(object modifier, object unmodifiedType, bool isRequired) => unmodifiedType;
+
+        public object GetFunctionPointerType(MethodSignature<object> signature) => typeof(IntPtr);
+
+        public object GetGenericInstantiation(object genericType, ImmutableArray<object> typeArguments)
+        {
+            if (!(genericType is Type gt))
+                return null;
+            var args = new Type[typeArguments.Length];
+            for (int i = 0; i < typeArguments.Length; i++)
+            {
+                if (!(typeArguments[i] is Type argT))
+                    return null;
+                args[i] = argT;
+            }
+            try { return gt.MakeGenericType(args); }
+            catch { return null; }
+        }
+
+        public object GetGenericTypeParameter(SigTypeContext genericContext, int index)
+        {
+            if (genericContext?.TypeArgs != null && index < genericContext.TypeArgs.Length)
+                return genericContext.TypeArgs[index];
+            return new GenericParamMarker(false, index);
+        }
+
+        public object GetGenericMethodParameter(SigTypeContext genericContext, int index)
+        {
+            if (genericContext?.MethodArgs != null && index < genericContext.MethodArgs.Length)
+                return genericContext.MethodArgs[index];
+            return new GenericParamMarker(true, index);
+        }
+    }
+
+    private static string BuildTypeDefFullName(MetadataReader reader, TypeDefinition td)
+    {
+        var names = new Stack<string>();
+        names.Push(reader.GetString(td.Name));
+        string ns = reader.GetString(td.Namespace);
+        TypeDefinitionHandle decl = td.GetDeclaringType();
+        while (!decl.IsNil)
+        {
+            TypeDefinition d = reader.GetTypeDefinition(decl);
+            names.Push(reader.GetString(d.Name));
+            ns = reader.GetString(d.Namespace);
+            decl = d.GetDeclaringType();
+        }
+        string joined = string.Join("+", names);
+        return string.IsNullOrEmpty(ns) ? joined : ns + "." + joined;
+    }
+
+    private static Type ResolveTypeReference(
+        MetadataReader reader,
+        TypeReferenceHandle handle,
+        Dictionary<string, Assembly> interopByName,
+        Dictionary<string, Assembly> allByName,
+        out bool isInterop,
+        out string fullName,
+        out string asmName)
+    {
+        var parts = new Stack<string>();
+        TypeReference tr = reader.GetTypeReference(handle);
+        parts.Push(reader.GetString(tr.Name));
+        string ns = reader.GetString(tr.Namespace);
+        EntityHandle scope = tr.ResolutionScope;
+
+        while (scope.Kind == HandleKind.TypeReference)
+        {
+            TypeReference parentTr = reader.GetTypeReference((TypeReferenceHandle)scope);
+            parts.Push(reader.GetString(parentTr.Name));
+            ns = reader.GetString(parentTr.Namespace);
+            scope = parentTr.ResolutionScope;
+        }
+
+        string joined = string.Join("+", parts);
+        fullName = string.IsNullOrEmpty(ns) ? joined : ns + "." + joined;
+        asmName = "";
+        isInterop = false;
+
+        if (scope.Kind == HandleKind.AssemblyReference)
+        {
+            AssemblyReference asmRef = reader.GetAssemblyReference((AssemblyReferenceHandle)scope);
+            asmName = reader.GetString(asmRef.Name);
+            if (interopByName.TryGetValue(asmName, out Assembly interopAsm))
+            {
+                isInterop = true;
+                return interopAsm.GetType(fullName, throwOnError: false);
+            }
+            if (allByName.TryGetValue(asmName, out Assembly otherAsm))
+                return otherAsm.GetType(fullName, throwOnError: false);
+        }
+
+        return null;
+    }
+
+    private static bool MetadataTypeMatches(Type actual, object expected)
+    {
+        if (expected == null)
+            return true;
+        if (expected is GenericParamMarker gm)
+            return actual.IsGenericParameter &&
+                   ((gm.IsMethod && actual.DeclaringMethod != null) || (!gm.IsMethod && actual.DeclaringMethod == null)) &&
+                   actual.GenericParameterPosition == gm.Index;
+
+        if (!(expected is Type expType))
+            return true;
+        if (actual == expType)
+            return true;
+        if (actual.IsByRef && expType.IsByRef)
+            return MetadataTypeMatches(actual.GetElementType(), expType.GetElementType());
+        if (actual.IsArray && expType.IsArray)
+            return actual.GetArrayRank() == expType.GetArrayRank() && MetadataTypeMatches(actual.GetElementType(), expType.GetElementType());
+        if (actual.IsGenericType && expType.IsGenericType)
+        {
+            if (actual.GetGenericTypeDefinition() != expType.GetGenericTypeDefinition())
+                return false;
+            Type[] aArgs = actual.GetGenericArguments();
+            Type[] eArgs = expType.GetGenericArguments();
+            if (aArgs.Length != eArgs.Length)
+                return false;
+            for (int i = 0; i < aArgs.Length; i++)
+            {
+                if (!MetadataTypeMatches(aArgs[i], eArgs[i]))
+                    return false;
+            }
+            return true;
+        }
+        return string.Equals(actual.FullName, expType.FullName, StringComparison.Ordinal);
+    }
+
+    private static IEnumerable<Type> EnumerateTypeHierarchy(Type t)
+    {
+        var seen = new HashSet<Type>();
+        for (Type cur = t; cur != null; cur = cur.BaseType)
+        {
+            if (seen.Add(cur))
+                yield return cur;
+        }
+        foreach (Type iface in t.GetInterfaces())
+        {
+            if (seen.Add(iface))
+                yield return iface;
+        }
+    }
+
+    private static int VerifyMetadataReferences(string modDll, string interopDir, string coreDir, string dotnetDir, string interopLabel)
+    {
+        var interopByName = new Dictionary<string, Assembly>(StringComparer.OrdinalIgnoreCase);
+        var allByName = new Dictionary<string, Assembly>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (Assembly a in AppDomain.CurrentDomain.GetAssemblies())
+        {
+            string an = a.GetName().Name;
+            if (!string.IsNullOrEmpty(an))
+                allByName[an] = a;
+        }
+
+        foreach (string dllPath in Directory.GetFiles(interopDir, "*.dll"))
+        {
+            string an = Path.GetFileNameWithoutExtension(dllPath);
+            try
+            {
+                Assembly a = Assembly.LoadFrom(dllPath);
+                interopByName[an] = a;
+                allByName[an] = a;
+            }
+            catch { }
+        }
+
+        foreach (string extraDir in new[] { coreDir, dotnetDir })
+        {
+            if (!Directory.Exists(extraDir))
+                continue;
+            foreach (string dllPath in Directory.GetFiles(extraDir, "*.dll"))
+            {
+                string an = Path.GetFileNameWithoutExtension(dllPath);
+                if (!allByName.ContainsKey(an))
+                {
+                    try { allByName[an] = Assembly.LoadFrom(dllPath); }
+                    catch { }
+                }
+            }
+        }
+
+        int errors = 0;
+        int checkedTypeRefs = 0;
+        int checkedMemberRefs = 0;
+        var unresolvedTypes = new HashSet<string>(StringComparer.Ordinal);
+        var provider = new MetadataTypeRefProvider(interopByName, allByName, unresolvedTypes);
+
+        using FileStream fs = File.OpenRead(modDll);
+        using var pe = new PEReader(fs);
+        MetadataReader mr = pe.GetMetadataReader();
+
+        foreach (TypeReferenceHandle trh in mr.TypeReferences)
+        {
+            Type t = ResolveTypeReference(mr, trh, interopByName, allByName, out bool isInterop, out string fullName, out string asmName);
+            if (!isInterop)
+                continue;
+            checkedTypeRefs++;
+            if (t == null)
+            {
+                Console.Error.WriteLine($"  [BINARY COMPAT ERROR] [{interopLabel}] Missing imported TypeRef: {asmName}!{fullName}");
+                errors++;
+            }
+        }
+
+        foreach (MemberReferenceHandle mrh in mr.MemberReferences)
+        {
+            MemberReference mem = mr.GetMemberReference(mrh);
+            string memberName = mr.GetString(mem.Name);
+            Type parentType = null;
+            bool isInteropParent = false;
+
+            if (mem.Parent.Kind == HandleKind.TypeReference)
+            {
+                parentType = ResolveTypeReference(mr, (TypeReferenceHandle)mem.Parent, interopByName, allByName, out isInteropParent, out _, out _);
+            }
+            else if (mem.Parent.Kind == HandleKind.TypeSpecification)
+            {
+                TypeSpecification ts = mr.GetTypeSpecification((TypeSpecificationHandle)mem.Parent);
+                object decoded = ts.DecodeSignature(provider, new SigTypeContext(null, null));
+                parentType = decoded as Type;
+                if (parentType != null)
+                {
+                    string parentAsm = parentType.Assembly.GetName().Name ?? "";
+                    isInteropParent = interopByName.ContainsKey(parentAsm) ||
+                        parentType.GetGenericArguments().Any(ga => interopByName.ContainsKey(ga.Assembly.GetName().Name ?? ""));
+                }
+            }
+
+            if (!isInteropParent || parentType == null)
+                continue;
+
+            checkedMemberRefs++;
+            MemberReferenceKind kind = mem.GetKind();
+            if (kind == MemberReferenceKind.Method)
+            {
+                var ctx = new SigTypeContext(parentType.IsGenericType ? parentType.GetGenericArguments() : null, null);
+                MethodSignature<object> sig = mem.DecodeMethodSignature(provider, ctx);
+                const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly;
+                bool matched = false;
+
+                foreach (Type ht in EnumerateTypeHierarchy(parentType))
+                {
+                    MemberInfo[] candidates = memberName == ".ctor" || memberName == ".cctor"
+                        ? ht.GetConstructors(flags).Cast<MemberInfo>().ToArray()
+                        : ht.GetMethods(flags).Where(m => m.Name == memberName).Cast<MemberInfo>().ToArray();
+
+                    foreach (MethodBase cand in candidates.Cast<MethodBase>())
+                    {
+                        if (cand.Name != memberName)
+                            continue;
+                        if (cand.IsGenericMethod != (sig.GenericParameterCount > 0))
+                            continue;
+                        if (sig.GenericParameterCount > 0 && cand.GetGenericArguments().Length != sig.GenericParameterCount)
+                            continue;
+
+                        ParameterInfo[] cParams = cand.GetParameters();
+                        if (cParams.Length != sig.ParameterTypes.Length)
+                            continue;
+
+                        if (cand is MethodInfo mi && !MetadataTypeMatches(mi.ReturnType, sig.ReturnType))
+                            continue;
+
+                        bool allParamsMatch = true;
+                        for (int i = 0; i < cParams.Length; i++)
+                        {
+                            if (!MetadataTypeMatches(cParams[i].ParameterType, sig.ParameterTypes[i]))
+                            {
+                                allParamsMatch = false;
+                                break;
+                            }
+                        }
+                        if (allParamsMatch)
+                        {
+                            matched = true;
+                            break;
+                        }
+                    }
+                    if (matched)
+                        break;
+                }
+
+                if (!matched)
+                {
+                    Console.Error.WriteLine($"  [BINARY COMPAT ERROR] [{interopLabel}] Missing imported MethodRef: {parentType.FullName}.{memberName} (params={sig.ParameterTypes.Length})");
+                    errors++;
+                }
+            }
+            else if (kind == MemberReferenceKind.Field)
+            {
+                var ctx = new SigTypeContext(parentType.IsGenericType ? parentType.GetGenericArguments() : null, null);
+                object fTypeObj = mem.DecodeFieldSignature(provider, ctx);
+                const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly;
+                bool matched = false;
+                foreach (Type ht in EnumerateTypeHierarchy(parentType))
+                {
+                    FieldInfo fi = ht.GetField(memberName, flags);
+                    if (fi != null && MetadataTypeMatches(fi.FieldType, fTypeObj))
+                    {
+                        matched = true;
+                        break;
+                    }
+                }
+                if (!matched)
+                {
+                    Console.Error.WriteLine($"  [BINARY COMPAT ERROR] [{interopLabel}] Missing imported FieldRef: {parentType.FullName}.{memberName}");
+                    errors++;
+                }
+            }
+        }
+
+        if (unresolvedTypes.Count > 0)
+        {
+            foreach (string ut in unresolvedTypes.OrderBy(x => x, StringComparer.Ordinal))
+            {
+                Console.Error.WriteLine($"  [BINARY COMPAT ERROR] [{interopLabel}] Unresolved signature TypeRef: {ut}");
+                errors++;
+            }
+        }
+
+        if (errors == 0)
+            Console.WriteLine($"  -> [{interopLabel}] Verified {checkedTypeRefs} imported interop TypeRefs & {checkedMemberRefs} MemberRefs (0 mismatches)");
+        return errors;
     }
 }

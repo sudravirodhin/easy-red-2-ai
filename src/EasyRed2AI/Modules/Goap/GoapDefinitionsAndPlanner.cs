@@ -175,6 +175,14 @@ namespace EasyRed2HumanAI
             public float UnreachableEmpUntil1;
             public Vector3 UnreachableEmpWarnPos1;
 
+            // v1.1.9 Shelling escape commitment, defender shift & player flank continuation
+            public Vector3 ShellEscapeTarget;
+            public float ShellEscapeUntil;
+            public float ShellEscapeStallSince;
+            public Vector3 ShellEscapeLastPos;
+            public bool DefenderShiftedForShelling;
+            public bool PlayerFlankWaypointReached;
+
             public bool IsThreatBeingPinned(float now)
             {
                 return now < SuppressHoldUntil && (Suppressor0Ptr != IntPtr.Zero || Suppressor1Ptr != IntPtr.Zero);
@@ -381,6 +389,9 @@ namespace EasyRed2HumanAI
             if (!string.IsNullOrEmpty(loc) &&
                 (loc.Contains("iwo") ||
                  loc.Contains("suribachi") ||
+                 loc.Contains("motoyama") ||
+                 loc.Contains("blackest sands") ||
+                 loc.Contains("hill 362") ||
                  loc.Contains("peleliu") ||
                  loc.Contains("okinawa") ||
                  loc.Contains("shuri") ||
@@ -407,17 +418,17 @@ namespace EasyRed2HumanAI
                 return p;
 
             if (ov.InvaderObjectiveGuardRatio >= 0f)
-                p.GarrisonSquadRatio = Mathf.Clamp(ov.InvaderObjectiveGuardRatio, 0f, 0.65f);
+                p.GarrisonSquadRatio = AiCore.Clamp(ov.InvaderObjectiveGuardRatio, 0f, 0.65f);
 
-            p.FlankMoveCostMult = Mathf.Clamp(p.FlankMoveCostMult / ov.FlankRatio, 0.50f, 1.45f);
-            p.FlankLateralBias = Mathf.Clamp(
-                p.FlankLateralBias * Mathf.Lerp(0.85f, 1.08f, (ov.FlankRatio - 0.5f) / 1.1f),
+            p.FlankMoveCostMult = AiCore.Clamp(p.FlankMoveCostMult / ov.FlankRatio, 0.50f, 1.45f);
+            p.FlankLateralBias = AiCore.Clamp(
+                p.FlankLateralBias * AiCore.Lerp(0.85f, 1.08f, (ov.FlankRatio - 0.5f) / 1.1f),
                 0.70f,
                 0.92f);
-            p.AttritionPivotThreshold = Mathf.Clamp(p.AttritionPivotThreshold * ov.Aggression, 4.0f, 16.0f);
-            p.SuppressionThresholdBase = Mathf.Clamp(p.SuppressionThresholdBase + (ov.Aggression - 1.0f) * 6.0f, 11.0f, 30.0f);
-            p.OverwatchHoldCostMult = Mathf.Clamp(p.OverwatchHoldCostMult / ov.CoverDiscipline, 0.55f, 1.40f);
-            p.EmergencyCoverCostMult = Mathf.Clamp(p.EmergencyCoverCostMult / ov.CoverDiscipline, 0.55f, 1.40f);
+            p.AttritionPivotThreshold = AiCore.Clamp(p.AttritionPivotThreshold * ov.Aggression, 4.0f, 16.0f);
+            p.SuppressionThresholdBase = AiCore.Clamp(p.SuppressionThresholdBase + (ov.Aggression - 1.0f) * 6.0f, 11.0f, 30.0f);
+            p.OverwatchHoldCostMult = AiCore.Clamp(p.OverwatchHoldCostMult / ov.CoverDiscipline, 0.55f, 1.40f);
+            p.EmergencyCoverCostMult = AiCore.Clamp(p.EmergencyCoverCostMult / ov.CoverDiscipline, 0.55f, 1.40f);
             return p;
         }
 
@@ -854,14 +865,14 @@ namespace EasyRed2HumanAI
 
             if (theater.IsOpenDesertOrSteppeMap)
             {
-                p.FlankLateralBias = Mathf.Min(0.93f, p.FlankLateralBias + 0.08f);
+                p.FlankLateralBias = AiCore.Min(0.93f, p.FlankLateralBias + 0.08f);
                 p.SmokeCostMult *= 0.82f;
             }
 
             if (theater.IsDenseUrbanMap)
             {
-                p.FlankLateralBias = Mathf.Max(0.72f, p.FlankLateralBias - 0.06f);
-                p.GarrisonSquadRatio = Mathf.Min(0.36f, p.GarrisonSquadRatio + 0.06f);
+                p.FlankLateralBias = AiCore.Max(0.72f, p.FlankLateralBias - 0.06f);
+                p.GarrisonSquadRatio = AiCore.Min(0.36f, p.GarrisonSquadRatio + 0.06f);
                 p.FragFlushCostMult *= 0.88f;
             }
 
@@ -881,11 +892,11 @@ namespace EasyRed2HumanAI
                         {
                             p.LeaderAuraMult *= 1.35f;
                             p.SurrenderSuppDelta += 14f;
-                            p.SuppressionThresholdBase = Mathf.Min(26f, p.SuppressionThresholdBase + 3f);
-                            p.AttritionPivotThreshold = Mathf.Min(13f, p.AttritionPivotThreshold * 1.18f);
+                            p.SuppressionThresholdBase = AiCore.Min(26f, p.SuppressionThresholdBase + 3f);
+                            p.AttritionPivotThreshold = AiCore.Min(13f, p.AttritionPivotThreshold * 1.18f);
                             p.FragFlushCostMult *= 0.86f;
                             p.BayonetBreachCostMult *= 0.88f;
-                            p.GarrisonSquadRatio = Mathf.Min(0.34f, p.GarrisonSquadRatio + 0.06f);
+                            p.GarrisonSquadRatio = AiCore.Min(0.34f, p.GarrisonSquadRatio + 0.06f);
                         }
                         break;
 
@@ -893,18 +904,18 @@ namespace EasyRed2HumanAI
                         if (isDef)
                         {
                             p.ScavengeAndResupplyMult *= 0.78f;
-                            p.GarrisonSquadRatio = Mathf.Min(0.38f, p.GarrisonSquadRatio + 0.08f);
+                            p.GarrisonSquadRatio = AiCore.Min(0.38f, p.GarrisonSquadRatio + 0.08f);
                             p.EmplacementSearchMult *= 1.16f;
                             p.OverwatchHoldCostMult *= 0.88f;
-                            p.AttritionPivotThreshold = Mathf.Min(12.5f, p.AttritionPivotThreshold * 1.15f);
+                            p.AttritionPivotThreshold = AiCore.Min(12.5f, p.AttritionPivotThreshold * 1.15f);
                         }
                         break;
 
                     case AiCore.BattleAtmosphereArchetype.UrbanFortress:
-                        p.GarrisonSquadRatio = Mathf.Min(0.38f, p.GarrisonSquadRatio + (isDef ? 0.08f : 0.04f));
+                        p.GarrisonSquadRatio = AiCore.Min(0.38f, p.GarrisonSquadRatio + (isDef ? 0.08f : 0.04f));
                         p.FragFlushCostMult *= 0.82f;
                         p.BayonetBreachCostMult *= 0.88f;
-                        p.FlankLateralBias = Mathf.Max(0.72f, p.FlankLateralBias - 0.04f);
+                        p.FlankLateralBias = AiCore.Max(0.72f, p.FlankLateralBias - 0.04f);
                         if (isDef)
                         {
                             p.OverwatchHoldCostMult *= 0.86f;
@@ -916,13 +927,13 @@ namespace EasyRed2HumanAI
                         if (isInv)
                         {
                             p.SmokeCostMult *= 0.76f;
-                            p.SuppressionThresholdBase = Mathf.Min(25f, p.SuppressionThresholdBase + 2.5f);
+                            p.SuppressionThresholdBase = AiCore.Min(25f, p.SuppressionThresholdBase + 2.5f);
                             p.FlankMoveCostMult *= 0.86f;
                         }
                         if (isDef)
                         {
                             p.EmplacementSearchMult *= 1.24f;
-                            p.GarrisonSquadRatio = Mathf.Min(0.36f, p.GarrisonSquadRatio + 0.06f);
+                            p.GarrisonSquadRatio = AiCore.Min(0.36f, p.GarrisonSquadRatio + 0.06f);
                             p.OverwatchHoldCostMult *= 0.84f;
                         }
                         break;
@@ -930,7 +941,7 @@ namespace EasyRed2HumanAI
                     case AiCore.BattleAtmosphereArchetype.SiegeOfBastogne:
                         if (isDef)
                         {
-                            p.GarrisonSquadRatio = Mathf.Min(0.38f, p.GarrisonSquadRatio + 0.08f);
+                            p.GarrisonSquadRatio = AiCore.Min(0.38f, p.GarrisonSquadRatio + 0.08f);
                             p.ComradeAidAndDragMult *= 0.82f;
                             p.ScavengeAndResupplyMult *= 0.82f;
                             p.LeaderAuraMult *= 1.22f;
@@ -939,7 +950,7 @@ namespace EasyRed2HumanAI
                         if (isInv)
                         {
                             p.FlankMoveCostMult *= 0.86f;
-                            p.FlankLateralBias = Mathf.Min(0.92f, p.FlankLateralBias + 0.05f);
+                            p.FlankLateralBias = AiCore.Min(0.92f, p.FlankLateralBias + 0.05f);
                             p.SmokeCostMult *= 0.86f;
                         }
                         break;
@@ -950,7 +961,7 @@ namespace EasyRed2HumanAI
                             p.EmplacementSearchMult *= 1.22f;
                             p.OverwatchHoldCostMult *= 0.82f;
                             p.PreferAmbushWhenAlone = true;
-                            p.GarrisonSquadRatio = Mathf.Min(0.34f, p.GarrisonSquadRatio + 0.06f);
+                            p.GarrisonSquadRatio = AiCore.Min(0.34f, p.GarrisonSquadRatio + 0.06f);
                             if (f == "Japan")
                             {
                                 p.AllowGyokusaiDesperation = true;
@@ -976,9 +987,9 @@ namespace EasyRed2HumanAI
                         if (isInv)
                         {
                             p.FlankMoveCostMult *= 0.84f;
-                            p.AttritionPivotThreshold = Mathf.Max(4.5f, p.AttritionPivotThreshold * 0.84f);
+                            p.AttritionPivotThreshold = AiCore.Max(4.5f, p.AttritionPivotThreshold * 0.84f);
                             p.SmokeCostMult *= 0.86f;
-                            p.GarrisonSquadRatio = Mathf.Max(0.12f, p.GarrisonSquadRatio - 0.04f);
+                            p.GarrisonSquadRatio = AiCore.Max(0.12f, p.GarrisonSquadRatio - 0.04f);
                         }
                         if (isDef)
                         {
@@ -996,17 +1007,17 @@ namespace EasyRed2HumanAI
                         break;
                 }
 
-                p.SmokeCostMult = Mathf.Max(0.45f, p.SmokeCostMult);
-                p.FragFlushCostMult = Mathf.Max(0.55f, p.FragFlushCostMult);
-                p.FlankMoveCostMult = Mathf.Max(0.55f, p.FlankMoveCostMult);
-                p.OverwatchHoldCostMult = Mathf.Max(0.60f, p.OverwatchHoldCostMult);
-                p.SuppressCostMult = Mathf.Max(0.55f, p.SuppressCostMult);
-                p.BayonetBreachCostMult = Mathf.Max(0.50f, p.BayonetBreachCostMult);
-                p.ScavengeAndResupplyMult = Mathf.Max(0.55f, p.ScavengeAndResupplyMult);
-                p.ComradeAidAndDragMult = Mathf.Max(0.55f, p.ComradeAidAndDragMult);
-                p.EmergencyCoverCostMult = Mathf.Max(0.60f, p.EmergencyCoverCostMult);
-                p.EmplacementSearchMult = Mathf.Min(1.55f, p.EmplacementSearchMult);
-                p.LeaderAuraMult = Mathf.Clamp(p.LeaderAuraMult, 0.75f, 1.45f);
+                p.SmokeCostMult = AiCore.Max(0.45f, p.SmokeCostMult);
+                p.FragFlushCostMult = AiCore.Max(0.55f, p.FragFlushCostMult);
+                p.FlankMoveCostMult = AiCore.Max(0.55f, p.FlankMoveCostMult);
+                p.OverwatchHoldCostMult = AiCore.Max(0.60f, p.OverwatchHoldCostMult);
+                p.SuppressCostMult = AiCore.Max(0.55f, p.SuppressCostMult);
+                p.BayonetBreachCostMult = AiCore.Max(0.50f, p.BayonetBreachCostMult);
+                p.ScavengeAndResupplyMult = AiCore.Max(0.55f, p.ScavengeAndResupplyMult);
+                p.ComradeAidAndDragMult = AiCore.Max(0.55f, p.ComradeAidAndDragMult);
+                p.EmergencyCoverCostMult = AiCore.Max(0.60f, p.EmergencyCoverCostMult);
+                p.EmplacementSearchMult = AiCore.Min(1.55f, p.EmplacementSearchMult);
+                p.LeaderAuraMult = AiCore.Clamp(p.LeaderAuraMult, 0.75f, 1.45f);
             }
 
             // Late-War Pacific / Gen. Kuribayashi Defense-in-Depth (Iwo Jima, Peleliu, Okinawa, 1945):
@@ -1017,9 +1028,9 @@ namespace EasyRed2HumanAI
             if (isJapanDef && IsLateWarPacificAttritionBattle(in theater))
             {
                 p.AllowGyokusaiDesperation = false;
-                p.GarrisonSquadRatio = Mathf.Min(0.40f, p.GarrisonSquadRatio + 0.14f);
-                p.EmplacementSearchMult = Mathf.Min(1.55f, p.EmplacementSearchMult * 1.25f);
-                p.OverwatchHoldCostMult = Mathf.Max(0.60f, p.OverwatchHoldCostMult * 0.80f);
+                p.GarrisonSquadRatio = AiCore.Min(0.40f, p.GarrisonSquadRatio + 0.14f);
+                p.EmplacementSearchMult = AiCore.Min(1.55f, p.EmplacementSearchMult * 1.25f);
+                p.OverwatchHoldCostMult = AiCore.Max(0.60f, p.OverwatchHoldCostMult * 0.80f);
                 p.PreferAmbushWhenAlone = true;
                 p.SurrenderSuppDelta += 14f;
             }
@@ -1087,6 +1098,7 @@ namespace EasyRed2HumanAI
             _scavengeInvScanCursor = 0;
             _lastScavengeInvScanFrame = 0;
             _cachedBoxOverrides.Clear();
+            _pendingAsyncOverrideItemIds.Clear();
             _cachedFloorItemMeta.Clear();
             _cachedInventoryOwners.Clear();
             _initialHqSpawnBriefingConsumed.Clear();

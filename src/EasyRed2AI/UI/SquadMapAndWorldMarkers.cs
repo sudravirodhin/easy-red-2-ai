@@ -1179,6 +1179,12 @@ namespace EasyRed2HumanAI
         private static Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<Vector3> _hqMapCorners;
         private static Texture2D[] _mapIconTextures;
         private static bool _mapIconAtlasLoadAttempted;
+        private static byte[] _mapIconAtlasRaw;
+        private static int _mapIconSliceCursor;
+        private static int _lastMapIconWarmFrame = -1;
+        private static Color32[] _reusableSlicePixels;
+        private static readonly int[] _hqAtlasIconCols = { 0, 1, 0, 1, 2, 3, 1, 1 };
+        private static readonly int[] _hqAtlasIconRows = { 1, 1, 2, 2, 2, 2, 3, 4 };
         private static readonly HqMacroCluster[] _hqMacroClusters = new HqMacroCluster[HqMapNetMaxSquads];
         private static float _hqCardLastBuildTime = -99f;
         private static int _hqCardLastSide = -1;
@@ -2424,73 +2430,120 @@ namespace EasyRed2HumanAI
 
         private static Texture2D SliceAlphaTexture(byte[] atlasRaw, int srcX, int srcUnityY, int w, int h)
         {
-            var pixels = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<Color32>(w * h);
+            int pixelCount = w * h;
+            if (_reusableSlicePixels == null || _reusableSlicePixels.Length != pixelCount)
+                _reusableSlicePixels = new Color32[pixelCount];
+
+            Color32[] managed = _reusableSlicePixels;
             int dst = 0;
             for (int y = 0; y < h; y++)
             {
                 int rowBase = (srcUnityY + y) * HqAtlasW + srcX;
                 for (int x = 0; x < w; x++)
-                    pixels[dst++] = new Color32(255, 255, 255, atlasRaw[rowBase + x]);
+                    managed[dst++] = new Color32(255, 255, 255, atlasRaw[rowBase + x]);
             }
 
+            // Bulk-blit managed Color32[] across IL2CPP boundary once instead of per-pixel indexer P/Invoke calls.
+            Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<Color32> pixels = managed;
             var tex = new Texture2D(w, h, TextureFormat.RGBA32, false);
             tex.wrapMode = TextureWrapMode.Clamp;
             tex.filterMode = FilterMode.Bilinear;
             tex.SetPixels32(pixels);
-            tex.Apply();
+            tex.Apply(false, true);
             tex.hideFlags = HideFlags.HideAndDontSave;
             UnityEngine.Object.DontDestroyOnLoad(tex);
             return tex;
         }
 
-        private static Texture2D[] EnsureMapIconTextures()
+        internal static void StepWarmMapIconTextures(int maxIconsThisFrame = 1)
         {
-            if (_mapIconTextures != null)
-                return _mapIconTextures;
-            if (_mapIconAtlasLoadAttempted)
-                return null;
-            _mapIconAtlasLoadAttempted = true;
+            if (_mapIconSliceCursor >= 8)
+                return;
+
+            int frame = Time.frameCount;
+            if (frame == _lastMapIconWarmFrame)
+                return;
+            _lastMapIconWarmFrame = frame;
 
             try
             {
-                using (Stream res = Assembly.GetExecutingAssembly().GetManifestResourceStream("EasyRed2HumanAI.MapIconsAtlas.bin"))
+                if (!_mapIconAtlasLoadAttempted)
                 {
-                    if (res == null)
-                        return null;
-
-                    int total = HqAtlasW * HqAtlasH;
-                    byte[] raw = new byte[total];
-                    using (var df = new DeflateStream(res, CompressionMode.Decompress))
+                    _mapIconAtlasLoadAttempted = true;
+                    using (Stream res = Assembly.GetExecutingAssembly().GetManifestResourceStream("EasyRed2HumanAI.MapIconsAtlas.bin"))
                     {
-                        int offset = 0;
-                        while (offset < total)
+                        if (res == null)
                         {
-                            int n = df.Read(raw, offset, total - offset);
-                            if (n <= 0) break;
-                            offset += n;
+                            _mapIconSliceCursor = 8;
+                            return;
                         }
-                        if (offset < total)
-                            return null;
-                    }
 
-                    var textures = new Texture2D[8];
-                    // Top 4x4 grid (row 0 = top-down, converted to Unity bottom-up Y)
-                    textures[TexIdxArrowSolid] = SliceAlphaTexture(raw, 0 * HqAtlasIconSize, HqAtlasH - 1 * HqAtlasIconSize, HqAtlasIconSize, HqAtlasIconSize);
-                    textures[TexIdxArrowDotted] = SliceAlphaTexture(raw, 1 * HqAtlasIconSize, HqAtlasH - 1 * HqAtlasIconSize, HqAtlasIconSize, HqAtlasIconSize);
-                    textures[TexIdxGarrison] = SliceAlphaTexture(raw, 0 * HqAtlasIconSize, HqAtlasH - 2 * HqAtlasIconSize, HqAtlasIconSize, HqAtlasIconSize);
-                    textures[TexIdxInfantryBox] = SliceAlphaTexture(raw, 1 * HqAtlasIconSize, HqAtlasH - 2 * HqAtlasIconSize, HqAtlasIconSize, HqAtlasIconSize);
-                    textures[TexIdxBuilding] = SliceAlphaTexture(raw, 2 * HqAtlasIconSize, HqAtlasH - 2 * HqAtlasIconSize, HqAtlasIconSize, HqAtlasIconSize);
-                    textures[TexIdxAnvilArch] = SliceAlphaTexture(raw, 3 * HqAtlasIconSize, HqAtlasH - 2 * HqAtlasIconSize, HqAtlasIconSize, HqAtlasIconSize);
-                    textures[TexIdxDangerHatched] = SliceAlphaTexture(raw, 1 * HqAtlasIconSize, HqAtlasH - 3 * HqAtlasIconSize, HqAtlasIconSize, HqAtlasIconSize);
-                    textures[TexIdxDashedCircle] = SliceAlphaTexture(raw, 1 * HqAtlasIconSize, HqAtlasH - 4 * HqAtlasIconSize, HqAtlasIconSize, HqAtlasIconSize);
-                    _mapIconTextures = textures;
+                        int total = HqAtlasW * HqAtlasH;
+                        byte[] raw = new byte[total];
+                        using (var df = new DeflateStream(res, CompressionMode.Decompress))
+                        {
+                            int offset = 0;
+                            while (offset < total)
+                            {
+                                int n = df.Read(raw, offset, total - offset);
+                                if (n <= 0) break;
+                                offset += n;
+                            }
+                            if (offset < total)
+                            {
+                                _mapIconSliceCursor = 8;
+                                return;
+                            }
+                        }
+
+                        _mapIconAtlasRaw = raw;
+                        _mapIconTextures = new Texture2D[8];
+                        _mapIconSliceCursor = 0;
+                    }
+                    // Keep atlas decompression and GPU texture uploads in separate frames.
+                    return;
+                }
+
+                if (_mapIconAtlasRaw == null || _mapIconTextures == null)
+                {
+                    _mapIconSliceCursor = 8;
+                    return;
+                }
+
+                int budget = Mathf.Max(1, maxIconsThisFrame);
+                int sliced = 0;
+                while (_mapIconSliceCursor < 8 && sliced < budget)
+                {
+                    int idx = _mapIconSliceCursor++;
+                    _mapIconTextures[idx] = SliceAlphaTexture(
+                        _mapIconAtlasRaw,
+                        _hqAtlasIconCols[idx] * HqAtlasIconSize,
+                        HqAtlasH - _hqAtlasIconRows[idx] * HqAtlasIconSize,
+                        HqAtlasIconSize,
+                        HqAtlasIconSize);
+                    sliced++;
+                }
+
+                if (_mapIconSliceCursor >= 8)
+                {
+                    _mapIconAtlasRaw = null;
+                    _reusableSlicePixels = null;
                 }
             }
             catch (Exception ex)
             {
+                _mapIconAtlasRaw = null;
+                _reusableSlicePixels = null;
+                _mapIconSliceCursor = 8;
                 _mapIconTextures = null;
                 AiCore.ReportPatchException("HqMapAtlasInit", ex);
             }
+        }
+
+        private static Texture2D[] EnsureMapIconTextures()
+        {
+            if (_mapIconSliceCursor < 8)
+                StepWarmMapIconTextures(2);
             return _mapIconTextures;
         }
 

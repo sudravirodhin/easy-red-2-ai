@@ -1725,7 +1725,7 @@ namespace EasyRed2HumanAI
                         }
                         else
                         {
-                            VeteranAndTacticsPatches.NotifyExplosionReactionOnSoldier(victim, __2, __3);
+                            VeteranAndTacticsPatches.NotifyExplosionReactionOnSoldier(victim, __2, __3, VeteranAndTacticsPatches.ActiveExplosionRadius);
                         }
                     }
 

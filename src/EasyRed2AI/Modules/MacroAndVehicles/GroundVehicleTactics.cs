@@ -167,14 +167,14 @@ namespace EasyRed2HumanAI
             out bool hasCustomAimPoint)
         {
             exposedCrewTarget = null;
-            customAimPoint = Vector3.zero;
+            customAimPoint = AiCore.VecZero;
             hasCustomAimPoint = false;
 
-            if (shooter == null || veh == null)
+            if (!AiCore.IsUnityAlive(shooter) || !AiCore.IsUnityAlive(veh))
                 return false;
 
             GenericGun heldGun = shooter.GetHeldGun();
-            if (heldGun == null)
+            if (!AiCore.IsUnityAlive(heldGun))
                 return false;
 
             float maxShootDist = heldGun.DamageRange();
@@ -186,13 +186,13 @@ namespace EasyRed2HumanAI
             float bulletPenMm = 0f;
 
             AmmoItem ammoItem = heldGun.GetAmmoItem();
-            if (ammoItem == null)
+            if (ReferenceEquals(ammoItem, null) || ammoItem.Pointer == IntPtr.Zero)
                 ammoItem = heldGun.usedAmmoItem;
 
-            if (ammoItem != null)
+            if (!ReferenceEquals(ammoItem, null) && ammoItem.Pointer != IntPtr.Zero)
             {
                 BulletData bd = ammoItem.GetBulletData();
-                if (bd != null)
+                if (!ReferenceEquals(bd, null) && bd.Pointer != IntPtr.Zero)
                 {
                     if (IsTrueHeOrAntiInfantryRound(bd) || bd.explosion_penetration > 10f || bd.mmPenetration > 25)
                     {
@@ -207,7 +207,13 @@ namespace EasyRed2HumanAI
                 bulletPenMm = isAtWeapon ? 35f : 6f;
             }
 
-            Vector3 shooterPos = shooter.transform.position;
+            AiCore.SoldierFastHandles sh = AiCore.GetOrCreateSoldierHandles(shooter);
+            Transform shTr = (sh != null && AiCore.IsUnityAlive(sh.Tr)) ? sh.Tr : shooter.transform;
+            if (!AiCore.IsUnityAlive(shTr))
+                return false;
+
+            Vector3 shooterPos = AiCore.FastGetPosition(shTr);
+            string shooterFac = AiCore.GetCachedFaction(shooter);
 
             // 1. Check for exposed crew members / passengers (Seats.showUnitSet == true) on ground/sea vehicles
             //    (Never target pilots inside aircraft cockpits directly as exposed crew!)
@@ -219,17 +225,22 @@ namespace EasyRed2HumanAI
                 for (int i = 0; i < seatCount; i++)
                 {
                     Seats seat = seats[i];
-                    if (seat == null || !seat.showUnitSet)
+                    if (ReferenceEquals(seat, null) || seat.Pointer == IntPtr.Zero || !seat.showUnitSet)
                         continue;
 
                     Soldier crew = seat.unitSet;
-                    if (crew == null || !crew.IsAlive || AiCore.AreSameSideFactions(crew.faction, shooter.faction))
+                    if (!AiCore.IsUnityAlive(crew) || !crew.IsAlive || AiCore.AreSameSideFactions(AiCore.GetCachedFaction(crew), shooterFac))
                         continue;
 
                     Spottable crewSpottable = crew.Cast<Spottable>();
                     if (shooter.CanSee(crewSpottable))
                     {
-                        float dSq = (crew.transform.position - shooterPos).sqrMagnitude;
+                        AiCore.SoldierFastHandles ch = AiCore.GetOrCreateSoldierHandles(crew);
+                        Transform crewTr = (ch != null && AiCore.IsUnityAlive(ch.Tr)) ? ch.Tr : crew.transform;
+                        if (!AiCore.IsUnityAlive(crewTr))
+                            continue;
+                        Vector3 crewPos = AiCore.FastGetPosition(crewTr);
+                        float dSq = AiCore.VecDistSq(in crewPos, in shooterPos);
                         if (dSq < bestCrewDistSq)
                         {
                             bestCrewDistSq = dSq;
@@ -238,7 +249,7 @@ namespace EasyRed2HumanAI
                     }
                 }
 
-                if (exposedCrewTarget != null && !isAtWeapon && !isExplosiveOrFlame)
+                if (AiCore.IsUnityAlive(exposedCrewTarget) && !isAtWeapon && !isExplosiveOrFlame)
                 {
                     customAimPoint = exposedCrewTarget.GetCenterOfUnit();
                     hasCustomAimPoint = true;
@@ -252,12 +263,12 @@ namespace EasyRed2HumanAI
                 return true;
             }
 
-            bool isTank = veh.TryCast<VehicleTank>() != null;
+            bool isTank = !ReferenceEquals(veh.TryCast<VehicleTank>(), null);
 
             // Standard small arms (<12mm penetration) cannot penetrate tank hulls or tank tracks
             if (isTank && !isAtWeapon && bulletPenMm < 12f)
             {
-                if (exposedCrewTarget != null)
+                if (AiCore.IsUnityAlive(exposedCrewTarget))
                 {
                     customAimPoint = exposedCrewTarget.GetCenterOfUnit();
                     hasCustomAimPoint = true;
@@ -271,29 +282,33 @@ namespace EasyRed2HumanAI
             if (parts != null)
             {
                 bool canPenetrateMainHull = false;
-                Vector3 bestPartPos = Vector3.zero;
+                Vector3 bestPartPos = AiCore.VecZero;
                 float bestPartDistSq = float.MaxValue;
 
-                Vector3 bestWheelOrTrackPos = Vector3.zero;
+                Vector3 bestWheelOrTrackPos = AiCore.VecZero;
                 float bestWheelOrTrackDistSq = float.MaxValue;
 
                 int partCount = parts.Count;
                 for (int i = 0; i < partCount; i++)
                 {
                     VehicleDamagablePart part = parts[i];
-                    if (part == null || part.transform == null)
+                    if (!AiCore.IsUnityAlive(part))
                         continue;
 
-                    if (part.TryCast<VehicleDamagableDetachablePart>() != null)
+                    Transform partTr = part.transform;
+                    if (!AiCore.IsUnityAlive(partTr))
+                        continue;
+
+                    if (!ReferenceEquals(part.TryCast<VehicleDamagableDetachablePart>(), null))
                         continue;
 
                     VehicleDamageableWheelPart wheelPart = part.TryCast<VehicleDamageableWheelPart>();
-                    if (wheelPart != null)
+                    if (!ReferenceEquals(wheelPart, null) && wheelPart.Pointer != IntPtr.Zero)
                     {
                         if (!isTank && !wheelPart.WheelIsFlat && dist <= 60f && bulletPenMm > wheelPart.armorThickness + 0.5f)
                         {
-                            Vector3 wPos = wheelPart.transform.position;
-                            float dSq = (wPos - shooterPos).sqrMagnitude;
+                            Vector3 wPos = AiCore.FastGetPosition(partTr);
+                            float dSq = AiCore.VecDistSq(in wPos, in shooterPos);
                             if (dSq < bestWheelOrTrackDistSq)
                             {
                                 bestWheelOrTrackDistSq = dSq;
@@ -304,12 +319,12 @@ namespace EasyRed2HumanAI
                     }
 
                     VehicleDamageableTrackPart trackPart = part.TryCast<VehicleDamageableTrackPart>();
-                    if (trackPart != null)
+                    if (!ReferenceEquals(trackPart, null) && trackPart.Pointer != IntPtr.Zero)
                     {
                         if (!trackPart.TrackIsBroken && bulletPenMm > trackPart.armorThickness + 0.5f)
                         {
-                            Vector3 tPos = trackPart.transform.position;
-                            float dSq = (tPos - shooterPos).sqrMagnitude;
+                            Vector3 tPos = AiCore.FastGetPosition(partTr);
+                            float dSq = AiCore.VecDistSq(in tPos, in shooterPos);
                             if (dSq < bestWheelOrTrackDistSq)
                             {
                                 bestWheelOrTrackDistSq = dSq;
@@ -323,8 +338,8 @@ namespace EasyRed2HumanAI
                     if (bulletPenMm > effectiveArmor + 0.5f)
                     {
                         canPenetrateMainHull = true;
-                        Vector3 pPos = part.transform.position;
-                        float dSq = (pPos - shooterPos).sqrMagnitude;
+                        Vector3 pPos = AiCore.FastGetPosition(partTr);
+                        float dSq = AiCore.VecDistSq(in pPos, in shooterPos);
                         if (dSq < bestPartDistSq)
                         {
                             bestPartDistSq = dSq;
@@ -351,7 +366,7 @@ namespace EasyRed2HumanAI
                 }
             }
 
-            if (exposedCrewTarget != null)
+            if (AiCore.IsUnityAlive(exposedCrewTarget))
             {
                 customAimPoint = exposedCrewTarget.GetCenterOfUnit();
                 hasCustomAimPoint = true;
@@ -711,10 +726,39 @@ namespace EasyRed2HumanAI
             int stowedAtSlot,
             float stowedAtDamageRange,
             int stowedNonAtSlot,
-            float stowedNonAtDamageRange)
+            float stowedNonAtDamageRange,
+            bool hasCloseInfantryThreat = false,
+            float closeInfantryDist = 999f)
         {
             if (hasTarget && targetIsArmoredVehicle)
             {
+                float activeAtRange = (g0IsAt && g0HasAmmo) ? g0DamageRange : stowedAtDamageRange;
+                float optimalAtRange = activeAtRange > 0.5f ? Mathf.Clamp(activeAtRange * 0.72f, 24.0f, 52.0f) : 35.0f;
+                if (hasCloseInfantryThreat && closeInfantryDist <= 18.0f && dist > optimalAtRange)
+                {
+                    if (g0IsAt && stowedNonAtSlot >= 1)
+                    {
+                        return new AtWeaponSelectionDecision
+                        {
+                            Action = AtWeaponSwitchAction.SwitchToSlotAndFinalize,
+                            TargetSlot = stowedNonAtSlot,
+                            ShouldRefillSlot0 = false,
+                            EnemyIsInRange = dist <= stowedNonAtDamageRange
+                        };
+                    }
+
+                    if (!g0IsAt && g0HasAmmo)
+                    {
+                        return new AtWeaponSelectionDecision
+                        {
+                            Action = AtWeaponSwitchAction.HoldSlot0AndFinalize,
+                            TargetSlot = 0,
+                            ShouldRefillSlot0 = true,
+                            EnemyIsInRange = dist <= g0DamageRange
+                        };
+                    }
+                }
+
                 if (dist <= 95.0f)
                 {
                     if (g0IsAt && g0HasAmmo)
@@ -854,6 +898,30 @@ namespace EasyRed2HumanAI
                         }
                     }
 
+                    float closeInfDist = 999f;
+                    AiCore.SoldierFastHandles sh = AiCore.GetOrCreateSoldierHandles(soldier);
+                    if (sh != null && sh.Tr != null)
+                    {
+                        float now = Time.time;
+                        Vector3 myPos = sh.Tr.position;
+                        if (sh.Vision.LastKnownTarget.WasInfantry &&
+                            sh.Vision.LastKnownTarget.LastSeenTime > 0f &&
+                            (now - sh.Vision.LastKnownTarget.LastSeenTime) <= 4.0f)
+                        {
+                            float dLk = Vector3.Distance(myPos, sh.Vision.LastKnownTarget.LastSeenPos);
+                            if (dLk < closeInfDist)
+                                closeInfDist = dLk;
+                        }
+                        if (now < sh.Vision.UnderFireUntil &&
+                            sh.Vision.UnderFireFromPos.sqrMagnitude > 0.01f &&
+                            (ReferenceEquals(sh.Vision.UnderFireAttacker, null) || sh.Vision.UnderFireAttacker == null || !sh.Vision.UnderFireAttacker.IsWheeledVehicleOrTank()))
+                        {
+                            float dUf = Vector3.Distance(myPos, sh.Vision.UnderFireFromPos);
+                            if (dUf < closeInfDist)
+                                closeInfDist = dUf;
+                        }
+                    }
+
                     AtWeaponSelectionDecision decision = DecideAtWeaponSelection(
                         hasTarget,
                         targetIsArmoredVeh,
@@ -864,7 +932,9 @@ namespace EasyRed2HumanAI
                         stowedAtSlot,
                         stowedAtRange,
                         stowedNonAtSlot,
-                        stowedNonAtRange);
+                        stowedNonAtRange,
+                        hasCloseInfantryThreat: closeInfDist <= 18.0f,
+                        closeInfantryDist: closeInfDist);
 
                     if (decision.Action == AtWeaponSwitchAction.FallthroughToVanilla)
                         return true;
@@ -1647,7 +1717,7 @@ namespace EasyRed2HumanAI
 
         private static void TrySteerVehicleTowardKnownThreat(AIVehicle aiVeh, Vehicle veh, float now)
         {
-            if (aiVeh == null || veh == null || veh.Pointer == IntPtr.Zero || veh.transform == null)
+            if (!AiCore.IsUnityAlive(aiVeh) || !AiCore.IsUnityAlive(veh))
                 return;
 
             // 1. Route damaged or out-of-ammo vehicles to a nearby safe RepairStation
@@ -1665,11 +1735,11 @@ namespace EasyRed2HumanAI
             }
 
             MovableVehicle mv = veh.TryCast<MovableVehicle>();
-            if (mv == null)
+            if (!AiCore.IsUnityAlive(mv))
                 return;
 
             Turret mainTurret = veh.GetMainTurret(false);
-            if (mainTurret == null)
+            if (!AiCore.IsUnityAlive(mainTurret))
                 return;
 
             string myFaction = GetVehicleCrewFaction(veh, mainTurret);
@@ -1679,14 +1749,21 @@ namespace EasyRed2HumanAI
             RefreshCombinedArmsIntelIfNeeded();
 
             IntPtr vehPtr = veh.Pointer;
-            Vector3 vehPos = veh.transform.position;
+            AiCore.VehicleFastHandles vh = AiCore.GetOrCreateVehicleHandles(veh);
+            Transform vehTr = (vh != null && AiCore.IsUnityAlive(vh.Tr)) ? vh.Tr : veh.transform;
+            if (!AiCore.IsUnityAlive(vehTr))
+                return;
+
+            vehTr.GetPositionAndRotation(out Vector3 vehPos, out Quaternion vehRot);
+            Vector3 vehFwd = AiCore.QuaternionForward(in vehRot);
             Vector3 squadDest = aiVeh.GetCurrentSquadDestination();
             Squad crewSq = aiVeh.squadInside;
+            bool hasCrewSq = !ReferenceEquals(crewSq, null) && crewSq.Pointer != IntPtr.Zero;
 
             // 2. Answer explicit friendly RadioRequest.tankSupport calls when within 320m;
             //    otherwise let combat tanks/TDs intercept Radio-Net-confirmed enemy armor,
             //    keeping vanilla AIVehicle road/node pathfinding untouched!
-            Vector3 bestFocusPos = Vector3.zero;
+            Vector3 bestFocusPos = AiCore.VecZero;
             float bestFocusScore = -999f;
             Squad focusSupportSquad = null;
             bool isCounterArmorIntercept = false;
@@ -1697,7 +1774,7 @@ namespace EasyRed2HumanAI
                 if (req.RequestType != RadioRequest.tankSupport || !AiCore.AreSameSideFactions(req.Faction, myFaction))
                     continue;
 
-                float distToDest = Vector3.Distance(squadDest, req.Position);
+                float distToDest = AiCore.VecDist(in squadDest, in req.Position);
                 if (distToDest > 320.0f)
                     continue;
 
@@ -1710,21 +1787,20 @@ namespace EasyRed2HumanAI
                 }
             }
 
-            if (focusSupportSquad == null &&
+            bool selfIsTank = !ReferenceEquals(veh.TryCast<VehicleTank>(), null);
+            if ((ReferenceEquals(focusSupportSquad, null) || focusSupportSquad.Pointer == IntPtr.Zero) &&
                 !veh.IsTransportVehicle() &&
-                (veh.TryCast<VehicleTank>() != null || GetVehicleMaxHullArmorMm(veh) >= 12.0f))
+                (selfIsTank || GetVehicleMaxHullArmorMm(veh) >= 12.0f))
             {
                 int clusterCount = _knownEnemyClusters.Count;
                 for (int c = 0; c < clusterCount; c++)
                 {
                     KnownEnemyCluster cluster = _knownEnemyClusters[c];
-                    if (cluster.VehicleTarget == null || AiCore.AreSameSideFactions(cluster.Faction, myFaction))
+                    if (ReferenceEquals(cluster.VehicleTarget, null) || cluster.VehicleTarget.Pointer == IntPtr.Zero || AiCore.AreSameSideFactions(cluster.Faction, myFaction))
                         continue;
 
                     Vehicle enemyVeh = cluster.VehicleTarget.TryCast<Vehicle>();
-                    if (enemyVeh == null ||
-                        enemyVeh.Pointer == IntPtr.Zero ||
-                        enemyVeh.transform == null ||
+                    if (!AiCore.IsUnityAlive(enemyVeh) ||
                         enemyVeh.IsAirVehicle() ||
                         !enemyVeh.IsWheeledVehicleOrTank() ||
                         !enemyVeh.CanFight() ||
@@ -1733,12 +1809,17 @@ namespace EasyRed2HumanAI
                         continue;
                     }
 
-                    Vector3 enemyPos = enemyVeh.transform.position;
-                    float distToVeh = Vector3.Distance(vehPos, enemyPos);
+                    AiCore.VehicleFastHandles evh = AiCore.GetOrCreateVehicleHandles(enemyVeh);
+                    Transform evhTr = (evh != null && AiCore.IsUnityAlive(evh.Tr)) ? evh.Tr : enemyVeh.transform;
+                    if (!AiCore.IsUnityAlive(evhTr))
+                        continue;
+
+                    Vector3 enemyPos = AiCore.FastGetPosition(evhTr);
+                    float distToVeh = AiCore.VecDist(in vehPos, in enemyPos);
                     if (distToVeh < 45.0f || distToVeh > 340.0f)
                         continue;
 
-                    if (Vector3.Distance(squadDest, enemyPos) > 320.0f)
+                    if (AiCore.VecDistSq(in squadDest, in enemyPos) > 320.0f * 320.0f)
                         continue;
 
                     if (!CanTurretEffectivelyDamageArmoredVehicle(mainTurret, enemyVeh, distToVeh))
@@ -1759,35 +1840,36 @@ namespace EasyRed2HumanAI
                 }
             }
 
-            AiCore.VehicleFastHandles vh = AiCore.GetOrCreateVehicleHandles(veh);
             mainTurret.CheckBullets(out bool mainHasHe, out bool mainHasAp, out bool mainHasFire, out _);
             bool isPureFlameTank = mainHasFire && !mainHasHe && !mainHasAp;
             bool isIndirectArty = IsIndirectArtilleryVehicle(veh, vh, mainTurret);
             bool armorStandoffEnabled = ModCompat.IsEnabled(VisionConfig.EnableArmorObjectiveStandoff, CompatYieldFlags.CombinedArmsPrioritySupport);
 
-            float maxAllowedOffset = Mathf.Max(15.0f, aiVeh.GetCurrentSquadDestinationAreaSize() * 0.84f);
-            bool hasMissionFocus = !isIndirectArty && (focusSupportSquad != null || (isCounterArmorIntercept && bestFocusScore > -900f));
-            bool answeringFarTankSupport = hasMissionFocus && Vector3.Distance(squadDest, bestFocusPos) > maxAllowedOffset;
+            float maxAllowedOffset = AiCore.Max(15.0f, aiVeh.GetCurrentSquadDestinationAreaSize() * 0.84f);
+            bool hasFocusSupportSq = !ReferenceEquals(focusSupportSquad, null) && focusSupportSquad.Pointer != IntPtr.Zero;
+            bool hasMissionFocus = !isIndirectArty && (hasFocusSupportSq || (isCounterArmorIntercept && bestFocusScore > -900f));
+            bool answeringFarTankSupport = hasMissionFocus && AiCore.VecDistSq(in squadDest, in bestFocusPos) > maxAllowedOffset * maxAllowedOffset;
             if (!answeringFarTankSupport)
             {
                 if (vh != null && vh.AnsweringTankSupport)
                 {
                     if (now < vh.TankSupportHoldUntil)
                     {
-                        if (crewSq != null && !AiCore.HasAnyHumanPlayerInSquad(crewSq))
-                            crewSq.timed_order_end = Mathf.Max(crewSq.timed_order_end, vh.TankSupportHoldUntil);
+                        if (hasCrewSq && !AiCore.HasAnyHumanPlayerInSquad(crewSq))
+                            crewSq.timed_order_end = AiCore.Max(crewSq.timed_order_end, vh.TankSupportHoldUntil);
                         return;
                     }
 
                     vh.AnsweringTankSupport = false;
                     vh.TankSupportHoldUntil = 0f;
-                    if (crewSq != null && !AiCore.HasAnyHumanPlayerInSquad(crewSq))
+                    if (hasCrewSq && !AiCore.HasAnyHumanPlayerInSquad(crewSq))
                     {
                         crewSq.timed_order_end = 0f;
-                        if (crewSq.Leader != null &&
+                        Soldier cLdr = crewSq.Leader;
+                        if (AiCore.IsUnityAlive(cLdr) &&
                             (!Photon.Pun.PhotonNetwork.InRoom || AiCore.TryConsumeBotRpcBudget(0.45f)))
                         {
-                            crewSq.Leader_OrderAttackCurrentTask(crewSq.Leader);
+                            crewSq.Leader_OrderAttackCurrentTask(cLdr);
                         }
                     }
                     aiVeh.rerollDestination = true;
@@ -1803,16 +1885,16 @@ namespace EasyRed2HumanAI
                 vh.ObjectiveStandoffHoldUntil = 0f;
             }
 
-            Vector3 fromFocusToTank = vehPos - bestFocusPos;
+            Vector3 fromFocusToTank = AiCore.VecSub(in vehPos, in bestFocusPos);
             fromFocusToTank.y = 0f;
-            Vector3 standoffDir = fromFocusToTank.sqrMagnitude > 0.25f ? fromFocusToTank.normalized : -veh.transform.forward;
+            Vector3 standoffDir = AiCore.VecSqrMag(in fromFocusToTank) > 0.25f ? AiCore.VecNorm(in fromFocusToTank) : AiCore.VecScale(in vehFwd, -1f);
             float standoffDist = isCounterArmorIntercept
                 ? 82.0f
                 : ((armorStandoffEnabled && !isPureFlameTank) ? 65.0f : 38.0f);
-            Vector3 desiredDest = bestFocusPos + standoffDir * standoffDist;
+            Vector3 desiredDest = AiCore.VecAddScaled(in bestFocusPos, in standoffDir, standoffDist);
             if (Physics.Raycast(
-                    new Vector3(desiredDest.x, bestFocusPos.y + 22.0f, desiredDest.z),
-                    Vector3.down,
+                    AiCore.Vec3(desiredDest.x, bestFocusPos.y + 22.0f, desiredDest.z),
+                    AiCore.VecDown,
                     out RaycastHit sHit,
                     50.0f,
                     AiCore.GetSolidEnvironmentMask(),
@@ -1827,40 +1909,40 @@ namespace EasyRed2HumanAI
             }
 
             bool alreadyAnswering = vh != null && vh.AnsweringTankSupport;
-            Vector3 currentAnchor = (crewSq != null && crewSq.moveOrderPosition.sqrMagnitude > 0.01f)
-                ? crewSq.moveOrderPosition
+            Vector3 sqMovePos = hasCrewSq ? crewSq.moveOrderPosition : AiCore.VecZero;
+            Vector3 currentAnchor = (hasCrewSq && AiCore.VecSqrMag(in sqMovePos) > 0.01f)
+                ? sqMovePos
                 : aiVeh.setVehicleDestination;
-            bool destChanged = !alreadyAnswering || (currentAnchor - desiredDest).sqrMagnitude > 24.0f * 24.0f;
+            bool destChanged = !alreadyAnswering || AiCore.VecDistSq(in currentAnchor, in desiredDest) > 24.0f * 24.0f;
 
             if (vh != null)
                 vh.TankSupportHoldUntil = now + 5.0f;
-            if (crewSq != null && !AiCore.HasAnyHumanPlayerInSquad(crewSq))
-                crewSq.timed_order_end = Mathf.Max(crewSq.timed_order_end, now + 10.0f);
+            if (hasCrewSq && !AiCore.HasAnyHumanPlayerInSquad(crewSq))
+                crewSq.timed_order_end = AiCore.Max(crewSq.timed_order_end, now + 10.0f);
 
             if (destChanged)
             {
                 if (vh != null)
                     vh.AnsweringTankSupport = true;
-                if (crewSq != null && !AiCore.HasAnyHumanPlayerInSquad(crewSq))
+                if (hasCrewSq && !AiCore.HasAnyHumanPlayerInSquad(crewSq))
                 {
-                    bool isTank = veh.TryCast<VehicleTank>() != null;
                     if (crewSq.order == Order.follow)
                         crewSq.order = Order.defend;
                     crewSq.moveOrderPosition = desiredDest;
                     crewSq.moveOrderRadius = (armorStandoffEnabled && !isPureFlameTank)
-                        ? (isTank ? 22.0f : 20.0f)
-                        : (isTank ? 46.0f : 34.0f);
+                        ? (selfIsTank ? 22.0f : 20.0f)
+                        : (selfIsTank ? 46.0f : 34.0f);
                 }
 
                 aiVeh.setVehicleDestination = desiredDest;
                 aiVeh.rerollDestination = false;
                 _claimedVehicleDestinations[vehPtr] = desiredDest;
 
-                if (focusSupportSquad != null)
+                if (hasFocusSupportSq)
                 {
-                    Vector3? listenerPos = (focusSupportSquad.Leader != null && focusSupportSquad.Leader.transform != null)
-                        ? focusSupportSquad.Leader.transform.position
-                        : (Vector3?)desiredDest;
+                    Soldier fLdr = focusSupportSquad.Leader;
+                    Transform fLdrTr = AiCore.IsUnityAlive(fLdr) ? fLdr.transform : null;
+                    Vector3 listenerPos = AiCore.IsUnityAlive(fLdrTr) ? AiCore.FastGetPosition(fLdrTr) : desiredDest;
                     string armorLabel = AiCore.FormatVehicleSupportCallsign(veh, crewSq, listenerPos);
                     AiCore.TryShowLocalPlayerRadioHint(
                         focusSupportSquad,
@@ -2036,7 +2118,7 @@ namespace EasyRed2HumanAI
             A.d vehPath,
             float now)
         {
-            if (aiVeh == null || veh == null || vh == null || ReferenceEquals(vh.Tank, null))
+            if (!AiCore.IsUnityAlive(aiVeh) || !AiCore.IsUnityAlive(veh) || vh == null || ReferenceEquals(vh.Tank, null))
                 return;
 
             if (!ModCompat.IsEnabled(VisionConfig.EnableArmorObjectiveStandoff, CompatYieldFlags.CombinedArmsPrioritySupport) ||
@@ -2056,13 +2138,13 @@ namespace EasyRed2HumanAI
             if (now >= vh.NextArmorFacingScanTime)
             {
                 vh.NextArmorFacingScanTime = now + 0.45f;
-                Vector3 threatPos = Vector3.zero;
+                Vector3 threatPos = AiCore.VecZero;
                 bool hasThreatPos = false;
 
                 Turret mainTurret = null;
                 try { mainTurret = veh.GetMainTurret(false); } catch { }
                 Spottable visTgt = null;
-                if (mainTurret != null && mainTurret.autoPilot != null)
+                if (AiCore.IsUnityAlive(mainTurret) && mainTurret.autoPilot != null)
                     visTgt = mainTurret.autoPilot.CurrentVisibleTarget;
                 if (!AiCore.IsValidAliveSpottable(visTgt))
                     visTgt = veh.CurrentVisibleTarget;
@@ -2072,7 +2154,7 @@ namespace EasyRed2HumanAI
                     threatPos = visCenter;
                     hasThreatPos = true;
                 }
-                else if (now < vh.UnderFireUntil && vh.UnderFireFromPos.sqrMagnitude > 1.0f)
+                else if (now < vh.UnderFireUntil && AiCore.VecSqrMag(in vh.UnderFireFromPos) > 1.0f)
                 {
                     threatPos = vh.UnderFireFromPos;
                     hasThreatPos = true;
@@ -2080,7 +2162,7 @@ namespace EasyRed2HumanAI
                 else if (vh.ObjectiveStandoffActive)
                 {
                     Squad sq = aiVeh.squadInside;
-                    if (sq != null && sq.currentTask != null && sq.currentTask.Pointer != IntPtr.Zero)
+                    if (!ReferenceEquals(sq, null) && sq.Pointer != IntPtr.Zero && !ReferenceEquals(sq.currentTask, null) && sq.currentTask.Pointer != IntPtr.Zero)
                     {
                         threatPos = sq.currentTask.GetTaskDestination();
                         hasThreatPos = true;
@@ -2089,15 +2171,15 @@ namespace EasyRed2HumanAI
 
                 if (hasThreatPos)
                 {
-                    Vector3 vehPos = AiCore.GetCachedVehiclePosition(vh, Time.frameCount);
-                    Vector3 dir = threatPos - vehPos;
+                    Vector3 vehPos = AiCore.GetCachedVehiclePosition(vh, AiCore.FastFrameCount);
+                    Vector3 dir = AiCore.VecSub(in threatPos, in vehPos);
                     dir.y = 0f;
-                    float sq = dir.sqrMagnitude;
-                    vh.ArmorFacingDir = sq > 1.0f ? (dir / Mathf.Sqrt(sq)) : Vector3.zero;
+                    float sq = AiCore.VecSqrMag(in dir);
+                    vh.ArmorFacingDir = sq > 1.0f ? AiCore.VecScale(in dir, 1f / AiCore.Sqrt(sq)) : AiCore.VecZero;
                 }
                 else
                 {
-                    vh.ArmorFacingDir = Vector3.zero;
+                    vh.ArmorFacingDir = AiCore.VecZero;
                 }
             }
 
@@ -2108,7 +2190,7 @@ namespace EasyRed2HumanAI
                 isUnstucking: aiVeh.placingInUnstuck,
                 isSeekingRepair: isSeekingRepair,
                 isStoppedOrEngaging: isStoppedOrEngaging,
-                hasThreatDir: vh.ArmorFacingDir.sqrMagnitude > 0.01f,
+                hasThreatDir: AiCore.VecSqrMag(in vh.ArmorFacingDir) > 0.01f,
                 out int desiredMaxYAngle);
 
             if (apply)
@@ -2499,16 +2581,144 @@ namespace EasyRed2HumanAI
         // =====================================================================
         // Smart APC / Transport Dismounting Under Fire
         // =====================================================================
-        private static void TryDismountTransportUnderThreat(Vehicle veh, AIVehicle aiVeh, bool forcedBySuppression)
+        internal static bool ShouldTransportEarlyUnloadForArmor(
+            bool isLocalAiTransport,
+            bool hasPassengers,
+            bool inWaterOrAfloat,
+            bool hasRadioOrLocalComms,
+            bool hasKnownArmorAhead,
+            float armorDistMeters,
+            float directDamage)
         {
-            if (veh == null || veh.Pointer == IntPtr.Zero || veh.transform == null)
+            if (!isLocalAiTransport || !hasPassengers || inWaterOrAfloat)
+                return false;
+            if (directDamage > 0f)
+                return true;
+            if (!hasRadioOrLocalComms)
+                return false;
+            return hasKnownArmorAhead && armorDistMeters <= 125.0f;
+        }
+
+        internal static bool ShouldSwapPriorityRoleBeforeTransportUnload(
+            bool occupantIsLeaderOrRadioman,
+            bool passengerIsEligibleRifleman)
+        {
+            return occupantIsLeaderOrRadioman && passengerIsEligibleRifleman;
+        }
+
+        private static bool IsTransportShoreUsableForDismount(Vehicle veh, Vector3 vehPos)
+        {
+            if (veh == null || veh.Pointer == IntPtr.Zero)
+                return false;
+
+            VehicleWithWheels wheeled = veh.TryCast<VehicleWithWheels>();
+            if (wheeled != null && wheeled.floatingObject != null && wheeled.floatingObject.OnWater)
+                return false;
+
+            if (AiCore.IsVehicleInWater(veh))
+                return false;
+
+            if (AiCore.TryGetActiveWaterLevel(out float waterY))
+            {
+                float minGroundY = waterY - 0.35f;
+                if (ResourcesManager.GetTerrainAltitude(vehPos, vehPos.y) < minGroundY)
+                    return false;
+
+                if (veh.transform != null)
+                {
+                    Vector3 right = veh.transform.right * 2.8f;
+                    Vector3 back = -veh.transform.forward * 2.8f;
+                    if (ResourcesManager.GetTerrainAltitude(vehPos + right, vehPos.y) < minGroundY &&
+                        ResourcesManager.GetTerrainAltitude(vehPos - right, vehPos.y) < minGroundY &&
+                        ResourcesManager.GetTerrainAltitude(vehPos + back, vehPos.y) < minGroundY)
+                    {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+
+        private static void TrySwapPriorityRolesBeforeTransportUnload(Vehicle veh, Squad sqInside, Seats[] seats)
+        {
+            if (veh == null || seats == null || seats.Length == 0)
+                return;
+            if (sqInside != null && AiCore.HasAnyHumanPlayerInSquad(sqInside))
+                return;
+            if (Photon.Pun.PhotonNetwork.InRoom && !AiCore.TryConsumeBotRpcBudget(0.35f))
                 return;
 
-            if (!AiCore.IsLocallyOwnedVehicle(veh) || !veh.IsTransportVehicle() || veh.IsAirVehicle() || AiCore.IsAnyHumanPlayerDriving(veh) || AiCore.IsVehicleInWater(veh))
+            for (int i = 0; i < seats.Length; i++)
+            {
+                Seats roleSeat = seats[i];
+                if (roleSeat == null || (!roleSeat.isDriver && !roleSeat.hasTurret))
+                    continue;
+
+                Soldier occupant = roleSeat.unitSet;
+                if (occupant == null ||
+                    !occupant.IsAlive ||
+                    !AiCore.IsLocallyOwnedBot(occupant) ||
+                    AiCore.IsAnyHumanPlayerSoldier(occupant))
+                {
+                    continue;
+                }
+
+                bool isPriorityRole = occupant.IsSquadLeader() || occupant.IsRadioman();
+                if (!isPriorityRole)
+                    continue;
+
+                Seats swapPassengerSeat = null;
+                for (int pIdx = 0; pIdx < seats.Length; pIdx++)
+                {
+                    Seats pSeat = seats[pIdx];
+                    if (pSeat == null || pSeat.isDriver || pSeat.hasTurret)
+                        continue;
+
+                    Soldier pass = pSeat.unitSet;
+                    bool eligiblePass = pass != null &&
+                                        pass.IsAlive &&
+                                        AiCore.IsLocallyOwnedBot(pass) &&
+                                        !AiCore.IsAnyHumanPlayerSoldier(pass) &&
+                                        !pass.IsSquadLeader() &&
+                                        !pass.IsRadioman() &&
+                                        !pass.hasSyringe &&
+                                        !pass.dontLeaveVehicle &&
+                                        (pass.Params == null || !pass.Params.neverLeaveVehicle);
+                    if (ShouldSwapPriorityRoleBeforeTransportUnload(true, eligiblePass))
+                    {
+                        swapPassengerSeat = pSeat;
+                        break;
+                    }
+                }
+
+                if (swapPassengerSeat != null)
+                {
+                    try { occupant.SwitchSeat(swapPassengerSeat); } catch { }
+                }
+            }
+        }
+
+        private static void TryDismountTransportUnderThreat(Vehicle veh, AIVehicle aiVeh, bool forcedBySuppression)
+        {
+            if (!AiCore.IsUnityAlive(veh))
+                return;
+
+            if (!AiCore.IsLocallyOwnedVehicle(veh) || !veh.IsTransportVehicle() || veh.IsAirVehicle() || AiCore.IsAnyHumanPlayerDriving(veh))
                 return;
 
             AiCore.VehicleFastHandles vh = AiCore.GetOrCreateVehicleHandles(veh);
-            float now = Time.time;
+            Transform vehTr = (vh != null && AiCore.IsUnityAlive(vh.Tr)) ? vh.Tr : veh.transform;
+            if (!AiCore.IsUnityAlive(vehTr))
+                return;
+
+            vehTr.GetPositionAndRotation(out Vector3 vehPos, out Quaternion vehRot);
+            Vector3 vehFwd = AiCore.QuaternionForward(in vehRot);
+            bool hullDoomed = veh.IsDisabled() || veh.life <= 0 || veh.GetDamage() >= 90;
+            bool shoreUsable = IsTransportShoreUsableForDismount(veh, vehPos);
+            if (ShouldHoldAmphibiousDismountInWater(false, false, !shoreUsable, hullDoomed))
+                return;
+
+            float now = AiCore.FastTime;
             if (vh != null && now < vh.NextApcDismountCooldown)
                 return;
 
@@ -2521,18 +2731,18 @@ namespace EasyRed2HumanAI
             for (int i = 0; i < seats.Length; i++)
             {
                 Seats s = seats[i];
-                if (s == null || s.isDriver || s.hasTurret)
+                if (ReferenceEquals(s, null) || s.Pointer == IntPtr.Zero || s.isDriver || s.hasTurret)
                     continue;
 
                 Soldier passenger = s.unitSet;
-                if (passenger != null && passenger.IsAlive && !AiCore.IsAnyHumanPlayerSoldier(passenger))
+                if (AiCore.IsUnityAlive(passenger) && passenger.IsAlive && !AiCore.IsAnyHumanPlayerSoldier(passenger))
                 {
-                    if (passenger.dontLeaveVehicle || (passenger.Params != null && passenger.Params.neverLeaveVehicle))
+                    if (passenger.dontLeaveVehicle || (!ReferenceEquals(passenger.Params, null) && passenger.Params.Pointer != IntPtr.Zero && passenger.Params.neverLeaveVehicle))
                         continue;
 
                     hasDismountablePassengers = true;
                     if (string.IsNullOrEmpty(faction))
-                        faction = passenger.faction;
+                        faction = AiCore.GetCachedFaction(passenger);
                     break;
                 }
             }
@@ -2540,29 +2750,81 @@ namespace EasyRed2HumanAI
             if (!hasDismountablePassengers)
                 return;
 
+            bool hasAiVeh = AiCore.IsUnityAlive(aiVeh);
             bool closeEnemyTank = false;
-            if (aiVeh != null && aiVeh.hasEnemyTank)
+            float directArmorDist = 999f;
+            if (hasAiVeh && aiVeh.hasEnemyTank)
             {
-                if (veh.CurrentVisibleTarget != null &&
-                    veh.CurrentVisibleTarget.Pointer != IntPtr.Zero &&
-                    veh.transform != null &&
-                    AiCore.TryGetSpottableCenter(veh.CurrentVisibleTarget, out Vector3 visTankPos))
+                Spottable visTarget = veh.CurrentVisibleTarget;
+                if (!ReferenceEquals(visTarget, null) &&
+                    visTarget.Pointer != IntPtr.Zero &&
+                    AiCore.TryGetSpottableCenter(visTarget, out Vector3 visTankPos))
                 {
-                    closeEnemyTank = (visTankPos - veh.transform.position).sqrMagnitude <= 140.0f * 140.0f;
+                    directArmorDist = AiCore.VecDist(in visTankPos, in vehPos);
+                    closeEnemyTank = directArmorDist <= 140.0f;
                 }
                 else if (veh.GetDamage() > 0)
                 {
                     closeEnemyTank = true;
+                    directArmorDist = 40.0f;
                 }
             }
+
+            Squad sqInsidePre = veh.GetSquadInside();
+            bool hasRadioLink = !ReferenceEquals(sqInsidePre, null) && sqInsidePre.Pointer != IntPtr.Zero && HasLiveRadioOrRelayLink(sqInsidePre);
+            bool hasArmorAhead = false;
+            float bestArmorAheadDist = 999f;
+            if (!closeEnemyTank && !string.IsNullOrEmpty(faction))
+            {
+                RefreshCombinedArmsIntelIfNeeded();
+                Vector3 fwd = vehFwd;
+                fwd.y = 0f;
+                float fwdSq = AiCore.VecSqrMag(in fwd);
+                if (fwdSq > 0.01f)
+                    fwd = AiCore.VecNorm(in fwd);
+                float maxArmorRange = hasRadioLink ? 125.0f : 60.0f;
+                float maxArmorSq = maxArmorRange * maxArmorRange;
+                for (int c = 0; c < _knownEnemyClusters.Count; c++)
+                {
+                    KnownEnemyCluster cl = _knownEnemyClusters[c];
+                    if (ReferenceEquals(cl.VehicleTarget, null) || cl.VehicleTarget.Pointer == IntPtr.Zero || !AiCore.AreEnemyFactions(faction, cl.Faction))
+                        continue;
+
+                    Vector3 toCl = AiCore.VecSub(in cl.Position, in vehPos);
+                    toCl.y = 0f;
+                    float dSq = AiCore.VecSqrMag(in toCl);
+                    if (dSq > maxArmorSq || dSq < 1.0f)
+                        continue;
+
+                    float d = AiCore.Sqrt(dSq);
+                    if (fwdSq > 0.01f && AiCore.VecDot(in fwd, in toCl) / d < 0.35f)
+                        continue;
+
+                    if (d < bestArmorAheadDist)
+                    {
+                        bestArmorAheadDist = d;
+                        hasArmorAhead = true;
+                    }
+                }
+            }
+
+            bool earlyArmorUnload = ShouldTransportEarlyUnloadForArmor(
+                isLocalAiTransport: true,
+                hasPassengers: true,
+                inWaterOrAfloat: !shoreUsable,
+                hasRadioOrLocalComms: hasRadioLink || bestArmorAheadDist <= 60.0f,
+                hasKnownArmorAhead: hasArmorAhead,
+                armorDistMeters: bestArmorAheadDist,
+                directDamage: veh.GetDamage());
+
             bool shouldDismount = forcedBySuppression ||
                                   closeEnemyTank ||
-                                  (aiVeh != null && aiVeh.SomeoneIsSuppressed()) ||
-                                  (aiVeh != null && aiVeh.hasEnemy && veh.GetDamage() > 0);
+                                  earlyArmorUnload ||
+                                  (hasAiVeh && aiVeh.SomeoneIsSuppressed()) ||
+                                  (hasAiVeh && aiVeh.hasEnemy && veh.GetDamage() > 0);
 
             if (!shouldDismount && !string.IsNullOrEmpty(faction))
             {
-                Vector3 vehPos = veh.transform.position;
                 const float threatRadiusSq = 48.0f * 48.0f;
 
                 AiCore.EnsureWorldSnapshot();
@@ -2577,7 +2839,7 @@ namespace EasyRed2HumanAI
                         AiCore.AreSameSideFactions(sqSnap.Faction, faction))
                         continue;
 
-                    if ((sqSnap.RefPos - vehPos).sqrMagnitude <= threatRadiusSq)
+                    if (AiCore.VecDistSq(in sqSnap.RefPos, in vehPos) <= threatRadiusSq)
                     {
                         shouldDismount = true;
                         break;
@@ -2590,11 +2852,11 @@ namespace EasyRed2HumanAI
                 if (vh != null)
                     vh.NextApcDismountCooldown = now + 8.0f;
                 VehicleWithWheels wheeled = veh.TryCast<VehicleWithWheels>();
-                if (wheeled != null)
+                if (AiCore.IsUnityAlive(wheeled))
                 {
                     wheeled.Brake();
                 }
-                if (aiVeh != null && aiVeh.resumeDriveTime < now + 3.0f)
+                if (hasAiVeh && aiVeh.resumeDriveTime < now + 3.0f)
                 {
                     aiVeh.resumeDriveTime = now + 3.0f;
                 }
@@ -2608,7 +2870,7 @@ namespace EasyRed2HumanAI
                         for (int i = 0; i < dismountSeats.Length; i++)
                         {
                             Seats s = dismountSeats[i];
-                            if (s != null && s.hasTurret && s.connectedTurret != null && s.connectedTurret.WeaponsCount() > 0)
+                            if (!ReferenceEquals(s, null) && s.Pointer != IntPtr.Zero && s.hasTurret && AiCore.IsUnityAlive(s.connectedTurret) && s.connectedTurret.WeaponsCount() > 0)
                             {
                                 isUnarmedTransport = false;
                                 break;
@@ -2624,10 +2886,11 @@ namespace EasyRed2HumanAI
                 }
                 else
                 {
+                    TrySwapPriorityRolesBeforeTransportUnload(veh, sqInsidePre, seats);
                     veh.DropInfantry(false);
                 }
                 Squad sqInside = veh.GetSquadInside();
-                if (sqInside != null && !AiCore.HasAnyHumanPlayerInSquad(sqInside))
+                if (!ReferenceEquals(sqInside, null) && sqInside.Pointer != IntPtr.Zero && !AiCore.HasAnyHumanPlayerInSquad(sqInside))
                 {
                     sqInside.OrderLeaveVehicle(veh, false);
                 }

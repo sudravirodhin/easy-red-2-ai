@@ -137,6 +137,8 @@ namespace EasyRed2HumanAI
             public DamageAttribution Attr;
         }
 
+        internal static float ActiveExplosionRadius => _activeExplosionRadius > 0.1f ? _activeExplosionRadius : 4.5f;
+
         private static RemoteVisualHitRecord _lastRemoteVisualHitOnLocalPlayer;
         private static Photon.Realtime.Player _activeRpcSender;
         private static string _cachedGenericKilledText;
@@ -1387,10 +1389,10 @@ namespace EasyRed2HumanAI
                     // BEFORE native CreateExplosion runs so tank tracks (VehicleDamageableTrackPart) are 100% immune!
                     TryReclassifyIncendiaryGrenadeExplosion(__0, __5, ref __6);
 
-                    if (__3 >= 4.5f && __6 == HitType.Explosion)
+                    if (__6 == HitType.Explosion && (__3 >= 4.5f || (_activeImpactIsMortar && __3 >= 2.0f)))
                     {
                         string shellFac = (__4 != null && __4.Pointer != IntPtr.Zero) ? AiCore.GetCachedFaction(__4) : srcVehFac;
-                        RecordHeavyArtilleryShellingImpact(__0, __3, shellFac);
+                        RecordHeavyArtilleryShellingImpact(__0, __3, shellFac, isMortar: _activeImpactIsMortar && __3 < 4.5f);
                     }
 
                     if (VisionConfig.EnableEmergentDecisionEngine != null && VisionConfig.EnableEmergentDecisionEngine.Value)
@@ -1689,13 +1691,18 @@ namespace EasyRed2HumanAI
                 };
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value || __0 == null)
+                    if (!VisionConfig.EnableMod.Value || ReferenceEquals(__0, null) || __0.Pointer == IntPtr.Zero)
                         return true;
 
-                    if (__4 != null && __4.Pointer != IntPtr.Zero)
-                        _activeDamageAttackerPtr = __4.Pointer;
+                    bool hasAttacker = AiCore.IsUnityAlive(__4);
+                    IntPtr attackerPtr = hasAttacker ? __4.Pointer : IntPtr.Zero;
+                    if (attackerPtr != IntPtr.Zero)
+                        _activeDamageAttackerPtr = attackerPtr;
                     else if (__state.PrevAttackerPtr == IntPtr.Zero)
                         _activeDamageAttackerPtr = IntPtr.Zero;
+
+                    bool hasBullet = !ReferenceEquals(__1, null) && __1.Pointer != IntPtr.Zero;
+                    float now = AiCore.FastTime;
 
                     Soldier victim = null;
                     VehicleDamagablePart hitVehiclePart = null;
@@ -1703,7 +1710,7 @@ namespace EasyRed2HumanAI
                     bool isDirectBodyOrHelmetHit = false;
 
                     BodyPart bp = __0.TryCast<BodyPart>();
-                    if (bp != null && bp.unit != null)
+                    if (AiCore.IsUnityAlive(bp) && AiCore.IsUnityAlive(bp.unit))
                     {
                         victim = bp.unit.TryCast<Soldier>();
                         hitDetail = FormatBodyPart(bp.bodyPart);
@@ -1712,7 +1719,7 @@ namespace EasyRed2HumanAI
                     else
                     {
                         ItemHelmet helmet = __0.TryCast<ItemHelmet>();
-                        if (helmet != null && helmet.User != null)
+                        if (AiCore.IsUnityAlive(helmet) && AiCore.IsUnityAlive(helmet.User))
                         {
                             victim = helmet.User;
                             hitDetail = "Headshot (Helmet)";
@@ -1721,43 +1728,43 @@ namespace EasyRed2HumanAI
                         else
                         {
                             hitVehiclePart = __0.TryCast<VehicleDamagablePart>();
-                            if (hitVehiclePart != null && hitVehiclePart.rootVeh != null)
+                            if (AiCore.IsUnityAlive(hitVehiclePart) && AiCore.IsUnityAlive(hitVehiclePart.rootVeh))
                             {
                                 Vehicle targetVeh = hitVehiclePart.rootVeh;
                                 Soldier vehOccupant = null;
                                 Soldier curPlayer = Soldier.CurrentControlledSoldierOrNull();
-                                if (curPlayer != null &&
-                                    curPlayer.IsOnVehicle() &&
-                                    curPlayer.GetCurrentVehicle() != null &&
-                                    curPlayer.GetCurrentVehicle().Pointer == targetVeh.Pointer)
+                                Vehicle curPlayerVeh = (AiCore.IsUnityAlive(curPlayer) && curPlayer.IsOnVehicle()) ? curPlayer.GetCurrentVehicle() : null;
+                                if (AiCore.IsUnityAlive(curPlayerVeh) && curPlayerVeh.Pointer == targetVeh.Pointer)
                                 {
                                     vehOccupant = curPlayer;
                                 }
-                                else if (Photon.Pun.PhotonNetwork.InRoom && targetVeh.seats != null)
+                                else if (Photon.Pun.PhotonNetwork.InRoom)
                                 {
                                     var seats = targetVeh.seats;
-                                    for (int si = 0; si < seats.Length; si++)
+                                    if (seats != null)
                                     {
-                                        Seats seat = seats[si];
-                                        if (seat != null && seat.hasUnitSet && seat.unitSet != null && seat.unitSet.IsAlive && IsDeathAttributionTarget(seat.unitSet))
+                                        for (int si = 0; si < seats.Length; si++)
                                         {
-                                            vehOccupant = seat.unitSet;
-                                            break;
+                                            Seats seat = seats[si];
+                                            if (!ReferenceEquals(seat, null) && seat.Pointer != IntPtr.Zero && seat.hasUnitSet && AiCore.IsUnityAlive(seat.unitSet) && seat.unitSet.IsAlive && IsDeathAttributionTarget(seat.unitSet))
+                                            {
+                                                vehOccupant = seat.unitSet;
+                                                break;
+                                            }
                                         }
                                     }
                                 }
 
-                                if (vehOccupant != null)
+                                if (AiCore.IsUnityAlive(vehOccupant))
                                 {
                                     // Ignore harmless non-penetrating small-arms ricochets and non-explosive friendly hull hits
                                     // so stray SMG/rifle pings on tank armor never overwrite _lastDamageByVictim with "Vehicle Hit".
                                     bool fromExp = !string.IsNullOrEmpty(_activeExplosionWeaponName);
                                     bool sameFactionBullet = !fromExp &&
-                                                             __4 != null &&
-                                                             __4.Pointer != IntPtr.Zero &&
+                                                             hasAttacker &&
                                                              AiCore.AreSameSideFactions(AiCore.GetCachedFaction(__4), AiCore.GetCachedFaction(vehOccupant));
                                     bool canThreatenArmor = fromExp ||
-                                                            __1 == null ||
+                                                            !hasBullet ||
                                                             __1.IsHe() ||
                                                             __1.IsFire() ||
                                                             __1.explosion_penetration > 2.0f ||
@@ -1772,32 +1779,32 @@ namespace EasyRed2HumanAI
                         }
                     }
 
+                    bool hasVictim = AiCore.IsUnityAlive(victim);
+
                     // Enclosed Armored Ground Vehicle Crew Protection:
                     // Stop small-arms bullets (<12mm / non-AP / non-HE / non-Fire) from killing buttoned-up crewmen
                     // (!seat.showUnitSet) inside intact armored hulls via BodyPart/Helmet collider clipping or
                     // point-blank friendly/enemy muzzles poking inside the outer hull collider.
                     if (ModCompat.IsEnabled(VisionConfig.EnableRealisticVehicleArmorAndTopAttack, CompatYieldFlags.RealisticVehicleArmor) &&
                         isDirectBodyOrHelmetHit &&
-                        victim != null &&
-                        victim.Pointer != IntPtr.Zero &&
+                        hasVictim &&
                         victim.IsOnVehicle() &&
                         string.IsNullOrEmpty(_activeExplosionWeaponName) &&
                         !ActiveCrewSpallContext)
                     {
                         Vehicle groundVeh = victim.GetCurrentVehicle();
-                        if (groundVeh != null &&
-                            groundVeh.Pointer != IntPtr.Zero &&
+                        if (AiCore.IsUnityAlive(groundVeh) &&
                             !groundVeh.IsAirVehicle() &&
                             !groundVeh.IsCoverDestroyed())
                         {
                             float effArmor = GetEffectiveVehicleExplosionArmor(groundVeh);
                             if (effArmor >= 8.0f &&
-                                (__1 == null ||
+                                (!hasBullet ||
                                  (!__1.IsHe() &&
                                   !__1.IsFlak() &&
                                   !__1.IsFire() &&
                                   __1.explosion_penetration < 5.0f &&
-                                  __1.mmPenetration < Mathf.Max(12.0f, effArmor))) &&
+                                  __1.mmPenetration < AiCore.Max(12.0f, effArmor))) &&
                                 IsSoldierInEnclosedVehicleSeat(groundVeh, victim))
                             {
                                 EnclosedCrewBulletClipsBlockedCount++;
@@ -1812,34 +1819,35 @@ namespace EasyRed2HumanAI
                     // open cockpits) and from heavy .50 cal+ rounds (>= 12.5mm), while stopping rifle-caliber
                     // ground fire (< 12.5mm, non-HE, non-Flak) coming up from steep below through the floor/engine.
                     if (isDirectBodyOrHelmetHit &&
-                        victim != null &&
-                        victim.Pointer != IntPtr.Zero &&
+                        hasVictim &&
                         victim.IsOnVehicle() &&
-                        __1 != null &&
+                        hasBullet &&
                         !__1.IsHe() &&
                         !__1.IsFlak() &&
                         __1.caliber < 12.5f &&
                         string.IsNullOrEmpty(_activeExplosionWeaponName))
                     {
                         Vehicle victimVeh = victim.GetCurrentVehicle();
-                        if (victimVeh != null &&
-                            victimVeh.Pointer != IntPtr.Zero &&
+                        if (AiCore.IsUnityAlive(victimVeh) &&
                             victimVeh.IsAirVehicle() &&
                             !victimVeh.IsCoverDestroyed() &&
                             !victimVeh.IsDisabled())
                         {
                             bool fromSteepBelow = _activeImpactHasContext &&
-                                                  _activeImpactDirection.sqrMagnitude > 0.001f &&
+                                                  AiCore.VecSqrMag(in _activeImpactDirection) > 0.001f &&
                                                   _activeImpactDirection.y > 0.30f;
 
-                            if (!fromSteepBelow && !_activeImpactHasContext &&
-                                __4 != null && __4.Pointer != IntPtr.Zero &&
-                                __4.transform != null && victim.transform != null)
+                            if (!fromSteepBelow && !_activeImpactHasContext && hasAttacker)
                             {
-                                Vehicle shooterVeh = __4.IsOnVehicle() ? __4.GetCurrentVehicle() : null;
-                                bool shooterAirborne = shooterVeh != null && shooterVeh.Pointer != IntPtr.Zero && shooterVeh.IsAirVehicle();
-                                if (!shooterAirborne && (victim.transform.position.y - __4.transform.position.y) >= 15.0f)
-                                    fromSteepBelow = true;
+                                Transform attTrPre = __4.transform;
+                                Transform vicTrPre = victim.transform;
+                                if (AiCore.IsUnityAlive(attTrPre) && AiCore.IsUnityAlive(vicTrPre))
+                                {
+                                    Vehicle shooterVeh = __4.IsOnVehicle() ? __4.GetCurrentVehicle() : null;
+                                    bool shooterAirborne = AiCore.IsUnityAlive(shooterVeh) && shooterVeh.IsAirVehicle();
+                                    if (!shooterAirborne && (AiCore.FastGetPosition(vicTrPre).y - AiCore.FastGetPosition(attTrPre).y) >= 15.0f)
+                                        fromSteepBelow = true;
+                                }
                             }
 
                             if (fromSteepBelow)
@@ -1852,13 +1860,13 @@ namespace EasyRed2HumanAI
                     }
 
                     // Attribute direct local-player hits & vehicle hits (runs only after armor/airplane blocks pass)
-                    if (IsOnlineScoreboardFixActive() && __4 != null && __4.Pointer != IntPtr.Zero && IsPlayerCharacter(__4))
+                    if (IsOnlineScoreboardFixActive() && hasAttacker && IsPlayerCharacter(__4))
                     {
-                        if (isDirectBodyOrHelmetHit && victim != null && victim.Pointer != IntPtr.Zero)
+                        if (isDirectBodyOrHelmetHit && hasVictim)
                         {
-                            TagVictimDamagedByLocalPlayer(__4, victim, __1 != null && __1.IsFire());
+                            TagVictimDamagedByLocalPlayer(__4, victim, hasBullet && __1.IsFire());
                         }
-                        else if (hitVehiclePart != null && hitVehiclePart.rootVeh != null && hitVehiclePart.rootVeh.Pointer != IntPtr.Zero)
+                        else if (AiCore.IsUnityAlive(hitVehiclePart) && AiCore.IsUnityAlive(hitVehiclePart.rootVeh))
                         {
                             RecordLocalPlayerDamagedVehicle(hitVehiclePart.rootVeh.Pointer);
                         }
@@ -1867,11 +1875,9 @@ namespace EasyRed2HumanAI
                     // Track pre-hit alive enemy victim for AI Bot Kill Callouts (VoiceClip.enemyDown — "I got him!")
                     if (isDirectBodyOrHelmetHit &&
                         VisionConfig.EnableTacticalVoiceCallouts.Value &&
-                        victim != null &&
-                        victim.Pointer != IntPtr.Zero &&
+                        hasVictim &&
                         victim.IsAlive &&
-                        __4 != null &&
-                        __4.Pointer != IntPtr.Zero &&
+                        hasAttacker &&
                         AiCore.IsLocallyOwnedBot(__4) &&
                         !AiCore.AreSameSideFactions(AiCore.GetCachedFaction(__4), AiCore.GetCachedFaction(victim)))
                     {
@@ -1880,33 +1886,32 @@ namespace EasyRed2HumanAI
 
                     // Trigger nearby cross-squad witness suppression & cover replanning whenever any friendly soldier takes a hit
                     if (isDirectBodyOrHelmetHit &&
-                        victim != null &&
-                        victim.Pointer != IntPtr.Zero &&
+                        hasVictim &&
                         victim.IsAlive &&
                         __3 > 0)
                     {
-                        bool hasOrigin = __4 != null && __4.Pointer != IntPtr.Zero && __4.transform != null;
-                        Vector3 origin = hasOrigin ? __4.transform.position : __2;
+                        Transform attTrHit = hasAttacker ? __4.transform : null;
+                        bool hasOrigin = AiCore.IsUnityAlive(attTrHit);
+                        Vector3 origin = hasOrigin ? AiCore.FastGetPosition(attTrHit) : __2;
                         byte hitKind = 1;
-                        if (__4 != null && __4.Pointer != IntPtr.Zero && __4.IsOnVehicle())
+                        if (hasAttacker && __4.IsOnVehicle())
                             hitKind = 2;
                         else if (!string.IsNullOrEmpty(_activeExplosionWeaponName) ||
-                                 (__1 != null && (__1.IsHe() || __1.IsFlak() || __1.IsFire() || __1.caliber >= 20f)))
+                                 (hasBullet && (__1.IsHe() || __1.IsFlak() || __1.IsFire() || __1.caliber >= 20f)))
                             hitKind = 3;
-                        float hitDist = (hasOrigin && victim.transform != null)
-                            ? Vector3.Distance(victim.transform.position, origin)
+                        Transform vicTrHit = victim.transform;
+                        float hitDist = (hasOrigin && AiCore.IsUnityAlive(vicTrHit))
+                            ? AiCore.VecDist(AiCore.FastGetPosition(vicTrHit), in origin)
                             : -1f;
-                        EmergentRuntimeBridge.RecordLastHitContext(victim, hitKind, hitDist, Time.time);
+                        EmergentRuntimeBridge.RecordLastHitContext(victim, hitKind, hitDist, now);
                         NotifyFriendlyHitOrCasualty(victim, origin, hasOrigin, isFatalOrDown: false);
                     }
 
                     if (AiCore.HasAnyDisguisedHuman &&
                         VisionConfig.EnableEnemyUniformDisguise != null &&
                         VisionConfig.EnableEnemyUniformDisguise.Value &&
-                        victim != null &&
-                        victim.Pointer != IntPtr.Zero &&
-                        __4 != null &&
-                        __4.Pointer != IntPtr.Zero)
+                        hasVictim &&
+                        hasAttacker)
                     {
                         if (AiCore.IsNonSquadSameFactionAttackingDisguisedHuman(__4, victim))
                         {
@@ -1922,8 +1927,7 @@ namespace EasyRed2HumanAI
                     }
 
                     if (!VisionConfig.EnableDeathScreenAttribution.Value ||
-                        victim == null ||
-                        victim.Pointer == IntPtr.Zero ||
+                        !hasVictim ||
                         victim.IsDead ||
                         (!victim.IsAlive && !victim.IsInjured) ||
                         !IsDeathAttributionTarget(victim))
@@ -1932,8 +1936,7 @@ namespace EasyRed2HumanAI
                     }
 
                     if (isDirectBodyOrHelmetHit &&
-                        __4 != null &&
-                        __4.Pointer != IntPtr.Zero &&
+                        hasAttacker &&
                         !BodyPart.AllowDamage(AiCore.GetCachedFaction(__4), victim.faction))
                     {
                         return true;
@@ -1946,9 +1949,9 @@ namespace EasyRed2HumanAI
                     // If a flying shrapnel BulletInstance from an explosion hits a few frames after CreateExplosion returned,
                     // preserve the explosion's WeaponOrSource instead of overwriting it with the shooter's holstered sidearm.
                     if (!fromExplosion &&
-                        (__1 == null || __1.IsHe() || __1.caliber <= 0f) &&
+                        (!hasBullet || __1.IsHe() || __1.caliber <= 0f) &&
                         _lastDamageByVictim.TryGetValue(victim.Pointer, out DamageAttribution recentAttr) &&
-                        (Time.time - recentAttr.Timestamp) <= 0.45f &&
+                        (now - recentAttr.Timestamp) <= 0.45f &&
                         (string.Equals(recentAttr.HitDetail, "Direct Blast", StringComparison.Ordinal) ||
                          string.Equals(recentAttr.HitDetail, "Blast Wave", StringComparison.Ordinal) ||
                          recentAttr.HitDetail.StartsWith("Shrapnel", StringComparison.Ordinal)))
@@ -1969,12 +1972,15 @@ namespace EasyRed2HumanAI
                             : $"Shrapnel ({hitDetail})";
                     }
 
-                    bool isSelf = __4 != null && __4.Pointer == victim.Pointer;
-                    bool isFF = __4 != null &&
+                    IntPtr victimPtr = victim.Pointer;
+                    bool isSelf = hasAttacker && attackerPtr == victimPtr;
+                    string vicFac = AiCore.GetCachedFaction(victim);
+                    string attFac = hasAttacker ? AiCore.GetCachedFaction(__4) : null;
+                    bool isFF = hasAttacker &&
                                 !isSelf &&
-                                !string.IsNullOrEmpty(AiCore.GetCachedFaction(__4)) &&
-                                !string.IsNullOrEmpty(victim.faction) &&
-                                AiCore.AreSameSideFactions(AiCore.GetCachedFaction(__4), victim.faction);
+                                !string.IsNullOrEmpty(attFac) &&
+                                !string.IsNullOrEmpty(vicFac) &&
+                                AiCore.AreSameSideFactions(attFac, vicFac);
 
                     // Note: __3 in Bullet.BulletDamage is int damage, NOT distance; always compute distance in meters
                     int distMeters;
@@ -1984,15 +1990,19 @@ namespace EasyRed2HumanAI
                     }
                     else if (_activeExplosionIsArtillery)
                     {
-                        distMeters = Mathf.RoundToInt(Vector3.Distance(__2, victim.GetCenterOfUnit()));
+                        Vector3 vicCenter = victim.GetCenterOfUnit();
+                        distMeters = AiCore.RoundToInt(AiCore.VecDist(in __2, in vicCenter));
                     }
-                    else if (__4 != null && !isSelf)
+                    else if (hasAttacker && !isSelf)
                     {
-                        distMeters = Mathf.RoundToInt(Vector3.Distance(__4.GetCenterOfUnit(), victim.GetCenterOfUnit()));
+                        Vector3 attCenter = __4.GetCenterOfUnit();
+                        Vector3 vicCenter = victim.GetCenterOfUnit();
+                        distMeters = AiCore.RoundToInt(AiCore.VecDist(in attCenter, in vicCenter));
                     }
                     else
                     {
-                        distMeters = Mathf.RoundToInt(Vector3.Distance(__2, victim.GetCenterOfUnit()));
+                        Vector3 vicCenter = victim.GetCenterOfUnit();
+                        distMeters = AiCore.RoundToInt(AiCore.VecDist(in __2, in vicCenter));
                     }
 
                     DamageAttribution bulletAttr = new DamageAttribution
@@ -2001,43 +2011,46 @@ namespace EasyRed2HumanAI
                         IsFriendlyFire = isFF,
                         WeaponOrSource = !string.IsNullOrEmpty(weaponOrSource) ? weaponOrSource : (_activeExplosionIsArtillery ? "Artillery / Mortar Barrage" : "Enemy Fire"),
                         HitDetail = hitDetail,
-                        DistanceMeters = Mathf.Max(0, distMeters),
-                        Timestamp = Time.time,
+                        DistanceMeters = distMeters < 0 ? 0 : distMeters,
+                        Timestamp = now,
                         CausedBleeding = victim.isBleeding
                     };
 
                     __state.PlayerAttrVictim = victim;
-                    __state.PlayerAttrVictimPtr = victim.Pointer;
+                    __state.PlayerAttrVictimPtr = victimPtr;
                     __state.IsDirectBodyOrHelmet = isDirectBodyOrHelmetHit;
                     __state.PreLife = victim.life_total.Value;
                     __state.PreAlive = victim.IsAlive;
                     __state.PreInjured = victim.IsInjured;
                     __state.PreDead = victim.IsDead;
                     __state.PreBleeding = victim.isBleeding;
-                    __state.HadPrevAttr = _lastDamageByVictim.TryGetValue(victim.Pointer, out __state.PrevAttr);
+                    __state.HadPrevAttr = _lastDamageByVictim.TryGetValue(victimPtr, out __state.PrevAttr);
                     __state.WrittenAttr = bulletAttr;
 
                     RecordPlayerDamageAttribution(victim, bulletAttr, onlyIfNoRecentDetailed: false, sendRemote: false);
 
                     // Also stamp any additional human crewmates sharing a struck vehicle hull in Co-op.
                     if (!isDirectBodyOrHelmetHit &&
-                        hitVehiclePart != null &&
-                        hitVehiclePart.rootVeh != null &&
-                        Photon.Pun.PhotonNetwork.InRoom &&
-                        hitVehiclePart.rootVeh.seats != null)
+                        AiCore.IsUnityAlive(hitVehiclePart) &&
+                        AiCore.IsUnityAlive(hitVehiclePart.rootVeh) &&
+                        Photon.Pun.PhotonNetwork.InRoom)
                     {
                         var seats = hitVehiclePart.rootVeh.seats;
-                        for (int si = 0; si < seats.Length; si++)
+                        if (seats != null)
                         {
-                            Seats seat = seats[si];
-                            if (seat != null &&
-                                seat.hasUnitSet &&
-                                seat.unitSet != null &&
-                                seat.unitSet.Pointer != victim.Pointer &&
-                                seat.unitSet.IsAlive &&
-                                IsDeathAttributionTarget(seat.unitSet))
+                            for (int si = 0; si < seats.Length; si++)
                             {
-                                RecordPlayerDamageAttribution(seat.unitSet, bulletAttr, onlyIfNoRecentDetailed: false);
+                                Seats seat = seats[si];
+                                if (!ReferenceEquals(seat, null) &&
+                                    seat.Pointer != IntPtr.Zero &&
+                                    seat.hasUnitSet &&
+                                    AiCore.IsUnityAlive(seat.unitSet) &&
+                                    seat.unitSet.Pointer != victimPtr &&
+                                    seat.unitSet.IsAlive &&
+                                    IsDeathAttributionTarget(seat.unitSet))
+                                {
+                                    RecordPlayerDamageAttribution(seat.unitSet, bulletAttr, onlyIfNoRecentDetailed: false);
+                                }
                             }
                         }
                     }

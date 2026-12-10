@@ -96,7 +96,7 @@ namespace EasyRed2HumanAI
                                      isCliffStepOff ||
                                      st.ConsecutiveUnsticks >= 2 ||
                                      (myPos.y - st.UnstickDest.y >= 0.85f);
-                if ((st.UnstickDest - myPos).sqrMagnitude <= 1.2f * 1.2f ||
+                if (AiCore.VecDistSq(in st.UnstickDest, in myPos) <= 1.2f * 1.2f ||
                     !AiCore.TryValidateAndSnapDirectMicroStep(
                         myPos,
                         st.UnstickDest,
@@ -129,27 +129,38 @@ namespace EasyRed2HumanAI
             }
 
             Vector3 desiredEnd = GetActualMoveEndpoint(ai, soldier);
-            Vector2 toEndFlat = new Vector2(desiredEnd.x - myPos.x, desiredEnd.z - myPos.z);
+            float toEndX = desiredEnd.x - myPos.x;
+            float toEndZ = desiredEnd.z - myPos.z;
+            float toEndFlatSq = toEndX * toEndX + toEndZ * toEndZ;
             Vector3 rawMoveDest = ai.MoveDestination;
-            Vector2 toMoveDestFlat = new Vector2(rawMoveDest.x - myPos.x, rawMoveDest.z - myPos.z);
+            float toMoveDestX = rawMoveDest.x - myPos.x;
+            float toMoveDestZ = rawMoveDest.z - myPos.z;
+            float toMoveDestFlatSq = toMoveDestX * toMoveDestX + toMoveDestZ * toMoveDestZ;
             Squad mySq = soldier.joinedSquad;
-            Soldier sqLeader = mySq != null ? mySq.Leader : null;
+            Soldier sqLeader = (!ReferenceEquals(mySq, null) && mySq.Pointer != IntPtr.Zero) ? mySq.Leader : null;
+            Transform ldrTr = null;
+            if (AiCore.IsUnityAlive(sqLeader) && sqLeader.IsAlive)
+            {
+                AiCore.SoldierFastHandles ldrH = AiCore.GetOrCreateSoldierHandles(sqLeader);
+                ldrTr = (ldrH != null && AiCore.IsUnityAlive(ldrH.Tr)) ? ldrH.Tr : sqLeader.transform;
+            }
+            bool hasLdrTr = AiCore.IsUnityAlive(ldrTr);
+            Vector3 ldrPos = hasLdrTr ? AiCore.FastGetPosition(ldrTr) : AiCore.VecZero;
             bool laggingBehindLeader = !soldier.IsSquadLeader() &&
                                        !soldier.IsOnCover() &&
-                                       sqLeader != null &&
-                                       sqLeader.IsAlive &&
-                                       sqLeader.transform != null &&
-                                       (sqLeader.transform.position - myPos).sqrMagnitude > 28.0f * 28.0f;
+                                       hasLdrTr &&
+                                       AiCore.VecDistSq(in ldrPos, in myPos) > 28.0f * 28.0f;
+            float rawMoveDestSq = AiCore.VecSqrMag(in rawMoveDest);
             bool tryingToMove = onVehicleHull ||
-                                toEndFlat.sqrMagnitude > 2.5f * 2.5f ||
-                                (ai.IsMoving() && rawMoveDest.sqrMagnitude > 0.01f && toMoveDestFlat.sqrMagnitude > 3.5f * 3.5f) ||
+                                toEndFlatSq > 2.5f * 2.5f ||
+                                (ai.IsMoving() && rawMoveDestSq > 0.01f && toMoveDestFlatSq > 3.5f * 3.5f) ||
                                 laggingBehindLeader;
 
-            bool farFromSquadOrGoal = toEndFlat.sqrMagnitude > 28.0f * 28.0f ||
+            bool farFromSquadOrGoal = toEndFlatSq > 28.0f * 28.0f ||
                                       laggingBehindLeader ||
-                                      (hasObjTask && (objPos - myPos).sqrMagnitude > 28.0f * 28.0f);
+                                      (hasObjTask && AiCore.VecDistSq(in objPos, in myPos) > 28.0f * 28.0f);
 
-            bool firingHaltedOnSpot = ai.visibleTarget != null &&
+            bool firingHaltedOnSpot = AiCore.GetRawVisibleTargetPtr(ai) != IntPtr.Zero &&
                                       (IsInCommittedFiringHalt(ptr, now) ||
                                        (!ai.IsMoving() && (!farFromSquadOrGoal || st.AnchorTime <= 0f || (now - st.AnchorTime) < 5.0f)));
 
@@ -164,9 +175,9 @@ namespace EasyRed2HumanAI
 
             float trapHorizSq = (myPos.x - st.RoomTrapAnchorPos.x) * (myPos.x - st.RoomTrapAnchorPos.x) +
                                 (myPos.z - st.RoomTrapAnchorPos.z) * (myPos.z - st.RoomTrapAnchorPos.z);
-            float trapDeltaY = Mathf.Abs(myPos.y - st.RoomTrapAnchorPos.y);
+            float trapDeltaY = AiCore.Abs(myPos.y - st.RoomTrapAnchorPos.y);
             bool escapedTrapAnchor = trapHorizSq > 6.5f * 6.5f || trapDeltaY >= 2.0f;
-            bool eligibleTrapTracking = !intentionallyStationary && tryingToMove && toEndFlat.sqrMagnitude > 18.0f * 18.0f;
+            bool eligibleTrapTracking = !intentionallyStationary && tryingToMove && toEndFlatSq > 18.0f * 18.0f;
             if (!eligibleTrapTracking || st.RoomTrapSince <= 0f || now < st.RoomTrapSince || escapedTrapAnchor)
             {
                 st.RoomTrapAnchorPos = myPos;
@@ -178,7 +189,7 @@ namespace EasyRed2HumanAI
                 : 0f;
             bool roomTrapped = roomTrapAge >= 8.0f && !isOnBridge;
 
-            float movedSq = (myPos - st.AnchorPos).sqrMagnitude;
+            float movedSq = AiCore.VecDistSq(in myPos, in st.AnchorPos);
             bool microAnchorReset = !onVehicleHull && (st.AnchorTime <= 0f || movedSq > 0.65f * 0.65f);
             if (intentionallyStationary || !tryingToMove || (!roomTrapped && microAnchorReset))
             {
@@ -212,6 +223,8 @@ namespace EasyRed2HumanAI
             if (stuckH != null)
                 stuckH.Goap.FootStuck = st;
 
+            Transform solTr = (stuckH != null && AiCore.IsUnityAlive(stuckH.Tr)) ? stuckH.Tr : soldier.transform;
+
             if (!onVehicleHull &&
                 VisionConfig.EnableWallVaulting.Value &&
                 soldier.m_pose != SoldierPose.Prone &&
@@ -229,7 +242,7 @@ namespace EasyRed2HumanAI
                 }
 
                 if (soldier.CanVault(out Vector3 vaultPos) &&
-                    IsValidVaultObstacle(ai, soldier, ptr, soldier.transform, ref vaultPos, now, out string vaultReason) &&
+                    IsValidVaultObstacle(ai, soldier, ptr, solTr, ref vaultPos, now, out string vaultReason) &&
                     AiCore.TryConsumeBotRpcBudget(0.35f))
                 {
                     if (myPos.y - vaultPos.y >= 2.0f)
@@ -251,35 +264,37 @@ namespace EasyRed2HumanAI
             ai.moveDirectlyToward_end = 0f;
             ClearStaleCoverForUnstick(soldier, ptr, ref board);
 
-            Vector3 fwd = rawMoveDest.sqrMagnitude > 0.01f && toMoveDestFlat.sqrMagnitude > 0.25f
-                ? new Vector3(toMoveDestFlat.x, 0f, toMoveDestFlat.y)
-                : new Vector3(toEndFlat.x, 0f, toEndFlat.y);
-            if (fwd.sqrMagnitude < 0.04f && sqLeader != null && sqLeader.transform != null)
+            Vector3 fwd = rawMoveDestSq > 0.01f && toMoveDestFlatSq > 0.25f
+                ? AiCore.Vec3(toMoveDestX, 0f, toMoveDestZ)
+                : AiCore.Vec3(toEndX, 0f, toEndZ);
+            if (AiCore.VecSqrMag(in fwd) < 0.04f && hasLdrTr)
             {
-                Vector3 toLdr = sqLeader.transform.position - myPos;
-                fwd = new Vector3(toLdr.x, 0f, toLdr.z);
+                fwd = AiCore.Vec3(ldrPos.x - myPos.x, 0f, ldrPos.z - myPos.z);
             }
-            if (fwd.sqrMagnitude < 0.04f && hasObjTask)
+            if (AiCore.VecSqrMag(in fwd) < 0.04f && hasObjTask)
             {
-                Vector3 toObj = objPos - myPos;
-                fwd = new Vector3(toObj.x, 0f, toObj.z);
+                fwd = AiCore.Vec3(objPos.x - myPos.x, 0f, objPos.z - myPos.z);
             }
-            if (fwd.sqrMagnitude < 0.04f && soldier.transform != null)
-                fwd = new Vector3(soldier.transform.forward.x, 0f, soldier.transform.forward.z);
-            fwd = fwd.sqrMagnitude > 0.001f ? fwd.normalized : Vector3.forward;
+            if (AiCore.VecSqrMag(in fwd) < 0.04f && AiCore.IsUnityAlive(solTr))
+            {
+                Vector3 trFwd = AiCore.FastGetForward(solTr);
+                fwd = AiCore.Vec3(trFwd.x, 0f, trFwd.z);
+            }
+            fwd = AiCore.VecSqrMag(in fwd) > 0.001f ? AiCore.VecNorm(in fwd) : AiCore.VecForward;
 
-            Vector3 right = new Vector3(fwd.z, 0f, -fwd.x);
+            Vector3 right = AiCore.Vec3(fwd.z, 0f, -fwd.x);
             int sideSign = ((AiCore.GetDeterministicHash(ptr, st.ConsecutiveUnsticks) & 1) == 0) ? 1 : -1;
             bool hasWater = AiCore.TryGetActiveWaterLevel(out float waterLevel);
             bool alreadyInShallowWater = hasWater && myPos.y <= waterLevel + 0.25f;
             float minAllowedWaterY = alreadyInShallowWater
-                ? Mathf.Max(waterLevel - 1.35f, myPos.y - 0.15f)
+                ? AiCore.Max(waterLevel - 1.35f, myPos.y - 0.15f)
                 : (waterLevel + 0.15f);
-            Vector3 waistOrigin = myPos + Vector3.up * 0.55f;
+            Vector3 waistOrigin = AiCore.VecAddScaled(in myPos, in AiCore.VecUp, 0.55f);
             float stepDist = onVehicleHull ? 2.8f : 2.2f;
-            bool destSignificantlyBelow = (desiredEnd.sqrMagnitude > 0.01f && myPos.y - desiredEnd.y >= 1.15f) ||
-                                          (rawMoveDest.sqrMagnitude > 0.01f && myPos.y - rawMoveDest.y >= 1.15f);
-            bool destSignificantlyAbove = roomTrapped && desiredEnd.sqrMagnitude > 0.01f && desiredEnd.y - myPos.y >= 0.55f;
+            float desiredEndSq = AiCore.VecSqrMag(in desiredEnd);
+            bool destSignificantlyBelow = (desiredEndSq > 0.01f && myPos.y - desiredEnd.y >= 1.15f) ||
+                                          (rawMoveDestSq > 0.01f && myPos.y - rawMoveDest.y >= 1.15f);
+            bool destSignificantlyAbove = roomTrapped && desiredEndSq > 0.01f && desiredEnd.y - myPos.y >= 0.55f;
             float safeCliffDropMax = soldier.isBleeding ? 3.2f : 6.2f;
             bool elevatedOrChronicTrap = onVehicleHull || roomTrapped || st.ConsecutiveUnsticks >= 2 || destSignificantlyBelow;
             float maxMicroFlatDist = onVehicleHull ? 5.0f : (elevatedOrChronicTrap ? 4.8f : 2.5f);
@@ -296,8 +311,10 @@ namespace EasyRed2HumanAI
             for (int k = 0; k < tableLen; k++)
             {
                 int a = (rotStart + k) % tableLen;
-                Vector3 dir = fwd * _playerUnstickCosTable[a] + right * (_playerUnstickSinTable[a] * sideSign);
-                Vector3 rawProbe = myPos + dir * stepDist;
+                float cosA = _playerUnstickCosTable[a];
+                float sinA = _playerUnstickSinTable[a] * sideSign;
+                Vector3 dir = AiCore.Vec3(fwd.x * cosA + right.x * sinA, fwd.y * cosA + right.y * sinA, fwd.z * cosA + right.z * sinA);
+                Vector3 rawProbe = AiCore.VecAddScaled(in myPos, in dir, stepDist);
                 bool valid = AiCore.TryValidateAndSnapDirectMicroStep(
                     myPos,
                     rawProbe,
@@ -311,7 +328,7 @@ namespace EasyRed2HumanAI
                 if (elevatedOrChronicTrap && (!valid || (!onVehicleHull && candPos.y > myPos.y - 0.55f)))
                 {
                     float wideDist = onVehicleHull ? 3.6f : 3.25f;
-                    Vector3 wideProbe = myPos + dir * wideDist;
+                    Vector3 wideProbe = AiCore.VecAddScaled(in myPos, in dir, wideDist);
                     if (AiCore.TryValidateAndSnapDirectMicroStep(
                             myPos,
                             wideProbe,
@@ -329,7 +346,7 @@ namespace EasyRed2HumanAI
                     else if (roomTrapped || onVehicleHull)
                     {
                         float cliffDist = onVehicleHull ? 4.6f : 4.4f;
-                        Vector3 cliffProbe = myPos + dir * cliffDist;
+                        Vector3 cliffProbe = AiCore.VecAddScaled(in myPos, in dir, cliffDist);
                         if (AiCore.TryValidateAndSnapDirectMicroStep(
                                 myPos,
                                 cliffProbe,
@@ -418,11 +435,11 @@ namespace EasyRed2HumanAI
                 !ai.IsMoving() &&
                 roomTrapAge < 30.0f &&
                 st.ConsecutiveUnsticks >= 2 &&
-                toEndFlat.sqrMagnitude > 25.0f * 25.0f)
+                toEndFlatSq > 25.0f * 25.0f)
             {
-                Vector3 hopFwd = new Vector3(toEndFlat.x, 0f, toEndFlat.y).normalized;
-                Vector3 hopRight = new Vector3(hopFwd.z, 0f, -hopFwd.x);
-                float hopDist = Mathf.Clamp(toEndFlat.magnitude * 0.45f, 18.0f, 24.0f);
+                Vector3 hopFwd = AiCore.VecNorm(AiCore.Vec3(toEndX, 0f, toEndZ));
+                Vector3 hopRight = AiCore.Vec3(hopFwd.z, 0f, -hopFwd.x);
+                float hopDist = AiCore.Clamp(AiCore.Sqrt(toEndFlatSq) * 0.45f, 18.0f, 24.0f);
 
                 for (int hIdx = 0; hIdx < 5; hIdx++)
                 {
@@ -437,10 +454,10 @@ namespace EasyRed2HumanAI
                         default: cosA = 0.529919f; sinA = -0.848048f * sideSign; break;
                     }
 
-                    Vector3 candDir = hopFwd * cosA + hopRight * sinA;
+                    Vector3 candDir = AiCore.Vec3(hopFwd.x * cosA + hopRight.x * sinA, hopFwd.y * cosA + hopRight.y * sinA, hopFwd.z * cosA + hopRight.z * sinA);
                     if (!AiCore.TrySnapWalkableGroundProbe(
                             myPos,
-                            myPos + candDir * hopDist,
+                            AiCore.VecAddScaled(in myPos, in candDir, hopDist),
                             6.0f,
                             12.0f,
                             0.55f,
@@ -483,11 +500,13 @@ namespace EasyRed2HumanAI
                 for (int k = 0; k < tableLen; k++)
                 {
                     int a = (rotStart + k) % tableLen;
-                    Vector3 dir = fwd * _playerUnstickCosTable[a] + right * (_playerUnstickSinTable[a] * sideSign);
+                    float cosA = _playerUnstickCosTable[a];
+                    float sinA = _playerUnstickSinTable[a] * sideSign;
+                    Vector3 dir = AiCore.Vec3(fwd.x * cosA + right.x * sinA, fwd.y * cosA + right.y * sinA, fwd.z * cosA + right.z * sinA);
                     if (!elevatedOrChronicTrap && AiCore.IsMovementBlockedByObstacle(waistOrigin, dir, 1.75f))
                         continue;
 
-                    Vector3 probe = myPos + dir * slopeStepDist;
+                    Vector3 probe = AiCore.VecAddScaled(in myPos, in dir, slopeStepDist);
                     // +/-8.0m vertical window covers full 60 deg (normal.y >= 0.50, 4.5 * tan(60) = 7.79m) TerrainCollider
                     // climbs/descents while capping non-terrain rooftops upward at slopeUpDelta and downward drops at maxNonTerrainDrop.
                     if (!AiCore.TrySnapWalkableGroundProbe(myPos, probe, 8.0f, 16.0f, 0.50f, slopeUpDelta, hasWater && !alreadyInShallowWater, waterLevel, out Vector3 candPos, maxNonTerrainDrop))
@@ -511,7 +530,8 @@ namespace EasyRed2HumanAI
                             roomTrapped ? safeCliffDropMax : (onVehicleHull ? 4.2f : 2.90f)))
                     {
                         bool steepCliffDrop = myPos.y - snappedDropDest.y > 2.65f;
-                        float duration = steepCliffDrop ? 2.4f : (1.35f + Mathf.Min(st.ConsecutiveUnsticks, 4) * 0.25f);
+                        int cappedStuck = st.ConsecutiveUnsticks < 4 ? st.ConsecutiveUnsticks : 4;
+                        float duration = steepCliffDrop ? 2.4f : (1.35f + cappedStuck * 0.25f);
                         st.CliffStepOffUntil = steepCliffDrop ? (now + duration) : 0f;
                         st.UnstickDest = snappedDropDest;
                         st.UnstickOverrideUntil = now + duration;
@@ -530,7 +550,7 @@ namespace EasyRed2HumanAI
                     }
 
                     // If trapped >45s, don't spin endlessly on a level A* retry inside the same enclosed shell.
-                    if (roomTrapAge >= 45.0f && st.ConsecutiveUnsticks >= 4 && Mathf.Abs(candPos.y - myPos.y) < 0.85f)
+                    if (roomTrapAge >= 45.0f && st.ConsecutiveUnsticks >= 4 && AiCore.Abs(candPos.y - myPos.y) < 0.85f)
                         continue;
 
                     st.CliffStepOffUntil = 0f;
@@ -556,14 +576,14 @@ namespace EasyRed2HumanAI
             // cleanly rather than stranding a squad leader / rifleman off in distant ruins for the entire match.
             if (roomTrapAge >= 45.0f &&
                 st.ConsecutiveUnsticks >= 4 &&
-                toEndFlat.sqrMagnitude > 25.0f * 25.0f &&
+                toEndFlatSq > 25.0f * 25.0f &&
                 !onVehicleHull &&
                 !isOnBridge &&
                 !AiCore.IsAnyHumanPlayerSoldier(soldier) &&
                 !soldier.HasSurrended() &&
                 !AiCore.IsSoldierInVehicleOrTransition(soldier) &&
                 !ai.HasEnemyAndCanFireAtHim &&
-                ai.visibleTarget == null &&
+                AiCore.GetRawVisibleTargetPtr(ai) == IntPtr.Zero &&
                 AiCore.TryConsumeBotRpcBudget(0.60f))
             {
                 st.SurrenderedFromTrap = true;
@@ -573,12 +593,13 @@ namespace EasyRed2HumanAI
                 soldier.SetGunTriggerPressed(false);
                 soldier.SurrenderSynched();
                 StuckSurrendersCount++;
-                BotActionTrace.RecordEvent(soldier, BotTraceEventKind.Surrender, "stuck_trapped", Mathf.Sqrt(toEndFlat.sqrMagnitude), roomTrapAge);
+                float toEndDist = AiCore.Sqrt(toEndFlatSq);
+                BotActionTrace.RecordEvent(soldier, BotTraceEventKind.Surrender, "stuck_trapped", toEndDist, roomTrapAge);
                 if (VisionConfig.DebugLogging.Value)
                 {
                     AiCore.LogDebug(
                         "StuckSurrender",
-                        $"{soldier.faction} bot surrendered after {roomTrapAge:F0}s trapped ({Mathf.Sqrt(toEndFlat.sqrMagnitude):F0}m from dest).");
+                        $"{soldier.faction} bot surrendered after {roomTrapAge:F0}s trapped ({toEndDist:F0}m from dest).");
                 }
                 return true;
             }
@@ -3062,6 +3083,11 @@ namespace EasyRed2HumanAI
                     (!AiCore.AreEnemyFactions(myFaction, AiCore.GetCachedFaction(carried)) ||
                      IsMedicConfidentlySafeToHealEnemy(ai, soldier, dragH, carried, now)))
                 {
+                    if (dragH != null)
+                    {
+                        dragH.Goap.CasualtyDrag = new CasualtyDragState { NextScanTime = now + 8.0f };
+                        dragH.Goap.DefensiveMedicReturnCoverUntil = now + 12.0f;
+                    }
                     MedicHealingDestination healDest = new MedicHealingDestination(carried, soldier);
                     AiCore.AssignBotCoverOrDestination(ai, soldier, healDest.Cast<AiDestination>(), requestImmediatePath: true);
                 }
@@ -3110,9 +3136,9 @@ namespace EasyRed2HumanAI
 
             if (isMedicCoverDrag)
             {
-                if (rawHarmNow >= 0.28f ||
-                    suppression >= (smokeActive ? 20f : 12f) ||
-                    (ai != null && ai.HasEnemyAndCanFireAtHim) ||
+                if (rawHarmNow >= 0.58f ||
+                    suppression >= (smokeActive ? 34f : 26f) ||
+                    (ai != null && ai.HasEnemyAndCanFireAtHim && visDist <= 24.0f) ||
                     (hasVisibleTarget && visDist <= 24.0f))
                 {
                     return false;

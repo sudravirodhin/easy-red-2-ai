@@ -504,6 +504,13 @@ namespace EasyRed2HumanAI
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Vector3 VecLerp(in Vector3 a, in Vector3 b, float t)
+        {
+            t = Clamp01(t);
+            return Vec3(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static float VecAngle(in Vector3 a, in Vector3 b)
         {
             float denom = MathF.Sqrt((a.x * a.x + a.y * a.y + a.z * a.z) * (b.x * b.x + b.y * b.y + b.z * b.z));
@@ -521,6 +528,24 @@ namespace EasyRed2HumanAI
                 return 0f;
             float cos = Clamp((a.x * b.x + a.z * b.z) / MathF.Sqrt(lenSq), -1f, 1f);
             return MathF.Acos(cos) * Rad2Deg;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static float DeltaAngle(float current, float target)
+        {
+            float d = (target - current) % 360f;
+            if (d < 0f) d += 360f;
+            if (d > 180f) d -= 360f;
+            return d;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Vector3 VecRotateY(in Vector3 v, float degrees)
+        {
+            float rad = degrees * Deg2Rad;
+            float sin = MathF.Sin(rad);
+            float cos = MathF.Cos(rad);
+            return Vec3(v.x * cos + v.z * sin, v.y, -v.x * sin + v.z * cos);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -814,6 +839,7 @@ namespace EasyRed2HumanAI
             public bool DisguiseBlown;
             public float DisguiseClearSince;
             public float NextDisguiseResetProbeTime;
+            public float NextDefenderDoorwayCalloutTime;
         }
 
         internal struct SoldierStanceState
@@ -862,6 +888,7 @@ namespace EasyRed2HumanAI
             public int LastWallSideCheckOctant;
             public float LastWallSideCheckTime;
             public bool LastWallSideExposed;
+            public float PostGrenadeCoverReselectUntil;
         }
 
         internal struct SoldierCombatState
@@ -935,6 +962,12 @@ namespace EasyRed2HumanAI
             public float LastCompletedGrenadeThrowTime;
             public IntPtr AbortedThrowTargetPtr;
             public float AbortedThrowReevalUntil;
+            public float CqbHaltUntil;
+            public IntPtr LastSemiAutoTargetPtr;
+            public float LastSemiAutoShotTime;
+            public byte SemiAutoFollowUpCount;
+            public Vector3 FrozenMeleeFlankDir;
+            public IntPtr FrozenMeleeFlankTargetPtr;
         }
 
         internal struct SoldierGoapState
@@ -967,6 +1000,8 @@ namespace EasyRed2HumanAI
             public Vector3 BailoutWreckPos;
             public float PlayerTankCrewShelterUntil;
             public IntPtr PlayerTankCrewAnchorPlayerPtr;
+            public float NextOwnRecoverLifeTime;
+            public float DefensiveMedicReturnCoverUntil;
         }
 
         internal static void SetBotMoveOverride(SoldierFastHandles h, BotMoveOverrideKind kind, Vector3 dest, float expireTime)
@@ -1163,6 +1198,8 @@ namespace EasyRed2HumanAI
             public FloatingObject CachedFloating;
             public bool FloatingChecked;
             public AudioSource CachedEngineSource;
+            public float LastArmorCombatEventTime;
+            public float LastEnemyArmorSpottedTime;
             public bool EngineSourceChecked;
             public float NextPlaneAudioClipCheckTime;
             public IntPtr CachedAiVehPathPtr;
@@ -1962,6 +1999,10 @@ namespace EasyRed2HumanAI
         private static int _offsetPathStackSize = -1;
         private static int _pathNodeElemSize = -1;
         private static int _pathNodePointRelOffset = -1;
+        private static PropertyInfo _pathCurrentNodeProp;
+        private static PropertyInfo _pathNodePointProp;
+        internal const int FastOffsetsExpectedCount = 16;
+        internal static int FastOffsetsResolvedCount { get; private set; }
         private static int _offsetPhotonViewIsMine = -1;
         private static int _offsetVehicleHasDriverAlive = -1;
         private static int _offsetSquadCurrentTask = -1;
@@ -2015,6 +2056,68 @@ namespace EasyRed2HumanAI
         private static IntPtr _classTurretCommander;
         private static IntPtr _classTurretGun;
         private static IntPtr _classSquad;
+
+        internal static MethodInfo ResolveCoroutineMoveNext(Type declaringType, string nestedNamePrefix, out Type stateMachineType)
+        {
+            stateMachineType = null;
+            if (declaringType == null || string.IsNullOrEmpty(nestedNamePrefix))
+                return null;
+
+            foreach (Type nt in declaringType.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic))
+            {
+                string name = nt.Name;
+                if (name.StartsWith(nestedNamePrefix, StringComparison.Ordinal) &&
+                    name.Length > nestedNamePrefix.Length &&
+                    char.IsDigit(name[nestedNamePrefix.Length]))
+                {
+                    MethodInfo moveNext = nt.GetMethod("MoveNext", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (moveNext != null)
+                    {
+                        stateMachineType = nt;
+                        return moveNext;
+                    }
+                }
+            }
+            return null;
+        }
+
+        internal static IntPtr ResolveIl2CppClassPtr(Type t)
+        {
+            if (t == null)
+                return IntPtr.Zero;
+            try
+            {
+                RuntimeHelpers.RunClassConstructor(t.TypeHandle);
+                Type storeType = typeof(Il2CppClassPointerStore<>).MakeGenericType(t);
+                FieldInfo ptrField = storeType.GetField("NativeClassPtr", BindingFlags.Public | BindingFlags.Static);
+                return ptrField != null ? (IntPtr)ptrField.GetValue(null) : IntPtr.Zero;
+            }
+            catch
+            {
+                return IntPtr.Zero;
+            }
+        }
+
+        internal static int ResolveIl2CppFieldOffset(Type t, string fieldName)
+        {
+            if (t == null || string.IsNullOrEmpty(fieldName))
+                return -1;
+            try
+            {
+                IntPtr classPtr = ResolveIl2CppClassPtr(t);
+                if (classPtr == IntPtr.Zero)
+                    return -1;
+                IntPtr fieldPtr = IL2CPP.GetIl2CppField(classPtr, fieldName);
+                if (fieldPtr == IntPtr.Zero)
+                    return -1;
+                long rawOff = IL2CPP.il2cpp_field_get_offset(fieldPtr);
+                return (rawOff > 0 && rawOff < 0x10000) ? (int)rawOff : -1;
+            }
+            catch
+            {
+                return -1;
+            }
+        }
 
         private static IntPtr ResolveIl2CppClassPtr<T>()
         {
@@ -2075,9 +2178,16 @@ namespace EasyRed2HumanAI
             _offsetSoldierIsReloading = ResolveIl2CppFieldOffset<Soldier>("<IsReloading>k__BackingField");
             _offsetSoldierAiPathRequest = ResolveIl2CppFieldOffset<SoldierAI>("pathRequest");
             _offsetSoldierAiMoveDestination = ResolveIl2CppFieldOffset<SoldierAI>("<MoveDestination>k__BackingField");
+            PropertyInfo pathStackProp = typeof(global::A.d).GetProperty("path", BindingFlags.Public | BindingFlags.Instance);
+            PropertyInfo pathCurNodeProp = typeof(global::A.d).GetProperty("CurrentNode", BindingFlags.Public | BindingFlags.Instance);
+            Type pathStackType = pathStackProp?.PropertyType;
+            Type pathNodeType = pathCurNodeProp?.PropertyType;
+            _pathCurrentNodeProp = pathCurNodeProp;
+            _pathNodePointProp = pathNodeType?.GetProperty("point", BindingFlags.Public | BindingFlags.Instance);
+
             _offsetPathStack = ResolveIl2CppFieldOffset<global::A.d>("path");
-            _offsetPathStackArray = ResolveIl2CppFieldOffset<Il2CppSystem.Collections.Generic.Stack<global::A.g>>("_array");
-            _offsetPathStackSize = ResolveIl2CppFieldOffset<Il2CppSystem.Collections.Generic.Stack<global::A.g>>("_size");
+            _offsetPathStackArray = ResolveIl2CppFieldOffset(pathStackType, "_array");
+            _offsetPathStackSize = ResolveIl2CppFieldOffset(pathStackType, "_size");
             _offsetPhotonViewIsMine = ResolveIl2CppFieldOffset<Photon.Pun.PhotonView>("<IsMine>k__BackingField");
             _offsetVehicleHasDriverAlive = ResolveIl2CppFieldOffset<Vehicle>("<HasDriverAlive>k__BackingField");
             _offsetSquadCurrentTask = ResolveIl2CppFieldOffset<Squad>("currentTask");
@@ -2134,7 +2244,7 @@ namespace EasyRed2HumanAI
 
             try
             {
-                IntPtr agClass = ResolveIl2CppClassPtr<global::A.g>();
+                IntPtr agClass = ResolveIl2CppClassPtr(pathNodeType);
                 if (agClass != IntPtr.Zero)
                 {
                     uint align = 0;
@@ -2179,7 +2289,8 @@ namespace EasyRed2HumanAI
             if (_offsetObjectCachedPtr > 0) fastCount++;
             if (_offsetCreatureLifeTotal > 0) fastCount++;
             if (_offsetPathStackArray > 0 && _pathNodeElemSize > 0) fastCount++;
-            return $"targetDest={Fmt(_offsetSoldierTargetDest)}, visibleTarget={Fmt(_offsetSoldierAiVisibleTarget)}, path={Fmt(_offsetSoldierAiPath)}, vehPath={Fmt(_offsetAiVehiclePath)}, aiVeh={Fmt(_offsetAiVehicleVeh)}, aiPlane={Fmt(_offsetAiPlaneVeh)}, planeTgt={Fmt(_offsetAiPlaneTargetToAttack)}, cachedPtr={Fmt(_offsetObjectCachedPtr)}, life={Fmt(_offsetCreatureLifeTotal)}, fastOffsets={fastCount}/16";
+            FastOffsetsResolvedCount = fastCount;
+            return $"targetDest={Fmt(_offsetSoldierTargetDest)}, visibleTarget={Fmt(_offsetSoldierAiVisibleTarget)}, path={Fmt(_offsetSoldierAiPath)}, vehPath={Fmt(_offsetAiVehiclePath)}, aiVeh={Fmt(_offsetAiVehicleVeh)}, aiPlane={Fmt(_offsetAiPlaneVeh)}, planeTgt={Fmt(_offsetAiPlaneTargetToAttack)}, cachedPtr={Fmt(_offsetObjectCachedPtr)}, life={Fmt(_offsetCreatureLifeTotal)}, fastOffsets={fastCount}/{FastOffsetsExpectedCount}";
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -2386,6 +2497,67 @@ namespace EasyRed2HumanAI
             float z = BitConverter.Int32BitsToSingle(Marshal.ReadInt32(elemPtr + 8));
             point = new Vector3(x, y, z);
             return true;
+        }
+
+        public static bool TryGetCurrentPathNodePoint(global::A.d path, out Vector3 point)
+        {
+            point = VecZero;
+            if (ReferenceEquals(path, null) || path.Pointer == IntPtr.Zero)
+                return false;
+            if (TryGetCurrentPathNodePointFast(path.Pointer, out point))
+                return true;
+            if (_pathCurrentNodeProp != null && _pathNodePointProp != null)
+            {
+                object curNode = _pathCurrentNodeProp.GetValue(path);
+                if (curNode != null)
+                {
+                    point = (Vector3)_pathNodePointProp.GetValue(curNode);
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        public static int CopyPathNodePoints(global::A.d path, Vector3[] dst, int maxNodes)
+        {
+            if (ReferenceEquals(path, null) || path.Pointer == IntPtr.Zero || dst == null || maxNodes <= 0)
+                return 0;
+            int limit = Math.Min(maxNodes, dst.Length);
+            if (!_nativeFieldOffsetsResolved)
+                EnsureNativeFieldOffsetsResolved();
+
+            if (_offsetPathStack > 0 && _offsetPathStackArray > 0 && _offsetPathStackSize > 0 && _pathNodeElemSize > 0 && _pathNodePointRelOffset >= 0)
+            {
+                IntPtr stackPtr = Marshal.ReadIntPtr(path.Pointer + _offsetPathStack);
+                if (stackPtr == IntPtr.Zero)
+                    return 0;
+                int size = Marshal.ReadInt32(stackPtr + _offsetPathStackSize);
+                if (size <= 0)
+                    return 0;
+                IntPtr arrPtr = Marshal.ReadIntPtr(stackPtr + _offsetPathStackArray);
+                if (arrPtr == IntPtr.Zero)
+                    return 0;
+                uint arrLen = IL2CPP.il2cpp_array_length(arrPtr);
+                int count = Math.Min(limit, Math.Min(size, (int)arrLen));
+                int hdr = 4 * IntPtr.Size;
+                for (int k = 0; k < count; k++)
+                {
+                    uint idx = (uint)(size - 1 - k);
+                    if (idx >= arrLen)
+                        break;
+                    IntPtr elemPtr = arrPtr + hdr + (int)idx * _pathNodeElemSize + _pathNodePointRelOffset;
+                    dst[k] = new Vector3(
+                        BitConverter.Int32BitsToSingle(Marshal.ReadInt32(elemPtr)),
+                        BitConverter.Int32BitsToSingle(Marshal.ReadInt32(elemPtr + 4)),
+                        BitConverter.Int32BitsToSingle(Marshal.ReadInt32(elemPtr + 8)));
+                }
+                return count;
+            }
+
+            int fallbackCount = Math.Min(limit, path.NodesCount);
+            for (int k = 0; k < fallbackCount; k++)
+                dst[k] = path.A(k);
+            return fallbackCount;
         }
 
         /// <summary>
@@ -3489,6 +3661,14 @@ namespace EasyRed2HumanAI
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool IsReloadingWithoutBoltFast(Soldier s)
+        {
+            if (ReferenceEquals(s, null) || s.Pointer == IntPtr.Zero)
+                return false;
+            return s.IsReloadingWithoutBoltAction;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool IsChargingFast(SoldierFastHandles h, float now)
         {
             Squad sq = GetCachedSquad(h, now);
@@ -4471,7 +4651,8 @@ namespace EasyRed2HumanAI
 
             if (dtMs > _currentWindowMaxFrameMs)
                 _currentWindowMaxFrameMs = dtMs;
-            if (dtMs > 28.0f)
+            float hitchThresholdMs = ComputeRelativeSpikeThreshold(_baselineFrameDt, 0.028f, 1.45f) * 1000.0f;
+            if (dtMs > hitchThresholdMs)
                 TotalHitchesOver28ms++;
         }
 
@@ -4713,6 +4894,34 @@ namespace EasyRed2HumanAI
             float safeBase = baselineDt > 0.004f ? baselineDt : 0.0167f;
             float scaled = safeBase * spikeScale;
             return scaled > minFloor ? scaled : minFloor;
+        }
+
+        internal static float ComputeDesiredSeqUpdateHz(
+            int aliveCount,
+            int playerCount,
+            float dt,
+            float baselineDt,
+            int targetFrameRate)
+        {
+            if (playerCount >= 4 || aliveCount <= 75)
+                return 0f;
+
+            if (playerCount > 1)
+            {
+                if (dt < 0.0185f)
+                    return Min(120f, aliveCount * 1.15f);
+                if (targetFrameRate > 0 && targetFrameRate <= 45 &&
+                    baselineDt > 0.020f && dt <= 0.0365f && dt <= baselineDt * 1.12f)
+                    return Min(50f, aliveCount * 0.50f);
+                return 0f;
+            }
+
+            if (dt < 0.0175f)
+                return Min(145f, aliveCount * 1.35f);
+            if (targetFrameRate > 0 && targetFrameRate <= 45 &&
+                baselineDt > 0.020f && dt <= 0.0365f && dt <= baselineDt * 1.12f)
+                return Min(60f, aliveCount * 0.60f);
+            return 0f;
         }
 
         private static void UpdateBaselineFrameDtIfNewFrame(int frame, float rawDt)
@@ -6349,7 +6558,13 @@ namespace EasyRed2HumanAI
             bool pacificIsland = isJungleAtoll ||
                                  mapLower.Contains("kwajalein") ||
                                  mapLower.Contains("makin") ||
-                                 mapLower.Contains("roinamur");
+                                 mapLower.Contains("roinamur") ||
+                                 mapLower.Contains("iwo") ||
+                                 locationLower.Contains("iwo") ||
+                                 locationLower.Contains("suribachi") ||
+                                 locationLower.Contains("motoyama") ||
+                                 locationLower.Contains("blackest sands") ||
+                                 locationLower.Contains("hill 362");
             if (pacificIsland && hasJapan &&
                 (isNightStart ||
                  locationLower.Contains("midnight") ||
@@ -6376,6 +6591,7 @@ namespace EasyRed2HumanAI
                 locationLower.Contains("red 1") ||
                 locationLower.Contains("red 2") ||
                 locationLower.Contains("blue 1") ||
+                locationLower.Contains("blackest sands") ||
                 (isBeach && (locationLower.Contains("invasion") || locationLower.Contains("harbor") || locationLower.Contains("harbour"))))
             {
                 return BattleAtmosphereArchetype.AmphibiousBeachhead;
@@ -6495,16 +6711,33 @@ namespace EasyRed2HumanAI
                 string defBat = ((bd.defendersBatalion_id ?? string.Empty) + " " + (bd.defendersBatalion ?? string.Empty)).Trim().ToLowerInvariant();
                 string locDisplay = string.Empty;
                 try { locDisplay = bd.GetLocationName() ?? string.Empty; } catch { }
-                string locLower = (locDisplay + " " + (bd.location_name ?? string.Empty) + " " + (bd.location_name_id ?? string.Empty)).Trim().ToLowerInvariant();
+                string safeSaveId = string.Empty;
+                try { safeSaveId = bd.SaveDataId ?? string.Empty; } catch { }
+                string safeFolder = string.Empty;
+                try { safeFolder = bd.battle_folder ?? string.Empty; } catch { }
+                string battleIdLower = ((bd.battle_id ?? string.Empty) + " " + safeSaveId + " " + safeFolder).Trim().ToLowerInvariant();
+                string locLower = (locDisplay + " " + (bd.location_name ?? string.Empty) + " " + (bd.location_name_id ?? string.Empty) + " " + battleIdLower).Trim().ToLowerInvariant();
                 string mapLower = map.ToString().ToLowerInvariant();
                 bool isNightStart = bd.TimeHH >= 20 || bd.TimeHH <= 5;
+
+                bool isIwoJima = mapLower.Contains("iwo") ||
+                                 locLower.Contains("iwo") ||
+                                 locLower.Contains("suribachi") ||
+                                 locLower.Contains("motoyama") ||
+                                 locLower.Contains("blackest sands") ||
+                                 locLower.Contains("hill 362");
+                bool isIwoBeach = isIwoJima &&
+                                  (locLower.Contains("blackest sands") ||
+                                   locLower.Contains("beach") ||
+                                   locLower.Contains("landing"));
 
                 bool isBeach = map == Gamemap.Normandy ||
                                map == Gamemap.Kwajalein ||
                                map == Gamemap.RoiNamur ||
                                map == Gamemap.Makin ||
                                map == Gamemap.Anzio ||
-                               map == Gamemap.Kos;
+                               map == Gamemap.Kos ||
+                               isIwoBeach;
 
                 bool isDesert = map == Gamemap.TunisiaNorth ||
                                 map == Gamemap.TunisiaSouth ||
@@ -6527,7 +6760,12 @@ namespace EasyRed2HumanAI
                                     locLower.Contains("summit") ||
                                     locLower.Contains("hill") ||
                                     locLower.Contains("takrouna") ||
-                                    locLower.Contains("snakeshead");
+                                    locLower.Contains("snakeshead") ||
+                                    (isIwoJima && !isIwoBeach &&
+                                     (locLower.Contains("suribachi") ||
+                                      locLower.Contains("362") ||
+                                      locLower.Contains("hills") ||
+                                      locLower.Contains("quarry")));
 
                 BattleAtmosphereArchetype atmosphere = ResolveBattleAtmosphere(
                     mapLower,
@@ -7977,12 +8215,14 @@ namespace EasyRed2HumanAI
         private static Il2CppSystem.Collections.Generic.List<Creature> _cachedAliveCreaturesList;
         private static float _nextAliveCreaturesListRefreshTime;
         private static float _extraSeqTickCredit;
+        private static int _cachedTargetFrameRate = -1;
 
         internal static void ClearAliveCreaturesCache()
         {
             _cachedAliveCreaturesList = null;
             _nextAliveCreaturesListRefreshTime = 0f;
             _extraSeqTickCredit = 0f;
+            _cachedTargetFrameRate = -1;
             _localPlayerCacheFrame = -1;
             _cachedLocalPlayerState = default;
         }
@@ -8031,6 +8271,7 @@ namespace EasyRed2HumanAI
                         uNow < _nextAliveCreaturesListRefreshTime - 2.0f)
                     {
                         _cachedAliveCreaturesList = Creature.aliveCreatures;
+                        _cachedTargetFrameRate = Application.targetFrameRate;
                         _nextAliveCreaturesListRefreshTime = uNow + 0.50f;
                     }
 
@@ -8042,29 +8283,10 @@ namespace EasyRed2HumanAI
                     if (count <= 1)
                         return;
 
-                    float desiredTotalHz;
-                    int maxScanSteps;
-
-                    if (players >= 4)
-                    {
-                        // Large multiplayer lobby (4-10+ players): strictly 1 active foot tick per frame
-                        // so Photon outgoing serialization queues never contend with player ping.
-                        desiredTotalHz = 0f;
-                        maxScanSteps = MinInt(count - 1, 2);
-                    }
-                    else if (players > 1)
-                    {
-                        // Small Co-op session (2-3 players): cap total tick throughput around ~120 Hz on smooth frames.
-                        desiredTotalHz = (count > 75 && dt < 0.0185f) ? Min(120f, count * 1.15f) : 0f;
-                        maxScanSteps = MinInt(count - 1, 3);
-                    }
-                    else
-                    {
-                        // Singleplayer: cap total tick throughput around ~145 Hz so high-FPS machines (150-240 FPS)
-                        // do not double up redundant SequentialUpdate ticks while 60 FPS retains full responsiveness.
-                        desiredTotalHz = (count > 75 && dt < 0.0175f) ? Min(145f, count * 1.35f) : 0f;
-                        maxScanSteps = MinInt(count - 1, 4);
-                    }
+                    float desiredTotalHz = ComputeDesiredSeqUpdateHz(count, players, dt, _baselineFrameDt, _cachedTargetFrameRate);
+                    int maxScanSteps = players >= 4
+                        ? MinInt(count - 1, 2)
+                        : (players > 1 ? MinInt(count - 1, 3) : MinInt(count - 1, 4));
 
                     float vanillaHz = dt > 0.001f ? (1.0f / dt) : 1000f;
                     if (desiredTotalHz > vanillaHz)

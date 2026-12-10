@@ -53,8 +53,14 @@ namespace EasyRed2HumanAI
         private static string _lastLeftFacStr;
         private static string _lastRightFacStr;
 
+        private static int _spectatorModeCacheFrame = -1;
+        private static bool _cachedSpectatorActive;
+        private static bool _cachedSpectatorFreeCamera;
+        private static bool _cachedSpectatorCanShowOverlays;
+
         private static void ResetObjectiveBarFactionState()
         {
+            _spectatorModeCacheFrame = -1;
             _cachedMissionStatusGuiPtr = IntPtr.Zero;
             _lastAppliedLabelsMirrored = false;
             _nextMissionStatusLabelCheckTime = 0f;
@@ -108,37 +114,49 @@ namespace EasyRed2HumanAI
 
         internal static bool IsSpectatorCameraModeActive(out bool isFreeCamera, out bool canShowOverlays)
         {
+            int frame = AiCore.FastFrameCount;
+            if (frame == _spectatorModeCacheFrame)
+            {
+                isFreeCamera = _cachedSpectatorFreeCamera;
+                canShowOverlays = _cachedSpectatorCanShowOverlays;
+                return _cachedSpectatorActive;
+            }
+
             isFreeCamera = false;
             canShowOverlays = false;
+            bool active = false;
 
             try
             {
                 AiCore.GetCachedSystemUiSettings(out bool enableGui, out _);
-                if (!enableGui)
+                if (enableGui)
                 {
-                    return false;
-                }
-
-                if (CinematicCameraGUI.instance != null && CinematicCameraGUI.cinematicCameraEnabled)
-                {
-                    isFreeCamera = true;
-                    canShowOverlays = !RespawnPanel.GUIenabled;
-                    return true;
-                }
-
-                AiCore.LocalPlayerFastHandles lp = AiCore.GetCachedLocalPlayerHandles();
-                if (!lp.HasPlayer &&
-                    CameraDirector.Instance != null &&
-                    CameraDirector.Instance.isActiveAndEnabled)
-                {
-                    isFreeCamera = false;
-                    canShowOverlays = !RespawnPanel.GUIenabled;
-                    return true;
+                    if (AiCore.IsUnityAlive(CinematicCameraGUI.instance) && CinematicCameraGUI.cinematicCameraEnabled)
+                    {
+                        isFreeCamera = true;
+                        canShowOverlays = !RespawnPanel.GUIenabled;
+                        active = true;
+                    }
+                    else
+                    {
+                        AiCore.LocalPlayerFastHandles lp = AiCore.GetCachedLocalPlayerHandles();
+                        if (!lp.HasPlayer &&
+                            AiCore.FastActiveAndEnabled(CameraDirector.Instance))
+                        {
+                            isFreeCamera = false;
+                            canShowOverlays = !RespawnPanel.GUIenabled;
+                            active = true;
+                        }
+                    }
                 }
             }
             catch { }
 
-            return false;
+            _spectatorModeCacheFrame = frame;
+            _cachedSpectatorActive = active;
+            _cachedSpectatorFreeCamera = isFreeCamera;
+            _cachedSpectatorCanShowOverlays = canShowOverlays;
+            return active;
         }
 
         public static void MaintainSpectatorHudVisibility()
@@ -219,19 +237,19 @@ namespace EasyRed2HumanAI
 
         private static void RebuildObjectiveBarLayout(MissionStatusGUI gui)
         {
-            if (gui == null)
+            if (!AiCore.IsUnityAlive(gui))
                 return;
 
-            if (gui.mainRow != null)
+            if (AiCore.IsUnityAlive(gui.mainRow))
             {
                 RectTransform mainRowRt = gui.mainRow.GetComponent<RectTransform>();
-                if (mainRowRt != null)
+                if (AiCore.IsUnityAlive(mainRowRt))
                     LayoutRebuilder.ForceRebuildLayoutImmediate(mainRowRt);
             }
-            if (gui.panel != null)
+            if (AiCore.IsUnityAlive(gui.panel))
             {
                 RectTransform panelRt = gui.panel.GetComponent<RectTransform>();
-                if (panelRt != null)
+                if (AiCore.IsUnityAlive(panelRt))
                     LayoutRebuilder.ForceRebuildLayoutImmediate(panelRt);
             }
         }
@@ -252,18 +270,18 @@ namespace EasyRed2HumanAI
 
         private static void UpdateMissionStatusFactionLabels(MissionStatusGUI gui)
         {
-            if (gui == null || gui.Pointer == IntPtr.Zero || gui.mainRow == null)
+            if (!AiCore.IsUnityAlive(gui) || !AiCore.IsUnityAlive(gui.mainRow))
                 return;
 
             if (!VisionConfig.EnableObjectiveBarFactionNames.Value)
             {
                 bool changedOff = false;
-                if (_leftFactionTextGo != null && _leftFactionTextGo.activeSelf)
+                if (AiCore.FastActiveSelf(_leftFactionTextGo))
                 {
                     _leftFactionTextGo.SetActive(false);
                     changedOff = true;
                 }
-                if (_rightFactionTextGo != null && _rightFactionTextGo.activeSelf)
+                if (AiCore.FastActiveSelf(_rightFactionTextGo))
                 {
                     _rightFactionTextGo.SetActive(false);
                     changedOff = true;
@@ -282,7 +300,7 @@ namespace EasyRed2HumanAI
             _nextMissionStatusLabelCheckTime = unscaledNow + 0.50f;
             _lastAppliedLabelsMirrored = mirroredNow;
 
-            if (gui.flagInvaders == null || gui.flagDefenders == null)
+            if (!AiCore.IsUnityAlive(gui.flagInvaders) || !AiCore.IsUnityAlive(gui.flagDefenders))
                 return;
 
             BattleData bd = BattleManager.GetCurrentBattleData();
@@ -320,10 +338,10 @@ namespace EasyRed2HumanAI
             bool layoutDirty = false;
 
             if (_cachedMissionStatusGuiPtr != gui.Pointer ||
-                _leftFactionText == null ||
-                _rightFactionText == null ||
-                _leftFactionTextGo == null ||
-                _rightFactionTextGo == null)
+                !AiCore.IsUnityAlive(_leftFactionText) ||
+                !AiCore.IsUnityAlive(_rightFactionText) ||
+                !AiCore.IsUnityAlive(_leftFactionTextGo) ||
+                !AiCore.IsUnityAlive(_rightFactionTextGo))
             {
                 _cachedMissionStatusGuiPtr = gui.Pointer;
                 _lastLeftFacStr = null;
@@ -349,21 +367,30 @@ namespace EasyRed2HumanAI
 
             // Keep BH_FactionLeft immediately before flag_invaders (and after sibling 0 'bg' so it renders above the bar)
             int flagInvIdx = gui.flagInvaders.transform.GetSiblingIndex();
-            int leftIdx = _leftFactionTextGo.transform.GetSiblingIndex();
+            Transform leftTr = _leftFactionTextGo.transform;
+            int leftIdx = leftTr.GetSiblingIndex();
             int desiredLeftIdx = leftIdx < flagInvIdx ? flagInvIdx - 1 : flagInvIdx;
-            if (mainRowTr.childCount > 0 && mainRowTr.GetChild(0) != _leftFactionTextGo.transform && flagInvIdx > 0 && desiredLeftIdx < 1)
-                desiredLeftIdx = 1;
+            if (mainRowTr.childCount > 0)
+            {
+                Transform child0 = mainRowTr.GetChild(0);
+                if (!AiCore.IsUnityAlive(child0) || child0.Pointer != leftTr.Pointer)
+                {
+                    if (flagInvIdx > 0 && desiredLeftIdx < 1)
+                        desiredLeftIdx = 1;
+                }
+            }
             if (leftIdx != desiredLeftIdx)
             {
-                _leftFactionTextGo.transform.SetSiblingIndex(desiredLeftIdx);
+                leftTr.SetSiblingIndex(desiredLeftIdx);
                 layoutDirty = true;
             }
 
             // Keep BH_FactionRight as the last child in mainRow (immediately after flag_defenders)
             int lastIdx = mainRowTr.childCount - 1;
-            if (_rightFactionTextGo.transform.GetSiblingIndex() != lastIdx)
+            Transform rightTr = _rightFactionTextGo.transform;
+            if (rightTr.GetSiblingIndex() != lastIdx)
             {
-                _rightFactionTextGo.transform.SetAsLastSibling();
+                rightTr.SetAsLastSibling();
                 layoutDirty = true;
             }
 
@@ -384,23 +411,23 @@ namespace EasyRed2HumanAI
 
             bool showLeft = !string.IsNullOrEmpty(leftFormatted);
             bool showRight = !string.IsNullOrEmpty(rightFormatted);
-            if (_leftFactionTextGo.activeSelf != showLeft)
+            if (AiCore.FastActiveSelf(_leftFactionTextGo) != showLeft)
             {
                 _leftFactionTextGo.SetActive(showLeft);
                 layoutDirty = true;
             }
-            if (_rightFactionTextGo.activeSelf != showRight)
+            if (AiCore.FastActiveSelf(_rightFactionTextGo) != showRight)
             {
                 _rightFactionTextGo.SetActive(showRight);
                 layoutDirty = true;
             }
 
-            if (showLeft && _leftAppliedPrefW <= 0f && _leftFactionLayout != null)
+            if (showLeft && _leftAppliedPrefW <= 0f && AiCore.IsUnityAlive(_leftFactionLayout))
             {
                 float w = _leftFactionText.preferredWidth;
                 if (w > 1f)
                 {
-                    _leftAppliedPrefW = Mathf.Ceil(w) + 6f;
+                    _leftAppliedPrefW = MathF.Ceiling(w) + 6f;
                     _leftFactionLayout.preferredWidth = _leftAppliedPrefW;
                     layoutDirty = true;
                 }
@@ -409,12 +436,12 @@ namespace EasyRed2HumanAI
                     _leftFactionLayout.preferredWidth = -1f;
                 }
             }
-            if (showRight && _rightAppliedPrefW <= 0f && _rightFactionLayout != null)
+            if (showRight && _rightAppliedPrefW <= 0f && AiCore.IsUnityAlive(_rightFactionLayout))
             {
                 float w = _rightFactionText.preferredWidth;
                 if (w > 1f)
                 {
-                    _rightAppliedPrefW = Mathf.Ceil(w) + 6f;
+                    _rightAppliedPrefW = MathF.Ceiling(w) + 6f;
                     _rightFactionLayout.preferredWidth = _rightAppliedPrefW;
                     layoutDirty = true;
                 }
@@ -439,6 +466,7 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
+                    _spectatorModeCacheFrame = -1;
                     _lastNormalizedFreeCamLockonPtr = IntPtr.Zero;
                     MaintainSpectatorHudVisibility();
                     if (!VisionConfig.EnableMod.Value)
@@ -479,6 +507,7 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
+                    _spectatorModeCacheFrame = -1;
                     _lastNormalizedFreeCamLockonPtr = IntPtr.Zero;
                     if (!VisionConfig.EnableMod.Value)
                         return;
@@ -537,7 +566,8 @@ namespace EasyRed2HumanAI
                     Transform curLock = CinematicCameraController.lockonTarget;
                     if (curLock == null || curLock.Pointer == IntPtr.Zero)
                     {
-                        _lastNormalizedFreeCamLockonPtr = IntPtr.Zero;
+                        _spectatorModeCacheFrame = -1;
+                    _lastNormalizedFreeCamLockonPtr = IntPtr.Zero;
                         return;
                     }
 
@@ -829,115 +859,143 @@ namespace EasyRed2HumanAI
 
         // Native MissionStatusGUI.LateUpdate (0x1804AB520) sets guiEnabled = false (skipping RefreshData) whenever
         // ControlledCharacter == null, and unconditionally calls panel.SetActive(false) whenever cinematicCameraEnabled
-        // is true! Keep the Objective Bar live at 4 Hz in Free Cam & Auto-Spectator (unless CleanCinema is selected)
-        // and maintain formatted Left/Right Faction + Side labels across all mission types.
+        // is true! In Spectator/Free-Cam, handle the Objective Bar directly in Prefix and return false so vanilla
+        // cannot toggle panel.SetActive(false) every frame (eliminates 250 Hz Unity Canvas rebuild thrashing).
         [HarmonyPatch(typeof(MissionStatusGUI), nameof(MissionStatusGUI.LateUpdate))]
         public static class MissionStatusGUI_LateUpdate_Patch
         {
-            public static void Postfix(MissionStatusGUI __instance)
+            public static bool Prefix(MissionStatusGUI __instance)
             {
+                if (!IsSpectatorCameraModeActive(out _, out bool canShowOverlays) ||
+                    Pause.isPaused ||
+                    InventoryPanel.isOpen)
+                {
+                    return true;
+                }
+
                 long profStart = HitchProfiler.BeginModScope();
                 try
                 {
-                    bool modEnabled = VisionConfig.EnableMod.Value;
-                    bool isSpectator = IsSpectatorCameraModeActive(out _, out bool canShowOverlays);
-                    if (!modEnabled && !isSpectator)
-                    {
-                        return;
-                    }
-
-                    if (!AiCore.IsUnityAlive(__instance))
-                    {
-                        return;
-                    }
+                    if (!AiCore.IsUnityAlive(__instance) || !AiCore.IsUnityAlive(__instance.panel))
+                        return false;
 
                     bool mirroredNow = __instance.flagsMirrored;
                     _lastMissionStatusFlagsMirrored = mirroredNow;
 
-                    if (!isSpectator)
+                    bool showSpecBar = canShowOverlays &&
+                                       VisionConfig.EnableSpectatorHudRetention.Value &&
+                                       ActiveSpectatorHudMode != SpectatorTacticalHudMode.CleanCinema;
+                    if (!showSpecBar)
                     {
                         if (AiCore.FastActiveSelf(__instance.panel))
-                        {
-                            bool needLabels = VisionConfig.EnableObjectiveBarFactionNames.Value
-                                ? !ShouldSkipMissionStatusFactionLabelUpdate(__instance, mirroredNow, AiCore.FastUnscaledTime)
-                                : (AiCore.FastActiveSelf(_leftFactionTextGo) || AiCore.FastActiveSelf(_rightFactionTextGo));
-                            if (needLabels)
-                                UpdateMissionStatusFactionLabels(__instance);
-                        }
-                        return;
+                            __instance.panel.SetActive(false);
+                        return false;
                     }
 
-                    if (!AiCore.IsUnityAlive(__instance.panel))
+                    bool panelWasActivated = false;
+                    if (!AiCore.FastActiveSelf(__instance.panel))
                     {
-                        return;
+                        __instance.panel.SetActive(true);
+                        panelWasActivated = true;
                     }
 
+                    float now = AiCore.FastUnscaledTime;
+                    bool didRefresh = false;
+                    if (now >= _nextSpectatorMissionRefreshTime || now + 5.0f < _nextSpectatorMissionRefreshTime)
                     {
-                        bool showSpecBar = canShowOverlays &&
-                                           VisionConfig.EnableSpectatorHudRetention.Value &&
-                                           ActiveSpectatorHudMode != SpectatorTacticalHudMode.CleanCinema;
-                        if (!showSpecBar)
+                        _nextSpectatorMissionRefreshTime = now + 0.25f;
+                        __instance.RefreshData();
+                        didRefresh = true;
+                    }
+
+                    bool luaMaster = MissionStatusGUI.lua_masterEnabled;
+                    bool luaVersionChanged = luaMaster && __instance.appliedLuaVersion != MissionStatusGUI.lua_version;
+                    if (didRefresh || panelWasActivated || luaVersionChanged)
+                    {
+                        bool showMainRow = !luaMaster || MissionStatusGUI.lua_vanillaBar;
+                        if (AiCore.IsUnityAlive(__instance.mainRow) && AiCore.FastActiveSelf(__instance.mainRow) != showMainRow)
+                            __instance.mainRow.SetActive(showMainRow);
+
+                        bool hasLuaFields = luaMaster && MissionStatusGUI.lua_fields != null && MissionStatusGUI.lua_fields.Count > 0;
+                        if (AiCore.IsUnityAlive(__instance.fieldsRow) && AiCore.FastActiveSelf(__instance.fieldsRow) != hasLuaFields)
+                            __instance.fieldsRow.SetActive(hasLuaFields);
+                        if (AiCore.IsUnityAlive(__instance.fieldsRowRight) && AiCore.FastActiveSelf(__instance.fieldsRowRight) != hasLuaFields)
+                            __instance.fieldsRowRight.SetActive(hasLuaFields);
+
+                        if (luaVersionChanged)
                         {
-                            if (AiCore.FastActiveSelf(__instance.panel))
-                                __instance.panel.SetActive(false);
-                            return;
+                            __instance.appliedLuaVersion = MissionStatusGUI.lua_version;
+                            __instance.ApplyLuaFields();
                         }
+                    }
 
-                        if (!__instance.guiEnabled || CinematicCameraGUI.cinematicCameraEnabled)
+                    var slots = __instance.objSlots;
+                    if (slots != null)
+                    {
+                        float step = AiCore.Max(0.005f, AiCore.FastUnscaledDeltaTime * 2.5f);
+                        int sLen = slots.Count;
+                        for (int i = 0; i < sLen; i++)
                         {
-                            float now = AiCore.FastUnscaledTime;
-                            if (now >= _nextSpectatorMissionRefreshTime || now + 5.0f < _nextSpectatorMissionRefreshTime)
+                            var slot = slots[i];
+                            if (slot != null && AiCore.FastActiveSelf(slot.go) && AiCore.IsUnityAlive(slot.fill))
                             {
-                                _nextSpectatorMissionRefreshTime = now + 0.25f;
-                                __instance.RefreshData();
-                            }
-
-                            bool luaMaster = MissionStatusGUI.lua_masterEnabled;
-                            bool showMainRow = !luaMaster || MissionStatusGUI.lua_vanillaBar;
-                            if (AiCore.IsUnityAlive(__instance.mainRow) && AiCore.FastActiveSelf(__instance.mainRow) != showMainRow)
-                                __instance.mainRow.SetActive(showMainRow);
-
-                            bool hasLuaFields = luaMaster && MissionStatusGUI.lua_fields != null && MissionStatusGUI.lua_fields.Count > 0;
-                            if (AiCore.IsUnityAlive(__instance.fieldsRow) && AiCore.FastActiveSelf(__instance.fieldsRow) != hasLuaFields)
-                                __instance.fieldsRow.SetActive(hasLuaFields);
-                            if (AiCore.IsUnityAlive(__instance.fieldsRowRight) && AiCore.FastActiveSelf(__instance.fieldsRowRight) != hasLuaFields)
-                                __instance.fieldsRowRight.SetActive(hasLuaFields);
-
-                            if (luaMaster && __instance.appliedLuaVersion != MissionStatusGUI.lua_version)
-                            {
-                                __instance.appliedLuaVersion = MissionStatusGUI.lua_version;
-                                __instance.ApplyLuaFields();
-                            }
-
-                            var slots = __instance.objSlots;
-                            if (slots != null)
-                            {
-                                float step = AiCore.Max(0.005f, AiCore.FastUnscaledDeltaTime * 2.5f);
-                                int sLen = slots.Count;
-                                for (int i = 0; i < sLen; i++)
+                                float curFill = slot.fill.fillAmount;
+                                float tgtFill = slot.targetFill;
+                                float diff = tgtFill - curFill;
+                                if (AiCore.Abs(diff) > 0.0005f)
                                 {
-                                    var slot = slots[i];
-                                    if (slot != null && AiCore.FastActiveSelf(slot.go) && AiCore.IsUnityAlive(slot.fill))
-                                    {
-                                        slot.fill.fillAmount = Mathf.MoveTowards(slot.fill.fillAmount, slot.targetFill, step);
-                                    }
+                                    slot.fill.fillAmount = AiCore.Abs(diff) <= step
+                                        ? tgtFill
+                                        : curFill + (diff > 0f ? step : -step);
                                 }
                             }
                         }
+                    }
 
-                        if (!AiCore.FastActiveSelf(__instance.panel))
-                            __instance.panel.SetActive(true);
-
+                    if (panelWasActivated || didRefresh)
+                    {
                         if (AiCore.IsUnityAlive(__instance.panelGroup) && __instance.panelGroup.alpha < 0.90f)
                             __instance.panelGroup.alpha = 0.95f;
                     }
 
-                    if ((modEnabled || isSpectator) && AiCore.FastActiveSelf(__instance.panel))
+                    bool needSpecLabels = VisionConfig.EnableObjectiveBarFactionNames.Value
+                        ? !ShouldSkipMissionStatusFactionLabelUpdate(__instance, mirroredNow, now)
+                        : (AiCore.FastActiveSelf(_leftFactionTextGo) || AiCore.FastActiveSelf(_rightFactionTextGo));
+                    if (needSpecLabels)
+                        UpdateMissionStatusFactionLabels(__instance);
+
+                    return false;
+                }
+                catch
+                {
+                    return true;
+                }
+                finally
+                {
+                    HitchProfiler.EndModScope(HitchBucket.UiMarkers, profStart);
+                }
+            }
+
+            public static void Postfix(MissionStatusGUI __instance)
+            {
+                if (!VisionConfig.EnableMod.Value || IsSpectatorCameraModeActive(out _, out _))
+                    return;
+
+                long profStart = HitchProfiler.BeginModScope();
+                try
+                {
+                    if (!AiCore.IsUnityAlive(__instance))
+                        return;
+
+                    bool mirroredNow = __instance.flagsMirrored;
+                    _lastMissionStatusFlagsMirrored = mirroredNow;
+
+                    if (AiCore.FastActiveSelf(__instance.panel))
                     {
-                        bool needSpecLabels = VisionConfig.EnableObjectiveBarFactionNames.Value
+                        bool needLabels = VisionConfig.EnableObjectiveBarFactionNames.Value
                             ? !ShouldSkipMissionStatusFactionLabelUpdate(__instance, mirroredNow, AiCore.FastUnscaledTime)
                             : (AiCore.FastActiveSelf(_leftFactionTextGo) || AiCore.FastActiveSelf(_rightFactionTextGo));
-                        if (needSpecLabels)
+                        if (needLabels)
                             UpdateMissionStatusFactionLabels(__instance);
                     }
                 }
@@ -950,23 +1008,25 @@ namespace EasyRed2HumanAI
         }
 
         // Native ObjectiveGUI.LateUpdate (0x1804BA6B0) hides 3D world objective markers (guiPanel.SetActive(false))
-        // whenever cinematicCameraEnabled is true OR ControlledCharacter == null. Keep public objective markers
-        // (excluding private AI MissionTaskRetreat spheres) live in Free Cam & Auto-Spectator!
+        // whenever cinematicCameraEnabled is true OR ControlledCharacter == null. Handle spectator markers directly
+        // in Prefix and return false so vanilla cannot toggle guiPanel.SetActive(false) every frame!
         [HarmonyPatch(typeof(ObjectiveGUI), nameof(ObjectiveGUI.LateUpdate))]
         public static class ObjectiveGUI_LateUpdate_Patch
         {
-            public static void Postfix(ObjectiveGUI __instance)
+            public static bool Prefix(ObjectiveGUI __instance)
             {
+                if (!IsSpectatorCameraModeActive(out _, out bool canShowOverlays) ||
+                    Pause.isPaused ||
+                    InventoryPanel.isOpen)
+                {
+                    return true;
+                }
+
                 long profStart = HitchProfiler.BeginModScope();
                 try
                 {
-                    if (!IsSpectatorCameraModeActive(out _, out bool canShowOverlays))
-                        return;
-
                     if (!AiCore.IsUnityAlive(__instance) || !AiCore.IsUnityAlive(__instance.guiPanel))
-                    {
-                        return;
-                    }
+                        return false;
 
                     AiCore.GetCachedSystemUiSettings(out _, out bool disable3DMarkers);
                     bool allow3DMarkers = !disable3DMarkers;
@@ -986,7 +1046,7 @@ namespace EasyRed2HumanAI
                     {
                         if (AiCore.FastActiveSelf(__instance.guiPanel))
                             __instance.guiPanel.SetActive(false);
-                        return;
+                        return false;
                     }
 
                     float now = AiCore.FastUnscaledTime;
@@ -1009,8 +1069,12 @@ namespace EasyRed2HumanAI
 
                     __instance.UpdateGUI();
                     __instance.UpdateSmoothing();
+                    return false;
                 }
-                catch { }
+                catch
+                {
+                    return true;
+                }
                 finally
                 {
                     HitchProfiler.EndModScope(HitchBucket.UiMarkers, profStart);

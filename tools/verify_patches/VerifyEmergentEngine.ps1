@@ -175,6 +175,13 @@ $partMissionOv
             if (a.EndsWith("_allies", StringComparison.OrdinalIgnoreCase) && b.EndsWith("_allies", StringComparison.OrdinalIgnoreCase)) return true;
             return a.EndsWith("_axis", StringComparison.OrdinalIgnoreCase) && b.EndsWith("_axis", StringComparison.OrdinalIgnoreCase);
         }
+
+        public static float Abs(float v) => v < 0f ? -v : v;
+        public static float Min(float a, float b) => a < b ? a : b;
+        public static float Max(float a, float b) => a > b ? a : b;
+        public static float Clamp(float v, float mn, float mx) => v < mn ? mn : (v > mx ? mx : v);
+        public static float Clamp01(float v) => v < 0f ? 0f : (v > 1f ? 1f : v);
+        public static float Lerp(float a, float b, float t) => a + (b - a) * Clamp01(t);
     }
 
     public static partial class VeteranAndTacticsPatches
@@ -1558,6 +1565,35 @@ $partB
                 Check("28c. CloseAcousticAlert fires <= 1 per 5.5s under persistent acoustic threat",
                     acFires <= 11 && minAcGap >= 5.49f,
                     $"fires={acFires}/60s, minGap={minAcGap:F2}s");
+
+                // 29. Defensive Medic Tier (#5 Workstream B): heavy fire holds cover, light exterior fire drags first, smoke/interior revives directly
+                var medHoldHeavy = EmergentEngine.EvaluateDefensiveMedicTier(
+                    injuredInOpen: true, smokeActive: false, hasVisibleCloseEnemy: true,
+                    medicHarmNow: 0.74f, patientProjectedHarm: 0.78f, medicSuppression: 28f,
+                    canDragCandidate: true, alreadyCarryingBody: false);
+                var medDragExterior = EmergentEngine.EvaluateDefensiveMedicTier(
+                    injuredInOpen: true, smokeActive: false, hasVisibleCloseEnemy: false,
+                    medicHarmNow: 0.36f, patientProjectedHarm: 0.40f, medicSuppression: 8f,
+                    canDragCandidate: true, alreadyCarryingBody: false);
+                var medDirectSmoke = EmergentEngine.EvaluateDefensiveMedicTier(
+                    injuredInOpen: true, smokeActive: true, hasVisibleCloseEnemy: false,
+                    medicHarmNow: 0.25f, patientProjectedHarm: 0.30f, medicSuppression: 6f,
+                    canDragCandidate: true, alreadyCarryingBody: false);
+                var medDirectInterior = EmergentEngine.EvaluateDefensiveMedicTier(
+                    injuredInOpen: false, smokeActive: false, hasVisibleCloseEnemy: false,
+                    medicHarmNow: 0.15f, patientProjectedHarm: 0.12f, medicSuppression: 0f,
+                    canDragCandidate: false, alreadyCarryingBody: false);
+                var medCarrying = EmergentEngine.EvaluateDefensiveMedicTier(
+                    injuredInOpen: true, smokeActive: false, hasVisibleCloseEnemy: false,
+                    medicHarmNow: 0.36f, patientProjectedHarm: 0.40f, medicSuppression: 8f,
+                    canDragCandidate: true, alreadyCarryingBody: true);
+                Check("29. Defensive Medic 3-Tier triage (heavy fire holds cover, light open fire drags, smoke/interior revives directly, carried stays in drag chain)",
+                    medHoldHeavy == EmergentEngine.DefensiveMedicTier.HoldCoverAbort &&
+                    medDragExterior == EmergentEngine.DefensiveMedicTier.DragToCoverThenRevive &&
+                    medDirectSmoke == EmergentEngine.DefensiveMedicTier.DirectReviveInPlace &&
+                    medDirectInterior == EmergentEngine.DefensiveMedicTier.DirectReviveInPlace &&
+                    medCarrying == EmergentEngine.DefensiveMedicTier.DragToCoverThenRevive,
+                    $"heavy={medHoldHeavy}, ext={medDragExterior}, smoke={medDirectSmoke}, int={medDirectInterior}, carry={medCarrying}");
             }
             finally
             {

@@ -2154,14 +2154,13 @@ namespace EasyRed2HumanAI
                     if (!VisionConfig.EnableMod.Value ||
                         !VisionConfig.EnableCoopAirborneSpawnFix.Value ||
                         !Photon.Pun.PhotonNetwork.InRoom ||
-                        __instance == null ||
-                        __instance.Pointer == IntPtr.Zero)
+                        !AiCore.IsUnityAlive(__instance))
                     {
                         return true;
                     }
 
                     Vehicle veh = __instance.vehicle;
-                    VehiclePlane vp = veh != null ? veh.TryCast<VehiclePlane>() : null;
+                    VehiclePlane vp = AiCore.IsUnityAlive(veh) ? veh.TryCast<VehiclePlane>() : null;
                     if (!IsRemotePilotedPlane(vp))
                         return true;
 
@@ -2169,35 +2168,37 @@ namespace EasyRed2HumanAI
                     if (vh == null || !vh.HasRemotePlaneSync)
                         return false;
 
-                    float dt = Time.deltaTime;
+                    float dt = AiCore.FastDeltaTime;
                     if (dt <= 0f)
                         return false;
 
-                    float age = Mathf.Clamp(Time.time - vh.RemotePlaneSyncReceivedAt, 0f, 0.35f);
+                    float age = AiCore.Clamp(AiCore.FastTime - vh.RemotePlaneSyncReceivedAt, 0f, 0.35f);
                     Vector3 vel = vh.RemotePlaneSyncVel;
-                    Vector3 extrap = vel * age;
+                    Vector3 extrap = AiCore.VecScale(in vel, age);
                     if (vel.y < -2.0f)
-                        extrap.y = vel.y * Mathf.Min(age, 0.20f);
+                        extrap.y = vel.y * AiCore.Min(age, 0.20f);
 
-                    Vector3 targetPos = vh.RemotePlaneSyncPos + extrap;
+                    Vector3 targetPos = AiCore.VecAdd(in vh.RemotePlaneSyncPos, in extrap);
                     Quaternion targetRot = vh.RemotePlaneSyncRot;
 
-                    Transform tr = vp.transform;
-                    if (tr != null)
+                    Transform tr = AiCore.IsUnityAlive(vh.Tr) ? vh.Tr : vp.transform;
+                    if (AiCore.IsUnityAlive(tr))
                     {
-                        if ((targetPos - tr.position).sqrMagnitude > 85f * 85f)
+                        tr.GetPositionAndRotation(out Vector3 curPos, out Quaternion curRot);
+                        if (AiCore.VecDistSq(in targetPos, in curPos) > 85f * 85f)
                         {
                             tr.SetPositionAndRotation(targetPos, targetRot);
                         }
                         else
                         {
-                            tr.position = Vector3.Lerp(tr.position, targetPos, 1f - Mathf.Exp(-12f * dt));
-                            tr.rotation = Quaternion.Slerp(tr.rotation, targetRot, 1f - Mathf.Exp(-14f * dt));
+                            tr.SetPositionAndRotation(
+                                AiCore.VecLerp(in curPos, in targetPos, 1f - MathF.Exp(-12f * dt)),
+                                Quaternion.Slerp(curRot, targetRot, 1f - MathF.Exp(-14f * dt)));
                         }
                     }
 
                     Rigidbody rb = vp.rb;
-                    if (rb != null)
+                    if (AiCore.IsUnityAlive(rb))
                     {
                         if (rb.useGravity)
                             rb.useGravity = false;
@@ -2205,8 +2206,9 @@ namespace EasyRed2HumanAI
                         if (!rb.isKinematic)
                         {
                             rb.velocity = vel;
-                            if (rb.angularVelocity.sqrMagnitude > 0.0001f)
-                                rb.angularVelocity = Vector3.zero;
+                            Vector3 angVel = rb.angularVelocity;
+                            if (AiCore.VecSqrMag(in angVel) > 0.0001f)
+                                rb.angularVelocity = AiCore.VecZero;
                         }
                     }
 

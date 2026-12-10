@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text;
 using BepInEx;
 using BepInEx.Configuration;
@@ -25,9 +26,11 @@ namespace EasyRed2HumanAI
         private static bool _revealMapPickerSpoilers;
         private static int _activeConfigTab;
         private static Texture2D _cachedWhiteTex;
+        private static readonly Color _colorWhite = new Color(1f, 1f, 1f, 1f);
         private static int _lastHotkeyPollFrame = -1;
         private static int _lastHotkeyActionFrame = -1;
         private static int _lastBattleOnGuiFrame = -1;
+        private static bool _unityInputUnavailable;
         internal static MpTransitionBannerBehaviour _uiHostInstance;
         private static bool _uiHostInitAttempted;
 
@@ -288,17 +291,45 @@ namespace EasyRed2HumanAI
             }
         }
 
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool TryUnityInputGetKeyDown(KeyCode key)
+        {
+            var input = UnityInput.Current;
+            return input != null && input.GetKeyDown(key);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool TryUnityInputAnyShiftHeld()
+        {
+            var input = UnityInput.Current;
+            return input != null && (input.GetKey(KeyCode.LeftShift) || input.GetKey(KeyCode.RightShift));
+        }
+
         private static bool IsHotkeyDown(KeyCode key)
         {
             if (key == KeyCode.None)
                 return false;
-            try
+            if (!_unityInputUnavailable)
             {
-                var input = UnityInput.Current;
-                if (input != null && input.GetKeyDown(key))
-                    return true;
+                try
+                {
+                    if (TryUnityInputGetKeyDown(key))
+                        return true;
+                }
+                catch (TypeLoadException)
+                {
+                    _unityInputUnavailable = true;
+                }
+                catch (MissingMethodException)
+                {
+                    _unityInputUnavailable = true;
+                }
+                catch (MissingMemberException)
+                {
+                    _unityInputUnavailable = true;
+                }
+                catch { }
             }
-            catch { }
             try
             {
                 if (UnityEngine.Input.GetKeyDown(key))
@@ -310,13 +341,27 @@ namespace EasyRed2HumanAI
 
         private static bool IsAnyShiftHeld()
         {
-            try
+            if (!_unityInputUnavailable)
             {
-                var input = UnityInput.Current;
-                if (input != null && (input.GetKey(KeyCode.LeftShift) || input.GetKey(KeyCode.RightShift)))
-                    return true;
+                try
+                {
+                    if (TryUnityInputAnyShiftHeld())
+                        return true;
+                }
+                catch (TypeLoadException)
+                {
+                    _unityInputUnavailable = true;
+                }
+                catch (MissingMethodException)
+                {
+                    _unityInputUnavailable = true;
+                }
+                catch (MissingMemberException)
+                {
+                    _unityInputUnavailable = true;
+                }
+                catch { }
             }
-            catch { }
             try
             {
                 if (UnityEngine.Input.GetKey(KeyCode.LeftShift) || UnityEngine.Input.GetKey(KeyCode.RightShift))
@@ -325,6 +370,13 @@ namespace EasyRed2HumanAI
             catch { }
             return TryIsInputSystemKey(KeyCode.LeftShift, requireJustPressed: false) ||
                    TryIsInputSystemKey(KeyCode.RightShift, requireJustPressed: false);
+        }
+
+        internal static bool ShouldAllowDebugHotkey(KeyCode key, bool enableDebugHotkeys)
+        {
+            if (key == KeyCode.F8 || key == KeyCode.F9 || key == KeyCode.F10)
+                return enableDebugHotkeys;
+            return true;
         }
 
         internal static bool ShouldAcceptHotkeyDispatch(int currentFrame, int lastHandledFrame)
@@ -440,6 +492,10 @@ namespace EasyRed2HumanAI
                 _lastHotkeyActionFrame = frame;
                 return true;
             }
+
+            bool debugHotkeysEnabled = VisionConfig.EnableDebugHotkeys == null || VisionConfig.EnableDebugHotkeys.Value;
+            if (!ShouldAllowDebugHotkey(pressedKey, debugHotkeysEnabled))
+                return false;
 
             if (pressedKey == KeyCode.F8)
             {
@@ -564,15 +620,15 @@ namespace EasyRed2HumanAI
             {
                 TryExecuteHotkeyAction(configMenuKey, shiftHeld, inBattle, frame);
             }
-            else if (IsHotkeyDown(KeyCode.F8))
+            else if ((VisionConfig.EnableDebugHotkeys == null || VisionConfig.EnableDebugHotkeys.Value) && IsHotkeyDown(KeyCode.F8))
             {
                 TryExecuteHotkeyAction(KeyCode.F8, shiftHeld, inBattle, frame);
             }
-            else if (IsHotkeyDown(KeyCode.F9))
+            else if ((VisionConfig.EnableDebugHotkeys == null || VisionConfig.EnableDebugHotkeys.Value) && IsHotkeyDown(KeyCode.F9))
             {
                 TryExecuteHotkeyAction(KeyCode.F9, shiftHeld, inBattle, frame);
             }
-            else if (inBattle && IsHotkeyDown(KeyCode.F10))
+            else if (inBattle && (VisionConfig.EnableDebugHotkeys == null || VisionConfig.EnableDebugHotkeys.Value) && IsHotkeyDown(KeyCode.F10))
             {
                 TryExecuteHotkeyAction(KeyCode.F10, shiftHeld, inBattle, frame);
             }
@@ -587,12 +643,26 @@ namespace EasyRed2HumanAI
             }
         }
 
+        private static bool _emittedStartupHealthToast;
+
+        private static void MaybeEmitStartupHealthToast()
+        {
+            if (_emittedStartupHealthToast)
+                return;
+            if (Plugin.Instance == null || !Plugin.Instance.PostChainloaderDone)
+                return;
+            _emittedStartupHealthToast = true;
+            if (!string.IsNullOrEmpty(Plugin.StartupHealthWarning))
+                ShowToast($"[Battle Hardened v{Plugin.PluginVersion}] {Plugin.StartupHealthWarning}", 9.0f);
+        }
+
         [HarmonyPatch(typeof(MainMenu), nameof(MainMenu.Update))]
         public static class MainMenu_Update_Patch
         {
             public static void Postfix()
             {
                 EnsureModUiHostAlive();
+                MaybeEmitStartupHealthToast();
                 try { PollModHotkeys(false); } catch (Exception hkEx) { AiCore.ReportPatchException("MM.Hotkeys", hkEx); }
             }
         }
@@ -613,6 +683,7 @@ namespace EasyRed2HumanAI
                     if (Plugin.Instance != null && !Plugin.Instance.PostChainloaderDone)
                         Plugin.Instance.FinalizePostChainloaderSetup();
                     EnsureModUiHostAlive();
+                    MaybeEmitStartupHealthToast();
                     AiCore.RecordFrameTiming();
                     try { PollModHotkeys(true); } catch (Exception hkEx) { AiCore.ReportPatchException("BM.Hotkeys", hkEx); }
                     AiCore.UpdateNightVisionSnapshotIfDue();
@@ -638,6 +709,8 @@ namespace EasyRed2HumanAI
                     VeteranAndTacticsPatches.UpdateSquadRosterHeaderAndFastSync();
                     VeteranAndTacticsPatches.UpdateQuickTapSpot(_showConfigMenu || _showMapPicker || _showDogTagArchive || _showFieldGuideModal);
                     VeteranAndTacticsPatches.UpdateRadioMapHqNetIfDue();
+                    if (!AiCore.IsHeavyWorkFrame())
+                        VeteranAndTacticsPatches.StepWarmMapIconTextures(1);
                     BattleManager_OnGUI_Patch.StepBackgroundPreloadCatalog();
 
                     // CRITICAL: Check CanEmitDebugLog("Heartbeat", 15.0f) BEFORE building the multi-line string so zero
@@ -729,7 +802,7 @@ namespace EasyRed2HumanAI
                     if (!menuOpen && !isRepaint)
                         return;
 
-                    bool hasToast = Time.unscaledTime < _toastExpireTime && !string.IsNullOrEmpty(_toastMessage);
+                    bool hasToast = AiCore.FastUnscaledTime < _toastExpireTime && !string.IsNullOrEmpty(_toastMessage);
                     if (!menuOpen && !hasToast)
                         return;
 
@@ -799,7 +872,7 @@ namespace EasyRed2HumanAI
                     lblStyle.wordWrap = oldWrap;
                     lblStyle.fontSize = oldSize;
                 }
-                GUI.color = Color.white;
+                GUI.color = _colorWhite;
                 return toastBottomY;
             }
 
@@ -846,7 +919,7 @@ namespace EasyRed2HumanAI
 
             public static void Postfix()
             {
-                _lastBattleOnGuiFrame = Time.frameCount;
+                _lastBattleOnGuiFrame = AiCore.FastFrameCount;
                 long guiProfStart = HitchProfiler.BeginModScope(true);
                 bool matrixSaved = false;
                 Matrix4x4 oldGuiMatrix = default;
@@ -864,15 +937,16 @@ namespace EasyRed2HumanAI
                         return;
 
                     float uNow = AiCore.FastUnscaledTime;
+                    bool modOn = VisionConfig.EnableMod.Value;
                     bool hasToast = uNow < _toastExpireTime && !string.IsNullOrEmpty(_toastMessage);
-                    bool hasDeathBanner = VisionConfig.EnableMod.Value &&
+                    bool hasDeathBanner = modOn &&
                                           VisionConfig.EnableDeathScreenAttribution.Value &&
                                           uNow < VeteranAndTacticsPatches.ActiveDeathAttributionExpireTime &&
                                           !string.IsNullOrEmpty(VeteranAndTacticsPatches.ActiveDeathAttributionText);
                     bool hasSpecHud = VeteranAndTacticsPatches.HasActiveSpectatorImGuiOverlay;
                     bool hasPerfOverlay = HitchProfiler.PerfOverlayActive;
                     bool hasHqMap = !menuOpen &&
-                                    VisionConfig.EnableMod.Value &&
+                                    modOn &&
                                     VisionConfig.EnableRadioMapHqOverlay.Value &&
                                     (MiniMapGUI.MiniMapOpened ||
                                      ModCompat.IsImmersiveHudMapOpen() ||
@@ -904,23 +978,23 @@ namespace EasyRed2HumanAI
                     float toastBottomY = hasToast ? DrawToastBox(virtualW) : 0f;
 
                     // Render Death Screen Kill Attribution fallback banner (if native DeathPanel is hidden)
-                    if (VisionConfig.EnableMod.Value &&
+                    if (modOn &&
                         VisionConfig.EnableDeathScreenAttribution.Value &&
-                        Time.unscaledTime < VeteranAndTacticsPatches.ActiveDeathAttributionExpireTime &&
+                        uNow < VeteranAndTacticsPatches.ActiveDeathAttributionExpireTime &&
                         !string.IsNullOrEmpty(VeteranAndTacticsPatches.ActiveDeathAttributionText))
                     {
                         Soldier cur = Soldier.CurrentControlledSoldierOrNull();
-                        bool respawnedIntoNewSoldier = cur != null &&
-                                                       cur.IsAlive &&
+                        bool respawnedIntoNewSoldier = AiCore.IsUnityAlive(cur) &&
+                                                       AiCore.IsAliveFast(cur) &&
                                                        cur.Pointer != VeteranAndTacticsPatches.ActiveDeathAttributionVictimPtr;
 
-                        if (respawnedIntoNewSoldier && Time.unscaledTime > VeteranAndTacticsPatches.ActiveDeathAttributionStartTime + 4.2f)
+                        if (respawnedIntoNewSoldier && uNow > VeteranAndTacticsPatches.ActiveDeathAttributionStartTime + 4.2f)
                         {
                             VeteranAndTacticsPatches.ActiveDeathAttributionExpireTime = 0f;
                         }
                         else
                         {
-                            float boxW = Mathf.Min(virtualW - 40f, 920f);
+                            float boxW = AiCore.Min(virtualW - 40f, 920f);
                             float boxH = 58f;
                             float boxX = (virtualW - boxW) * 0.5f;
                             float boxY = virtualH * 0.78f;
@@ -971,7 +1045,7 @@ namespace EasyRed2HumanAI
                                 labelStyle.wordWrap = oldWordWrap;
                             }
 
-                            GUI.color = Color.white;
+                            GUI.color = _colorWhite;
                         }
                     }
 
@@ -1004,7 +1078,7 @@ namespace EasyRed2HumanAI
                 if (!HitchProfiler.TryGetPerfOverlaySnapshot(out string line1, out string line2, out bool modEnabled, out double avgModMs))
                     return;
 
-                float pillW = Mathf.Min(virtualW - 40f, 560f);
+                float pillW = AiCore.Min(virtualW - 40f, 560f);
                 float pillH = 44f;
                 float pillX = virtualW - pillW - 14f;
                 float pillY = 12f;
@@ -1069,7 +1143,7 @@ namespace EasyRed2HumanAI
                     lbl.alignment = oldAlign;
                     lbl.wordWrap = oldWrap;
                 }
-                GUI.color = Color.white;
+                GUI.color = _colorWhite;
             }
 
             private static void DrawDisguiseStatusPill(float virtualW)
@@ -1084,7 +1158,7 @@ namespace EasyRed2HumanAI
                 if (!AiCore.TryGetLocalPlayerDisguiseHudStatus(out bool isBlown, out float clearCountdown))
                     return;
 
-                float pillW = Mathf.Min(virtualW - 40f, 490f);
+                float pillW = AiCore.Min(virtualW - 40f, 490f);
                 float pillH = 26f;
                 float pillX = virtualW - pillW - 14f;
                 float pillY = HitchProfiler.PerfOverlayActive ? 62f : 12f;
@@ -1145,7 +1219,7 @@ namespace EasyRed2HumanAI
 
             private static KeyCode _cachedCfgHeaderKey = (KeyCode)(-999);
             private static string _cachedConfigHeaderTitle =
-                $"Easy Red 2: Battle Hardened v{Plugin.PluginVersion}  |  Feature Menu (F6)";
+                $"Easy Red 2: Battle Hardened v{Plugin.DisplayVersion}  |  Feature Menu (F6)";
             private static string _cachedCloseBtnText = "Close Menu (F6)";
             private static KeyCode _cachedDtBtnKey = (KeyCode)(-999);
             private static string _cachedDtBtnText = "Dogtag Archive (F7)";
@@ -1337,8 +1411,10 @@ namespace EasyRed2HumanAI
 
             private static void DrawConfigMenu(float virtualW, float virtualH)
             {
+                bool hasHealthWarn = !string.IsNullOrEmpty(Plugin.StartupHealthWarning);
+                float warnBarOffset = hasHealthWarn ? 26f : 0f;
                 float panelW = 1020f;
-                float panelH = 684f;
+                float panelH = 684f + warnBarOffset;
                 float panelX = (virtualW - panelW) * 0.5f;
                 float panelY = (virtualH - panelH) * 0.5f;
 
@@ -1349,7 +1425,7 @@ namespace EasyRed2HumanAI
                 if (cfgKey != _cachedCfgHeaderKey)
                 {
                     _cachedCfgHeaderKey = cfgKey;
-                    _cachedConfigHeaderTitle = $"Easy Red 2: Battle Hardened v{Plugin.PluginVersion}  |  Feature Menu ({cfgKey})";
+                    _cachedConfigHeaderTitle = $"Easy Red 2: Battle Hardened v{Plugin.DisplayVersion}  |  Feature Menu ({cfgKey})";
                     _cachedCloseBtnText = $"Close Menu ({cfgKey})";
                 }
                 GUI.color = new Color(1.0f, 0.88f, 0.35f, 1.0f);
@@ -1401,7 +1477,15 @@ namespace EasyRed2HumanAI
                     }
                 }
 
-                float tabY = panelY + 38f;
+                if (hasHealthWarn)
+                {
+                    GUI.color = new Color(0.42f, 0.10f, 0.08f, 0.94f);
+                    GUI.Box(new Rect(panelX + 20f, panelY + 36f, panelW - 40f, 22f), "");
+                    GUI.color = new Color(1.0f, 0.72f, 0.45f, 1.0f);
+                    GUI.Label(new Rect(panelX + 28f, panelY + 37f, panelW - 56f, 20f), Plugin.StartupHealthWarning);
+                }
+
+                float tabY = panelY + 38f + warnBarOffset;
                 float tabW = (panelW - 40f - 16f) / 5f;
                 for (int t = 0; t < _configTabNames.Length; t++)
                 {
@@ -1419,10 +1503,10 @@ namespace EasyRed2HumanAI
                 float colRightX = panelX + 518f;
                 float colW = 482f;
                 float rowH = 23f;
-                float startY = panelY + 74f;
+                float startY = panelY + 74f + warnBarOffset;
                 if (ModCompat.DetectedOtherModCount > 0)
                 {
-                    float bannerY = panelY + 68f;
+                    float bannerY = panelY + 68f + warnBarOffset;
                     float bannerH = 22f;
                     Color bannerColor = ModCompat.HasHeavyOverhaul
                         ? new Color(1.0f, 0.78f, 0.32f, 0.96f)
@@ -1462,7 +1546,7 @@ namespace EasyRed2HumanAI
                         }
                     }
 
-                    startY = panelY + 96f;
+                    startY = panelY + 96f + warnBarOffset;
                 }
                 float yL = startY;
                 float yR = startY;
@@ -1557,6 +1641,20 @@ namespace EasyRed2HumanAI
                         DrawToggleButton(colRightX, ref yR, colW, rowH, "Wall & Fence Vaulting", VisionConfig.EnableWallVaulting);
                         DrawToggleButton(colRightX, ref yR, colW, rowH, "Anti-Stacking Personal Spacing", VisionConfig.EnableAntiStacking);
                         DrawToggleButton(colRightX, ref yR, colW, rowH, "Smart APC / Transport Dismount Under Fire", VisionConfig.EnableSmartApcDismount);
+                        float artyCd = VisionConfig.AiArtilleryFactionCooldownSeconds != null ? VisionConfig.AiArtilleryFactionCooldownSeconds.Value : 75f;
+                        string artyCdText = artyCd <= 0.5f
+                            ? "[SET] AI Artillery Faction Cooldown: Off (Vanilla) [Click to Cycle]"
+                            : (artyCd < 60f
+                                ? "[SET] AI Artillery Faction Cooldown: 45s (Brisk) [Click to Cycle]"
+                                : (artyCd < 100f
+                                    ? "[SET] AI Artillery Faction Cooldown: 75s (Balanced) [Click to Cycle]"
+                                    : "[SET] AI Artillery Faction Cooldown: 120s (Scarce) [Click to Cycle]"));
+                        DrawCycleButton(colRightX, ref yR, colW, rowH, artyCdText, new Color(0.55f, 0.88f, 1.0f, 1.0f), () =>
+                        {
+                            if (VisionConfig.AiArtilleryFactionCooldownSeconds == null) return;
+                            float cur = VisionConfig.AiArtilleryFactionCooldownSeconds.Value;
+                            VisionConfig.AiArtilleryFactionCooldownSeconds.Value = cur <= 0.5f ? 45f : (cur < 60f ? 75f : (cur < 100f ? 120f : 0f));
+                        });
                         break;
 
                     case 1: // 2. Vanilla Fixes
@@ -1750,7 +1848,8 @@ namespace EasyRed2HumanAI
                             VisionConfig.EnableExtendedRoomNames,
                             VisionConfig.EnableLobbyJoinMotd,
                             VisionConfig.EnableTacticalReloadAndBipodCancel,
-                            VisionConfig.EnableFriendlyBlastWarnings);
+                            VisionConfig.EnableFriendlyBlastWarnings,
+                            VisionConfig.EnableDebugHotkeys);
                         DrawToggleButton(colRightX, ref yR, colW, rowH, "Master Mod Toggle (F8)", VisionConfig.EnableMod);
                         DrawToggleButton(colRightX, ref yR, colW, rowH, "Short-Press Orders Key to Spot", VisionConfig.EnableQuickTapSpot);
                         DrawToggleButton(colRightX, ref yR, colW, rowH, "Death Screen Kill Attribution + Age", VisionConfig.EnableDeathScreenAttribution);
@@ -1763,6 +1862,7 @@ namespace EasyRed2HumanAI
                         DrawToggleButton(colRightX, ref yR, colW, rowH, "Host Lobby Welcome MOTD (Joiners)", VisionConfig.EnableLobbyJoinMotd);
                         DrawToggleButton(colRightX, ref yR, colW, rowH, "Tactical Reload & Bipod Animation Cancel", VisionConfig.EnableTacticalReloadAndBipodCancel);
                         DrawToggleButton(colRightX, ref yR, colW, rowH, "Friendly Blast Warnings (HUD Banner + Co-op Chat)", VisionConfig.EnableFriendlyBlastWarnings);
+                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Debug Hotkeys (F8 Mod / F9 Reload / F10 Stats)", VisionConfig.EnableDebugHotkeys);
 
                         yR += 6f;
                         float curMult = VisionConfig.UiScaleMultiplier != null

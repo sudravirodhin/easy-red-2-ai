@@ -1,9 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using BepInEx;
 using BepInEx.Configuration;
 using HarmonyLib;
+using Il2CppInterop.Runtime.InteropTypes;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -179,23 +182,44 @@ namespace EasyRed2HumanAI
             _mpTransitionBannerCachedText = "";
         }
 
-        [HarmonyPatch(typeof(EndBattleGUI._WaitAnthemEnd_d__46), nameof(EndBattleGUI._WaitAnthemEnd_d__46.MoveNext))]
+        [HarmonyPatch]
         public static class EndBattleGUI_WaitAnthemEnd_Patch
         {
             private const float MpAnthemMaxSeconds = 16.0f;
             private const float MpAnthemFadeSeconds = 2.0f;
+            private static Type _stateType;
+            private static PropertyInfo _propState;
+            private static PropertyInfo _propMusic;
+            private static int _offState = int.MinValue;
 
-            public static bool Prefix(EndBattleGUI._WaitAnthemEnd_d__46 __instance, ref bool __result)
+            [HarmonyTargetMethod]
+            public static MethodBase TargetMethod()
+            {
+                MethodInfo m = AiCore.ResolveCoroutineMoveNext(typeof(EndBattleGUI), "_WaitAnthemEnd_d__", out _stateType);
+                if (m == null || _stateType == null)
+                    return null;
+                _propState = _stateType.GetProperty("__1__state", BindingFlags.Public | BindingFlags.Instance);
+                _propMusic = _stateType.GetProperty("_music_5__2", BindingFlags.Public | BindingFlags.Instance);
+                return (_propState != null && _propMusic != null) ? m : null;
+            }
+
+            public static bool Prefix(Il2CppObjectBase __instance, ref bool __result)
             {
                 try
                 {
-                    if (__instance == null || __instance.__1__state != 1)
+                    if (__instance == null || __instance.Pointer == IntPtr.Zero || _propState == null || _propMusic == null)
                         return true;
 
-                    AudioSource music = __instance._music_5__2;
+                    if (_offState == int.MinValue)
+                        _offState = AiCore.ResolveIl2CppFieldOffset(_stateType, "<>1__state");
+                    int curState = _offState > 0 ? Marshal.ReadInt32(__instance.Pointer + _offState) : (int)_propState.GetValue(__instance);
+                    if (curState != 1)
+                        return true;
+
+                    AudioSource music = _propMusic.GetValue(__instance) as AudioSource;
                     if (music == null || music.Pointer == IntPtr.Zero || music.clip == null || music.clip.Pointer == IntPtr.Zero)
                     {
-                        __instance.__1__state = -1;
+                        _propState.SetValue(__instance, -1);
                         __result = false;
                         return false;
                     }
@@ -223,7 +247,7 @@ namespace EasyRed2HumanAI
                         music.Stop();
                         music.volume = _mpAnthemOrigVolume;
                         _mpAnthemOrigSourcePtr = IntPtr.Zero;
-                        __instance.__1__state = -1;
+                        _propState.SetValue(__instance, -1);
                         __result = false;
                         return false;
                     }
@@ -642,7 +666,7 @@ namespace EasyRed2HumanAI
                 _selectedBattleIdx = 0;
             }
 
-            private static PickerBattleEntry GetResolvedBattleEntry(List<PickerBattleEntry> list, int index)
+            private static PickerBattleEntry GetResolvedBattleEntry(List<PickerBattleEntry> list, int index, bool allowDiskRead = true)
             {
                 PickerBattleEntry entry = list[index];
                 if (!string.IsNullOrEmpty(entry.DisplayName))
@@ -650,6 +674,31 @@ namespace EasyRed2HumanAI
 
                 string bName = null;
                 string uid = entry.UniqueId ?? $"Mission_{index + 1}";
+                if (!allowDiskRead)
+                {
+                    try
+                    {
+                        if (!uid.StartsWith("sp_ME_", StringComparison.OrdinalIgnoreCase))
+                        {
+                            var dict = Language.languages;
+                            if (dict != null && dict.ContainsKey(uid))
+                                bName = dict[uid];
+                        }
+                    }
+                    catch { }
+
+                    if (!string.IsNullOrEmpty(bName))
+                    {
+                        entry.DisplayName = bName;
+                        list[index] = entry;
+                        return entry;
+                    }
+
+                    // Return fallback label on a local copy only so background preload still resolves localization.xml.
+                    entry.DisplayName = uid;
+                    return entry;
+                }
+
                 try
                 {
                     string contentPath = entry.BattleRef != null ? entry.BattleRef.GetContentPath() : null;
@@ -766,7 +815,7 @@ namespace EasyRed2HumanAI
                 catch { }
             }
 
-            private static bool IsBattleEntryActive(in PickerBattleEntry entry, in ActivePlayingBattleInfo active)
+            private static bool IsBattleEntryActive(in PickerBattleEntry entry, in ActivePlayingBattleInfo active, bool allowBattleRefLookup = true)
             {
                 if (!string.IsNullOrEmpty(active.UniqueId) &&
                     !string.IsNullOrEmpty(entry.UniqueId) &&
@@ -794,7 +843,9 @@ namespace EasyRed2HumanAI
                     }
                 }
 
-                if ((!string.IsNullOrEmpty(active.ContentPath) || !string.IsNullOrEmpty(active.BattleFolder)) && entry.BattleRef != null)
+                if (allowBattleRefLookup &&
+                    (!string.IsNullOrEmpty(active.ContentPath) || !string.IsNullOrEmpty(active.BattleFolder)) &&
+                    entry.BattleRef != null)
                 {
                     string entryPath = null;
                     try { entryPath = entry.BattleRef.GetContentPath(); } catch { }
@@ -816,9 +867,15 @@ namespace EasyRed2HumanAI
                 return false;
             }
 
+            private static bool _pendingMapPickerAutoSelectPass2;
+            private static int _autoSelectScanCampIdx;
+            private static int _autoSelectScanBattleIdx;
+            private static ICampaignTreeBattleData _pendingQueueUnitRef;
+
             internal static void TryAutoSelectActiveMissionInPicker()
             {
                 _mapPickerUserPickedBattle = false;
+                _pendingMapPickerAutoSelectPass2 = false;
                 if (_mapPickerCampaigns.Count == 0)
                     return;
 
@@ -836,7 +893,7 @@ namespace EasyRed2HumanAI
                     for (int b = 0; b < list.Count; b++)
                     {
                         PickerBattleEntry entry = list[b];
-                        if (IsBattleEntryActive(in entry, in active))
+                        if (IsBattleEntryActive(in entry, in active, allowBattleRefLookup: false))
                         {
                             _selectedCampaignIdx = c;
                             _selectedBattleIdx = b;
@@ -847,35 +904,64 @@ namespace EasyRed2HumanAI
                     }
                 }
 
-                // Pass 2: fallback leaf match against BattleId / SaveDataId on unresolved sp_ME_ content folders
+                // Defer Pass 2 (GetContentPath / folder leaf scan) to Update so OnGUI stays hitch-free.
                 if (!string.IsNullOrEmpty(active.BattleId) || !string.IsNullOrEmpty(active.SaveDataId))
                 {
-                    for (int c = 0; c < _mapPickerCampaigns.Count; c++)
+                    _pendingMapPickerAutoSelectPass2 = true;
+                    _autoSelectScanCampIdx = 0;
+                    _autoSelectScanBattleIdx = 0;
+                }
+            }
+
+            private static void StepAutoSelectActiveMissionPass2(int maxRefsPerFrame = 12)
+            {
+                if (!_pendingMapPickerAutoSelectPass2 || _mapPickerUserPickedBattle || _mapPickerCampaigns.Count == 0)
+                {
+                    _pendingMapPickerAutoSelectPass2 = false;
+                    return;
+                }
+
+                GetActivePlayingBattleIdentifiers(out ActivePlayingBattleInfo active);
+                if (string.IsNullOrEmpty(active.BattleId) && string.IsNullOrEmpty(active.SaveDataId))
+                {
+                    _pendingMapPickerAutoSelectPass2 = false;
+                    return;
+                }
+
+                const int rowsPerPage = MapPickerRowsPerPage;
+                int checkedRefs = 0;
+                while (_autoSelectScanCampIdx < _mapPickerCampaigns.Count && checkedRefs < maxRefsPerFrame)
+                {
+                    List<PickerBattleEntry> list = _mapPickerCampaigns[_autoSelectScanCampIdx].Battles;
+                    if (list == null || _autoSelectScanBattleIdx >= list.Count)
                     {
-                        List<PickerBattleEntry> list = _mapPickerCampaigns[c].Battles;
-                        if (list == null)
-                            continue;
+                        _autoSelectScanCampIdx++;
+                        _autoSelectScanBattleIdx = 0;
+                        continue;
+                    }
 
-                        for (int b = 0; b < list.Count; b++)
+                    PickerBattleEntry entry = list[_autoSelectScanBattleIdx];
+                    if (entry.BattleRef != null)
+                    {
+                        checkedRefs++;
+                        string contentPath = null;
+                        try { contentPath = entry.BattleRef.GetContentPath(); } catch { }
+                        if (PathsShareSameLeafOrEqual(contentPath, active.BattleId) ||
+                            PathsShareSameLeafOrEqual(contentPath, active.SaveDataId))
                         {
-                            PickerBattleEntry entry = list[b];
-                            if (entry.BattleRef == null)
-                                continue;
-
-                            string contentPath = null;
-                            try { contentPath = entry.BattleRef.GetContentPath(); } catch { }
-                            if (PathsShareSameLeafOrEqual(contentPath, active.BattleId) ||
-                                PathsShareSameLeafOrEqual(contentPath, active.SaveDataId))
-                            {
-                                _selectedCampaignIdx = c;
-                                _selectedBattleIdx = b;
-                                _campaignPage = c / rowsPerPage;
-                                _battlePage = b / rowsPerPage;
-                                return;
-                            }
+                            _selectedCampaignIdx = _autoSelectScanCampIdx;
+                            _selectedBattleIdx = _autoSelectScanBattleIdx;
+                            _campaignPage = _autoSelectScanCampIdx / rowsPerPage;
+                            _battlePage = _autoSelectScanBattleIdx / rowsPerPage;
+                            _pendingMapPickerAutoSelectPass2 = false;
+                            return;
                         }
                     }
+                    _autoSelectScanBattleIdx++;
                 }
+
+                if (_autoSelectScanCampIdx >= _mapPickerCampaigns.Count)
+                    _pendingMapPickerAutoSelectPass2 = false;
             }
 
             private static void SortCampaignBattlesTopologically(ref PickerCampaignEntry camp)
@@ -1207,12 +1293,42 @@ namespace EasyRed2HumanAI
                 if (_mapPickerCampaigns.Count == 0)
                     return;
 
-                StepResolveCampaignBattlesAtIndex(
-                    _selectedCampaignIdx,
-                    _battlePage * MapPickerRowsPerPage,
-                    maxPerFrame: 3,
-                    budgetTicks: System.Diagnostics.Stopwatch.Frequency / 666, // 1.5ms budget
-                    updateSelection: true);
+                if (_pendingMapPickerAutoSelectPass2)
+                    StepAutoSelectActiveMissionPass2(12);
+
+                if (AiCore.IsHeavyWorkFrame())
+                    return;
+
+                if (_pendingQueueUnitRef != null)
+                {
+                    ICampaignTreeBattleData qRef = _pendingQueueUnitRef;
+                    _pendingQueueUnitRef = null;
+                    EnsureBattleRefUnitCountsResolved(qRef, null, out _, out _, allowDiskLoad: true);
+                    return;
+                }
+
+                // Resolve currently selected battle first, then visible page (1 battle/frame) so UI populates smoothly without hitches.
+                if (_selectedCampaignIdx >= 0 && _selectedCampaignIdx < _mapPickerCampaigns.Count)
+                {
+                    int selResolved = StepResolveCampaignBattlesAtIndex(
+                        _selectedCampaignIdx,
+                        _selectedBattleIdx,
+                        maxPerFrame: 1,
+                        budgetTicks: System.Diagnostics.Stopwatch.Frequency / 666, // 1.5ms budget
+                        updateSelection: true);
+                    if (selResolved > 0)
+                        return;
+
+                    if (StepResolveCampaignBattlesAtIndex(
+                            _selectedCampaignIdx,
+                            _battlePage * MapPickerRowsPerPage,
+                            maxPerFrame: 1,
+                            budgetTicks: System.Diagnostics.Stopwatch.Frequency / 666, // 1.5ms budget
+                            updateSelection: true) > 0)
+                    {
+                        return;
+                    }
+                }
 
                 if (_allCampaignsPreloaded)
                     return;
@@ -1414,7 +1530,8 @@ namespace EasyRed2HumanAI
                 ICampaignTreeBattleData battleRef,
                 MatchBattle fallbackMb,
                 out int baseAllies,
-                out int baseAxis)
+                out int baseAxis,
+                bool allowDiskLoad = true)
             {
                 bool isMp = MatchData.data != null && MatchData.data.isMultiplayer;
                 if (battleRef != null && battleRef.Pointer != IntPtr.Zero)
@@ -1429,26 +1546,33 @@ namespace EasyRed2HumanAI
                         return;
                     }
 
-                    try
+                    if (!allowDiskLoad)
                     {
-                        IBattle ib = battleRef.LoadBattle();
-                        if (ib != null)
+                        _pendingQueueUnitRef = battleRef;
+                    }
+                    else
+                    {
+                        try
                         {
-                            BattleData bd = ib.GetBattleData();
-                            if (bd != null)
+                            IBattle ib = battleRef.LoadBattle();
+                            if (ib != null)
                             {
-                                PickerBattleEntry tmp = new PickerBattleEntry { BattleRef = battleRef };
-                                PopulateEntryUnitCounts(ref tmp, bd);
-                                if (tmp.DefaultMaxAllies > 0 && tmp.DefaultMaxAxis > 0)
+                                BattleData bd = ib.GetBattleData();
+                                if (bd != null)
                                 {
-                                    baseAllies = tmp.DefaultMaxAllies;
-                                    baseAxis = tmp.DefaultMaxAxis;
-                                    return;
+                                    PickerBattleEntry tmp = new PickerBattleEntry { BattleRef = battleRef };
+                                    PopulateEntryUnitCounts(ref tmp, bd);
+                                    if (tmp.DefaultMaxAllies > 0 && tmp.DefaultMaxAxis > 0)
+                                    {
+                                        baseAllies = tmp.DefaultMaxAllies;
+                                        baseAxis = tmp.DefaultMaxAxis;
+                                        return;
+                                    }
                                 }
                             }
                         }
+                        catch { }
                     }
-                    catch { }
                 }
 
                 if (fallbackMb != null)
@@ -2341,8 +2465,8 @@ namespace EasyRed2HumanAI
                     for (int j = bStart; j < bEnd; j++)
                     {
                         bool selected = j == _selectedBattleIdx;
-                        PickerBattleEntry bEntry = GetResolvedBattleEntry(curBattles, j);
-                        bool isNowPlaying = IsBattleEntryActive(in bEntry, in active);
+                        PickerBattleEntry bEntry = GetResolvedBattleEntry(curBattles, j, allowDiskRead: false);
+                        bool isNowPlaying = IsBattleEntryActive(in bEntry, in active, allowBattleRefLookup: false);
                         EvaluateBattleUnlockAndStars(bEntry, curBattles, prog, isNowPlaying, out bool isCompleted, out bool wonBoth, out bool wonInv, out bool wonDef, out bool isUnlocked);
 
                         bool maskedAsUnknown = !isUnlocked && !_revealMapPickerSpoilers;
@@ -2427,10 +2551,9 @@ namespace EasyRed2HumanAI
                 bool hasChosen = false;
                 if (curBattles != null && _selectedBattleIdx >= 0 && _selectedBattleIdx < curBattles.Count)
                 {
-                    chosenBattle = GetResolvedBattleEntry(curBattles, _selectedBattleIdx);
-                    EnsureBattleUnitCountsResolved(ref chosenBattle, curBattles, _selectedBattleIdx);
+                    chosenBattle = GetResolvedBattleEntry(curBattles, _selectedBattleIdx, allowDiskRead: false);
                     hasChosen = chosenBattle.BattleRef != null;
-                    bool selNowPlaying = IsBattleEntryActive(in chosenBattle, in active);
+                    bool selNowPlaying = IsBattleEntryActive(in chosenBattle, in active, allowBattleRefLookup: false);
                     EvaluateBattleUnlockAndStars(chosenBattle, curBattles, prog, selNowPlaying, out bool selDone, out bool selBoth, out bool selInvWon, out bool selDefWon, out bool selUnlocked);
                     bool selMasked = !selUnlocked && !_revealMapPickerSpoilers;
                     string selBadge = selDone ? (selBoth ? "★★ " : "★ ") : "";
@@ -2566,7 +2689,7 @@ namespace EasyRed2HumanAI
                     MatchBattle nextMb = curMd.battles[curMd.currentBattleId + 1];
                     if (nextMb != null)
                     {
-                        EnsureBattleRefUnitCountsResolved(nextMb.battle_reference, nextMb, out int nBaseA, out int nBaseX);
+                        EnsureBattleRefUnitCountsResolved(nextMb.battle_reference, nextMb, out int nBaseA, out int nBaseX, allowDiskLoad: false);
                         ComputeScaledUnitCounts(nBaseA, nBaseX, _mapPickerBotScale, out short nScaledA, out short nScaledX);
                         unitPreviewText += $"   |   Next Map Queue: currently {nextMb.maxAllies}/{nextMb.maxAxis} (preview {nScaledA}/{nScaledX})";
                     }

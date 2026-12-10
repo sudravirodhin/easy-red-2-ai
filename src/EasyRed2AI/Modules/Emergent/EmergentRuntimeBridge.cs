@@ -661,9 +661,8 @@ namespace EasyRed2HumanAI
             bool isEvadingArmor,
             bool isStaffingEmplacement)
         {
-            if (ai == null ||
-                soldier == null ||
-                soldier.Pointer == IntPtr.Zero ||
+            if (!AiCore.IsUnityAlive(ai) ||
+                !AiCore.IsUnityAlive(soldier) ||
                 AiCore.IsSoldierInVehicleOrTransition(soldier) ||
                 soldier.HasSurrended() ||
                 soldier.isInBodyAnimation)
@@ -672,30 +671,32 @@ namespace EasyRed2HumanAI
             }
 
             AiCore.SoldierFastHandles h = AiCore.GetOrCreateSoldierHandles(soldier);
-            if (h == null || h.Tr == null || !AiCore.IsLocallyOwnedBot(h))
+            if (h == null || !AiCore.IsUnityAlive(h.Tr) || !AiCore.IsLocallyOwnedBot(h))
                 return;
 
-            float earlyNow = Time.time;
-            if (earlyNow < h.Goap.ActiveSyringeHealUntil)
+            float now = AiCore.FastTime;
+            if (now < h.Goap.ActiveSyringeHealUntil)
                 return;
 
             if (AiCore.IsCarryingBodyFast(soldier))
             {
-                VeteranAndTacticsPatches.EmergentHandleCarryTick(ai, soldier, h.Ptr, Time.time);
+                VeteranAndTacticsPatches.EmergentHandleCarryTick(ai, soldier, h.Ptr, now);
                 return;
             }
 
             if (isStaffingEmplacement)
                 return;
 
-            Squad sq = AiCore.GetCachedSquad(h, Time.time);
+            Squad sq = AiCore.GetCachedSquad(h, now);
+            bool hasSq = !ReferenceEquals(sq, null) && sq.Pointer != IntPtr.Zero;
+            IntPtr mySqPtr = hasSq ? sq.Pointer : IntPtr.Zero;
 
             bool canMoveAutonomously = AiCore.CanBotMoveAutonomously(h);
             if (!canMoveAutonomously && !AiCore.CanBotChangePoseAutonomously(h))
                 return;
 
-            float now = Time.time;
-            Vector3 myPos = h.Tr.position;
+            h.Tr.GetPositionAndRotation(out Vector3 myPos, out Quaternion myRot);
+            Vector3 myFwd = AiCore.QuaternionForward(in myRot);
             string fac = AiCore.GetCachedFaction(h, now);
             int sideIdx = ResolveSideIndex(fac);
             EmergentEngine.DangerStampRing ring = GetRing(sideIdx);
@@ -711,8 +712,8 @@ namespace EasyRed2HumanAI
                 !inPointBlankMelee &&
                 VeteranAndTacticsPatches.EmergentTryUnstick(ai, soldier, h.Ptr, ref board, myPos, suppression, isOnBridge, dist, now))
             {
-                if (sq != null && sq.Pointer != IntPtr.Zero)
-                    VeteranAndTacticsPatches._squadBlackboards[sq.Pointer] = board;
+                if (mySqPtr != IntPtr.Zero)
+                    VeteranAndTacticsPatches._squadBlackboards[mySqPtr] = board;
                 return;
             }
 
@@ -731,10 +732,10 @@ namespace EasyRed2HumanAI
                         vehCorr.RightFlat,
                         vehCorr.HalfWidth,
                         now,
-                        ignoreHullCollision: vehFwd <= vehCorr.HalfLength + 3.5f && Mathf.Abs(vehLat) <= vehCorr.HalfWidth + 0.9f))
+                        ignoreHullCollision: vehFwd <= vehCorr.HalfLength + 3.5f && AiCore.Abs(vehLat) <= vehCorr.HalfWidth + 0.9f))
                 {
-                    if (sq != null && sq.Pointer != IntPtr.Zero)
-                        VeteranAndTacticsPatches._squadBlackboards[sq.Pointer] = board;
+                    if (mySqPtr != IntPtr.Zero)
+                        VeteranAndTacticsPatches._squadBlackboards[mySqPtr] = board;
                     return;
                 }
             }
@@ -747,26 +748,26 @@ namespace EasyRed2HumanAI
                 !VeteranAndTacticsPatches.IsSoldierBailedOutVehicleCrew(soldier, sq) &&
                 VeteranAndTacticsPatches.EmergentTrySpecialMunitions(ai, soldier, h.Ptr, sq, ref board, myPos, suppression, dist, isOnBridge, now))
             {
-                if (sq != null && sq.Pointer != IntPtr.Zero)
-                    VeteranAndTacticsPatches._squadBlackboards[sq.Pointer] = board;
+                if (mySqPtr != IntPtr.Zero)
+                    VeteranAndTacticsPatches._squadBlackboards[mySqPtr] = board;
                 return;
             }
 
             // Compute/Cache Weights once per soldier unless promotion, SectorDesperationBias, or SL morale shifts
             int vetTier = VeteranAndTacticsPatches.GetVeteranTier(soldier);
-            float desp = (sq != null && sq.Pointer != IntPtr.Zero && _squadHeartbeats.TryGetValue(sq.Pointer, out SquadHeartbeatState hb))
+            float desp = (mySqPtr != IntPtr.Zero && _squadHeartbeats.TryGetValue(mySqPtr, out SquadHeartbeatState hb))
                 ? hb.SectorDesperationBias
                 : 0f;
             var facProfile = VeteranAndTacticsPatches.GetFactionCommandProfile(fac);
             if (VeteranAndTacticsPatches.IsTrueCoordinatedGyokusaiOrBanzaiCondition(in facProfile, sq, in board))
-                desp = Mathf.Max(desp, 0.48f);
+                desp = AiCore.Max(desp, 0.48f);
 
-            Soldier sqLeader = !ReferenceEquals(sq, null) && sq != null ? sq.Leader : null;
-            AiCore.SoldierFastHandles sqLeaderH = (!ReferenceEquals(sqLeader, null) && sqLeader != null && sqLeader.Pointer != IntPtr.Zero)
+            Soldier sqLeader = hasSq ? sq.Leader : null;
+            AiCore.SoldierFastHandles sqLeaderH = AiCore.IsUnityAlive(sqLeader)
                 ? AiCore.GetOrCreateSoldierHandles(sqLeader)
                 : null;
-            bool sqLeaderAlive = sqLeaderH != null && AiCore.IsAliveFast(sqLeaderH) && sqLeaderH.Tr != null;
-            Vector3 sqLeaderPos = sqLeaderAlive ? sqLeaderH.Tr.position : Vector3.zero;
+            bool sqLeaderAlive = sqLeaderH != null && AiCore.IsAliveFast(sqLeaderH) && AiCore.IsUnityAlive(sqLeaderH.Tr);
+            Vector3 sqLeaderPos = sqLeaderAlive ? AiCore.FastGetPosition(sqLeaderH.Tr) : AiCore.VecZero;
 
             float leaderMoraleDelta = 0f;
             bool isSlSelf = soldier.IsSquadLeader();
@@ -774,26 +775,26 @@ namespace EasyRed2HumanAI
                 board.LeaderBraveryAura != 0f &&
                 sqLeaderAlive)
             {
-                float ldrDist = Vector3.Distance(myPos, sqLeaderPos);
+                float ldrDist = AiCore.VecDist(in myPos, in sqLeaderPos);
                 float farFactor = board.IsConnectedToRadioNet ? 0.35f : 0f;
                 float proxScale = ldrDist <= 18.0f
                     ? 1.0f
-                    : (ldrDist >= 32.0f ? farFactor : Mathf.Lerp(1.0f, farFactor, (ldrDist - 18.0f) / 14.0f));
+                    : (ldrDist >= 32.0f ? farFactor : AiCore.Lerp(1.0f, farFactor, (ldrDist - 18.0f) / 14.0f));
                 leaderMoraleDelta += board.LeaderBraveryAura * proxScale;
             }
             if (now < board.LeaderShockUntil && board.LeaderShockPeak > 0.001f)
             {
-                float shockFrac = Mathf.Clamp01((board.LeaderShockUntil - now) / 20.0f);
-                float vetResist = Mathf.Lerp(1.0f, 0.55f, vet01);
+                float shockFrac = AiCore.Clamp01((board.LeaderShockUntil - now) / 20.0f);
+                float vetResist = AiCore.Lerp(1.0f, 0.55f, vet01);
                 float selfMult = isSlSelf ? (VeteranAndTacticsPatches.HasSoldierRisenToOccasion(soldier) ? 0f : 0.50f) : 1.0f;
                 leaderMoraleDelta -= board.LeaderShockPeak * shockFrac * vetResist * selfMult;
             }
-            leaderMoraleDelta = Mathf.Clamp(leaderMoraleDelta, -0.18f, 0.16f);
+            leaderMoraleDelta = AiCore.Clamp(leaderMoraleDelta, -0.18f, 0.16f);
 
             if (!h.Emergent.WeightsInitialized ||
                 h.Emergent.CachedVetTier != vetTier ||
-                Mathf.Abs(h.Emergent.CachedDesperation - desp) > 0.04f ||
-                Mathf.Abs(h.Emergent.CachedLeaderMorale - leaderMoraleDelta) > 0.025f)
+                AiCore.Abs(h.Emergent.CachedDesperation - desp) > 0.04f ||
+                AiCore.Abs(h.Emergent.CachedLeaderMorale - leaderMoraleDelta) > 0.025f)
             {
                 uint eHash = (uint)AiCore.GetDeterministicHash(h.Ptr, 73);
                 h.Emergent.Weights = EmergentEngine.ComputeWeights(in facProfile, personality, vet01, eHash, desp, isSlSelf, soldier.IsRadioman(), leaderMoraleDelta);
@@ -806,7 +807,7 @@ namespace EasyRed2HumanAI
             if (BotActionTrace.IsEnabled &&
                 (!h.Emergent.ProfileTraced ||
                  h.Emergent.LastProfileTraceVet != vetTier ||
-                 Mathf.Abs(h.Emergent.LastProfileTraceDesp - desp) > 0.08f))
+                 AiCore.Abs(h.Emergent.LastProfileTraceDesp - desp) > 0.08f))
             {
                 h.Emergent.ProfileTraced = true;
                 h.Emergent.LastProfileTraceVet = vetTier;
@@ -822,13 +823,13 @@ namespace EasyRed2HumanAI
             }
             else if (now - h.Emergent.RecentAnchorTime >= 4.0f)
             {
-                h.Emergent.LastMoved5s = Vector3.Distance(myPos, h.Emergent.RecentAnchorPos);
+                h.Emergent.LastMoved5s = AiCore.VecDist(in myPos, in h.Emergent.RecentAnchorPos);
                 h.Emergent.RecentAnchorPos = myPos;
                 h.Emergent.RecentAnchorTime = now;
             }
 
             // Build EmergentInput purely from cached handles & world snapshots (0 extra raycasts!)
-            float dt = h.Emergent.LastSampleTime > 0f ? Mathf.Max(0.01f, now - h.Emergent.LastSampleTime) : 0.25f;
+            float dt = h.Emergent.LastSampleTime > 0f ? AiCore.Max(0.01f, now - h.Emergent.LastSampleTime) : 0.25f;
             h.Emergent.LastSampleTime = now;
             if (soldier.isBleeding)
             {
@@ -840,7 +841,7 @@ namespace EasyRed2HumanAI
                 h.Combat.BleedingSince = 0f;
             }
             float bleedDurSec = soldier.isBleeding && h.Combat.BleedingSince > 0f
-                ? Mathf.Max(0f, now - h.Combat.BleedingSince)
+                ? AiCore.Max(0f, now - h.Combat.BleedingSince)
                 : 0f;
 
             IntPtr visPtr = AiCore.GetRawVisibleTargetPtr(ai);
@@ -867,7 +868,7 @@ namespace EasyRed2HumanAI
                 if (visIsVeh)
                 {
                     Vehicle tv = visVehH != null ? visVehH.Ref : visTarget.TryCast<Vehicle>();
-                    float mm = tv != null ? VeteranAndTacticsPatches.GetVehicleMaxHullArmorMm(tv) : 0f;
+                    float mm = AiCore.IsUnityAlive(tv) ? VeteranAndTacticsPatches.GetVehicleMaxHullArmorMm(tv) : 0f;
                     visTargetIsHeavyArmor = mm >= 20f;
                     if (hasAtCap)
                         canHarm = 0.85f * ComputeAtWeaponArmorWeight(soldier, heldGun, mm, dist);
@@ -892,22 +893,22 @@ namespace EasyRed2HumanAI
                 }
                 else
                 {
-                    float threatDist = Vector3.Distance(myPos, board.ThreatPosition);
+                    float threatDist = AiCore.VecDist(in myPos, in board.ThreatPosition);
                     canHarm = 0.55f * ComputeWeaponEffectiveRangeWeight(soldier, h, heldGun, isGunner, personality, threatDist, now);
                 }
             }
 
-            float rawHarmNow = Mathf.Clamp01(suppression / 68.0f);
-            if (hasVisible && canHarm <= 0.05f && visTargetIsHeavyArmor && dist <= 45f) rawHarmNow = Mathf.Max(rawHarmNow, 0.65f);
+            float rawHarmNow = AiCore.Clamp01(suppression / 68.0f);
+            if (hasVisible && canHarm <= 0.05f && visTargetIsHeavyArmor && dist <= 45f) rawHarmNow = AiCore.Max(rawHarmNow, 0.65f);
             if (isEvadingArmor && !hasAtCap)
             {
-                rawHarmNow = Mathf.Max(rawHarmNow, 0.65f);
+                rawHarmNow = AiCore.Max(rawHarmNow, 0.65f);
                 if (!(hasVisible && !visTargetIsHeavyArmor && dist <= 12.0f))
-                    canHarm = Mathf.Min(canHarm, 0.10f);
+                    canHarm = AiCore.Min(canHarm, 0.10f);
             }
             h.Emergent.SmoothedHarmNow = EmergentEngine.SmoothHarmEnvelope(h.Emergent.SmoothedHarmNow, rawHarmNow, dt);
 
-            long sqId = (sq != null && sq.Pointer != IntPtr.Zero) ? PtrToKey(sq.Pointer) : 0L;
+            long sqId = mySqPtr != IntPtr.Zero ? PtrToKey(mySqPtr) : 0L;
             float projHarm = ring.EvaluateSpotProjectedHarm(
                 myPos, myPos, sqId,
                 board.IsConnectedToRadioNet,
@@ -919,13 +920,15 @@ namespace EasyRed2HumanAI
                 out float enemyRelief,
                 out bool doorwayCas);
 
-            if (ai.IsMoving() && h.Tr != null)
+            if (ai.IsMoving())
             {
-                Vector3 moveFwd = h.Tr.forward;
+                Vector3 moveFwd = myFwd;
                 moveFwd.y = 0f;
-                if (moveFwd.sqrMagnitude > 0.01f)
+                float moveFwdSq = AiCore.VecSqrMag(in moveFwd);
+                if (moveFwdSq > 0.01f)
                 {
-                    Vector3 aheadPos = myPos + moveFwd.normalized * 5.5f;
+                    Vector3 moveFwdNorm = AiCore.VecScale(in moveFwd, 1f / MathF.Sqrt(moveFwdSq));
+                    Vector3 aheadPos = AiCore.VecAddScaled(in myPos, in moveFwdNorm, 5.5f);
                     float aheadHarm = ring.EvaluateSpotProjectedHarm(
                         aheadPos, myPos, sqId,
                         board.IsConnectedToRadioNet,
@@ -945,8 +948,8 @@ namespace EasyRed2HumanAI
 
             // Check lightweight world interactables from WorldSnapshots
             bool hasLiveGrenade = VeteranAndTacticsPatches.EmergentHasCloseLiveGrenade(myPos, fac);
-            Vector3 wallThreatDir = Vector3.zero;
-            Vector3 wallRearPoint = Vector3.zero;
+            Vector3 wallThreatDir = AiCore.VecZero;
+            Vector3 wallRearPoint = AiCore.VecZero;
             bool exposedWall = !isOnBridge && VeteranAndTacticsPatches.EmergentIsExposedWall(
                 soldier,
                 h,
@@ -967,31 +970,30 @@ namespace EasyRed2HumanAI
             bool downedSameSq = false;
             bool isMedicCoverDrag = false;
             long injuredTargetKey = 0L;
-            Vector3 injuredTargetPos = Vector3.zero;
+            Vector3 injuredTargetPos = AiCore.VecZero;
             Soldier injuredTargetSoldier = null;
             float injuredTargetHarm = 0f;
             Soldier dragTargetSoldier = null;
-            IntPtr mySqPtr = sq != null ? sq.Pointer : IntPtr.Zero;
             if (isMedic)
             {
                 float bestSameDistSq = float.MaxValue;
                 float bestOtherDistSq = float.MaxValue;
                 long sameKey = 0L;
                 long otherKey = 0L;
-                Vector3 samePos = Vector3.zero;
-                Vector3 otherPos = Vector3.zero;
+                Vector3 samePos = AiCore.VecZero;
+                Vector3 otherPos = AiCore.VecZero;
                 Soldier sameSol = null;
                 Soldier otherSol = null;
                 for (int i = 0; i < AiCore.WorldInjuredSoldierCount; i++)
                 {
                     ref var inj = ref AiCore.WorldInjuredSoldiers[i];
-                    if (inj.Ptr == IntPtr.Zero || inj.Ptr == h.Ptr || inj.Ref == null || !AiCore.AreSameSideFactions(fac, inj.Faction))
+                    if (inj.Ptr == IntPtr.Zero || inj.Ptr == h.Ptr || inj.Handles == null || !AiCore.AreSameSideFactions(fac, inj.Faction))
                         continue;
-                    if (inj.Ref.IsDead || !inj.Ref.IsInjured || inj.Ref.IsCarried() || inj.Ref.IsOnVehicle() || inj.Ref.HasSurrended())
+                    if (inj.Ref.IsDead || !inj.Ref.IsInjured || inj.Ref.IsCarried() || AiCore.IsOnVehicleFast(inj.Ref) || inj.Ref.HasSurrended())
                         continue;
                     if (h.Goap.MedicUnreachablePatientPtr == inj.Ptr && now < h.Goap.MedicUnreachableUntil)
                         continue;
-                    float dSq = (inj.Pos - myPos).sqrMagnitude;
+                    float dSq = AiCore.VecDistSq(in inj.Pos, in myPos);
                     if (dSq > 42f * 42f)
                         continue;
                     long candKey = PtrToKey(inj.Ptr);
@@ -1019,13 +1021,13 @@ namespace EasyRed2HumanAI
                     injuredTargetSoldier = injuredSameSq ? sameSol : otherSol;
                     float pHarm = ring.EvaluateSpotProjectedHarm(injuredTargetPos, myPos, sqId, board.IsConnectedToRadioNet, false, false, EmergentEngine.EmergentTier.Individual, now, out _, out _, out _);
                     injuredTargetHarm = pHarm;
-                    injuredInOpen = pHarm >= 0.35f;
+                    injuredInOpen = pHarm >= 0.28f;
                 }
             }
 
             bool smokeActiveNow = now < board.SmokeActiveUntil;
             bool dragClaimBlocked = now < board.DragClaimUntil && board.DragRescuerPtr != IntPtr.Zero && board.DragRescuerPtr != h.Ptr;
-            if (ModCompat.IsEnabled(VisionConfig.EnableBuddyCasualtyDragging, CompatYieldFlags.BuddyCasualtyDragging) && soldier.IsCarryingBody())
+            if (ModCompat.IsEnabled(VisionConfig.EnableBuddyCasualtyDragging, CompatYieldFlags.BuddyCasualtyDragging) && AiCore.IsCarryingBodyFast(soldier))
             {
                 hasDownedDrag = true;
                 downedSameSq = true;
@@ -1034,14 +1036,13 @@ namespace EasyRed2HumanAI
             else if (isMedic &&
                      hasInjuredAlly &&
                      injuredInOpen &&
-                     injuredTargetSoldier != null &&
-                     (board.HasActiveThreat || injuredTargetHarm >= 0.35f) &&
+                     AiCore.IsUnityAlive(injuredTargetSoldier) &&
                      !dragClaimBlocked &&
                      now >= h.Goap.CasualtyDrag.NextScanTime &&
                      VeteranAndTacticsPatches.IsBuddyDragRescuerEligible(ai, soldier, true, smokeActiveNow, suppression, dist, rawHarmNow, out float medDragRadius))
             {
                 dragTargetSoldier = VeteranAndTacticsPatches.FindBestDragCasualtyCandidate(soldier, sq, myPos, medDragRadius, true, injuredTargetSoldier, out bool medSameSq);
-                if (dragTargetSoldier != null)
+                if (AiCore.IsUnityAlive(dragTargetSoldier))
                 {
                     hasDownedDrag = true;
                     downedSameSq = medSameSq;
@@ -1055,7 +1056,7 @@ namespace EasyRed2HumanAI
                      VeteranAndTacticsPatches.IsBuddyDragRescuerEligible(ai, soldier, false, smokeActiveNow, suppression, dist, rawHarmNow, out float buddyDragRadius))
             {
                 dragTargetSoldier = VeteranAndTacticsPatches.FindBestDragCasualtyCandidate(soldier, sq, myPos, buddyDragRadius, false, null, out bool buddySameSq);
-                if (dragTargetSoldier != null)
+                if (AiCore.IsUnityAlive(dragTargetSoldier))
                 {
                     hasDownedDrag = true;
                     downedSameSq = buddySameSq;
@@ -1074,9 +1075,9 @@ namespace EasyRed2HumanAI
                 for (int i = 0; i < AiCore.WorldSoldierCount; i++)
                 {
                     ref var sol = ref AiCore.WorldSoldiers[i];
-                    if (!sol.HasSurrendered || sol.Ref == null || !AiCore.AreSameSideFactions(fac, sol.Faction))
+                    if (!sol.HasSurrendered || sol.Ptr == IntPtr.Zero || !AiCore.AreSameSideFactions(fac, sol.Faction))
                         continue;
-                    float dSq = (sol.Pos - myPos).sqrMagnitude;
+                    float dSq = AiCore.VecDistSq(in sol.Pos, in myPos);
                     if (dSq > 26f * 26f || !AiCore.IsTrueSurrenderedPrisoner(sol.Ref))
                         continue;
                     if (!intents.IsClaimableExclusive(EmergentEngine.IntentKind.ExclusivePrisoner, PtrToKey(sol.Ptr), PtrToKey(h.Ptr), now))
@@ -1102,10 +1103,11 @@ namespace EasyRed2HumanAI
             bool armorThreatPresent = isEvadingArmor ||
                                       visTargetIsHeavyArmor ||
                                       (board.HasActiveThreat && (board.ThreatIsArmor ||
-                                          (board.PrimaryTarget != null &&
+                                          (!ReferenceEquals(board.PrimaryTarget, null) &&
+                                           board.PrimaryTarget.Pointer != IntPtr.Zero &&
                                            AiCore.TryResolveSpottableByPtr(board.PrimaryTarget.Pointer, out _, out AiCore.VehicleFastHandles pVehH, out _) &&
                                            pVehH != null))) ||
-                                      (hasVisible && (visVehH != null || (visSolH == null && visTarget.TryCast<Vehicle>() != null)));
+                                      (hasVisible && (visVehH != null || (visSolH == null && visTarget.IsWheeledVehicleOrTank())));
             bool safeLullForGear = !hasVisible && rawHarmNow < 0.20f && projHarm < 0.20f && suppression < 5.0f && !exposedWall && !isOnBridge;
             bool allowUrgentPrimary = !inPointBlankMelee &&
                                       !soldier.isBleeding &&
@@ -1121,7 +1123,8 @@ namespace EasyRed2HumanAI
                                  !soldier.IsRadioman() &&
                                  !isMedic &&
                                  !(hasVisible && !visTargetIsHeavyArmor && dist <= 16.0f);
-            bool allowBailedCrewToolbox = isBailedCrew && !soldier.isBleeding && !isEvadingArmor && suppression < 20.0f && soldier.GetRepairTools() == null;
+            var repairTools = soldier.GetRepairTools();
+            bool allowBailedCrewToolbox = isBailedCrew && !soldier.isBleeding && !isEvadingArmor && suppression < 20.0f && (ReferenceEquals(repairTools, null) || repairTools.Pointer == IntPtr.Zero);
             bool foundUrgentPrimaryUpgrade = false;
             bool foundAtWeaponScavenge = false;
             if ((!hasUsableArms && suppression < 22.0f) || (urgentBandageWhileBleeding && suppression < 22.0f) || (isMedic && !hasBandage && suppression < 22.0f) || safeLullForGear || allowUrgentPrimary || allowUrgentAt || allowBailedCrewToolbox)
@@ -1172,8 +1175,8 @@ namespace EasyRed2HumanAI
                     AiCore.SetBotMoveOverride(h, AiCore.BotMoveOverrideKind.GoapAction, crewPlan.MoveOverrideDest, crewPlan.PlanExpireTime);
                 else
                     AiCore.ClearBotMoveOverride(h, AiCore.BotMoveOverrideKind.GoapAction);
-                if (sq != null && sq.Pointer != IntPtr.Zero)
-                    VeteranAndTacticsPatches._squadBlackboards[sq.Pointer] = board;
+                if (mySqPtr != IntPtr.Zero)
+                    VeteranAndTacticsPatches._squadBlackboards[mySqPtr] = board;
                 return;
             }
             if (isAmmoCarrier &&
@@ -1185,15 +1188,15 @@ namespace EasyRed2HumanAI
                 for (int i = 0; i < AiCore.WorldSoldierCount; i++)
                 {
                     ref var s = ref AiCore.WorldSoldiers[i];
-                    if (s.Ptr == h.Ptr || s.Ref == null || s.IsOnVehicle || s.HasSurrendered)
+                    if (s.Ptr == h.Ptr || s.Ptr == IntPtr.Zero || s.IsOnVehicle || s.HasSurrendered)
                         continue;
                     bool sameSquadNeedy = s.SquadPtr == mySqPtr;
                     bool sameSideHumanNeedy = s.IsPlayer && AiCore.AreSameSideFactions(fac, s.Faction);
                     if ((sameSquadNeedy || sameSideHumanNeedy) &&
-                        (s.Pos - myPos).sqrMagnitude <= 14f * 14f)
+                        AiCore.VecDistSq(in s.Pos, in myPos) <= 14f * 14f)
                     {
                         GenericGun allyGun = s.Ref.GetHeldGun();
-                        if (allyGun != null && !allyGun.IsPistol() && s.Ref.IsOutOfAmmosFor(allyGun))
+                        if (AiCore.IsUnityAlive(allyGun) && !allyGun.IsPistol() && s.Ref.IsOutOfAmmosFor(allyGun))
                         {
                             allyNeedsAmmoNearby = true;
                             break;
@@ -1202,24 +1205,27 @@ namespace EasyRed2HumanAI
                 }
             }
 
-            EmergentEngine.Tier2SquadDirective sqDir = (sq != null && sq.Pointer != IntPtr.Zero && _squadHeartbeats.TryGetValue(sq.Pointer, out SquadHeartbeatState hbDir))
+            EmergentEngine.Tier2SquadDirective sqDir = (mySqPtr != IntPtr.Zero && _squadHeartbeats.TryGetValue(mySqPtr, out SquadHeartbeatState hbDir))
                 ? hbDir.Directive
                 : EmergentEngine.Tier2SquadDirective.AdvanceBound;
 
             bool hasActiveHumanLeader =
                 !isSlSelf &&
+                hasSq &&
                 sqLeaderAlive &&
                 AiCore.IsAnyHumanPlayerSoldier(sqLeaderH) &&
                 !AiCore.IsHumanSoldierAfk(sqLeader, now, 25.0f);
 
             bool effHasObjTask = board.HasActiveObjectiveTask;
             Vector3 effObjPos = board.HasActiveObjectiveTask ? board.ObjectivePosition : myPos;
-            float effObjDist = board.HasActiveObjectiveTask ? Vector3.Distance(myPos, effObjPos) : 0f;
+            float effObjDist = board.HasActiveObjectiveTask ? AiCore.VecDist(in myPos, in effObjPos) : 0f;
+            SquadTask sqTask = hasSq ? sq.currentTask : null;
+            bool hasSqTask = !ReferenceEquals(sqTask, null) && sqTask.Pointer != IntPtr.Zero;
             bool effInsideObjZone = board.HasActiveObjectiveTask &&
-                ((sq != null && sq.currentTask != null) ? sq.currentTask.IsInsideTaskArea(myPos, 0.92f) : effObjDist <= 18f);
+                (hasSqTask ? sqTask.IsInsideTaskArea(myPos, 0.92f) : effObjDist <= 18f);
             bool effCapTickingAgainst = board.HasActiveObjectiveTask && board.IsObjectiveTickingAgainstUs(now);
             bool effIsHomeGroundDef = AiCore.IsAsymmetricDefender(fac);
-            float effObjUrgency = board.HasActiveObjectiveTask ? Mathf.Clamp01((effCapTickingAgainst ? 0.85f : 0.45f) + board.ObjectiveCaptureProgress * 0.55f) : 0f;
+            float effObjUrgency = board.HasActiveObjectiveTask ? AiCore.Clamp01((effCapTickingAgainst ? 0.85f : 0.45f) + board.ObjectiveCaptureProgress * 0.55f) : 0f;
             bool effAllowFlank = true;
 
             if (hasActiveHumanLeader)
@@ -1229,42 +1235,72 @@ namespace EasyRed2HumanAI
                 {
                     effHasObjTask = true;
                     effObjPos = sqLeaderPos;
-                    effObjDist = Vector3.Distance(myPos, effObjPos);
+                    effObjDist = AiCore.VecDist(in myPos, in effObjPos);
                     effInsideObjZone = effObjDist <= 16.0f;
                     effCapTickingAgainst = false;
-                    effObjUrgency = Mathf.Clamp01(0.45f + Mathf.Max(0f, effObjDist - 16.0f) / 45.0f);
+                    effObjUrgency = AiCore.Clamp01(0.45f + AiCore.Max(0f, effObjDist - 16.0f) / 45.0f);
                     effAllowFlank = false;
                 }
-                else if (humanOrder == Order.defend && sq.moveOrderPosition.sqrMagnitude > 0.1f)
+                else
                 {
-                    effHasObjTask = true;
-                    effObjPos = sq.moveOrderPosition;
-                    effObjDist = Vector3.Distance(myPos, effObjPos);
-                    float defRad = Mathf.Max(14.0f, sq.moveOrderRadius);
-                    effInsideObjZone = sq.IsInsideMoveOrderArea(myPos) || effObjDist <= defRad;
-                    effCapTickingAgainst = false;
-                    effIsHomeGroundDef = true;
-                    effAllowFlank = false;
-                }
-                else if ((humanOrder == Order.attackFromSide || humanOrder == Order.charge) && sq.moveOrderPosition.sqrMagnitude > 0.1f)
-                {
-                    effHasObjTask = true;
-                    effObjPos = sq.moveOrderPosition;
-                    effObjDist = Vector3.Distance(myPos, effObjPos);
-                    float ordRad = Mathf.Max(14.0f, sq.moveOrderRadius);
-                    effInsideObjZone = sq.IsInsideMoveOrderArea(myPos) || effObjDist <= ordRad;
-                    effCapTickingAgainst = false;
-                    if (humanOrder == Order.attackFromSide)
-                        sqDir = EmergentEngine.Tier2SquadDirective.HammerFlank;
-                    else
+                    Vector3 moveOrderPos = humanOrder == Order.defend || humanOrder == Order.attackFromSide || humanOrder == Order.charge
+                        ? sq.moveOrderPosition
+                        : AiCore.VecZero;
+                    if (humanOrder == Order.defend && AiCore.VecSqrMag(in moveOrderPos) > 0.1f)
                     {
-                        effObjUrgency = 0.95f;
-                        sqDir = EmergentEngine.Tier2SquadDirective.DecisiveBreach;
+                        effHasObjTask = true;
+                        effObjPos = moveOrderPos;
+                        effObjDist = AiCore.VecDist(in myPos, in effObjPos);
+                        float defRad = AiCore.Max(14.0f, sq.moveOrderRadius);
+                        effInsideObjZone = sq.IsInsideMoveOrderArea(myPos) || effObjDist <= defRad;
+                        effCapTickingAgainst = false;
+                        effIsHomeGroundDef = true;
+                        effAllowFlank = false;
+                    }
+                    else if ((humanOrder == Order.attackFromSide || humanOrder == Order.charge) && AiCore.VecSqrMag(in moveOrderPos) > 0.1f)
+                    {
+                        AiDestination curSolDest = soldier.targetDestination;
+                        bool hasWaypointDest = !ReferenceEquals(curSolDest, null) &&
+                                               curSolDest.Pointer != IntPtr.Zero &&
+                                               curSolDest.TryCast<DestinationWaypoint>() != null;
+                        bool flankReached = humanOrder == Order.attackFromSide &&
+                                            (board.PlayerFlankWaypointReached ||
+                                             (AiCore.VecDist(in myPos, in moveOrderPos) <= 10.0f && !hasWaypointDest));
+                        effHasObjTask = true;
+                        if (flankReached)
+                        {
+                            if (VeteranAndTacticsPatches.TryResolveNextAttackObjectivePos(fac, myPos, out Vector3 nextObj))
+                                effObjPos = nextObj;
+                            else if (hasSqTask)
+                            {
+                                Vector3 taskDest = sqTask.GetTaskDestination();
+                                effObjPos = AiCore.VecSqrMag(in taskDest) > 0.1f ? taskDest : moveOrderPos;
+                            }
+                            else
+                                effObjPos = moveOrderPos;
+                            effObjDist = AiCore.VecDist(in myPos, in effObjPos);
+                            effInsideObjZone = effObjDist <= 14.0f;
+                        }
+                        else
+                        {
+                            effObjPos = moveOrderPos;
+                            effObjDist = AiCore.VecDist(in myPos, in effObjPos);
+                            float ordRad = AiCore.Max(14.0f, sq.moveOrderRadius);
+                            effInsideObjZone = sq.IsInsideMoveOrderArea(myPos) || effObjDist <= ordRad;
+                        }
+                        effCapTickingAgainst = false;
+                        if (humanOrder == Order.attackFromSide)
+                            sqDir = EmergentEngine.Tier2SquadDirective.HammerFlank;
+                        else
+                        {
+                            effObjUrgency = 0.95f;
+                            sqDir = EmergentEngine.Tier2SquadDirective.DecisiveBreach;
+                        }
                     }
                 }
             }
 
-            float fragDist = board.HasActiveThreat ? Vector3.Distance(myPos, board.ThreatPosition) : 999f;
+            float fragDist = board.HasActiveThreat ? AiCore.VecDist(in myPos, in board.ThreatPosition) : 999f;
             bool capTickingAgainst = effCapTickingAgainst;
             int clusteredEnemies = 0;
             if (hasFrag && (hasVisible || board.HasActiveThreat))
@@ -1272,7 +1308,7 @@ namespace EasyRed2HumanAI
                 Vector3 fragRefPos = (hasVisible && !visTargetIsHeavyArmor && AiCore.TryGetVisibleTargetCenterFast(ai, out Vector3 fragVisCenter))
                     ? fragVisCenter
                     : board.ThreatPosition;
-                float fragRefDistSq = (fragRefPos - myPos).sqrMagnitude;
+                float fragRefDistSq = AiCore.VecDistSq(in fragRefPos, in myPos);
                 if (fragRefDistSq >= 8.0f * 8.0f && fragRefDistSq <= 32.0f * 32.0f)
                 {
                     int wc = AiCore.WorldSoldierCount;
@@ -1283,7 +1319,7 @@ namespace EasyRed2HumanAI
                             continue;
                         float edx = es.Pos.x - fragRefPos.x;
                         float edz = es.Pos.z - fragRefPos.z;
-                        if (edx * edx + edz * edz <= 6.5f * 6.5f && Mathf.Abs(es.Pos.y - fragRefPos.y) <= 3.0f)
+                        if (edx * edx + edz * edz <= 6.5f * 6.5f && AiCore.Abs(es.Pos.y - fragRefPos.y) <= 3.0f)
                         {
                             clusteredEnemies++;
                             if (clusteredEnemies >= 4)
@@ -1298,8 +1334,8 @@ namespace EasyRed2HumanAI
             float cohesionBonus = 0f;
             if (board.AliveMemberCount >= 2 && sqLeaderAlive)
             {
-                float ldrDist = Vector3.Distance(myPos, sqLeaderPos);
-                cohesionBonus = Mathf.Clamp01(1.0f - Mathf.Max(0f, ldrDist - 24.0f) / 36.0f);
+                float ldrDist = AiCore.VecDist(in myPos, in sqLeaderPos);
+                cohesionBonus = AiCore.Clamp01(1.0f - AiCore.Max(0f, ldrDist - 24.0f) / 36.0f);
             }
 
             bool closeAcousticReflex = false;
@@ -1313,7 +1349,9 @@ namespace EasyRed2HumanAI
                 }
             }
 
-            bool smokeLaneClaimable = intents.IsClaimableExclusive(EmergentEngine.IntentKind.ExclusiveSmokeLane, PtrToKey(sq != null ? sq.Pointer : h.Ptr), PtrToKey(h.Ptr), now);
+            bool smokeLaneClaimable = intents.IsClaimableExclusive(EmergentEngine.IntentKind.ExclusiveSmokeLane, PtrToKey(mySqPtr != IntPtr.Zero ? mySqPtr : h.Ptr), PtrToKey(h.Ptr), now);
+            bool boardPrimaryAir = !ReferenceEquals(board.PrimaryTarget, null) && board.PrimaryTarget.Pointer != IntPtr.Zero && board.PrimaryTarget.IsAirVehicle();
+            bool visIsAir = hasVisible && (visVehH != null ? visVehH.IsAir : (visSolH == null && visTarget.IsAirVehicle()));
             bool canThrowSmokeNow =
                 hasSmoke &&
                 !soldier.isInHandsAnimation &&
@@ -1321,12 +1359,14 @@ namespace EasyRed2HumanAI
                 smokeLaneClaimable &&
                 now > soldier.throw_end_time + 5.0f &&
                 (now >= h.Goap.NextSmokeGrenadeTime || h.Goap.NextSmokeGrenadeTime - now > 60.0f) &&
-                ((board.HasActiveThreat && (board.PrimaryTarget == null || !board.PrimaryTarget.IsAirVehicle()) && fragDist >= 12f && fragDist <= 95.0f) ||
-                 (hasVisible && !(visVehH != null ? visVehH.IsAir : (visSolH == null && visTarget.IsAirVehicle())) && dist >= 12f && dist <= 95.0f));
+                ((board.HasActiveThreat && !boardPrimaryAir && fragDist >= 12f && fragDist <= 95.0f) ||
+                 (hasVisible && !visIsAir && dist >= 12f && dist <= 95.0f));
 
+            bool boardPrimaryVeh = !ReferenceEquals(board.PrimaryTarget, null) && board.PrimaryTarget.Pointer != IntPtr.Zero && board.PrimaryTarget.IsWheeledVehicleOrTank();
+            bool visIsVehFlag = hasVisible && (visVehH != null ? visVehH.IsWheeledOrTank : (visSolH == null && visTarget.IsWheeledVehicleOrTank()));
             bool fragTargetIsInfantry =
-                (hasVisible && !(visVehH != null ? visVehH.IsWheeledOrTank : (visSolH == null && visTarget.IsWheeledVehicleOrTank()))) ||
-                (VisionConfig.EnableLastKnownSuppression.Value && !canFireAtVis && board.HasActiveThreat && (board.PrimaryTarget == null || !board.PrimaryTarget.IsWheeledVehicleOrTank())) ||
+                (hasVisible && !visIsVehFlag) ||
+                (VisionConfig.EnableLastKnownSuppression.Value && !canFireAtVis && board.HasActiveThreat && !boardPrimaryVeh) ||
                 (h.Vision.LastKnownTarget.LastSeenTime > 0f && (now - h.Vision.LastKnownTarget.LastSeenTime) <= 12.0f);
             bool canThrowFragNow =
                 hasFrag &&
@@ -1350,43 +1390,45 @@ namespace EasyRed2HumanAI
             if (soldier.IsRadioman() && sqLeaderAlive)
             {
                 Vector3 leaderPos = sqLeaderPos;
-                if ((myPos - leaderPos).sqrMagnitude > 14f * 14f)
+                if (AiCore.VecDistSq(in myPos, in leaderPos) > 14f * 14f)
                 {
                     bool leaderFarBehindObj = !hasActiveHumanLeader &&
                         board.HasActiveObjectiveTask &&
-                        (leaderPos - board.ObjectivePosition).sqrMagnitude > (myPos - board.ObjectivePosition).sqrMagnitude + 25.0f * 25.0f &&
-                        (leaderPos - myPos).sqrMagnitude > 60.0f * 60.0f;
+                        AiCore.VecDistSq(in leaderPos, in board.ObjectivePosition) > AiCore.VecDistSq(in myPos, in board.ObjectivePosition) + 25.0f * 25.0f &&
+                        AiCore.VecDistSq(in leaderPos, in myPos) > 60.0f * 60.0f;
                     radioLinkDrifting = !leaderFarBehindObj;
                 }
             }
 
             bool hasSmokeProbe = false;
-            Vector3 smokeProbeTarget = Vector3.zero;
+            Vector3 smokeProbeTarget = AiCore.VecZero;
             if (effHasObjTask && !effInsideObjZone && effObjDist > 1.5f)
             {
-                Vector3 toObjFlat = effObjPos - myPos;
-                toObjFlat.y = 0f;
-                float toObjMag = toObjFlat.magnitude;
+                Vector3 toObjFlat = AiCore.Vec3(effObjPos.x - myPos.x, 0f, effObjPos.z - myPos.z);
+                float toObjMag = AiCore.VecMag(in toObjFlat);
                 if (toObjMag > 1.5f)
                 {
                     hasSmokeProbe = true;
-                    smokeProbeTarget = myPos + (toObjFlat / toObjMag) * Mathf.Min(14.0f, toObjMag);
-                    smokeProbeTarget.y = myPos.y;
+                    float probeStep = AiCore.Min(14.0f, toObjMag);
+                    Vector3 toObjNorm = AiCore.VecScale(in toObjFlat, 1f / toObjMag);
+                    smokeProbeTarget = AiCore.Vec3(myPos.x + toObjNorm.x * probeStep, myPos.y, myPos.z + toObjNorm.z * probeStep);
                 }
             }
-            else if (ai.IsMoving() && h.Tr != null)
+            else if (ai.IsMoving())
             {
                 Vector3 fwdProbe = ai.dir;
                 fwdProbe.y = 0f;
-                if (fwdProbe.sqrMagnitude < 0.01f)
+                if (AiCore.VecSqrMag(in fwdProbe) < 0.01f)
                 {
-                    fwdProbe = h.Tr.forward;
+                    fwdProbe = myFwd;
                     fwdProbe.y = 0f;
                 }
-                if (fwdProbe.sqrMagnitude >= 0.01f)
+                float fwdProbeSq = AiCore.VecSqrMag(in fwdProbe);
+                if (fwdProbeSq >= 0.01f)
                 {
                     hasSmokeProbe = true;
-                    smokeProbeTarget = myPos + fwdProbe.normalized * 12.0f;
+                    Vector3 fwdProbeNorm = AiCore.VecScale(in fwdProbe, 1f / MathF.Sqrt(fwdProbeSq));
+                    smokeProbeTarget = AiCore.VecAddScaled(in myPos, in fwdProbeNorm, 12.0f);
                 }
             }
 
@@ -1412,7 +1454,7 @@ namespace EasyRed2HumanAI
             bool isVantageOrOverwatchSpot = false;
             if (isOnCover &&
                 AiCore.ResolveTargetDestination(h) == AiCore.CachedDestKind.CombatCover &&
-                h.CachedCover != null)
+                AiCore.IsUnityAlive(h.CachedCover))
             {
                 isVantageOrOverwatchSpot = VeteranAndTacticsPatches.IsCoverSpotVantageOrWindow(h.CachedCover, myPos);
             }
@@ -1423,7 +1465,7 @@ namespace EasyRed2HumanAI
                                          !exposedWall &&
                                          h.Stance.LastCoverEngageTime > 0f &&
                                          (now - h.Stance.LastCoverEngageTime) <= postKillWindow;
-            bool inOrderArea = sq == null || sq.IsInsideMoveOrderArea(myPos);
+            bool inOrderArea = !hasSq || sq.IsInsideMoveOrderArea(myPos);
             bool coverSettledHold = isOnCover && !exposedWall && inOrderArea && now < h.Stance.CoverSettledUntil;
 
             int otherFriendlies25m = 0;
@@ -1432,7 +1474,7 @@ namespace EasyRed2HumanAI
             bool outnumberedWithoutSupport = false;
             if (!effInsideObjZone && !isBailedCrew && !hasActiveHumanLeader && !string.IsNullOrEmpty(fac) && AiCore.WorldSoldierCount > 1)
             {
-                Vector3 squadMateSum = Vector3.zero;
+                Vector3 squadMateSum = AiCore.VecZero;
                 int squadMateCount = 0;
                 int wsCount = AiCore.WorldSoldierCount;
                 var wsArr = AiCore.WorldSoldiers;
@@ -1445,20 +1487,24 @@ namespace EasyRed2HumanAI
                     bool sameSide = AiCore.AreSameSideFactions(fac, wsItem.Faction);
                     if (sameSide && mySqPtr != IntPtr.Zero && wsItem.SquadPtr == mySqPtr)
                     {
-                        squadMateSum += wsItem.Pos;
+                        squadMateSum.x += wsItem.Pos.x;
+                        squadMateSum.y += wsItem.Pos.y;
+                        squadMateSum.z += wsItem.Pos.z;
                         squadMateCount++;
                     }
 
-                    Vector3 delta = wsItem.Pos - myPos;
-                    float horizSq = delta.x * delta.x + delta.z * delta.z;
+                    float dx = wsItem.Pos.x - myPos.x;
+                    float dy = wsItem.Pos.y - myPos.y;
+                    float dz = wsItem.Pos.z - myPos.z;
+                    float horizSq = dx * dx + dz * dz;
                     if (sameSide)
                     {
-                        if (horizSq <= 25.0f * 25.0f && Mathf.Abs(delta.y) <= 12.0f)
+                        if (horizSq <= 25.0f * 25.0f && AiCore.Abs(dy) <= 12.0f)
                             otherFriendlies25m++;
                     }
                     else
                     {
-                        if (horizSq <= 42.0f * 42.0f && Mathf.Abs(delta.y) <= 14.0f)
+                        if (horizSq <= 42.0f * 42.0f && AiCore.Abs(dy) <= 14.0f)
                             enemies42m++;
                     }
                 }
@@ -1472,12 +1518,12 @@ namespace EasyRed2HumanAI
                 {
                     Vector3 anchorPos = (!isSlSelf && sqLeaderAlive)
                         ? sqLeaderPos
-                        : (squadMateCount > 0 ? squadMateSum / squadMateCount : myPos);
-                    if (anchorPos != myPos)
+                        : (squadMateCount > 0 ? AiCore.VecScale(in squadMateSum, 1f / squadMateCount) : myPos);
+                    if (AiCore.VecDistSq(in anchorPos, in myPos) > 1e-6f)
                     {
-                        float anchorObjDist = Vector3.Distance(anchorPos, effObjPos);
+                        float anchorObjDist = AiCore.VecDist(in anchorPos, in effObjPos);
                         overextendedAheadOfSquad = (anchorObjDist - effObjDist) >= 24.0f &&
-                                                   Vector3.Distance(myPos, anchorPos) >= 24.0f;
+                                                   AiCore.VecDist(in myPos, in anchorPos) >= 24.0f;
                     }
                 }
 
@@ -1504,16 +1550,16 @@ namespace EasyRed2HumanAI
                 float udz = ufPos.z - myPos.z;
                 float udSq = udx * udx + udz * udz;
                 if (udSq > 0.01f && udSq < 90000f)
-                    underFireDist = Mathf.Sqrt(udSq);
+                    underFireDist = AiCore.Sqrt(udSq);
             }
             bool underFireCloseAmbush = underFireActive &&
                                         underFireDist <= 16.0f &&
                                         hasUsableArms &&
                                         !armorThreatPresent &&
                                         !isEvadingArmor &&
-                                        !(visVehH != null ? visVehH.IsWheeledOrTank : (visTarget != null && visTarget.IsWheeledVehicleOrTank()));
+                                        !visIsVehFlag;
 
-            bool isOnCoverNow = soldier.IsOnCover();
+            bool isOnCoverNow = isOnCover;
             float nearestCoverDist = 999f;
             if (isOnCoverNow)
             {
@@ -1527,7 +1573,7 @@ namespace EasyRed2HumanAI
                     Vector3 covDest = AiCore.GetMoveDestinationFast(ai);
                     float cdx = covDest.x - myPos.x;
                     float cdz = covDest.z - myPos.z;
-                    nearestCoverDist = Mathf.Sqrt(cdx * cdx + cdz * cdz);
+                    nearestCoverDist = AiCore.Sqrt(cdx * cdx + cdz * cdz);
                 }
                 else if (underFireActive && underFireDist <= 30.0f && !hasVisible && now >= h.Stance.NoLocalCoverUntil)
                 {
@@ -1548,13 +1594,13 @@ namespace EasyRed2HumanAI
                                 for (int ci = ncStart; ci < ncCount; ci += ncStride)
                                 {
                                     AiDestination cd = nearCovs[ci];
-                                    if (cd == null || cd.Pointer == IntPtr.Zero || (unreach != null && unreach.Contains(cd)))
+                                    if (ReferenceEquals(cd, null) || cd.Pointer == IntPtr.Zero || (unreach != null && unreach.Contains(cd)))
                                         continue;
 
                                     IntPtr cdPtr = cd.Pointer;
                                     if (VeteranAndTacticsPatches.TryGetCachedStaticCoverMeta(cdPtr, out var ncMeta))
                                     {
-                                        if (Mathf.Abs(ncMeta.Pos.y - myPos.y) > 2.4f)
+                                        if (AiCore.Abs(ncMeta.Pos.y - myPos.y) > 2.4f)
                                             continue;
                                     }
                                     else if (!AiCore.IsNativePtrAssignableTo(cdPtr, coverCls))
@@ -1566,12 +1612,12 @@ namespace EasyRed2HumanAI
                                     if (!AiCore.IsCombatCoverIntact(cc))
                                         continue;
                                     Vector3 cp = VeteranAndTacticsPatches.GetOrCacheStaticCoverMeta(cc, cdPtr).Pos;
-                                    if (Mathf.Abs(cp.y - myPos.y) > 2.4f)
+                                    if (AiCore.Abs(cp.y - myPos.y) > 2.4f)
                                         continue;
 
                                     float dx = cp.x - myPos.x;
                                     float dz = cp.z - myPos.z;
-                                    float d = Mathf.Sqrt(dx * dx + dz * dz);
+                                    float d = AiCore.Sqrt(dx * dx + dz * dz);
                                     if (d < probed && !AiCore.IsCombatCoverReservedByOther(cdPtr, h.Ptr, now))
                                         probed = d;
                                 }
@@ -1602,6 +1648,7 @@ namespace EasyRed2HumanAI
                 SmoothedHarmNow = h.Emergent.SmoothedHarmNow,
                 ProjectedHarm = projHarm,
                 EnemyRelief = enemyRelief,
+                Suppression = suppression,
                 ActiveDangerStamps = activeStamps,
                 DoorwayFreshCasualtyAhead = doorwayCas,
                 LiveGrenadeClose = hasLiveGrenade,
@@ -1684,7 +1731,7 @@ namespace EasyRed2HumanAI
             {
                 h.Emergent.LastReflexKind = dec.Reflex;
                 h.Emergent.LastReflexTime = now;
-                h.Emergent.NextPlanTime = Mathf.Max(h.Emergent.NextPlanTime, dec.CommitUntil);
+                h.Emergent.NextPlanTime = AiCore.Max(h.Emergent.NextPlanTime, dec.CommitUntil);
                 if (dec.Reflex == EmergentEngine.EmergentReflexKind.CloseAcousticAlert)
                 {
                     h.Vision.StationaryWatch.NextEvalTime = 0f;
@@ -1770,6 +1817,28 @@ namespace EasyRed2HumanAI
             uint inputFlags = EmergentEngine.PackInputFlags(in inp, dec.UnsafePrereqRejected);
             h.Emergent.LastInputFlags = inputFlags;
 
+            // YM #58: Use owned VirtualRecoverLife rations/med tin during calm cover lull
+            if (!inPointBlankMelee &&
+                !AiCore.IsOnVehicleFast(soldier) &&
+                soldier.inventory != null &&
+                VeteranAndTacticsPatches.ShouldUseOwnedRecoverLifeInCalmCover(
+                    soldier.life_total.Value,
+                    soldier.isBleeding,
+                    AiCore.IsReloadingWithoutBoltFast(soldier),
+                    soldier.isInBodyAnimation || soldier.isInHandsAnimation,
+                    hasVisible,
+                    isOnCoverNow || (!exposedWall && nearestCoverDist < 2.5f) || AiCore.HasLowCeilingOverhead(myPos, 4.2f),
+                    suppression,
+                    now,
+                    h.Goap.NextOwnRecoverLifeTime) &&
+                (!Photon.Pun.PhotonNetwork.InRoom || AiCore.TryConsumeBotRpcBudget(0.35f)))
+            {
+                h.Goap.NextOwnRecoverLifeTime = now + 12.0f;
+                VirtualRecoverLife ownRecover = soldier.inventory.FindItemOfType<VirtualRecoverLife>()?.TryCast<VirtualRecoverLife>();
+                if (!ReferenceEquals(ownRecover, null) && ownRecover.Pointer != IntPtr.Zero)
+                    soldier.RecoverLife(ownRecover);
+            }
+
             // Record Lock-Free Transition Telemetry
             BotActionTrace.RecordEmergentDecision(ai, soldier, h, personality, sqDir, in dec, activeStamps, inputFlags, suppression, dist, now);
 
@@ -1789,8 +1858,8 @@ namespace EasyRed2HumanAI
                 injuredTargetKey, injuredTargetPos, injuredTargetSoldier, dragTargetSoldier, isMedicCoverDrag, prisonerTarget,
                 effHasObjTask, effObjPos, effInsideObjZone, hasActiveHumanLeader, strandedInvaderRemnant,
                 suppression, dist, myPos, isOnBridge, acousticBusy, rawHarmNow, exposedWall, wallThreatDir, wallRearPoint, now);
-            if (sq != null && sq.Pointer != IntPtr.Zero)
-                VeteranAndTacticsPatches._squadBlackboards[sq.Pointer] = board;
+            if (mySqPtr != IntPtr.Zero)
+                VeteranAndTacticsPatches._squadBlackboards[mySqPtr] = board;
         }
 
         private static void ExecuteEmergentFootAction(
@@ -1838,7 +1907,7 @@ namespace EasyRed2HumanAI
                 intents.TryClaimExclusive(EmergentEngine.IntentKind.ExclusiveMedicPatient, injuredTargetKey, PtrToKey(h.Ptr), injuredTargetPos, 4.0f, now);
             }
 
-            long sqId = (sq != null && sq.Pointer != IntPtr.Zero) ? PtrToKey(sq.Pointer) : 0L;
+            long sqId = (!ReferenceEquals(sq, null) && sq.Pointer != IntPtr.Zero) ? PtrToKey(sq.Pointer) : 0L;
             if (dec.Step0 == EmergentEngine.EmergentActionId.SuppressPin ||
                 dec.Step0 == EmergentEngine.EmergentActionId.HoldAndFight ||
                 dec.Step0 == EmergentEngine.EmergentActionId.PopSmoke)
@@ -1856,14 +1925,14 @@ namespace EasyRed2HumanAI
 
                 case EmergentEngine.EmergentActionId.SeekCover:
                 {
-                    IntPtr preSeekDestPtr = soldier.targetDestination != null ? soldier.targetDestination.Pointer : IntPtr.Zero;
+                    IntPtr preSeekDestPtr = AiCore.GetRawTargetDestinationPtr(soldier);
                     VeteranAndTacticsPatches.EmergentRunSeekCover(ai, soldier, sq, h, ref board, ref plan, suppression, myPos, isOnBridge, rawHarmNow, dec.Step1 == EmergentEngine.EmergentActionId.FallbackRegroup, now);
                     if (!soldier.isBleeding &&
                         !plan.LockUnitCoverChange &&
                         !plan.HasMoveOverride &&
                         !soldier.IsOnCover() &&
                         !ai.IsMoving() &&
-                        (soldier.targetDestination == null || soldier.targetDestination.Pointer == preSeekDestPtr))
+                        AiCore.GetRawTargetDestinationPtr(soldier) == preSeekDestPtr)
                     {
                         actionRejected = true;
                     }
@@ -1875,7 +1944,7 @@ namespace EasyRed2HumanAI
                     break;
 
                 case EmergentEngine.EmergentActionId.PopSmoke:
-                    if (intents.TryClaimExclusive(EmergentEngine.IntentKind.ExclusiveSmokeLane, PtrToKey(sq != null ? sq.Pointer : h.Ptr), PtrToKey(h.Ptr), myPos, 8.0f, now))
+                    if (intents.TryClaimExclusive(EmergentEngine.IntentKind.ExclusiveSmokeLane, sqId != 0L ? sqId : PtrToKey(h.Ptr), PtrToKey(h.Ptr), myPos, 8.0f, now))
                     {
                         VeteranAndTacticsPatches.EmergentRunSmoke(ai, soldier, sq, h.Ptr, h, ref board, ref plan, suppression, dist, myPos, now);
                     }
@@ -1947,15 +2016,14 @@ namespace EasyRed2HumanAI
                     bool activelyHealing = VeteranAndTacticsPatches.IsActivelyHealingTeammate(soldier, out MedicHealingDestination healDest);
                     if (activelyHealing)
                     {
-                        if (healDest != null)
+                        if (!ReferenceEquals(healDest, null) && healDest.Pointer != IntPtr.Zero)
                             VeteranAndTacticsPatches.DriveMedicHealingApproach(ai, soldier, h, healDest, now);
                     }
-                    else if (injuredTargetSoldier != null &&
-                             injuredTargetSoldier.Pointer != IntPtr.Zero &&
+                    else if (AiCore.IsUnityAlive(injuredTargetSoldier) &&
                              !injuredTargetSoldier.IsDead &&
                              injuredTargetSoldier.IsInjured &&
                              !injuredTargetSoldier.IsCarried() &&
-                             !injuredTargetSoldier.IsOnVehicle() &&
+                             !AiCore.IsOnVehicleFast(injuredTargetSoldier) &&
                              !injuredTargetSoldier.HasSurrended())
                     {
                         MedicHealingDestination newHealDest = new MedicHealingDestination(injuredTargetSoldier, soldier);
@@ -1979,14 +2047,13 @@ namespace EasyRed2HumanAI
 
                 case EmergentEngine.EmergentActionId.LiberatePrisoner:
                 {
-                    Soldier libTarget = (prisonerTarget != null && prisonerTarget.Pointer != IntPtr.Zero && AiCore.IsTrueSurrenderedPrisoner(prisonerTarget))
+                    Soldier libTarget = (AiCore.IsUnityAlive(prisonerTarget) && AiCore.IsTrueSurrenderedPrisoner(prisonerTarget))
                         ? prisonerTarget
                         : board.SurrenderedComrade;
-                    if (libTarget != null &&
-                        libTarget.Pointer != IntPtr.Zero &&
-                        libTarget.transform != null &&
+                    if (AiCore.IsUnityAlive(libTarget) &&
+                        AiCore.IsUnityAlive(libTarget.transform) &&
                         AiCore.IsTrueSurrenderedPrisoner(libTarget) &&
-                        intents.TryClaimExclusive(EmergentEngine.IntentKind.ExclusivePrisoner, PtrToKey(libTarget.Pointer), PtrToKey(h.Ptr), libTarget.transform.position, 5.0f, now))
+                        intents.TryClaimExclusive(EmergentEngine.IntentKind.ExclusivePrisoner, PtrToKey(libTarget.Pointer), PtrToKey(h.Ptr), AiCore.FastGetPosition(libTarget.transform), 5.0f, now))
                     {
                         _troopInteractionsCount++;
                         if (!VeteranAndTacticsPatches.EmergentRunLiberate(ai, soldier, h, libTarget, myPos, now))
@@ -2001,26 +2068,26 @@ namespace EasyRed2HumanAI
 
                 case EmergentEngine.EmergentActionId.MaintainRadioLink:
                 {
-                    Soldier radioLdr = !ReferenceEquals(sq, null) && sq != null ? sq.Leader : null;
-                    AiCore.SoldierFastHandles radioLdrH = (!ReferenceEquals(radioLdr, null) && radioLdr != null && radioLdr.Pointer != IntPtr.Zero)
+                    Soldier radioLdr = (!ReferenceEquals(sq, null) && sq.Pointer != IntPtr.Zero) ? sq.Leader : null;
+                    AiCore.SoldierFastHandles radioLdrH = AiCore.IsUnityAlive(radioLdr)
                         ? AiCore.GetOrCreateSoldierHandles(radioLdr)
                         : null;
-                    if (radioLdrH != null && AiCore.IsAliveFast(radioLdrH) && radioLdrH.Tr != null)
+                    if (radioLdrH != null && AiCore.IsAliveFast(radioLdrH) && AiCore.IsUnityAlive(radioLdrH.Tr))
                     {
-                        Vector3 leaderPos = radioLdrH.Tr.position;
+                        Vector3 leaderPos = AiCore.FastGetPosition(radioLdrH.Tr);
                         if (board.HasActiveObjectiveTask)
                         {
-                            float leaderObjDistSq = (leaderPos - board.ObjectivePosition).sqrMagnitude;
-                            float myObjDistSq = (myPos - board.ObjectivePosition).sqrMagnitude;
+                            float leaderObjDistSq = AiCore.VecDistSq(in leaderPos, in board.ObjectivePosition);
+                            float myObjDistSq = AiCore.VecDistSq(in myPos, in board.ObjectivePosition);
                             if (leaderObjDistSq > myObjDistSq + 25.0f * 25.0f &&
-                                (leaderPos - myPos).sqrMagnitude > 60.0f * 60.0f)
+                                AiCore.VecDistSq(in leaderPos, in myPos) > 60.0f * 60.0f)
                             {
                                 actionRejected = true;
                                 break;
                             }
                         }
 
-                        Vector3 targetPos = leaderPos - board.ThreatDirection * 3.5f;
+                        Vector3 targetPos = AiCore.VecAddScaled(in leaderPos, in board.ThreatDirection, -3.5f);
                         plan.HasMoveOverride = true;
                         plan.MoveOverrideDest = targetPos;
                         AiCore.MoveBotTowardPosition(ai, soldier, targetPos, 0.5f, 2.8f);
@@ -2042,16 +2109,17 @@ namespace EasyRed2HumanAI
                     if (effHasObjTask && !ai.IsMoving())
                     {
                         bool capTickingAgainst = !hasActiveHumanLeader && board.IsObjectiveTickingAgainstUs(now);
+                        SquadTask curTask = (!ReferenceEquals(sq, null) && sq.Pointer != IntPtr.Zero) ? sq.currentTask : null;
+                        bool hasCurTask = !ReferenceEquals(curTask, null) && curTask.Pointer != IntPtr.Zero;
                         bool inCapNow = hasActiveHumanLeader
                             ? effInsideObjZone
-                            : (sq != null && sq.currentTask != null && sq.currentTask.IsInsideTaskArea(myPos, 0.92f));
+                            : (hasCurTask && curTask.IsInsideTaskArea(myPos, 0.92f));
                         if (inCapNow && soldier.IsOnCover() && !capTickingAgainst)
                             break;
 
-                        if (!hasActiveHumanLeader && inCapNow && capTickingAgainst && !ai.HasEnemyAndCanFireAtHim && sq != null && sq.currentTask != null)
+                        if (!hasActiveHumanLeader && inCapNow && capTickingAgainst && !ai.HasEnemyAndCanFireAtHim && hasCurTask)
                         {
-                            SquadTask curTask = sq.currentTask;
-                            Vector3 sweepTarget = Vector3.zero;
+                            Vector3 sweepTarget = AiCore.VecZero;
                             bool hasSweepTarget = false;
 
                             if (board.HasActiveThreat && curTask.IsInsideTaskArea(board.ThreatPosition, 1.15f))
@@ -2068,14 +2136,14 @@ namespace EasyRed2HumanAI
                             }
                             else if (VisionPatches.TryGetDominantEnemyGunfireDirection(
                                          myPos,
-                                         soldier.faction,
-                                         Mathf.Max(42f, curTask.GetTaskAreaRadius() * 1.4f),
+                                         AiCore.GetCachedFaction(h, now),
+                                         AiCore.Max(42f, curTask.GetTaskAreaRadius() * 1.4f),
                                          6.0f,
                                          out Vector3 gfDir,
                                          out float gfDist,
                                          out _))
                             {
-                                Vector3 cand = myPos + gfDir * Mathf.Min(gfDist, 18.0f);
+                                Vector3 cand = AiCore.VecAddScaled(in myPos, in gfDir, AiCore.Min(gfDist, 18.0f));
                                 if (curTask.IsInsideTaskArea(cand, 1.10f))
                                 {
                                     sweepTarget = cand;
@@ -2086,17 +2154,17 @@ namespace EasyRed2HumanAI
                             if (!hasSweepTarget)
                             {
                                 Vector3 center = curTask.GetTaskDestination();
-                                float taskRadius = Mathf.Max(8.0f, curTask.GetTaskAreaRadius());
+                                float taskRadius = AiCore.Max(8.0f, curTask.GetTaskAreaRadius());
                                 int sweepSlot = (AiCore.GetDeterministicHash(h.Ptr, 509) + (int)(now / 7.5f)) & 7;
                                 bool hasWater = AiCore.TryGetActiveWaterLevel(out float waterY);
                                 for (int a = 0; a < 8 && !hasSweepTarget; a++)
                                 {
-                                    float ang = ((sweepSlot + a) & 7) * (Mathf.PI * 0.25f);
-                                    Vector3 sweepRadial = new Vector3(Mathf.Cos(ang), 0f, Mathf.Sin(ang));
+                                    float ang = ((sweepSlot + a) & 7) * (MathF.PI * 0.25f);
+                                    Vector3 sweepRadial = AiCore.Vec3(MathF.Cos(ang), 0f, MathF.Sin(ang));
                                     for (int f = 0; f < 2; f++)
                                     {
-                                        Vector3 raw = center + sweepRadial * (taskRadius * (f == 0 ? 0.58f : 0.38f));
-                                        if ((raw - myPos).sqrMagnitude < 8.0f * 8.0f && a < 4)
+                                        Vector3 raw = AiCore.VecAddScaled(in center, in sweepRadial, taskRadius * (f == 0 ? 0.58f : 0.38f));
+                                        if (AiCore.VecDistSq(in raw, in myPos) < 8.0f * 8.0f && a < 4)
                                             continue;
                                         if (!curTask.IsInsideTaskArea(raw, 0.88f))
                                             continue;
@@ -2116,9 +2184,9 @@ namespace EasyRed2HumanAI
                             if (hasSweepTarget)
                             {
                                 VeteranAndTacticsPatches.EmergentDetachCover(soldier);
-                                Vector3 toSweep = sweepTarget - myPos;
-                                toSweep.y = 0f;
-                                Vector3 sweepDir = toSweep.sqrMagnitude > 0.01f ? toSweep.normalized : board.ThreatDirection;
+                                Vector3 toSweep = AiCore.Vec3(sweepTarget.x - myPos.x, 0f, sweepTarget.z - myPos.z);
+                                float toSweepSq = AiCore.VecSqrMag(in toSweep);
+                                Vector3 sweepDir = toSweepSq > 0.01f ? AiCore.VecScale(in toSweep, 1f / MathF.Sqrt(toSweepSq)) : board.ThreatDirection;
                                 bool canSeekSweepFallback = now >= h.Stance.NextLocalCoverSeekTime;
                                 VeteranAndTacticsPatches.EmergentRunBound(ai, soldier, sq, myPos, sweepTarget, sweepDir, now, ref plan);
                                 if (canSeekSweepFallback && !ai.IsMoving() && !ai.HasPath && !ai.HasPathRequest)
@@ -2138,18 +2206,17 @@ namespace EasyRed2HumanAI
                         if (board.HasActiveThreat)
                         {
                             Vector3 objTarget = effObjPos;
-                            IntPtr sqTaskPtr = AiCore.GetRawSquadCurrentTaskPtr(sq);
                             if (!hasActiveHumanLeader &&
-                                sqTaskPtr != IntPtr.Zero &&
-                                VeteranAndTacticsPatches.TryComputeSquadObjectiveSectorAnchor(sq, sq.currentTask, myPos, out Vector3 sectorTarget, out _, out _))
+                                hasCurTask &&
+                                VeteranAndTacticsPatches.TryComputeSquadObjectiveSectorAnchor(sq, curTask, myPos, out Vector3 sectorTarget, out _, out _))
                             {
                                 objTarget = sectorTarget;
                             }
-                            Vector3 toObj = (objTarget - myPos);
-                            toObj.y = 0f;
-                            Vector3 dir = toObj.sqrMagnitude > 0.01f ? toObj.normalized : board.ThreatDirection;
+                            Vector3 toObj = AiCore.Vec3(objTarget.x - myPos.x, 0f, objTarget.z - myPos.z);
+                            float toObjSq = AiCore.VecSqrMag(in toObj);
+                            Vector3 dir = toObjSq > 0.01f ? AiCore.VecScale(in toObj, 1f / MathF.Sqrt(toObjSq)) : board.ThreatDirection;
                             bool yieldToDetour = false;
-                            if (dir.sqrMagnitude > 0.01f)
+                            if (AiCore.VecSqrMag(in dir) > 0.01f)
                             {
                                 bool crossesWater = VeteranAndTacticsPatches.DoesStraightLineCrossDeepWater(myPos, objTarget);
                                 float pathDivDeg = 0f;
@@ -2157,8 +2224,8 @@ namespace EasyRed2HumanAI
                                 {
                                     Vector3 flatAiDir = ai.dir;
                                     flatAiDir.y = 0f;
-                                    if (flatAiDir.sqrMagnitude > 0.01f)
-                                        pathDivDeg = Vector3.Angle(flatAiDir, dir);
+                                    if (AiCore.VecSqrMag(in flatAiDir) > 0.01f)
+                                        pathDivDeg = AiCore.VecHorizAngle(in flatAiDir, in dir);
                                 }
                                 yieldToDetour = VeteranAndTacticsPatches.ShouldYieldBoundToAStarDetour(crossesWater, pathDivDeg);
                             }
@@ -2173,7 +2240,7 @@ namespace EasyRed2HumanAI
                             if (!hasActiveHumanLeader && soldier.HasDestinationAssigned && !soldier.IsOnCover())
                             {
                                 Vector3 assignedDest = VeteranAndTacticsPatches.GetCachedMoveEndpoint(h, ai, soldier, out _);
-                                if ((assignedDest - myPos).sqrMagnitude > 3.5f * 3.5f)
+                                if (AiCore.VecDistSq(in assignedDest, in myPos) > 3.5f * 3.5f)
                                 {
                                     h.Stance.NextLocalCoverSeekTime = now + 4.0f;
                                     ai.moveDirectlyToward_end = 0f;
@@ -2720,6 +2787,7 @@ namespace EasyRed2HumanAI
                 if (board.HasActiveThreat)
                     hb.LastThreatSeenTime = now;
                 bool hadRecentThreat = board.HasActiveThreat || (hb.LastThreatSeenTime > 0f && (now - hb.LastThreatSeenTime) <= 4.0f);
+                EmergentEngine.Tier2SquadDirective prevDir = hb.Directive;
                 var t2Cand = EmergentEngine.EvaluateTier2Squad(in t2Inp, in prof);
                 var t2Dec = EmergentEngine.ApplyTier2DirectiveHysteresis(
                     hb.Directive,
@@ -2734,6 +2802,36 @@ namespace EasyRed2HumanAI
                 hb.Directive = t2Dec.Directive;
                 hb.BalkReason = t2Dec.BalkReason;
                 hb.SectorDesperationBias = t2Inp.SectorDesperationBias;
+
+                bool prevHoldDir = prevDir == EmergentEngine.Tier2SquadDirective.BalkNeedSupport ||
+                                   prevDir == EmergentEngine.Tier2SquadDirective.LocalFallback ||
+                                   prevDir == EmergentEngine.Tier2SquadDirective.AnvilPin;
+                bool newHoldDir = t2Dec.Directive == EmergentEngine.Tier2SquadDirective.BalkNeedSupport ||
+                                  t2Dec.Directive == EmergentEngine.Tier2SquadDirective.LocalFallback ||
+                                  t2Dec.Directive == EmergentEngine.Tier2SquadDirective.AnvilPin;
+                bool isGarrisonedSq = VeteranAndTacticsPatches._garrisonAssignedObjectiveBySquad.ContainsKey(sq.Pointer);
+                if (VeteranAndTacticsPatches.ShouldReleaseStaleMidfieldHoldOrder(
+                        isAiSquad: !sqSnap.IsPlayerInSquad,
+                        isDefendingObjective: board.IsDefendingObjective,
+                        isGarrisoned: isGarrisonedSq,
+                        isOrderDefend: sq.order == Order.defend,
+                        hadRecentThreat: hadRecentThreat,
+                        prevDirectiveWasHoldOrFallback: prevHoldDir,
+                        newDirectiveIsHoldOrFallback: newHoldDir,
+                        hasActiveTask: board.HasActiveObjectiveTask,
+                        distToTaskMeters: t2Inp.ObjectiveDist) &&
+                    !sq.InChargeTime() &&
+                    !VeteranAndTacticsPatches.IsSquadActivelyRetreating(sq.Pointer, now) &&
+                    (!Photon.Pun.PhotonNetwork.InRoom || AiCore.TryConsumeBotRpcBudget(0.40f)))
+                {
+                    try
+                    {
+                        if (sq.timed_order_end > now)
+                            sq.timed_order_end = 0f;
+                        sq.Leader_OrderAttackCurrentTask(leader);
+                    }
+                    catch { }
+                }
 
                 if (t2Dec.Directive == EmergentEngine.Tier2SquadDirective.BalkNeedSupport)
                 {
@@ -3067,17 +3165,23 @@ namespace EasyRed2HumanAI
             _nextHumanShadowSampleTime = now + 0.50f;
 
             PlayerController pc = PlayerController.currentController;
-            Soldier p = pc != null ? pc.ControlledCharacter : null;
-            if (p == null || p.IsDead || p.IsOnVehicle() || p.transform == null)
+            Soldier p = AiCore.IsUnityAlive(pc) ? pc.ControlledCharacter : null;
+            if (!AiCore.IsUnityAlive(p) || p.IsDead || p.IsOnVehicle())
                 return;
 
             AiCore.SoldierFastHandles h = AiCore.GetOrCreateSoldierHandles(p);
-            Vector3 myPos = p.transform.position;
-            float dt = Mathf.Clamp(now - _lastHumanShadowPosTime, 0.1f, 2.0f);
-            Vector3 flatDelta = myPos - _lastHumanShadowPos;
+            Transform pTr = (h != null && AiCore.IsUnityAlive(h.Tr)) ? h.Tr : p.transform;
+            if (!AiCore.IsUnityAlive(pTr))
+                return;
+
+            pTr.GetPositionAndRotation(out Vector3 myPos, out Quaternion pRot);
+            Vector3 pFwd = AiCore.QuaternionForward(in pRot);
+            float dt = AiCore.Clamp(now - _lastHumanShadowPosTime, 0.1f, 2.0f);
+            Vector3 flatDelta = AiCore.VecSub(in myPos, in _lastHumanShadowPos);
             flatDelta.y = 0f;
-            float flatSpeed = _lastHumanShadowPosTime > 0f ? (flatDelta.magnitude / dt) : 0f;
-            Vector3 moveDir = flatDelta.sqrMagnitude > 0.01f ? flatDelta.normalized : p.transform.forward;
+            float flatDeltaSq = AiCore.VecSqrMag(in flatDelta);
+            float flatSpeed = _lastHumanShadowPosTime > 0f ? (AiCore.Sqrt(flatDeltaSq) / dt) : 0f;
+            Vector3 moveDir = flatDeltaSq > 0.01f ? AiCore.VecNorm(in flatDelta) : pFwd;
             _lastHumanShadowPos = myPos;
             _lastHumanShadowPosTime = now;
 
@@ -3085,32 +3189,32 @@ namespace EasyRed2HumanAI
             if (string.IsNullOrEmpty(fac))
                 return;
 
-            Vector3 lookFwd = p.transform.forward;
+            Vector3 lookFwd = pFwd;
             lookFwd.y = 0f;
-            if (lookFwd.sqrMagnitude < 0.001f) lookFwd = Vector3.forward;
-            else lookFwd.Normalize();
+            lookFwd = AiCore.VecSqrMag(in lookFwd) < 0.001f ? AiCore.VecForward : AiCore.VecNorm(in lookFwd);
 
             // Find nearest visible enemy in player's forward 78-deg cone (max 2 raycasts/0.5s; never assume un-raycasted LOS)
             bool hasVisEnemy = false;
             float visEnemyDist = -1f;
-            Vector3 visEnemyPos = myPos + lookFwd * 30f;
+            Vector3 visEnemyPos = AiCore.VecAddScaled(in myPos, in lookFwd, 30f);
             float best1Sq = 220f * 220f;
             float best2Sq = 220f * 220f;
-            Vector3 best1Pos = Vector3.zero;
-            Vector3 best2Pos = Vector3.zero;
+            Vector3 best1Pos = AiCore.VecZero;
+            Vector3 best2Pos = AiCore.VecZero;
+            IntPtr pPtr = p.Pointer;
             int wsCount = AiCore.WorldSoldierCount;
             var ws = AiCore.WorldSoldiers;
             for (int i = 0; i < wsCount; i++)
             {
-                if (ws[i].Ptr == IntPtr.Zero || ws[i].Ptr == p.Pointer || string.IsNullOrEmpty(ws[i].Faction) || !AiCore.AreEnemyFactions(fac, ws[i].Faction))
+                if (ws[i].Ptr == IntPtr.Zero || ws[i].Ptr == pPtr || string.IsNullOrEmpty(ws[i].Faction) || !AiCore.AreEnemyFactions(fac, ws[i].Faction))
                     continue;
-                Vector3 toEn = ws[i].Pos - myPos;
-                float dSq = toEn.sqrMagnitude;
+                Vector3 toEn = AiCore.VecSub(in ws[i].Pos, in myPos);
+                float dSq = AiCore.VecSqrMag(in toEn);
                 if (dSq >= best2Sq || dSq < 0.25f)
                     continue;
                 Vector3 flatToEn = toEn;
                 flatToEn.y = 0f;
-                if (flatToEn.sqrMagnitude > 0.01f && Vector3.Angle(lookFwd, flatToEn) > 78f)
+                if (AiCore.VecSqrMag(in flatToEn) > 0.01f && AiCore.VecAngle(in lookFwd, in flatToEn) > 78f)
                     continue;
                 if (dSq < best1Sq)
                 {
@@ -3126,11 +3230,13 @@ namespace EasyRed2HumanAI
                 }
             }
 
-            Vector3 eyeOrigin = myPos + Vector3.up * 1.45f;
+            Transform pRoot = pTr.root;
+            Vector3 eyeOrigin = AiCore.VecAddScaled(in myPos, in AiCore.VecUp, 1.45f);
             if (best1Sq < 220f * 220f)
             {
-                float d1 = Mathf.Sqrt(best1Sq);
-                if (!AiCore.IsDirectionBlockedByEnvironment(eyeOrigin, (best1Pos - eyeOrigin).normalized, d1 - 0.5f, p.transform.root))
+                float d1 = AiCore.Sqrt(best1Sq);
+                Vector3 dir1 = AiCore.VecNorm(AiCore.VecSub(in best1Pos, in eyeOrigin));
+                if (!AiCore.IsDirectionBlockedByEnvironment(eyeOrigin, dir1, d1 - 0.5f, pRoot))
                 {
                     hasVisEnemy = true;
                     visEnemyDist = d1;
@@ -3138,8 +3244,9 @@ namespace EasyRed2HumanAI
                 }
                 else if (best2Sq < 220f * 220f)
                 {
-                    float d2 = Mathf.Sqrt(best2Sq);
-                    if (!AiCore.IsDirectionBlockedByEnvironment(eyeOrigin, (best2Pos - eyeOrigin).normalized, d2 - 0.5f, p.transform.root))
+                    float d2 = AiCore.Sqrt(best2Sq);
+                    Vector3 dir2 = AiCore.VecNorm(AiCore.VecSub(in best2Pos, in eyeOrigin));
+                    if (!AiCore.IsDirectionBlockedByEnvironment(eyeOrigin, dir2, d2 - 0.5f, pRoot))
                     {
                         hasVisEnemy = true;
                         visEnemyDist = d2;
@@ -3150,40 +3257,48 @@ namespace EasyRed2HumanAI
 
             GenericGun heldGun = p.GetHeldGun();
             string weaponClass = "Unarmed";
-            if (heldGun != null)
+            if (AiCore.IsUnityAlive(heldGun))
             {
-                AmmoItem ammo = heldGun.GetAmmoItem() ?? heldGun.usedAmmoItem;
-                BulletData bd = ammo != null ? ammo.GetBulletData() : null;
+                AmmoItem ammo = heldGun.GetAmmoItem();
+                if (ReferenceEquals(ammo, null) || ammo.Pointer == IntPtr.Zero)
+                    ammo = heldGun.usedAmmoItem;
+                BulletData bd = (!ReferenceEquals(ammo, null) && ammo.Pointer != IntPtr.Zero) ? ammo.GetBulletData() : null;
+                bool hasBd = !ReferenceEquals(bd, null) && bd.Pointer != IntPtr.Zero;
                 float dmgRange = heldGun.DamageRange();
-                if (heldGun.isFlamethrower || (bd != null && bd.IsFire())) weaponClass = "Flame";
-                else if (bd != null && bd.IsShotgun()) weaponClass = "Shotgun";
+                if (heldGun.isFlamethrower || (hasBd && bd.IsFire())) weaponClass = "Flame";
+                else if (hasBd && bd.IsShotgun()) weaponClass = "Shotgun";
                 else if (heldGun.IsPistol()) weaponClass = "Pistol";
                 else if (heldGun.IsAtWeapon()) weaponClass = "AT";
                 else if (h != null && AiCore.GetCachedOpticZoom(h, now) >= 2.2f) weaponClass = "Sniper";
-                else if (p.hasMg || p.IsGunner() || p.GetHeldFunctionalBipod() != null) weaponClass = "MG";
+                else if (p.hasMg || p.IsGunner() || AiCore.IsUnityAlive(p.GetHeldFunctionalBipod())) weaponClass = "MG";
                 else if (dmgRange <= 135f) weaponClass = "SMG";
                 else weaponClass = "Rifle";
             }
 
             float suppression = p.GetSuppressionValue();
-            float rawHarmNow = Mathf.Clamp01(suppression / 68.0f);
+            float rawHarmNow = AiCore.Clamp01(suppression / 68.0f);
             _humanSmoothedHarm = EmergentEngine.SmoothHarmEnvelope(_humanSmoothedHarm, rawHarmNow, dt);
             int side = ResolveSideIndex(fac);
             float projHarm = GetRing(side).EvaluateSpotProjectedHarm(
                 myPos, myPos, 0L, true, false, false, EmergentEngine.EmergentTier.Individual, now,
                 out int activeStamps, out _, out _);
 
-            bool inCover = p.IsOnCover() || VeteranAndTacticsPatches.IsPositionShelteredByFrontCover(myPos, lookFwd, p.transform.root);
-            bool hasBandage = p.inventory != null && p.inventory.FindItemOfType<VirtualBandages>() != null;
-            bool hasSmoke = p.inventory != null && AiCore.FindNonLethalSmokeInInventory(p.inventory) != null;
-            bool hasFrag = p.inventory != null && p.inventory.FindItemOfType<VirtualThrowable>() != null;
+            bool inCover = p.IsOnCover() || VeteranAndTacticsPatches.IsPositionShelteredByFrontCover(myPos, lookFwd, pRoot);
+            var pInv = p.inventory;
+            bool hasInv = AiCore.IsUnityAlive(pInv);
+            var bndItem = hasInv ? pInv.FindItemOfType<VirtualBandages>() : null;
+            bool hasBandage = !ReferenceEquals(bndItem, null) && bndItem.Pointer != IntPtr.Zero;
+            var smkItem = hasInv ? AiCore.FindNonLethalSmokeInInventory(pInv) : null;
+            bool hasSmoke = !ReferenceEquals(smkItem, null) && smkItem.Pointer != IntPtr.Zero;
+            var frgItem = hasInv ? pInv.FindItemOfType<VirtualThrowable>() : null;
+            bool hasFrag = !ReferenceEquals(frgItem, null) && frgItem.Pointer != IntPtr.Zero;
             bool ammoEmpty = !AiCore.HasUsableSmallArmsAmmo(p);
 
             Squad sq = p.joinedSquad;
-            SquadTask task = sq != null ? sq.currentTask : null;
-            bool hasObj = task != null;
+            SquadTask task = (!ReferenceEquals(sq, null) && sq.Pointer != IntPtr.Zero) ? sq.currentTask : null;
+            bool hasObj = !ReferenceEquals(task, null) && task.Pointer != IntPtr.Zero;
             Vector3 objPos = hasObj ? task.GetTaskDestination() : myPos;
-            float objDist = hasObj ? Vector3.Distance(myPos, objPos) : 0f;
+            float objDist = hasObj ? AiCore.VecDist(in myPos, in objPos) : 0f;
             bool insideObj = hasObj && task.IsInsideTaskArea(myPos, 1.0f);
 
             float canHarm = 0f;
@@ -3236,14 +3351,14 @@ namespace EasyRed2HumanAI
             EmergentEngine.EmergentDecision harmDec = EmergentEngine.EvaluateDeliberative(in inp, in neutralW, in _lastHumanHarmDec, now);
             _lastHumanHarmDec = harmDec;
 
-            Vector3 toThreat = hasVisEnemy ? (visEnemyPos - myPos) : (hasObj ? (objPos - myPos) : lookFwd);
+            Vector3 toThreat = hasVisEnemy ? AiCore.VecSub(in visEnemyPos, in myPos) : (hasObj ? AiCore.VecSub(in objPos, in myPos) : lookFwd);
             toThreat.y = 0f;
-            if (toThreat.sqrMagnitude > 0.01f) toThreat.Normalize();
-            float dotToThreat = Vector3.Dot(moveDir, toThreat);
-            Vector3 toObj = hasObj ? (objPos - myPos) : lookFwd;
+            if (AiCore.VecSqrMag(in toThreat) > 0.01f) toThreat = AiCore.VecNorm(in toThreat);
+            float dotToThreat = AiCore.VecDot(in moveDir, in toThreat);
+            Vector3 toObj = hasObj ? AiCore.VecSub(in objPos, in myPos) : lookFwd;
             toObj.y = 0f;
-            if (toObj.sqrMagnitude > 0.01f) toObj.Normalize();
-            float dotToObj = Vector3.Dot(moveDir, toObj);
+            if (AiCore.VecSqrMag(in toObj) > 0.01f) toObj = AiCore.VecNorm(in toObj);
+            float dotToObj = AiCore.VecDot(in moveDir, in toObj);
 
             string humanAction;
             if (p.isBleeding && p.isInHandsAnimation)
@@ -3258,7 +3373,7 @@ namespace EasyRed2HumanAI
                     humanAction = "SeekCover";
                 else if (hasObj && dotToObj >= 0.45f)
                     humanAction = "Advance";
-                else if ((hasObj || hasVisEnemy) && Mathf.Abs(dotToThreat) < 0.55f)
+                else if ((hasObj || hasVisEnemy) && AiCore.Abs(dotToThreat) < 0.55f)
                     humanAction = "Flank";
                 else
                     humanAction = "Advance";
@@ -3864,6 +3979,28 @@ namespace EasyRed2HumanAI
 
         internal static void EmergentRunSuppress(SoldierAI ai, Soldier s, Squad sq, IntPtr ptr, AiCore.SoldierFastHandles h, ref SquadBlackboard b, ref BotGoapPlan p, float dist, Vector3 pos, float now)
             => ExecuteGoapHoldOverwatchOrSuppress(ai, s, sq, ptr, h, ref b, ref p, dist, pos, now);
+
+        internal static bool ShouldUseOwnedRecoverLifeInCalmCover(
+            int lifeTotal,
+            bool isBleeding,
+            bool isReloadingWithoutBolt,
+            bool inAnimation,
+            bool hasVisibleEnemy,
+            bool inCoverOrSheltered,
+            float suppression,
+            float now,
+            float nextAllowedTime)
+        {
+            return lifeTotal > 0 &&
+                   lifeTotal < 80 &&
+                   !isBleeding &&
+                   !isReloadingWithoutBolt &&
+                   !inAnimation &&
+                   !hasVisibleEnemy &&
+                   inCoverOrSheltered &&
+                   suppression < 6.0f &&
+                   now >= nextAllowedTime;
+        }
 
         internal static bool ShouldYieldBoundToAStarDetour(bool straightLineCrossesWater, float pathDivAngleDeg)
             => straightLineCrossesWater || pathDivAngleDeg > 48.0f;

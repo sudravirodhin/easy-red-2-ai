@@ -76,8 +76,8 @@ namespace EasyRed2HumanAI
         }
 
         private static float _nextCombinedArmsIntelRefreshTime;
-        private static IntPtr _cachedRepairStationsPhasePtr;
         private static int _emplacementScanCursor;
+        private static readonly HashSet<IntPtr> _seenRepairStationPtrs = new HashSet<IntPtr>(8);
         private static readonly List<ActiveRadioSupportInfo> _activeRadioRequests = new List<ActiveRadioSupportInfo>(16);
         private static readonly List<KnownEnemyCluster> _knownEnemyClusters = new List<KnownEnemyCluster>(32);
         private static readonly List<AirborneAircraftInfo> _airborneAircraft = new List<AirborneAircraftInfo>(16);
@@ -101,9 +101,9 @@ namespace EasyRed2HumanAI
             _reusableExpiredEmplacementBots.Clear();
             Array.Clear(_mgSweepCandBuf, 0, _mgSweepCandBuf.Length);
             _activeRepairStations.Clear();
+            _seenRepairStationPtrs.Clear();
             _squadOrderedToVehicle.Clear();
             _unreachableEmplacementUntil.Clear();
-            _cachedRepairStationsPhasePtr = IntPtr.Zero;
             _currentDirectorBattleData = null;
             _emplacementScanCursor = 0;
             ResetSpawnerReservations();
@@ -133,6 +133,9 @@ namespace EasyRed2HumanAI
             _ignoredFriendlyCollisionPairs.Clear();
             _nextIgnoredVehicleCollisionSweepTime = 0f;
             _pendingPlayerHqOrder = default;
+            _nextPlayerHqOrderAllowedTime = 0f;
+            _nextPlayerHqUrgentAllowedTime = 0f;
+            _lastPlayerHqOrderAcceptedUntil = 0f;
             _playerBalkedTaskUntil.Clear();
             _playerBalkedFlankUntil = 0f;
             _playerBalkedFlankPos = Vector3.zero;
@@ -316,9 +319,26 @@ namespace EasyRed2HumanAI
             });
         }
 
+        [HarmonyPatch(typeof(RepairStation), nameof(RepairStation.Update))]
+        public static class RepairStation_Update_Patch
+        {
+            public static void Prefix(RepairStation __instance)
+            {
+                if (ReferenceEquals(__instance, null))
+                    return;
+
+                IntPtr ptr = __instance.Pointer;
+                if (ptr != IntPtr.Zero && _seenRepairStationPtrs.Add(ptr))
+                {
+                    if (_activeRepairStations.Count < 32)
+                        _activeRepairStations.Add(__instance);
+                }
+            }
+        }
+
         private static void RefreshCombinedArmsIntelIfNeeded()
         {
-            float now = Time.time;
+            float now = AiCore.FastTime;
             if (now < _nextCombinedArmsIntelRefreshTime && _nextCombinedArmsIntelRefreshTime - now <= 5.0f)
                 return;
 
@@ -337,35 +357,16 @@ namespace EasyRed2HumanAI
             _activeGroundVehicles.Clear();
             _seenGroundVehiclePtrs.Clear();
 
-            // Cache static RepairStations ONCE per BattlePhase (or once per BattleManager on sp_ME_ streaming maps)
-            // instead of calling FindObjectsOfType<RepairStation>() every 15s mid-combat.
-            BattleManager bm = BattleManager.instance;
-            BattlePhase curPhase = AiCore.TryGetCurrentBattlePhase(bm);
-            IntPtr curPhasePtr = curPhase != null
-                ? curPhase.Pointer
-                : ((bm != null && bm.Pointer != IntPtr.Zero && !BattleManager.isBattleEnded && !bm.isPreview) ? bm.Pointer : IntPtr.Zero);
-            if (curPhasePtr != _cachedRepairStationsPhasePtr)
+            // Prune destroyed/deactivated RepairStations (passive registration happens in RepairStation_Update_Patch,
+            // avoiding FindObjectsOfType<RepairStation>() mid-combat spikes).
+            for (int rIdx = _activeRepairStations.Count - 1; rIdx >= 0; rIdx--)
             {
-                _cachedRepairStationsPhasePtr = curPhasePtr;
-                _activeRepairStations.Clear();
-                if (curPhasePtr != IntPtr.Zero)
+                RepairStation st = _activeRepairStations[rIdx];
+                if (!AiCore.FastActiveAndEnabled(st))
                 {
-                    try
-                    {
-                        var stations = UnityEngine.Object.FindObjectsOfType<RepairStation>();
-                        if (stations != null)
-                        {
-                            for (int i = 0; i < stations.Length; i++)
-                            {
-                                RepairStation st = stations[i];
-                                if (st != null && st.Pointer != IntPtr.Zero && st.gameObject != null && st.gameObject.activeInHierarchy && st.transform != null)
-                                {
-                                    _activeRepairStations.Add(st);
-                                }
-                            }
-                        }
-                    }
-                    catch { }
+                    if (!ReferenceEquals(st, null) && st.Pointer != IntPtr.Zero)
+                        _seenRepairStationPtrs.Remove(st.Pointer);
+                    _activeRepairStations.RemoveAt(rIdx);
                 }
             }
 
@@ -377,58 +378,86 @@ namespace EasyRed2HumanAI
 
             var squads = AiCore.WorldSquads;
             var soldiers = AiCore.WorldSoldiers;
+            int hullObbScansThisRefresh = 0;
 
             // Pass 0: Scan all mounted soldiers in WorldSoldiers for airborne aircraft AND active movable ground vehicles
             for (int i = 0; i < solCount; i++)
             {
                 ref AiCore.SoldierSnapshot sSnap = ref soldiers[i];
-                if (!sSnap.IsOnVehicle || sSnap.Ref == null)
+                if (!sSnap.IsOnVehicle || sSnap.Ptr == IntPtr.Zero)
                     continue;
 
-                Vehicle v = sSnap.Ref.GetCurrentVehicle();
-                if (v == null || v.Pointer == IntPtr.Zero)
+                Soldier sRef = sSnap.Ref;
+                if (!AiCore.IsUnityAlive(sRef))
+                    continue;
+
+                Vehicle v = sRef.GetCurrentVehicle();
+                if (!AiCore.IsUnityAlive(v))
                     continue;
 
                 if (v.IsAirVehicle())
                 {
                     VehiclePlane vp = v.TryCast<VehiclePlane>();
-                    if (vp != null)
+                    if (AiCore.IsUnityAlive(vp))
                         TryRegisterAirborneAircraft(vp, sSnap.Faction);
                 }
                 else if (!v.IsDisabled() &&
                          !v.IsCoverDestroyed() &&
-                         v.transform != null &&
                          _seenGroundVehiclePtrs.Add(v.Pointer) &&
                          _activeGroundVehicles.Count < 24)
                 {
+                    AiCore.VehicleFastHandles vh = AiCore.GetOrCreateVehicleHandles(v);
+                    Transform vTr = (vh != null && AiCore.IsUnityAlive(vh.Tr)) ? vh.Tr : v.transform;
+                    if (!AiCore.IsUnityAlive(vTr))
+                        continue;
+
                     MovableVehicle mv = v.TryCast<MovableVehicle>();
-                    if (mv != null)
+                    if (AiCore.IsUnityAlive(mv))
                     {
                         string vf = (!string.IsNullOrEmpty(sSnap.Faction) && sSnap.Faction != "Civilian")
                             ? sSnap.Faction
                             : GetVehicleCrewFaction(v);
                         if (!string.IsNullOrEmpty(vf))
                         {
-                            Vector3 vPos = v.transform.position;
-                            Vector3 vFwd = v.transform.forward;
+                            vTr.GetPositionAndRotation(out Vector3 vPos, out Quaternion vRot);
+                            Vector3 vFwd = AiCore.QuaternionForward(in vRot);
                             vFwd.y = 0f;
-                            vFwd = vFwd.sqrMagnitude > 0.001f ? vFwd.normalized : Vector3.forward;
-                            Vector2 ext = GetCachedVehicleHalfExtents(v);
-                            float spd = Mathf.Abs(mv.GetCurrentSpeed());
-                            Vector3 tDest = _claimedVehicleDestinations.TryGetValue(v.Pointer, out Vector3 cd) ? cd : vPos;
+                            vFwd = AiCore.VecSqrMag(in vFwd) > 0.001f ? AiCore.VecNorm(in vFwd) : AiCore.VecForward;
+                            float extX;
+                            float extY;
+                            if (vh != null && vh.HasCachedExtents)
+                            {
+                                extX = vh.CachedExtents.x;
+                                extY = vh.CachedExtents.y;
+                            }
+                            else if (hullObbScansThisRefresh < 2)
+                            {
+                                hullObbScansThisRefresh++;
+                                Vector2 ext = GetCachedVehicleHalfExtents(v);
+                                extX = ext.x;
+                                extY = ext.y;
+                            }
+                            else
+                            {
+                                extX = 1.55f;
+                                extY = 2.85f;
+                            }
+                            float spd = AiCore.Abs(mv.GetCurrentSpeed());
+                            IntPtr vPtr = v.Pointer;
+                            Vector3 tDest = _claimedVehicleDestinations.TryGetValue(vPtr, out Vector3 cd) ? cd : vPos;
 
                             _activeGroundVehicles.Add(new ActiveGroundVehicleInfo
                             {
-                                VehPtr = v.Pointer,
+                                VehPtr = vPtr,
                                 Veh = v,
                                 Faction = vf,
                                 Position = vPos,
                                 Forward = vFwd,
                                 TargetDest = tDest,
-                                HalfWidth = ext.x,
-                                HalfLength = ext.y,
+                                HalfWidth = extX,
+                                HalfLength = extY,
                                 SpeedMs = spd,
-                                IsTank = v.TryCast<VehicleTank>() != null,
+                                IsTank = !ReferenceEquals(v.TryCast<VehicleTank>(), null),
                                 IsPlayerInsideOrDriving = AiCore.IsAnyHumanPlayerInsideVehicle(v) || AiCore.IsAnyHumanPlayerDriving(v),
                                 IsStoppedOrShooting = spd < 1.15f
                             });
@@ -448,7 +477,7 @@ namespace EasyRed2HumanAI
                     continue;
 
                 Squad sq = sqSnap.Ref;
-                if (sq != null && sq.RadioRequestActiveAndConfirmed())
+                if (!ReferenceEquals(sq, null) && sq.Pointer != IntPtr.Zero && sq.RadioRequestActiveAndConfirmed())
                 {
                     RadioRequest reqType = sq.radioRequest;
                     if (reqType == RadioRequest.tankSupport ||
@@ -474,14 +503,15 @@ namespace EasyRed2HumanAI
                 ref AiCore.SquadSnapshot sqSnap = ref squads[s];
                 Squad sq = sqSnap.Ref;
                 Soldier refSoldier = sqSnap.RefSoldier;
-                if (sq == null || sqSnap.UnitCount == 0 || refSoldier == null || string.IsNullOrEmpty(sqSnap.Faction))
+                if (ReferenceEquals(sq, null) || sq.Pointer == IntPtr.Zero || sqSnap.UnitCount == 0 || !AiCore.IsUnityAlive(refSoldier) || string.IsNullOrEmpty(sqSnap.Faction))
                     continue;
 
                 Vehicle mountedVeh = refSoldier.IsOnVehicle() ? refSoldier.GetCurrentVehicle() : null;
-                if (mountedVeh != null && mountedVeh.IsAirVehicle())
+                bool hasMountedVeh = AiCore.IsUnityAlive(mountedVeh);
+                if (hasMountedVeh && mountedVeh.IsAirVehicle())
                 {
                     VehiclePlane vp = mountedVeh.TryCast<VehiclePlane>();
-                    if (vp != null)
+                    if (AiCore.IsUnityAlive(vp))
                         TryRegisterAirborneAircraft(vp, sqSnap.Faction);
                     continue;
                 }
@@ -502,7 +532,7 @@ namespace EasyRed2HumanAI
                     if (req.RequestType == RadioRequest.artillerySmoke || AiCore.AreSameSideFactions(req.Faction, sqFaction))
                         continue;
 
-                    if ((req.Position - sqPos).sqrMagnitude <= 85.0f * 85.0f)
+                    if (AiCore.VecDistSq(in req.Position, in sqPos) <= 85.0f * 85.0f)
                     {
                         nearRadio = true;
                         matchedRadioType = req.RequestType;
@@ -511,7 +541,10 @@ namespace EasyRed2HumanAI
                 }
 
                 Soldier primaryFoot = null;
+                Vector3 primaryFootPos = sqPos;
+                bool hasPrimaryFoot = false;
                 Soldier secondaryFoot = null;
+                bool hasSecondaryFoot = false;
                 bool anyUnitSpottedOrFiring = false;
                 int aliveCount = sqSnap.UnitCount;
                 int end = sqSnap.UnitStartIndex + sqSnap.UnitCount;
@@ -519,8 +552,11 @@ namespace EasyRed2HumanAI
                 for (int i = sqSnap.UnitStartIndex; i < end; i++)
                 {
                     ref AiCore.SoldierSnapshot uSnap = ref soldiers[i];
+                    if (uSnap.Ptr == IntPtr.Zero || uSnap.HasSurrendered || uSnap.IsInjured)
+                        continue;
+
                     Soldier u = uSnap.Ref;
-                    if (u == null || uSnap.HasSurrendered || uSnap.IsInjured)
+                    if (!AiCore.IsUnityAlive(u))
                         continue;
 
                     if (uSnap.IsSpotted || VisionPatches.HasFiredRecently(u, 3.5f))
@@ -528,17 +564,21 @@ namespace EasyRed2HumanAI
 
                     if (!uSnap.IsOnVehicle)
                     {
-                        if (primaryFoot == null)
+                        if (!hasPrimaryFoot)
                         {
                             primaryFoot = u;
+                            primaryFootPos = uSnap.Pos;
+                            hasPrimaryFoot = true;
                         }
-                        else if (secondaryFoot == null)
+                        else if (!hasSecondaryFoot)
                         {
                             secondaryFoot = u;
+                            hasSecondaryFoot = true;
                         }
                         else if (u.hasMg || u.isAtUnit || u.m_pose == SoldierPose.Idle)
                         {
                             primaryFoot = u;
+                            primaryFootPos = uSnap.Pos;
                         }
                     }
                 }
@@ -546,14 +586,14 @@ namespace EasyRed2HumanAI
                 if (!isMarked && !isHalfMarked && !isAware && !nearRadio && !anyUnitSpottedOrFiring)
                     continue;
 
-                bool hasEnemyGroundVehicle = mountedVeh != null && mountedVeh.CanFight() && !mountedVeh.IsAirVehicle();
+                bool hasEnemyGroundVehicle = hasMountedVeh && mountedVeh.CanFight() && !mountedVeh.IsAirVehicle();
 
                 // Tier 3 Radioman Intel Gate: unmarked enemy contacts only reach the Team Combined-Arms Net
                 // if a friendly squad/vehicle/aircraft within range is actually connected to the Radio Net!
                 if (!isMarked && !isHalfMarked && !nearRadio && !CanBroadcastEnemyContactToTeamNet(sq, sqPos, sqFaction, hasEnemyGroundVehicle))
                     continue;
 
-                float priority = Mathf.Min(aliveCount * 2.5f, 15.0f);
+                float priority = AiCore.Min(aliveCount * 2.5f, 15.0f);
                 if (isPinPoint)
                     priority += 55.0f;
                 else if (isMarked)
@@ -574,30 +614,32 @@ namespace EasyRed2HumanAI
                     priority += 10.0f;
 
                 Spottable vehSpottable = null;
-                if (mountedVeh != null)
+                if (hasMountedVeh)
                 {
                     // Never broadcast an airborne aircraft's pilot Soldier (`refSoldier`) as a ground cluster target!
                     // That caused ground MGs and turrets to assign the pilot's Soldier body directly as CurrentVisibleTarget.
                     if (mountedVeh.IsAirVehicle())
                     {
-                        if (primaryFoot == null)
+                        if (!hasPrimaryFoot)
                             continue;
                     }
                     else if (mountedVeh.CanFight())
                     {
                         vehSpottable = mountedVeh.Cast<Spottable>();
-                        priority += mountedVeh.GetMainTurret(false) == null ? 12.0f : 32.0f;
+                        priority += AiCore.IsUnityAlive(mountedVeh.GetMainTurret(false)) ? 32.0f : 12.0f;
                     }
                 }
 
-                Soldier firstSoldier = primaryFoot != null ? primaryFoot : (mountedVeh == null ? refSoldier : null);
-                Spottable firstSpottable = firstSoldier != null ? firstSoldier.Cast<Spottable>() : null;
-                Spottable secondSpottable = secondaryFoot != null ? secondaryFoot.Cast<Spottable>() : null;
+                Soldier firstSoldier = hasPrimaryFoot ? primaryFoot : (!hasMountedVeh ? refSoldier : null);
+                bool hasFirstSoldier = AiCore.IsUnityAlive(firstSoldier);
+                Spottable firstSpottable = hasFirstSoldier ? firstSoldier.Cast<Spottable>() : null;
+                Spottable secondSpottable = hasSecondaryFoot ? secondaryFoot.Cast<Spottable>() : null;
+                Vector3 clusterPos = hasPrimaryFoot ? primaryFootPos : sqPos;
 
                 _knownEnemyClusters.Add(new KnownEnemyCluster
                 {
                     Faction = sqFaction,
-                    Position = firstSoldier != null && firstSoldier.transform != null ? firstSoldier.transform.position : sqPos,
+                    Position = clusterPos,
                     BasePriority = priority,
                     IsMarkedOrPinPoint = isMarked,
                     IsHalfMarked = isHalfMarked,
@@ -798,6 +840,15 @@ namespace EasyRed2HumanAI
             return !AiCore.RaycastEnvironment(firePos, toTarget / dist, dist - 5.5f, veh.transform.root, out _);
         }
 
+        internal static bool CanIndirectArtilleryEngageClusterWithoutRadio(bool isIndirectOrArty, bool canDirectlySee)
+        {
+            // Indirect artillery/SPGs/mortars may still self-defend against enemies in direct optical sight
+            // (canDirectlySee == true), but blind over-hill fire must come strictly from confirmed
+            // RadioRequest fire missions (FindBestArtilleryRequest) so AiArtilleryFactionCooldownSeconds
+            // and external artillery cooldown mods (e.g. ER2 Artillery System Cooldown) are respected.
+            return !isIndirectOrArty || canDirectlySee;
+        }
+
         public static void TryPrioritizeKnownTargetForTurret(TurretAI turretAi, Vehicle veh)
         {
             if (!AiCore.IsUnityAlive(turretAi) || !AiCore.IsUnityAlive(veh))
@@ -894,7 +945,7 @@ namespace EasyRed2HumanAI
             {
                 if (curTarget != null && AiCore.IsValidAliveSpottable(curTarget) && !curTarget.IsAirVehicle())
                 {
-                    if (AiCore.IsIndirectFireImpactDangerClose(myFaction, curTarget.GetCenterOfUnit(), gunnerPtr, 30.0f, 36.0f))
+                    if (AiCore.IsIndirectFireImpactDangerClose(myFaction, curTarget.GetCenterOfUnit(), gunnerPtr, 40.0f, 48.0f))
                     {
                         turretAi.CurrentVisibleTarget = null;
                         curTarget = null;
@@ -906,7 +957,7 @@ namespace EasyRed2HumanAI
                                   turretAi.supportedSquad.radioRequest == RadioRequest.artillerySmoke;
                 if (turretAi.HasRadioSupportRequest &&
                     !isSmokeReq &&
-                    AiCore.IsIndirectFireImpactDangerClose(myFaction, turretAi.RadioRequestTargetPosition, gunnerPtr, 30.0f, 36.0f))
+                    AiCore.IsIndirectFireImpactDangerClose(myFaction, turretAi.RadioRequestTargetPosition, gunnerPtr, 40.0f, 48.0f))
                 {
                     turretAi.supportedSquad = null;
                     FriendlyFirePrevented++;
@@ -1271,11 +1322,8 @@ namespace EasyRed2HumanAI
 
                     if (!canDirectlySee)
                     {
-                        // Static mortars / indirect artillery can engage spotted/marked team-net targets over hills/roofs
-                        // without direct optical LOS as long as CalculateTrajectory & friendly-fire blast safety succeeded!
-                        bool canShellIndirectly =
-                            isIndirectOrArty &&
-                            (cluster.IsMarkedOrPinPoint || cluster.IsHalfMarked || cluster.NearRadioRequest || cluster.IsEngagingFriendlies);
+                        if (!CanIndirectArtilleryEngageClusterWithoutRadio(isIndirectOrArty, canDirectlySee: false))
+                            continue;
 
                         // Building Demolition / Strongpoint Shelling:
                         // If a tank or field gun has High-Explosive shells (hasHe && caliber >= 37mm) and a known/spotted
@@ -1283,7 +1331,6 @@ namespace EasyRed2HumanAI
                         // allow the tank to shell the building's exterior facade if the line of fire from the barrel
                         // up to the building's outer wall (dist - 5.5m) is unobstructed!
                         bool canShellBuildingFacade =
-                            !canShellIndirectly &&
                             !isVehCand &&
                             hasHe &&
                             caliber >= 37.0f &&
@@ -1292,7 +1339,7 @@ namespace EasyRed2HumanAI
                             AiCore.HasLowCeilingOverhead(candPos, 3.8f) &&
                             !AiCore.RaycastEnvironment(firePos, dirToCand, dist - 5.5f, veh.transform.root, out _);
 
-                        if (!canShellIndirectly && !canShellBuildingFacade)
+                        if (!canShellBuildingFacade)
                             continue;
 
                         if (canShellBuildingFacade && VisionConfig.DebugLogging.Value)
@@ -1474,8 +1521,8 @@ namespace EasyRed2HumanAI
                         myFaction,
                         radioPos,
                         gunnerPtr,
-                        isIndirectOrArty ? 30.0f : 22.0f,
-                        isIndirectOrArty ? 36.0f : 28.0f);
+                        isIndirectOrArty ? 40.0f : 22.0f,
+                        isIndirectOrArty ? 48.0f : 28.0f);
                     if (dangerClose)
                     {
                         turretAi.supportedSquad = null;

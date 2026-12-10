@@ -706,6 +706,7 @@ namespace EasyRed2HumanAI
             public float SmoothedHarmNow;
             public float ProjectedHarm;
             public float EnemyRelief;
+            public float Suppression;
             public int ActiveDangerStamps;
             public bool DoorwayFreshCasualtyAhead;
             public bool LiveGrenadeClose;
@@ -928,6 +929,41 @@ namespace EasyRed2HumanAI
             public float NetHarm;
             public float NetWin;
             public string Reason;
+        }
+
+        public enum DefensiveMedicTier : byte
+        {
+            HoldCoverAbort = 0,
+            DragToCoverThenRevive = 1,
+            DirectReviveInPlace = 2
+        }
+
+        public static DefensiveMedicTier EvaluateDefensiveMedicTier(
+            bool injuredInOpen,
+            bool smokeActive,
+            bool hasVisibleCloseEnemy,
+            float medicHarmNow,
+            float patientProjectedHarm,
+            float medicSuppression,
+            bool canDragCandidate,
+            bool alreadyCarryingBody)
+        {
+            if (alreadyCarryingBody)
+                return DefensiveMedicTier.DragToCoverThenRevive;
+
+            if (!injuredInOpen ||
+                smokeActive ||
+                (patientProjectedHarm < 0.28f && medicHarmNow < 0.25f && medicSuppression < 18.0f && !hasVisibleCloseEnemy))
+            {
+                return DefensiveMedicTier.DirectReviveInPlace;
+            }
+
+            if (hasVisibleCloseEnemy || medicSuppression >= 34.0f || medicHarmNow >= 0.58f || patientProjectedHarm >= 0.70f)
+                return DefensiveMedicTier.HoldCoverAbort;
+
+            return canDragCandidate
+                ? DefensiveMedicTier.DragToCoverThenRevive
+                : DefensiveMedicTier.HoldCoverAbort;
         }
 
         public static float SmoothHarmEnvelope(float prev, float sample, float dt, float attackRate = 12.0f, float decayRate = 0.38f)
@@ -1889,7 +1925,18 @@ namespace EasyRed2HumanAI
                 {
                     float medExposure = inp.InjuredAllyInOpen ? Mathf.Max(curHarm, inp.InjuredAllyHarm) : curHarm * 0.55f;
                     float medSqMult = inp.InjuredAllySameSquad ? sqAff : 1.0f;
-                    if (IsSafeForDuration(medExposure, 5.0f, w.RiskThreshold))
+                    DefensiveMedicTier medTier = EvaluateDefensiveMedicTier(
+                        inp.InjuredAllyInOpen,
+                        inp.SmokeActive,
+                        inp.HasVisibleEnemy && inp.VisibleEnemyDist <= 24.0f,
+                        curHarm,
+                        inp.InjuredAllyHarm,
+                        inp.Suppression,
+                        inp.HasDownedAllyToDrag && !inp.IsBleeding && !inp.PointBlankThreat && !cqbImmediate,
+                        alreadyCarryingBody: false);
+
+                    if (medTier == DefensiveMedicTier.DirectReviveInPlace &&
+                        IsSafeForDuration(medExposure, 5.0f, w.RiskThreshold))
                     {
                         ConsiderCandidate(
                             EmergentActionId.MedicHeal,
@@ -1917,12 +1964,7 @@ namespace EasyRed2HumanAI
                                 0.16f,
                                 "prereq_smoke_medic");
                         }
-                        else if (inp.HasDownedAllyToDrag &&
-                                 !inp.IsBleeding &&
-                                 !inp.PointBlankThreat &&
-                                 !cqbImmediate &&
-                                 inp.SmoothedHarmNow < 0.28f &&
-                                 !(inp.HasVisibleEnemy && inp.VisibleEnemyDist <= 24.0f) &&
+                        else if (medTier == DefensiveMedicTier.DragToCoverThenRevive &&
                                  IsSafeForDuration(Mathf.Max(curHarm, smokeExposure), 4.0f, w.RiskThreshold + 0.08f))
                         {
                             ConsiderCandidate(
@@ -1940,6 +1982,11 @@ namespace EasyRed2HumanAI
                             unsafePrereqRejected = true;
                             rejectedPrereqAction = EmergentActionId.MedicHeal;
                         }
+                    }
+                    else if (medTier == DefensiveMedicTier.HoldCoverAbort)
+                    {
+                        unsafePrereqRejected = true;
+                        rejectedPrereqAction = EmergentActionId.MedicHeal;
                     }
                 }
                 else if (inp.HasDownedAllyToDrag &&

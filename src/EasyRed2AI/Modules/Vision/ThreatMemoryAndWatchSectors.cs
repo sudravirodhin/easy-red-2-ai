@@ -110,13 +110,28 @@ namespace EasyRed2HumanAI
             shooterFaction = null;
         }
 
+        internal static int ComputeBlastSuppressionAmount(
+            int baseAmount,
+            float distMeters,
+            float blastRadius,
+            bool blockedBySolidCover)
+        {
+            float fireballRadius = Mathf.Max(2.2f, blastRadius * 0.40f);
+            if (distMeters >= 0f && distMeters <= fireballRadius)
+                return baseAmount;
+            if (blockedBySolidCover)
+                return Mathf.Max(4, Mathf.RoundToInt(baseAmount * 0.35f));
+            return baseAmount;
+        }
+
         internal static void RecordSoldierUnderFire(
             Soldier victim,
             Soldier rawShooter,
             Spottable attacker,
             Vector3 fromPos,
             bool directHit,
-            float now)
+            float now,
+            int suppressOverride = -1)
         {
             if (victim == null ||
                 victim.Pointer == IntPtr.Zero ||
@@ -158,7 +173,8 @@ namespace EasyRed2HumanAI
                 float savedSuppressEnd = victim.suppress_time_end;
                 if (closeAmbush || directHit)
                     victim.suppress_time_end = now + 10.0f;
-                victim.Suppress(directHit ? 28 : 16, rawShooter);
+                int suppAmt = suppressOverride >= 0 ? suppressOverride : (directHit ? 28 : 16);
+                victim.Suppress(suppAmt, rawShooter);
                 if (closeAmbush || directHit)
                     victim.suppress_time_end = savedSuppressEnd;
             }
@@ -208,6 +224,7 @@ namespace EasyRed2HumanAI
 
             vh.UnderFireUntil = Mathf.Max(vh.UnderFireUntil, now + (vh.IsAir ? 9.5f : 8.0f));
             vh.LastDamageTime = now;
+            vh.LastArmorCombatEventTime = now;
             vh.LastHazardPos = fromPos;
 
             if (now >= vh.NextUnderFireWakeTime)
@@ -400,7 +417,7 @@ namespace EasyRed2HumanAI
             }
         }
 
-        internal static void NotifyExplosionReactionOnSoldier(Soldier victim, Vector3 explosionPos, Soldier responsible)
+        internal static void NotifyExplosionReactionOnSoldier(Soldier victim, Vector3 explosionPos, Soldier responsible, float blastRadius = 4.5f)
         {
             if (victim == null || victim.Pointer == IntPtr.Zero || !victim.IsAlive)
                 return;
@@ -409,9 +426,26 @@ namespace EasyRed2HumanAI
             if (!string.IsNullOrEmpty(shooterFac) && !AiCore.AreEnemyFactions(shooterFac, victim.faction))
                 return;
 
-            float expDist = victim.transform != null ? Vector3.Distance(victim.transform.position, explosionPos) : -1f;
-            EmergentRuntimeBridge.RecordLastHitContext(victim, 3, expDist, Time.time);
-            RecordSoldierUnderFire(victim, responsible, attacker, fromPos, directHit: true, Time.time);
+            Transform vTr = victim.transform;
+            float expDist = vTr != null ? Vector3.Distance(vTr.position, explosionPos) : -1f;
+            bool blockedByCover = false;
+            if (vTr != null && expDist > 0.6f)
+            {
+                Vector3 expOrigin = explosionPos + Vector3.up * 0.45f;
+                Vector3 vicChest = vTr.position + Vector3.up * 0.85f;
+                Vector3 toVic = vicChest - expOrigin;
+                float len = toVic.magnitude;
+                if (len > 0.6f &&
+                    AiCore.RaycastEnvironment(expOrigin, toVic / len, len - 0.25f, vTr.root, out _))
+                {
+                    blockedByCover = true;
+                }
+            }
+
+            int blastSupp = ComputeBlastSuppressionAmount(28, expDist, blastRadius > 0.1f ? blastRadius : 4.5f, blockedByCover);
+            if (!blockedByCover || blastSupp >= 18)
+                EmergentRuntimeBridge.RecordLastHitContext(victim, 3, expDist, Time.time);
+            RecordSoldierUnderFire(victim, responsible, attacker, fromPos, directHit: !blockedByCover, Time.time, blastSupp);
         }
 
         internal static void NotifyExplosionReactionOnVehicle(Vehicle veh, Vector3 explosionPos, Soldier responsible)
@@ -946,6 +980,120 @@ namespace EasyRed2HumanAI
             return true;
         }
 
+        internal static float ComputeLastKnownSuppressionWindowSeconds(
+            bool isDedicatedGunner,
+            bool isManualBoltOperated,
+            int ammoLeft,
+            bool isLowHpOrSuppressed)
+        {
+            if (ammoLeft <= 3 || isLowHpOrSuppressed)
+                return 0f;
+            if (isDedicatedGunner)
+                return ammoLeft >= 12 ? 4.8f : 3.5f;
+            return isManualBoltOperated ? 1.6f : 2.25f;
+        }
+
+        internal static bool ShouldShareLastSeenDoorwayCallout(
+            bool isDefendingSquad,
+            bool isAlive,
+            bool hasSurrendered,
+            float now,
+            float nextCalloutTime,
+            float lastSeenAge,
+            bool wasInfantry,
+            float targetDistSq)
+        {
+            if (!isDefendingSquad || !isAlive || hasSurrendered || !wasInfantry)
+                return false;
+            if (now < nextCalloutTime || lastSeenAge < 0.25f || lastSeenAge > 1.80f)
+                return false;
+            return targetDistSq >= 4.0f * 4.0f && targetDistSq <= 85.0f * 85.0f;
+        }
+
+        internal static bool ShouldUseUnseenIncomingBearingOnly(
+            float now,
+            float underFireStartedAt,
+            float underFireUntil,
+            bool attackerCurrentlyVisible,
+            out bool windowExpired)
+        {
+            windowExpired = false;
+            if (attackerCurrentlyVisible)
+                return false;
+            if (now >= underFireUntil || underFireStartedAt <= 0f)
+            {
+                windowExpired = true;
+                return false;
+            }
+            if ((now - underFireStartedAt) > 5.5f)
+            {
+                windowExpired = true;
+                return false;
+            }
+            return true;
+        }
+
+        private static void TryShareDefenderDoorwayCallout(Soldier observer, Squad sq, AiCore.SoldierFastHandles obsH, Vector3 lastSeenPos, float now)
+        {
+            if (observer == null || sq == null || sq.Pointer == IntPtr.Zero || obsH == null || obsH.Tr == null ||
+                sq.isChargeSquad || (obsH.Ai != null && AiCore.GetRawVisibleTargetPtr(obsH.Ai) != IntPtr.Zero))
+            {
+                return;
+            }
+
+            bool isDefender = sq.order == Order.defend || _garrisonAssignedObjectiveBySquad.ContainsKey(sq.Pointer);
+            float dSq = (lastSeenPos - obsH.Tr.position).sqrMagnitude;
+            if (!ShouldShareLastSeenDoorwayCallout(
+                    isDefender,
+                    observer.IsAlive,
+                    observer.HasSurrended(),
+                    now,
+                    obsH.Vision.NextDefenderDoorwayCalloutTime,
+                    0.5f,
+                    true,
+                    dSq))
+            {
+                return;
+            }
+
+            AiCore.EnsureWorldSnapshot();
+            if (!AiCore.TryGetSquadSnapshot(sq.Pointer, out AiCore.SquadSnapshot sqSnap) || sqSnap.UnitCount <= 1)
+                return;
+
+            var soldiers = AiCore.WorldSoldiers;
+            int uEnd = sqSnap.UnitStartIndex + sqSnap.UnitCount;
+            AiCore.SoldierFastHandles bestMateH = null;
+            float bestMateSq = 30.0f * 30.0f;
+            Vector3 myPos = obsH.Tr.position;
+
+            for (int i = sqSnap.UnitStartIndex; i < uEnd; i++)
+            {
+                ref var mate = ref soldiers[i];
+                if (mate.Ptr == IntPtr.Zero || mate.Ptr == obsH.Ptr || mate.IsPlayer || mate.IsOnVehicle || mate.HasSurrendered || mate.IsInjured)
+                    continue;
+                AiCore.SoldierFastHandles mh = mate.Handles;
+                if (mh == null || (mh.Ai != null && AiCore.GetRawVisibleTargetPtr(mh.Ai) != IntPtr.Zero) || now < mh.Vision.LocalCallout.ExpireTime)
+                    continue;
+                float mdSq = (mate.Pos - myPos).sqrMagnitude;
+                if (mdSq < bestMateSq)
+                {
+                    bestMateSq = mdSq;
+                    bestMateH = mh;
+                }
+            }
+
+            if (bestMateH != null)
+            {
+                obsH.Vision.NextDefenderDoorwayCalloutTime = now + 5.0f;
+                bestMateH.Vision.LocalCallout = new LocalCalloutRecord
+                {
+                    EnemyPos = lastSeenPos,
+                    ExpireTime = now + 4.5f
+                };
+                LocalCalloutsSharedCount++;
+            }
+        }
+
         private static bool CanWeaponDeliverBlindSuppressiveFire(Soldier soldier, GenericGun heldGun, int ammoLeft, float dist)
         {
             if (soldier == null || heldGun == null || ammoLeft <= 3 || dist < 8.0f || dist > 135.0f || heldGun.DamageRange() < dist)
@@ -966,25 +1114,47 @@ namespace EasyRed2HumanAI
 
         private static bool TryMaintainSuppressiveFireOnLastKnown(SoldierAI ai, Soldier soldier, float deltaTime)
         {
-            if (!VisionConfig.EnableLastKnownSuppression.Value || ai == null)
+            if (!VisionConfig.EnableLastKnownSuppression.Value || ReferenceEquals(ai, null) || ai.Pointer == IntPtr.Zero)
                 return false;
 
             AiCore.SoldierFastHandles sh = AiCore.GetOrCreateSoldierHandles(soldier);
-            if (sh == null)
+            if (sh == null || !AiCore.IsUnityAlive(sh.Tr))
                 return false;
 
             LastKnownTargetInfo lastInfo = sh.Vision.LastKnownTarget;
             if (lastInfo.LastSeenTime <= 0f || !lastInfo.WasInfantry)
                 return false;
 
-            float now = Time.time;
+            float now = AiCore.FastTime;
             float elapsed = now - lastInfo.LastSeenTime;
             if (elapsed < 0.08f)
                 return false;
 
-            if (elapsed > 2.25f)
+            if (AiCore.GetSuppressionFast(soldier) >= 28f || soldier.IsReloading || soldier.MustReload() || now < sh.Combat.ThrowFireHoldUntil)
             {
-                if (elapsed < 2.65f)
+                ai.shotFiresEnd = 0f;
+                return false;
+            }
+
+            GenericGun heldGun = soldier.GetHeldGun();
+            if (!AiCore.IsUnityAlive(heldGun))
+            {
+                ai.shotFiresEnd = 0f;
+                return false;
+            }
+
+            int ammoLeft = heldGun.GetCurrentAmmoCount();
+            SoldierPersonality supPers = GetPersonality(soldier);
+            bool isStationaryMg = soldier.hasMg ||
+                                  soldier.IsGunner() ||
+                                  supPers == SoldierPersonality.Gunner_Anchor ||
+                                  supPers == SoldierPersonality.Gunner_Overwatch ||
+                                  supPers == SoldierPersonality.Gunner_AssaultMG;
+            float maxWindow = ComputeLastKnownSuppressionWindowSeconds(isStationaryMg, heldGun.isManualBoltOperated, ammoLeft, false);
+
+            if (elapsed > maxWindow)
+            {
+                if (elapsed < maxWindow + 0.55f)
                 {
                     ai.shotFiresEnd = 0f;
                     soldier.SetGunTriggerPressed(false);
@@ -992,7 +1162,7 @@ namespace EasyRed2HumanAI
                 return false;
             }
 
-            if (lastInfo.Target == null || lastInfo.Target.Pointer == IntPtr.Zero)
+            if (ReferenceEquals(lastInfo.Target, null) || lastInfo.Target.Pointer == IntPtr.Zero)
                 return false;
 
             Soldier targetSoldier = AiCore.TryResolveSpottableByPtr(lastInfo.Target.Pointer, out AiCore.SoldierFastHandles supSolH, out _, out _) && supSolH != null
@@ -1004,23 +1174,16 @@ namespace EasyRed2HumanAI
                 return false;
             }
 
-            if (soldier.GetSuppressionValue() >= 28f || soldier.IsReloading || soldier.MustReload() || now < sh.Combat.ThrowFireHoldUntil)
-                return false;
-
-            GenericGun heldGun = soldier.GetHeldGun();
-            if (heldGun == null)
-                return false;
-
-            int ammoLeft = heldGun.GetCurrentAmmoCount();
-            Vector3 aimPos = lastInfo.LastSeenPos + Vector3.up * 0.45f;
-            float dist = Vector3.Distance(soldier.transform.position, aimPos);
+            Vector3 myPos = AiCore.FastGetPosition(sh.Tr);
+            Vector3 aimPos = AiCore.Vec3(lastInfo.LastSeenPos.x, lastInfo.LastSeenPos.y + 0.45f, lastInfo.LastSeenPos.z);
+            float dist = AiCore.VecDist(in myPos, in aimPos);
             if (!CanWeaponDeliverBlindSuppressiveFire(soldier, heldGun, ammoLeft, dist))
                 return false;
 
             // Verify unobstructed sightline both from barrel height (for low walls/berms up to 12m) and up to the enemy's cover edge.
             Vector3 gunPos = soldier.GunPosition();
-            Vector3 toAim = aimPos - gunPos;
-            float aimLen = toAim.magnitude;
+            Vector3 toAim = AiCore.VecSub(in aimPos, in gunPos);
+            float aimLen = AiCore.VecMag(in toAim);
             if (!HasClearSuppressiveSightline(soldier, aimPos, gunPos, toAim, aimLen))
                 return false;
 
@@ -1034,7 +1197,7 @@ namespace EasyRed2HumanAI
                 ai.distFromTarget = dist;
                 ai.targetInWeaponRange = true;
                 ai.allowFireAtEnemy = true;
-                ai.aimingEnemy = AiCore.HorizontalAngleToDirection(soldier, aimPos - soldier.transform.position) < 25f;
+                ai.aimingEnemy = AiCore.HorizontalAngleToDirection(soldier, AiCore.VecSub(in aimPos, in myPos)) < 25f;
                 ai.RotateAndFireToward(aimPos, deltaTime);
             }
             finally
@@ -1223,20 +1386,23 @@ namespace EasyRed2HumanAI
         private static Vector3 PickClearWatchDirection(Soldier soldier, Vector3 myPos, Vector3 baseDir, float maxFanDeg)
         {
             baseDir.y = 0f;
-            if (baseDir.sqrMagnitude < 0.001f)
-                return Vector3.zero;
-            baseDir.Normalize();
+            float baseSq = baseDir.x * baseDir.x + baseDir.z * baseDir.z;
+            if (baseSq < 0.001f)
+                return AiCore.VecZero;
+            float baseInv = 1f / MathF.Sqrt(baseSq);
+            baseDir = AiCore.Vec3(baseDir.x * baseInv, 0f, baseDir.z * baseInv);
 
             AiCore.SoldierFastHandles sh = AiCore.GetOrCreateSoldierHandles(soldier);
             if (sh == null)
-                return Vector3.zero;
+                return AiCore.VecZero;
 
             IntPtr ptr = sh.Ptr;
-            float baseAngleDeg = Mathf.Atan2(baseDir.x, baseDir.z) * Mathf.Rad2Deg;
+            float now = AiCore.FastTime;
+            float baseAngleDeg = MathF.Atan2(baseDir.x, baseDir.z) * AiCore.Rad2Deg;
             WatchWindowCache wCache = sh.Vision.WatchWindow;
-            if (Time.time < wCache.ExpireTime &&
-                (myPos - wCache.Pos).sqrMagnitude < 0.25f &&
-                Mathf.Abs(Mathf.DeltaAngle(baseAngleDeg, wCache.BaseAngleDeg)) < 10.0f)
+            if (now < wCache.ExpireTime &&
+                AiCore.VecDistSq(in myPos, in wCache.Pos) < 0.25f &&
+                AiCore.Abs(AiCore.DeltaAngle(baseAngleDeg, wCache.BaseAngleDeg)) < 10.0f)
             {
                 return ResolveScannedWatchDirection(ptr, in wCache, maxFanDeg);
             }
@@ -1244,15 +1410,15 @@ namespace EasyRed2HumanAI
             int h = AiCore.GetDeterministicHash(ptr, 97);
             float t = ((h % 1001) / 500.0f) - 1.0f;
             float fanAngle = t * maxFanDeg;
-            Vector3 fannedDir = Quaternion.Euler(0f, fanAngle, 0f) * baseDir;
+            Vector3 fannedDir = AiCore.VecRotateY(in baseDir, fanAngle);
 
-            Transform root = soldier.transform.root;
+            Transform root = AiCore.IsUnityAlive(sh.RootTr) ? sh.RootTr : soldier.transform.root;
             // Probe at the soldier's ACTUAL stance eye height so crouched trench/parapet defenders (0.80m)
             // don't falsely treat a 1.15m dirt trench wall as "open" at 1.28m and stare straight into dirt!
             float eyeH = soldier.m_pose == SoldierPose.Prone ? 0.34f : (soldier.m_pose == SoldierPose.Crouch ? 0.80f : 1.28f);
-            Vector3 upperOrigin = myPos + Vector3.up * eyeH;
-            Vector3 standOrigin = myPos + Vector3.up * 1.28f;
-            Vector3 sillOrigin = myPos + Vector3.up * 0.52f;
+            Vector3 upperOrigin = AiCore.Vec3(myPos.x, myPos.y + eyeH, myPos.z);
+            Vector3 standOrigin = AiCore.Vec3(myPos.x, myPos.y + 1.28f, myPos.z);
+            Vector3 sillOrigin = AiCore.Vec3(myPos.x, myPos.y + 0.52f, myPos.z);
 
             bool fannedBlocked = AiCore.RaycastEnvironment(upperOrigin, fannedDir, 6.5f, root, out _);
             bool fannedHasWindowSill = !fannedBlocked &&
@@ -1269,9 +1435,9 @@ namespace EasyRed2HumanAI
                     Pos = myPos,
                     BaseAngleDeg = baseAngleDeg,
                     ResultDir = finalDir,
-                    SecondaryDir = Vector3.zero,
+                    SecondaryDir = AiCore.VecZero,
                     IsWideOpen = false,
-                    ExpireTime = Time.time + 8.0f
+                    ExpireTime = now + 8.0f
                 };
                 return finalDir;
             }
@@ -1280,8 +1446,8 @@ namespace EasyRed2HumanAI
             bool inNarrowTrenchOrHall = false;
             if (!fannedBlocked)
             {
-                Vector3 left90 = new Vector3(-fannedDir.z, 0f, fannedDir.x);
-                Vector3 right90 = new Vector3(fannedDir.z, 0f, -fannedDir.x);
+                Vector3 left90 = AiCore.Vec3(-fannedDir.z, 0f, fannedDir.x);
+                Vector3 right90 = AiCore.Vec3(fannedDir.z, 0f, -fannedDir.x);
                 bool leftCloseWall = AiCore.RaycastEnvironment(upperOrigin, left90, 2.35f, root, out _);
                 bool rightCloseWall = AiCore.RaycastEnvironment(upperOrigin, right90, 2.35f, root, out _);
                 if (leftCloseWall && rightCloseWall)
@@ -1303,9 +1469,9 @@ namespace EasyRed2HumanAI
                     Pos = myPos,
                     BaseAngleDeg = baseAngleDeg,
                     ResultDir = fannedDir,
-                    SecondaryDir = Vector3.zero,
+                    SecondaryDir = AiCore.VecZero,
                     IsWideOpen = true,
-                    ExpireTime = Time.time + 6.0f
+                    ExpireTime = now + 6.0f
                 };
                 return ResolveScannedWatchDirection(ptr, in sh.Vision.WatchWindow, maxFanDeg);
             }
@@ -1313,18 +1479,18 @@ namespace EasyRed2HumanAI
             Vector3 bestDir = fannedDir;
             float bestScore = -999f;
             bool bestIsWindow = false;
-            Vector3 secondApproachDir = Vector3.zero;
+            Vector3 secondApproachDir = AiCore.VecZero;
             float secondApproachScore = -999f;
 
             for (int i = 0; i < _watchSweepOffsets.Length; i++)
             {
                 float angleOffset = _watchSweepOffsets[i];
-                Vector3 cand = i == 0 ? baseDir : (Quaternion.Euler(0f, angleOffset, 0f) * baseDir);
+                Vector3 cand = i == 0 ? baseDir : AiCore.VecRotateY(in baseDir, angleOffset);
 
                 float clearDist = 18.0f;
                 if (AiCore.RaycastEnvironment(upperOrigin, cand, 18.0f, root, out RaycastHit upperHit))
                 {
-                    clearDist = upperHit.distance;
+                    clearDist = upperHit.m_Distance;
                 }
 
                 if (clearDist < 2.1f)
@@ -1333,9 +1499,9 @@ namespace EasyRed2HumanAI
                 bool isWindowAperture = soldier.m_pose != SoldierPose.Prone &&
                                         clearDist >= 7.0f &&
                                         AiCore.RaycastEnvironment(sillOrigin, cand, 2.35f, root, out RaycastHit sillHit) &&
-                                        sillHit.distance < clearDist - 3.0f;
+                                        sillHit.m_Distance < clearDist - 3.0f;
 
-                float alignDot = Vector3.Dot(cand, baseDir);
+                float alignDot = AiCore.VecDot(in cand, in baseDir);
                 float score = clearDist + (alignDot * 6.5f);
                 if (isWindowAperture)
                 {
@@ -1344,7 +1510,7 @@ namespace EasyRed2HumanAI
 
                 if (score > bestScore)
                 {
-                    if (bestScore > -900f && Vector3.Dot(cand, bestDir) < 0.50f)
+                    if (bestScore > -900f && AiCore.VecDot(in cand, in bestDir) < 0.50f)
                     {
                         secondApproachDir = bestDir;
                         secondApproachScore = bestScore;
@@ -1353,7 +1519,7 @@ namespace EasyRed2HumanAI
                     bestDir = cand;
                     bestIsWindow = isWindowAperture;
                 }
-                else if (clearDist >= 5.5f && Vector3.Dot(cand, bestDir) < 0.50f && score > secondApproachScore)
+                else if (clearDist >= 5.5f && AiCore.VecDot(in cand, in bestDir) < 0.50f && score > secondApproachScore)
                 {
                     secondApproachScore = score;
                     secondApproachDir = cand;
@@ -1365,14 +1531,15 @@ namespace EasyRed2HumanAI
                 : bestDir;
 
             float cacheDur = (fannedBlocked || inNarrowTrenchOrHall) ? 3.8f : 6.0f;
+            float secMagSq = AiCore.VecSqrMag(in secondApproachDir);
             sh.Vision.WatchWindow = new WatchWindowCache
             {
                 Pos = myPos,
                 BaseAngleDeg = baseAngleDeg,
                 ResultDir = finalDir,
-                SecondaryDir = (!bestIsWindow && secondApproachDir.sqrMagnitude > 0.01f) ? secondApproachDir : Vector3.zero,
-                IsWideOpen = !fannedBlocked && !bestIsWindow && !inNarrowTrenchOrHall && secondApproachDir.sqrMagnitude < 0.01f,
-                ExpireTime = Time.time + cacheDur
+                SecondaryDir = (!bestIsWindow && secMagSq > 0.01f) ? secondApproachDir : AiCore.VecZero,
+                IsWideOpen = !fannedBlocked && !bestIsWindow && !inNarrowTrenchOrHall && secMagSq < 0.01f,
+                ExpireTime = now + cacheDur
             };
             return ResolveScannedWatchDirection(ptr, in sh.Vision.WatchWindow, maxFanDeg);
         }
@@ -1387,26 +1554,28 @@ namespace EasyRed2HumanAI
             ref Vector3 c3, ref float d3)
         {
             dir.y = 0f;
-            if (dir.sqrMagnitude < 0.25f)
+            float sq = dir.x * dir.x + dir.z * dir.z;
+            if (sq < 0.25f)
                 return;
-            Vector3 norm = dir.normalized;
+            float inv = 1f / MathF.Sqrt(sq);
+            Vector3 norm = AiCore.Vec3(dir.x * inv, 0f, dir.z * inv);
 
-            if (count > 0 && Vector3.Dot(norm, c0) > 0.95f)
+            if (count > 0 && AiCore.VecDot(in norm, in c0) > 0.95f)
             {
                 if (distSq < d0) { c0 = norm; d0 = distSq; }
                 return;
             }
-            if (count > 1 && Vector3.Dot(norm, c1) > 0.95f)
+            if (count > 1 && AiCore.VecDot(in norm, in c1) > 0.95f)
             {
                 if (distSq < d1) { c1 = norm; d1 = distSq; }
                 return;
             }
-            if (count > 2 && Vector3.Dot(norm, c2) > 0.95f)
+            if (count > 2 && AiCore.VecDot(in norm, in c2) > 0.95f)
             {
                 if (distSq < d2) { c2 = norm; d2 = distSq; }
                 return;
             }
-            if (count > 3 && Vector3.Dot(norm, c3) > 0.95f)
+            if (count > 3 && AiCore.VecDot(in norm, in c3) > 0.95f)
             {
                 if (distSq < d3) { c3 = norm; d3 = distSq; }
                 return;
@@ -1442,45 +1611,59 @@ namespace EasyRed2HumanAI
 
         private static bool TryGetKnownThreatSectorDirection(Soldier soldier, out Vector3 watchDir, out bool hasActiveContact)
         {
-            watchDir = Vector3.zero;
+            watchDir = AiCore.VecZero;
             hasActiveContact = false;
             AiCore.SoldierFastHandles sh = AiCore.GetOrCreateSoldierHandles(soldier);
-            if (sh == null || sh.Tr == null)
+            if (sh == null || !AiCore.IsUnityAlive(sh.Tr))
                 return false;
 
             IntPtr ptr = sh.Ptr;
-            float now = Time.time;
+            float now = AiCore.FastTime;
             ThreatSectorCache cached = sh.Vision.ThreatSector;
             bool hadPrevCache = cached.ExpireTime > 0f;
             if (now < cached.ExpireTime)
             {
                 hasActiveContact = cached.HasActiveContact;
-                watchDir = (sh.Vision.WatchWindow.ExpireTime > now && sh.Vision.WatchWindow.ResultDir.sqrMagnitude > 0.01f)
+                watchDir = (sh.Vision.WatchWindow.ExpireTime > now && AiCore.VecSqrMag(in sh.Vision.WatchWindow.ResultDir) > 0.01f)
                     ? ResolveScannedWatchDirection(ptr, in sh.Vision.WatchWindow, hasActiveContact ? 14f : 24f)
                     : cached.WatchDir;
-                return watchDir.sqrMagnitude > 0.01f;
+                return AiCore.VecSqrMag(in watchDir) > 0.01f;
             }
 
-            Vector3 myPos = sh.Tr.position;
+            Vector3 myPos = AiCore.FastGetPosition(sh.Tr);
             string myFaction = AiCore.GetCachedFaction(sh, now);
             Squad mySquad = soldier.joinedSquad;
-            SquadTask myTask = mySquad != null ? mySquad.currentTask : null;
+            bool hasMySquad = !ReferenceEquals(mySquad, null) && mySquad.Pointer != IntPtr.Zero;
+            IntPtr mySqPtr = hasMySquad ? mySquad.Pointer : IntPtr.Zero;
+            SquadTask myTask = hasMySquad ? mySquad.currentTask : null;
 
             int contactCount = 0;
-            Vector3 c0 = Vector3.zero, c1 = Vector3.zero, c2 = Vector3.zero, c3 = Vector3.zero;
+            Vector3 c0 = AiCore.VecZero, c1 = AiCore.VecZero, c2 = AiCore.VecZero, c3 = AiCore.VecZero;
             float d0 = float.MaxValue, d1 = float.MaxValue, d2 = float.MaxValue, d3 = float.MaxValue;
 
             if (now < sh.Vision.UnderFireUntil)
             {
-                Vector3 ufPos = AiCore.TryGetSpottableCenter(sh.Vision.UnderFireAttacker, out Vector3 liveUfPos)
-                    ? liveUfPos
-                    : sh.Vision.UnderFireFromPos;
-                Vector3 toUf = ufPos - myPos;
-                toUf.y = 0f;
-                float ufSq = toUf.sqrMagnitude;
-                if (ufSq > 0.25f)
+                bool attackerVisible = AiCore.IsUnityAlive(sh.Ai) &&
+                                       AiCore.GetRawVisibleTargetPtr(sh.Ai) != IntPtr.Zero &&
+                                       !ReferenceEquals(sh.Vision.UnderFireAttacker, null) &&
+                                       sh.Vision.UnderFireAttacker.Pointer == AiCore.GetRawVisibleTargetPtr(sh.Ai);
+                bool useBearingOnly = ShouldUseUnseenIncomingBearingOnly(
+                    now,
+                    sh.Vision.UnderFireStartedAt,
+                    sh.Vision.UnderFireUntil,
+                    attackerVisible,
+                    out bool bearingExpired);
+                if (!bearingExpired)
                 {
-                    InsertClosestContact(toUf, ufSq * 0.12f, ref contactCount, ref c0, ref d0, ref c1, ref d1, ref c2, ref d2, ref c3, ref d3);
+                    Vector3 ufPos = (!useBearingOnly && AiCore.TryGetSpottableCenter(sh.Vision.UnderFireAttacker, out Vector3 liveUfPos))
+                        ? liveUfPos
+                        : sh.Vision.UnderFireFromPos;
+                    Vector3 toUf = AiCore.Vec3(ufPos.x - myPos.x, 0f, ufPos.z - myPos.z);
+                    float ufSq = AiCore.VecSqrMag(in toUf);
+                    if (ufSq > 0.25f)
+                    {
+                        InsertClosestContact(toUf, ufSq * 0.12f, ref contactCount, ref c0, ref d0, ref c1, ref d1, ref c2, ref d2, ref c3, ref d3);
+                    }
                 }
             }
 
@@ -1488,9 +1671,8 @@ namespace EasyRed2HumanAI
                 now < sh.Vision.LocalCallout.ExpireTime)
             {
                 LocalCalloutRecord callout = sh.Vision.LocalCallout;
-                Vector3 toCalledEnemy = callout.EnemyPos - myPos;
-                toCalledEnemy.y = 0f;
-                float callDistSq = toCalledEnemy.sqrMagnitude;
+                Vector3 toCalledEnemy = AiCore.Vec3(callout.EnemyPos.x - myPos.x, 0f, callout.EnemyPos.z - myPos.z);
+                float callDistSq = AiCore.VecSqrMag(in toCalledEnemy);
                 if (callDistSq > 0.25f)
                 {
                     InsertClosestContact(toCalledEnemy, callDistSq * 0.45f, ref contactCount, ref c0, ref d0, ref c1, ref d1, ref c2, ref d2, ref c3, ref d3);
@@ -1501,11 +1683,14 @@ namespace EasyRed2HumanAI
             if (sh.Vision.LastKnownTarget.LastSeenTime > 0f)
             {
                 float lkAge = now - sh.Vision.LastKnownTarget.LastSeenTime;
+                if (lkAge >= 0.25f && lkAge <= 1.80f && hasMySquad && sh.Vision.LastKnownTarget.WasInfantry)
+                {
+                    TryShareDefenderDoorwayCallout(soldier, mySquad, sh, sh.Vision.LastKnownTarget.LastSeenPos, now);
+                }
                 if (lkAge >= 0f && lkAge <= 18.0f)
                 {
-                    Vector3 toLk = sh.Vision.LastKnownTarget.LastSeenPos - myPos;
-                    toLk.y = 0f;
-                    float lkSq = toLk.sqrMagnitude;
+                    Vector3 toLk = AiCore.Vec3(sh.Vision.LastKnownTarget.LastSeenPos.x - myPos.x, 0f, sh.Vision.LastKnownTarget.LastSeenPos.z - myPos.z);
+                    float lkSq = AiCore.VecSqrMag(in toLk);
                     if (lkSq > 0.25f)
                     {
                         float lkWeight = lkAge <= 6.0f ? 0.65f : 1.15f;
@@ -1516,15 +1701,14 @@ namespace EasyRed2HumanAI
 
             AiCore.EnsureWorldSnapshot();
 
-            if (mySquad != null)
+            if (mySqPtr != IntPtr.Zero)
             {
-                if (mySquad.Pointer != IntPtr.Zero && _squadBlackboards.TryGetValue(mySquad.Pointer, out SquadBlackboard sqBoard))
+                if (_squadBlackboards.TryGetValue(mySqPtr, out SquadBlackboard sqBoard))
                 {
                     if (sqBoard.HasActiveThreat)
                     {
-                        Vector3 toSqThreat = sqBoard.ThreatPosition - myPos;
-                        toSqThreat.y = 0f;
-                        float sqTSq = toSqThreat.sqrMagnitude;
+                        Vector3 toSqThreat = AiCore.Vec3(sqBoard.ThreatPosition.x - myPos.x, 0f, sqBoard.ThreatPosition.z - myPos.z);
+                        float sqTSq = AiCore.VecSqrMag(in toSqThreat);
                         if (sqTSq > 0.25f)
                         {
                             InsertClosestContact(toSqThreat, sqTSq * 0.65f, ref contactCount, ref c0, ref d0, ref c1, ref d1, ref c2, ref d2, ref c3, ref d3);
@@ -1532,9 +1716,8 @@ namespace EasyRed2HumanAI
                     }
                     else if (sqBoard.LastKnownThreatTime > 0f && (now - sqBoard.LastKnownThreatTime) <= 20.0f)
                     {
-                        Vector3 toRecentSqThreat = sqBoard.LastKnownThreatPos - myPos;
-                        toRecentSqThreat.y = 0f;
-                        float rSq = toRecentSqThreat.sqrMagnitude;
+                        Vector3 toRecentSqThreat = AiCore.Vec3(sqBoard.LastKnownThreatPos.x - myPos.x, 0f, sqBoard.LastKnownThreatPos.z - myPos.z);
+                        float rSq = AiCore.VecSqrMag(in toRecentSqThreat);
                         if (rSq > 0.25f)
                         {
                             InsertClosestContact(toRecentSqThreat, rSq * 1.15f, ref contactCount, ref c0, ref d0, ref c1, ref d1, ref c2, ref d2, ref c3, ref d3);
@@ -1543,11 +1726,10 @@ namespace EasyRed2HumanAI
 
                     if (sqBoard.IsConnectedToRadioNet &&
                         now < sqBoard.NetDirectiveExpireTime &&
-                        sqBoard.NetDirectiveTargetPos.sqrMagnitude > 0.01f)
+                        AiCore.VecSqrMag(in sqBoard.NetDirectiveTargetPos) > 0.01f)
                     {
-                        Vector3 toNetTarget = sqBoard.NetDirectiveTargetPos - myPos;
-                        toNetTarget.y = 0f;
-                        float nSq = toNetTarget.sqrMagnitude;
+                        Vector3 toNetTarget = AiCore.Vec3(sqBoard.NetDirectiveTargetPos.x - myPos.x, 0f, sqBoard.NetDirectiveTargetPos.z - myPos.z);
+                        float nSq = AiCore.VecSqrMag(in toNetTarget);
                         if (nSq > 4.0f * 4.0f && nSq <= 320.0f * 320.0f)
                         {
                             InsertClosestContact(toNetTarget, nSq * 1.35f, ref contactCount, ref c0, ref d0, ref c1, ref d1, ref c2, ref d2, ref c3, ref d3);
@@ -1555,8 +1737,7 @@ namespace EasyRed2HumanAI
                     }
                 }
 
-                if (mySquad.Pointer != IntPtr.Zero &&
-                    AiCore.TryGetSquadSnapshot(mySquad.Pointer, out AiCore.SquadSnapshot mySqSnap) &&
+                if (AiCore.TryGetSquadSnapshot(mySqPtr, out AiCore.SquadSnapshot mySqSnap) &&
                     mySqSnap.UnitCount > 0)
                 {
                     var worldSoldiers = AiCore.WorldSoldiers;
@@ -1564,14 +1745,13 @@ namespace EasyRed2HumanAI
                     for (int i = mySqSnap.UnitStartIndex; i < uEnd; i++)
                     {
                         AiCore.SoldierFastHandles mateH = worldSoldiers[i].Handles;
-                        if (mateH == null || ReferenceEquals(mateH.Ai, null) || mateH.Ai == null)
+                        if (mateH == null || !AiCore.IsUnityAlive(mateH.Ai))
                             continue;
                         if (!AiCore.TryGetVisibleTargetCenterFast(mateH.Ai, out Vector3 mateEnemyPos, ignoreAirVehicles: true))
                             continue;
 
-                        Vector3 toEnemy = mateEnemyPos - myPos;
-                        toEnemy.y = 0f;
-                        float dSq = toEnemy.sqrMagnitude;
+                        Vector3 toEnemy = AiCore.Vec3(mateEnemyPos.x - myPos.x, 0f, mateEnemyPos.z - myPos.z);
+                        float dSq = AiCore.VecSqrMag(in toEnemy);
                         if (dSq > 0.25f)
                         {
                             InsertClosestContact(toEnemy, dSq * 0.55f, ref contactCount, ref c0, ref d0, ref c1, ref d1, ref c2, ref d2, ref c3, ref d3);
@@ -1588,9 +1768,8 @@ namespace EasyRed2HumanAI
 
             if (AiCore.TryGetNearestAudibleEnemyVehicle(myPos, myFaction, 155.0f, now, out Vector3 vehSoundPos, out _, out bool vehIsTank, out bool vehIsMoving))
             {
-                Vector3 toVehSound = vehSoundPos - myPos;
-                toVehSound.y = 0f;
-                float vSq = toVehSound.sqrMagnitude;
+                Vector3 toVehSound = AiCore.Vec3(vehSoundPos.x - myPos.x, 0f, vehSoundPos.z - myPos.z);
+                float vSq = AiCore.VecSqrMag(in toVehSound);
                 if (vSq > 0.25f)
                 {
                     float wMult = vehIsTank ? (vehIsMoving ? 0.80f : 1.15f) : (vehIsMoving ? 1.05f : 1.30f);
@@ -1601,7 +1780,6 @@ namespace EasyRed2HumanAI
             int sqCount = AiCore.WorldSquadCount;
             if (sqCount > 0)
             {
-                IntPtr mySqPtr = mySquad != null ? mySquad.Pointer : IntPtr.Zero;
                 var squads = AiCore.WorldSquads;
                 var soldiers = AiCore.WorldSoldiers;
 
@@ -1611,9 +1789,8 @@ namespace EasyRed2HumanAI
                     if (sqSnap.Ptr == mySqPtr || sqSnap.UnitCount == 0 || sqSnap.RefOnPlane || AiCore.AreSameSideFactions(myFaction, sqSnap.Faction))
                         continue;
 
-                    Vector3 toSquad = sqSnap.RefPos - myPos;
-                    toSquad.y = 0f;
-                    float dSq = toSquad.sqrMagnitude;
+                    Vector3 toSquad = AiCore.Vec3(sqSnap.RefPos.x - myPos.x, 0f, sqSnap.RefPos.z - myPos.z);
+                    float dSq = AiCore.VecSqrMag(in toSquad);
                     // Allow stationary defenders to hear distant gunfire/battles up to 320m away so idle troops face the audible battle!
                     if (dSq > 320f * 320f || dSq < 0.25f)
                         continue;
@@ -1628,12 +1805,11 @@ namespace EasyRed2HumanAI
                         {
                             ref AiCore.SoldierSnapshot uSnap = ref soldiers[i];
                             if ((dSq <= 180f * 180f && uSnap.IsSpotted) ||
-                                (uSnap.Ref != null && VisionPatches.HasFiredRecently(uSnap.Ref, 6.0f)))
+                                (uSnap.Ptr != IntPtr.Zero && VisionPatches.HasFiredRecently(uSnap.Ref, 6.0f)))
                             {
                                 isKnownContact = true;
-                                contactVector = uSnap.Pos - myPos;
-                                contactVector.y = 0f;
-                                dSq = contactVector.sqrMagnitude;
+                                contactVector = AiCore.Vec3(uSnap.Pos.x - myPos.x, 0f, uSnap.Pos.z - myPos.z);
+                                dSq = AiCore.VecSqrMag(in contactVector);
                                 if (dSq > 165f * 165f)
                                     dSq *= 1.35f; // Prioritize local (< 165m) contacts over distant audible gunfire
                                 break;
@@ -1641,7 +1817,7 @@ namespace EasyRed2HumanAI
                         }
                     }
 
-                    if (!isKnownContact && myTask != null && dSq <= 55f * 55f)
+                    if (!isKnownContact && !ReferenceEquals(myTask, null) && myTask.Pointer != IntPtr.Zero && dSq <= 55f * 55f)
                     {
                         if (myTask.IsInsideTaskArea(sqSnap.RefPos, 1.05f))
                         {
@@ -1658,14 +1834,14 @@ namespace EasyRed2HumanAI
 
             AiCore.SoldierFastHandles pH = AiCore.CachedLocalPlayerHandles;
             if (pH != null &&
-                pH.Ref != null &&
-                pH.Tr != null &&
-                pH.Ref.IsAlive &&
+                AiCore.IsUnityAlive(pH.Ref) &&
+                AiCore.IsUnityAlive(pH.Tr) &&
+                AiCore.IsAliveFast(pH.Ref) &&
                 !AiCore.AreSameSideFactions(myFaction, AiCore.GetCachedFaction(pH, now)))
             {
-                Vector3 toPlayer = pH.Tr.position - myPos;
-                toPlayer.y = 0f;
-                float pDistSq = toPlayer.sqrMagnitude;
+                Vector3 playerPos = AiCore.FastGetPosition(pH.Tr);
+                Vector3 toPlayer = AiCore.Vec3(playerPos.x - myPos.x, 0f, playerPos.z - myPos.z);
+                float pDistSq = AiCore.VecSqrMag(in toPlayer);
                 if (pDistSq <= 175f * 175f && pDistSq > 0.25f)
                 {
                     Soldier player = pH.Ref;
@@ -1683,8 +1859,8 @@ namespace EasyRed2HumanAI
                 }
             }
 
-            long sqId = (mySquad != null && mySquad.Pointer != IntPtr.Zero) ? mySquad.Pointer.ToInt64() : 0L;
-            bool radioConn = (mySquad != null && mySquad.Pointer != IntPtr.Zero && _squadBlackboards.TryGetValue(mySquad.Pointer, out SquadBlackboard dsBoard)) &&
+            long sqId = mySqPtr.ToInt64();
+            bool radioConn = (mySqPtr != IntPtr.Zero && _squadBlackboards.TryGetValue(mySqPtr, out SquadBlackboard dsBoard)) &&
                              dsBoard.IsConnectedToRadioNet;
             if (EmergentRuntimeBridge.TryGetNearestDangerStampDirection(myFaction, myPos, sqId, radioConn, now, out Vector3 toStamp, out float stampDistSq))
             {
@@ -1706,16 +1882,16 @@ namespace EasyRed2HumanAI
             else
             {
                 hasActiveContact = false;
-                Vector3 fallbackBase = sh.Tr.forward;
+                Vector3 fallbackBase = AiCore.FastGetForward(sh.Tr);
                 bool foundObjectiveDir = false;
 
                 // Prefer facing the squad's assigned objective when outside its perimeter so idle troops
                 // look toward the contested battle area rather than an off-axis rear map edge!
-                if (myTask != null && myTask.Pointer != IntPtr.Zero && !myTask.IsInsideTaskArea(myPos, 0.90f))
+                if (!ReferenceEquals(myTask, null) && myTask.Pointer != IntPtr.Zero && !myTask.IsInsideTaskArea(myPos, 0.90f))
                 {
-                    Vector3 toTask = myTask.GetTaskDestination() - myPos;
-                    toTask.y = 0f;
-                    if (toTask.sqrMagnitude > 16.0f * 16.0f)
+                    Vector3 taskDest = myTask.GetTaskDestination();
+                    Vector3 toTask = AiCore.Vec3(taskDest.x - myPos.x, 0f, taskDest.z - myPos.z);
+                    if (AiCore.VecSqrMag(in toTask) > 16.0f * 16.0f)
                     {
                         fallbackBase = toTask;
                         foundObjectiveDir = true;
@@ -1739,9 +1915,9 @@ namespace EasyRed2HumanAI
             // Directional hysteresis: keep previous watch direction if the new sector is within ~25 degrees
             if (hadPrevCache &&
                 cached.HasActiveContact == hasActiveContact &&
-                cached.WatchDir.sqrMagnitude > 0.01f &&
-                watchDir.sqrMagnitude > 0.01f &&
-                Vector3.Dot(cached.WatchDir, watchDir) >= 0.90f)
+                AiCore.VecSqrMag(in cached.WatchDir) > 0.01f &&
+                AiCore.VecSqrMag(in watchDir) > 0.01f &&
+                AiCore.VecDot(in cached.WatchDir, in watchDir) >= 0.90f)
             {
                 watchDir = cached.WatchDir;
             }
@@ -1750,12 +1926,12 @@ namespace EasyRed2HumanAI
             float cacheDuration = hasActiveContact ? 2.80f : 4.50f;
             sh.Vision.ThreatSector = new ThreatSectorCache
             {
-                ExpireTime = Time.time + cacheDuration + sectorJitter,
+                ExpireTime = now + cacheDuration + sectorJitter,
                 WatchDir = watchDir,
                 HasActiveContact = hasActiveContact
             };
 
-            return watchDir.sqrMagnitude > 0.01f;
+            return AiCore.VecSqrMag(in watchDir) > 0.01f;
         }
 
         private static bool TryGetActiveCornerPieDirection(
@@ -1764,9 +1940,9 @@ namespace EasyRed2HumanAI
             out Vector3 pieLookDir,
             out bool raiseRifle)
         {
-            pieLookDir = Vector3.zero;
+            pieLookDir = AiCore.VecZero;
             raiseRifle = false;
-            if (h == null || h.Tr == null || h.Ref == null)
+            if (h == null || !AiCore.IsUnityAlive(h.Tr) || !AiCore.IsUnityAlive(h.Ref))
                 return false;
 
             Soldier soldier = h.Ref;
@@ -1781,7 +1957,7 @@ namespace EasyRed2HumanAI
 
                 pieLookDir = cached.PieLookDir;
                 raiseRifle = cached.RaiseRifle;
-                return pieLookDir.sqrMagnitude > 0.01f;
+                return AiCore.VecSqrMag(in pieLookDir) > 0.01f;
             }
 
             var path = AiCore.GetCachedAiPath(h, ai);
@@ -1798,26 +1974,20 @@ namespace EasyRed2HumanAI
             }
 
             Vector3 myPos = AiCore.GetCachedPosition(h, AiCore.FastFrameCount);
-            if (!AiCore.TryGetCurrentPathNodePointFast(path.Pointer, out Vector3 node0))
+            if (!AiCore.TryGetCurrentPathNodePoint(path, out Vector3 node0))
             {
-                A.g curNode = path.CurrentNode;
-                if (curNode == null)
-                {
-                    h.Vision.CornerPie = new CornerPieState { NextRefreshTime = now + 0.26f, IsPieing = false };
-                    return false;
-                }
-                node0 = curNode.point;
+                h.Vision.CornerPie = new CornerPieState { NextRefreshTime = now + 0.26f, IsPieing = false };
+                return false;
             }
-            Vector3 toCorner = node0 - myPos;
-            toCorner.y = 0f;
-            float distToCornerSq = toCorner.sqrMagnitude;
+            Vector3 toCorner = AiCore.Vec3(node0.x - myPos.x, 0f, node0.z - myPos.z);
+            float distToCornerSq = AiCore.VecSqrMag(in toCorner);
             if (distToCornerSq < 0.45f * 0.45f || distToCornerSq > 2.55f * 2.55f)
             {
                 h.Vision.CornerPie = new CornerPieState { NextRefreshTime = now + 0.26f, IsPieing = false };
                 return false;
             }
 
-            bool alerted = now < soldier.alertEndTime || soldier.GetSuppressionValue() > 0;
+            bool alerted = now < soldier.alertEndTime || AiCore.GetSuppressionFast(soldier) > 0f;
             bool indoor = AiCore.HasLowCeilingOverhead(myPos, 4.2f);
             bool hasThreatContact = HasActiveThreatSectorContact(soldier);
             raiseRifle = indoor || (alerted && hasThreatContact);
@@ -1829,13 +1999,13 @@ namespace EasyRed2HumanAI
                 return false;
             }
 
-            float distToCorner = Mathf.Sqrt(distToCornerSq);
-            Vector3 seg0 = toCorner / distToCorner;
+            float distToCorner = AiCore.Sqrt(distToCornerSq);
+            Vector3 seg0 = AiCore.VecScale(in toCorner, 1f / distToCorner);
             Vector3 node1;
 
             // Reuse cached node1 when approaching the exact same corner node0 so path.A(1) (Stack.GetEnumerator)
             // and the blind-corner raycast only run ONCE per corner instead of every 0.16s!
-            if (hadCache && cached.HasVerifiedCorner && (node0 - cached.CachedNode0).sqrMagnitude <= 0.09f)
+            if (hadCache && cached.HasVerifiedCorner && AiCore.VecDistSq(in node0, in cached.CachedNode0) <= 0.09f)
             {
                 if (!cached.IsPieing)
                 {
@@ -1848,15 +2018,16 @@ namespace EasyRed2HumanAI
             else
             {
                 node1 = path.A(1);
-                Vector3 checkSeg1 = node1 - node0;
-                checkSeg1.y = 0f;
-                if (checkSeg1.sqrMagnitude < 0.64f)
+                Vector3 checkSeg1 = AiCore.Vec3(node1.x - node0.x, 0f, node1.z - node0.z);
+                float checkSeg1Sq = AiCore.VecSqrMag(in checkSeg1);
+                if (checkSeg1Sq < 0.64f)
                 {
                     h.Vision.CornerPie = new CornerPieState { NextRefreshTime = now + 0.30f, IsPieing = false, HasVerifiedCorner = true, CachedNode0 = node0, CachedNode1 = node1 };
                     return false;
                 }
 
-                float bendAngle = Vector3.Angle(seg0, checkSeg1.normalized);
+                Vector3 checkSeg1Norm = AiCore.VecScale(in checkSeg1, 1f / AiCore.Sqrt(checkSeg1Sq));
+                float bendAngle = AiCore.VecAngle(in seg0, in checkSeg1Norm);
                 if (bendAngle < 28f || bendAngle > 115f)
                 {
                     h.Vision.CornerPie = new CornerPieState { NextRefreshTime = now + 0.30f, IsPieing = false, HasVerifiedCorner = true, CachedNode0 = node0, CachedNode1 = node1 };
@@ -1864,28 +2035,43 @@ namespace EasyRed2HumanAI
                 }
 
                 // Confirm an actual solid wall/doorframe/trench corner blocks direct sight to node1 ("blind corner")!
-                Vector3 eyePos = myPos + Vector3.up * 0.95f;
-                Vector3 toBeyond = (node1 + Vector3.up * 0.95f) - eyePos;
-                float beyondDist = toBeyond.magnitude;
+                Vector3 eyePos = AiCore.Vec3(myPos.x, myPos.y + 0.95f, myPos.z);
+                Vector3 beyondPt = AiCore.Vec3(node1.x, node1.y + 0.95f, node1.z);
+                Vector3 toBeyond = AiCore.VecSub(in beyondPt, in eyePos);
+                float beyondDist = AiCore.VecMag(in toBeyond);
                 if (beyondDist < 1.2f ||
-                    !AiCore.IsDirectionBlockedByEnvironment(eyePos, toBeyond / beyondDist, Mathf.Min(beyondDist - 0.3f, 6.2f), h.RootTr))
+                    !AiCore.IsDirectionBlockedByEnvironment(eyePos, AiCore.VecScale(in toBeyond, 1f / beyondDist), AiCore.Min(beyondDist - 0.3f, 6.2f), h.RootTr))
                 {
                     h.Vision.CornerPie = new CornerPieState { NextRefreshTime = now + 0.30f, IsPieing = false, HasVerifiedCorner = true, CachedNode0 = node0, CachedNode1 = node1 };
                     return false;
                 }
             }
 
-            Vector3 seg1 = node1 - node0;
-            seg1.y = 0f;
-            if (seg1.sqrMagnitude < 0.04f)
+            Vector3 seg1 = AiCore.Vec3(node1.x - node0.x, 0f, node1.z - node0.z);
+            float seg1Sq = AiCore.VecSqrMag(in seg1);
+            if (seg1Sq < 0.04f)
                 return false;
-            seg1.Normalize();
+            seg1 = AiCore.VecScale(in seg1, 1f / AiCore.Sqrt(seg1Sq));
 
             // Smoothly "slice the pie" within <= 38 deg of travel vector seg0 so the aimed 4-way diagonal
             // walk/jog blend tree stays crisp with zero sideways foot-skating!
-            float pieT = Mathf.Clamp01(1.0f - (distToCorner - 0.45f) / 2.10f);
-            Vector3 desiredPie = Vector3.Slerp(seg0, seg1, 0.28f + 0.44f * pieT).normalized;
-            pieLookDir = Vector3.RotateTowards(seg0, desiredPie, 38f * Mathf.Deg2Rad, 0f).normalized;
+            float pieT = AiCore.Clamp01(1.0f - (distToCorner - 0.45f) / 2.10f);
+            float frac = 0.28f + 0.44f * pieT;
+            Vector3 slerpApprox = AiCore.Vec3(
+                seg0.x + (seg1.x - seg0.x) * frac,
+                0f,
+                seg0.z + (seg1.z - seg0.z) * frac);
+            Vector3 desiredPie = AiCore.VecNorm(in slerpApprox);
+            float rawAngle = AiCore.VecHorizAngle(in seg0, in desiredPie);
+            if (rawAngle > 38f)
+            {
+                float crossY = seg0.z * desiredPie.x - seg0.x * desiredPie.z;
+                pieLookDir = AiCore.VecRotateY(in seg0, crossY >= 0f ? 38f : -38f);
+            }
+            else
+            {
+                pieLookDir = desiredPie;
+            }
 
             h.Vision.CornerPie = new CornerPieState
             {
@@ -2223,8 +2409,39 @@ namespace EasyRed2HumanAI
                         }
                     }
 
-                    if (__instance.moveDirectlyToward_end > now || __instance.knifeCharge)
+                    if (__instance.moveDirectlyToward_end > now)
                     {
+                        float moveTargetDist = __instance.distFromTarget;
+                        if (AiCore.HasEnemyAndCanFireAtHimFast(__instance) &&
+                            soldier.m_pose != SoldierPose.Prone &&
+                            !AiCore.HasMovementsSlowedFast(soldier, now) &&
+                            AiCore.IsUnityAlive(h.Tr) &&
+                            AiCore.TryGetVisibleTargetCenterFast(__instance, out Vector3 mdEnemyPos))
+                        {
+                            Vector3 mdFwd = __instance.dir;
+                            mdFwd.y = 0f;
+                            if (AiCore.VecSqrMag(in mdFwd) < 0.01f)
+                            {
+                                mdFwd = AiCore.GetCachedForward(h, frameCount);
+                                mdFwd.y = 0f;
+                            }
+                            Vector3 toMdEnemy = AiCore.Vec3(mdEnemyPos.x - myPos.x, 0f, mdEnemyPos.z - myPos.z);
+                            float mdDistSq = AiCore.VecSqrMag(in toMdEnemy);
+                            if (mdDistSq > 0.01f && mdDistSq <= 14.0f * 14.0f &&
+                                AiCore.VecSqrMag(in mdFwd) > 0.01f &&
+                                AiCore.VecAngle(in mdFwd, in toMdEnemy) <= 78f)
+                            {
+                                __instance.moveLookingTarget = true;
+                                h.Combat.MovingFireSpeedMult = 0.72f;
+                                h.Combat.MovingFireTargetPos = mdEnemyPos;
+                                h.Vision.LastMovementRoutineCatchUpMode = 5;
+                                __state.PieHandled = true;
+                                __instance.MoveFPSOptimized(0.72f, __0);
+                                __instance.RotateAndFireToward(mdEnemyPos, __0);
+                                return false;
+                            }
+                        }
+
                         if (VisionConfig.EnablePointBlankMelee.Value &&
                             (now < h.Combat.PointBlankFaceUntil || __instance.knifeCharge) &&
                             !AiCore.IsSoldierInVehicleOrTransition(soldier) &&
@@ -2268,36 +2485,38 @@ namespace EasyRed2HumanAI
 
                     // Permit moving CQB fire (<= 14m, or <= 16m when charging) inside a natural 78-degree forward arc,
                     // driving MoveFPSOptimized + RotateAndFireToward directly so vanilla's 2s OFF parity gate is bypassed.
-                    float dist = __instance.distFromTarget;
                     bool isChargingMoveFire = AiCore.IsChargingFast(h, now);
                     if (AiCore.HasEnemyAndCanFireAtHimFast(__instance) &&
-                        dist > 0.1f &&
-                        (dist <= 14.0f || (isChargingMoveFire && dist <= 16.0f)) &&
                         soldier.m_pose != SoldierPose.Prone &&
                         !AiCore.HasMovementsSlowedFast(soldier, now) &&
                         AiCore.IsUnityAlive(h.Tr) &&
                         AiCore.TryGetVisibleTargetCenterFast(__instance, out Vector3 cqbPos))
                     {
-                        Vector3 fwdRef = __instance.dir;
-                        fwdRef.y = 0f;
-                        if (AiCore.VecSqrMag(in fwdRef) < 0.01f)
-                        {
-                            fwdRef = AiCore.GetCachedForward(h, frameCount);
-                            fwdRef.y = 0f;
-                        }
-
                         Vector3 toCqb = AiCore.Vec3(cqbPos.x - myPos.x, 0f, cqbPos.z - myPos.z);
-                        if (AiCore.VecSqrMag(in fwdRef) > 0.01f && AiCore.VecSqrMag(in toCqb) > 0.01f && AiCore.VecAngle(in fwdRef, in toCqb) <= 78f)
+                        float cqbMax = isChargingMoveFire ? 16.0f : 14.0f;
+                        float cqbDistSq = AiCore.VecSqrMag(in toCqb);
+                        if (cqbDistSq > 0.01f && cqbDistSq <= cqbMax * cqbMax)
                         {
-                            float spdMult = isChargingMoveFire ? 1.0f : 0.72f;
-                            __instance.moveLookingTarget = true;
-                            h.Combat.MovingFireSpeedMult = spdMult;
-                            h.Combat.MovingFireTargetPos = cqbPos;
-                            h.Vision.LastMovementRoutineCatchUpMode = 5;
-                            __state.PieHandled = true;
-                            __instance.MoveFPSOptimized(spdMult, __0);
-                            __instance.RotateAndFireToward(cqbPos, __0);
-                            return false;
+                            Vector3 fwdRef = __instance.dir;
+                            fwdRef.y = 0f;
+                            if (AiCore.VecSqrMag(in fwdRef) < 0.01f)
+                            {
+                                fwdRef = AiCore.GetCachedForward(h, frameCount);
+                                fwdRef.y = 0f;
+                            }
+
+                            if (AiCore.VecSqrMag(in fwdRef) > 0.01f && AiCore.VecAngle(in fwdRef, in toCqb) <= 78f)
+                            {
+                                float spdMult = isChargingMoveFire ? 1.0f : 0.72f;
+                                __instance.moveLookingTarget = true;
+                                h.Combat.MovingFireSpeedMult = spdMult;
+                                h.Combat.MovingFireTargetPos = cqbPos;
+                                h.Vision.LastMovementRoutineCatchUpMode = 5;
+                                __state.PieHandled = true;
+                                __instance.MoveFPSOptimized(spdMult, __0);
+                                __instance.RotateAndFireToward(cqbPos, __0);
+                                return false;
+                            }
                         }
                     }
 

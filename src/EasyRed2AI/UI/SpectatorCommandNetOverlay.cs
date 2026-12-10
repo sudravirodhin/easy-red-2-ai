@@ -40,6 +40,7 @@ namespace EasyRed2HumanAI
         private static string _cmdNetCardLine1 = "";
         private static string _cmdNetCardLine2 = "";
         private static readonly StringBuilder _cmdNetSb = new StringBuilder(512);
+        private static readonly Vector3[] _cmdNetPathScratch = new Vector3[16];
 
         private static Mesh _cmdNetBeaconMesh;
         private static Mesh _cmdNetVehicleMesh;
@@ -1064,14 +1065,13 @@ namespace EasyRed2HumanAI
                             A.d path = ss.Handles != null ? AiCore.GetCachedAiPath(ss.Handles, ai) : ai.path;
                             if (!ReferenceEquals(path, null) && path.Pointer != IntPtr.Zero && path.IsOk && path.NodesCount > 0)
                             {
-                                var nodes = path.B();
-                                if (nodes != null && nodes.Length > 0)
+                                int nodeCount = AiCore.CopyPathNodePoints(path, _cmdNetPathScratch, 14);
+                                if (nodeCount > 0)
                                 {
                                     Vector3 prevW = myWPos;
-                                    int maxNodes = Mathf.Min(nodes.Length, 14);
-                                    for (int k = 0; k < maxNodes; k++)
+                                    for (int k = 0; k < nodeCount; k++)
                                     {
-                                        Vector3 nextW = nodes[k].point + new Vector3(0f, 0.8f, 0f);
+                                        Vector3 nextW = _cmdNetPathScratch[k] + new Vector3(0f, 0.8f, 0f);
                                         if (TryProjectSegmentToGui(cam, camPos, camFwd, prevW, nextW, out Vector2 g0, out Vector2 g1))
                                             DrawScreenLine(g0, g1, 2.3f, pathCol);
                                         prevW = nextW;

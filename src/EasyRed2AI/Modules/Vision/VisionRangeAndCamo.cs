@@ -131,7 +131,7 @@ namespace EasyRed2HumanAI
             out float soundDist,
             out bool isGunfire)
         {
-            soundPos = Vector3.zero;
+            soundPos = AiCore.VecZero;
             soundDist = -1f;
             isGunfire = false;
             if (string.IsNullOrEmpty(observerFaction))
@@ -155,7 +155,7 @@ namespace EasyRed2HumanAI
                     continue;
 
                 float dy = e.Pos.y - observerPos.y;
-                if (Mathf.Abs(dy) > 6.0f)
+                if (AiCore.Abs(dy) > 6.0f)
                     continue;
 
                 float dx = e.Pos.x - observerPos.x;
@@ -185,10 +185,10 @@ namespace EasyRed2HumanAI
                     continue;
 
                 float dy = fe.Pos.y - observerPos.y;
-                if (Mathf.Abs(dy) > 4.5f)
+                if (AiCore.Abs(dy) > 4.5f)
                     continue;
 
-                float maxR = Mathf.Min(20.0f, fe.AudibleRadius * stepMaskMult);
+                float maxR = AiCore.Min(20.0f, fe.AudibleRadius * stepMaskMult);
                 float dx = fe.Pos.x - observerPos.x;
                 float dz = fe.Pos.z - observerPos.z;
                 float distSq = dx * dx + dy * dy + dz * dz;
@@ -207,7 +207,7 @@ namespace EasyRed2HumanAI
             if (!found)
                 return false;
 
-            soundDist = Mathf.Sqrt(bestDistSq);
+            soundDist = AiCore.Sqrt(bestDistSq);
             return true;
         }
 
@@ -559,7 +559,7 @@ namespace EasyRed2HumanAI
 
         public static float ComputeGunfireRainMaskMultiplier(float rain01)
         {
-            return rain01 > 0.05f ? Mathf.Lerp(1.0f, 0.78f, Mathf.Clamp01(rain01)) : 1.0f;
+            return rain01 > 0.05f ? AiCore.Lerp(1.0f, 0.78f, AiCore.Clamp01(rain01)) : 1.0f;
         }
 
         /// <summary>
@@ -596,17 +596,17 @@ namespace EasyRed2HumanAI
                     {
                         if (distSq <= 75.0f * 75.0f)
                         {
-                            float dist = Mathf.Sqrt(distSq);
-                            float distFactor = dist <= 30.0f ? 1.0f : Mathf.Lerp(1.0f, 0.45f, (dist - 30.0f) / 45.0f);
-                            float timeFactor = age <= 2.5f ? 1.0f : Mathf.Clamp01(1.0f - (age - 2.5f) / 4.5f);
+                            float dist = AiCore.Sqrt(distSq);
+                            float distFactor = dist <= 30.0f ? 1.0f : AiCore.Lerp(1.0f, 0.45f, (dist - 30.0f) / 45.0f);
+                            float timeFactor = age <= 2.5f ? 1.0f : AiCore.Clamp01(1.0f - (age - 2.5f) / 4.5f);
                             contrib = distFactor * timeFactor;
                         }
                     }
                     else if (age <= 4.5f && distSq <= 45.0f * 45.0f)
                     {
-                        float dist = Mathf.Sqrt(distSq);
-                        float distFactor = dist <= 18.0f ? 0.85f : Mathf.Lerp(0.85f, 0.35f, (dist - 18.0f) / 27.0f);
-                        float timeFactor = age <= 1.5f ? 1.0f : Mathf.Clamp01(1.0f - (age - 1.5f) / 3.0f);
+                        float dist = AiCore.Sqrt(distSq);
+                        float distFactor = dist <= 18.0f ? 0.85f : AiCore.Lerp(0.85f, 0.35f, (dist - 18.0f) / 27.0f);
+                        float timeFactor = age <= 1.5f ? 1.0f : AiCore.Clamp01(1.0f - (age - 1.5f) / 3.0f);
                         contrib = distFactor * timeFactor;
                     }
                 }
@@ -616,7 +616,7 @@ namespace EasyRed2HumanAI
                     {
                         if (distSq <= 38.0f * 38.0f)
                         {
-                            float timeFactor = age <= 1.5f ? 1.0f : Mathf.Clamp01(1.0f - (age - 1.5f) / 1.5f);
+                            float timeFactor = age <= 1.5f ? 1.0f : AiCore.Clamp01(1.0f - (age - 1.5f) / 1.5f);
                             contrib = 0.50f * timeFactor;
                         }
                     }
@@ -634,25 +634,25 @@ namespace EasyRed2HumanAI
                 }
             }
 
-            return Mathf.Clamp01(maxDeaf);
+            return AiCore.Clamp01(maxDeaf);
         }
 
         public static float ComputeFootstepMaskMultiplier(float rain01, float deafening01)
         {
-            float rainMult = rain01 > 0.05f ? Mathf.Lerp(1.0f, 0.55f, Mathf.Clamp01(rain01)) : 1.0f;
-            float d = Mathf.Clamp01(deafening01);
+            float rainMult = rain01 > 0.05f ? AiCore.Lerp(1.0f, 0.55f, AiCore.Clamp01(rain01)) : 1.0f;
+            float d = AiCore.Clamp01(deafening01);
             float combatMult = d <= 0.35f
-                ? Mathf.Lerp(1.0f, 0.62f, d / 0.35f)
-                : Mathf.Lerp(0.62f, 0.15f, (d - 0.35f) / 0.65f);
-            return Mathf.Max(0.12f, rainMult * combatMult);
+                ? AiCore.Lerp(1.0f, 0.62f, d / 0.35f)
+                : AiCore.Lerp(0.62f, 0.15f, (d - 0.35f) / 0.65f);
+            return AiCore.Max(0.12f, rainMult * combatMult);
         }
 
         public static float ComputeGunfireMaskMultiplier(float rain01, float deafening01)
         {
             float rainMult = ComputeGunfireRainMaskMultiplier(rain01);
-            float d = Mathf.Clamp01(deafening01);
-            float blastMult = d > 0.35f ? Mathf.Lerp(1.0f, 0.55f, (d - 0.35f) / 0.65f) : 1.0f;
-            return Mathf.Max(0.45f, rainMult * blastMult);
+            float d = AiCore.Clamp01(deafening01);
+            float blastMult = d > 0.35f ? AiCore.Lerp(1.0f, 0.55f, (d - 0.35f) / 0.65f) : 1.0f;
+            return AiCore.Max(0.45f, rainMult * blastMult);
         }
 
         public static float ComputeVehicleEngineAudibleRadius(
@@ -714,7 +714,7 @@ namespace EasyRed2HumanAI
         {
             if (TryGetNearestEnemyGunfirePosition(observerPos, observerFaction, maxRadius, maxAgeSeconds, out Vector3 gunfirePos))
             {
-                nearestDist = Mathf.Sqrt((gunfirePos - observerPos).sqrMagnitude);
+                nearestDist = AiCore.VecDist(in gunfirePos, in observerPos);
                 return true;
             }
 
@@ -733,11 +733,11 @@ namespace EasyRed2HumanAI
             float maxAgeSeconds,
             out Vector3 gunfirePos)
         {
-            gunfirePos = Vector3.zero;
+            gunfirePos = AiCore.VecZero;
             if (string.IsNullOrEmpty(observerFaction) || maxRadius <= 0f)
                 return false;
 
-            float now = Time.time;
+            float now = AiCore.FastTime;
             float blastDeaf01 = ComputeAmbientAcousticDeafening01(observerPos, now, explosionsOnly: true);
             float gunMaskMult = ComputeGunfireMaskMultiplier(AiCore.RainIntensity01, blastDeaf01);
             float maxDistSq = maxRadius * maxRadius;
@@ -755,7 +755,7 @@ namespace EasyRed2HumanAI
                     continue;
 
                 float entryCap = (e.MaxAudibleRadius > 0f ? e.MaxAudibleRadius : 200.0f) * gunMaskMult;
-                float allowedSq = Mathf.Min(maxDistSq, entryCap * entryCap);
+                float allowedSq = AiCore.Min(maxDistSq, entryCap * entryCap);
 
                 float dx = e.Pos.x - observerPos.x;
                 float dy = e.Pos.y - observerPos.y;
@@ -1150,13 +1150,14 @@ namespace EasyRed2HumanAI
 
         public static void CleanupExpiredFiringRecords()
         {
-            if (Time.time <= _nextCleanupTime && _nextCleanupTime - Time.time <= 30f)
+            float now = AiCore.FastTime;
+            if (now <= _nextCleanupTime && _nextCleanupTime - now <= 30f)
                 return;
 
-            if (AiCore.IsHeavyWorkFrame() && Time.time < _nextCleanupTime + 1.0f)
+            if (AiCore.IsHeavyWorkFrame() && now < _nextCleanupTime + 1.0f)
                 return;
 
-            _nextCleanupTime = Time.time + 15f;
+            _nextCleanupTime = now + 15f;
 
             if (VisionConfig.DebugLogging.Value && TotalSightChecks > 0)
             {
@@ -1436,13 +1437,13 @@ namespace EasyRed2HumanAI
             if (observerOnVehicle || dist <= 0.30f)
                 return false;
 
-            float checkDist = Mathf.Min(0.50f, dist - 0.15f);
+            float checkDist = AiCore.Min(0.50f, dist - 0.15f);
             if (checkDist <= 0.05f)
                 return false;
 
             return AiCore.IsDirectionBlockedByEnvironment(
                 observerPos,
-                toTarget / dist,
+                AiCore.VecScale(in toTarget, 1f / dist),
                 checkDist,
                 observerRoot,
                 ignoreVehicles: targetIsVehicle);

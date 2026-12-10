@@ -1116,6 +1116,22 @@ namespace EasyRed2HumanAI
             }
         }
 
+        internal static bool ShouldAllowEmptyToolboxVehicleAbandon(
+            bool hullBurningOrDoomed,
+            bool crewHasRepairTool,
+            bool hasWeaponSystem,
+            bool hasUsableWeapon,
+            bool canDrive)
+        {
+            if (hullBurningOrDoomed)
+                return true;
+
+            if (!crewHasRepairTool)
+                return !(canDrive && (!hasWeaponSystem || hasUsableWeapon));
+
+            return true;
+        }
+
         [HarmonyPatch(typeof(AIVehicle), nameof(AIVehicle.RetreatCrew))]
         public static class AIVehicle_RetreatCrew_Patch
         {
@@ -1130,6 +1146,40 @@ namespace EasyRed2HumanAI
 
                 try
                 {
+                    if (!veh.IsAirVehicle())
+                    {
+                        MovableVehicle mov = veh.TryCast<MovableVehicle>();
+                        bool hullDoomed = veh.IsDisabled() ||
+                                          veh.life <= 0 ||
+                                          veh.GetDamage() >= 90 ||
+                                          (mov != null && mov.GetPercentageDamageFor(VehicleInternalPart.fuelTank) <= 0.05f);
+                        Turret mainTurret = veh.MainTurretSeat != null ? veh.MainTurretSeat.connectedTurret : veh.GetMainTurret(false);
+                        bool hasWeaponSys = mainTurret != null && mainTurret.WeaponsCount() > 0;
+                        bool hasUsableAmmo = hasWeaponSys && HasAnyEmplacementTurretAmmo(veh, mainTurret);
+                        bool tracksBroken = veh.TryCast<VehicleTank>() != null &&
+                                            mov != null &&
+                                            mov.GetDamageFor(VehicleInternalPart.tracks) <= 0;
+                        bool engineDead = mov != null &&
+                                          (!mov.CanStartEngine || mov.GetPercentageDamageFor(VehicleInternalPart.engine) <= 0.05f);
+                        bool canDrive = !engineDead && !tracksBroken;
+                        bool crewHasTool = false;
+                        var crewSeats = veh.seats;
+                        if (crewSeats != null)
+                        {
+                            for (int s = 0; s < crewSeats.Length; s++)
+                            {
+                                Soldier u = crewSeats[s]?.unitSet;
+                                if (u != null && u.IsAlive && (u.hasTools || u.GetRepairTools() != null))
+                                {
+                                    crewHasTool = true;
+                                    break;
+                                }
+                            }
+                        }
+
+                        if (!ShouldAllowEmptyToolboxVehicleAbandon(hullDoomed, crewHasTool, hasWeaponSys, hasUsableAmmo, canDrive))
+                            return false;
+                    }
                     if (VisionConfig.EnableEmergentDecisionEngine != null &&
                         VisionConfig.EnableEmergentDecisionEngine.Value &&
                         EmergentRuntimeBridge.TryEvaluateEmergentVehicleCrew(veh, out bool allowEmergentBail, out _) &&

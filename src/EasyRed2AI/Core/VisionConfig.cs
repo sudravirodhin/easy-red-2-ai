@@ -25,6 +25,7 @@ namespace EasyRed2HumanAI
         public static ConfigEntry<KeyCode> MapPickerHotkey;
         public static ConfigEntry<KeyCode> ConfigMenuHotkey;
         public static ConfigEntry<KeyCode> DogTagArchiveHotkey;
+        public static ConfigEntry<bool> EnableDebugHotkeys;
 
         // 1. Infantry Sight & Stance
         public static ConfigEntry<float> StandingSightRange;
@@ -122,6 +123,7 @@ namespace EasyRed2HumanAI
         public static ConfigEntry<float> CoverSeekRadiusMeters;
         public static ConfigEntry<int> CoverDisciplinePreset;
         public static ConfigEntry<bool> EnableInfantryHvtTargeting;
+        public static ConfigEntry<float> AiArtilleryFactionCooldownSeconds;
 
         // 7. Phase 3: Role-Based AI Personalities (3 Archetypes per Infantry & Vehicle Role)
         public static ConfigEntry<bool> EnableRolePersonalities;
@@ -279,6 +281,12 @@ namespace EasyRed2HumanAI
                 "DogTagArchiveHotkey",
                 KeyCode.F7,
                 "Hotkey to open the searchable Dogtag Collection Archive ('Brought Home' & 'Trophies', default F7; set to None to open only via the F6 menu button).");
+
+            EnableDebugHotkeys = config.Bind(
+                "0. General",
+                "EnableDebugHotkeys",
+                true,
+                "Enable F8 (Mod ON/OFF), F9 (Reload Config), and F10 (Live Telemetry Stats) debug/testing hotkeys (F5/F6/F7 remain individually rebindable; Spectator F-cycle stays active).");
 
             // 1. Infantry Sight & Stance
             StandingSightRange = config.Bind(
@@ -795,6 +803,12 @@ namespace EasyRed2HumanAI
                 "EnableInfantryHvtTargeting",
                 true,
                 "Infantry High-Value Target (HVT) Priority: prioritizes firing Machine Gunners, AT gunners near friendly armor, Squad Leaders, Radiomen, and Snipers cleanly (stronger for Marksmen and Veterans) with historical theater-aware Medic rules and zero artificial player bias.");
+
+            AiArtilleryFactionCooldownSeconds = config.Bind(
+                "6. Tactical Self-Preservation & Muzzle Discipline",
+                "AiArtilleryFactionCooldownSeconds",
+                75.0f,
+                "Minimum faction-wide cooldown (seconds, 0-300; set 0 to disable for external cooldown mods) between AI explosive artillery fire missions (HE/APHE). Human player and smoke calls are unaffected.");
 
             // 7. AI Role Personalities (3 Archetypes per Infantry & Vehicle Role)
             EnableRolePersonalities = config.Bind(

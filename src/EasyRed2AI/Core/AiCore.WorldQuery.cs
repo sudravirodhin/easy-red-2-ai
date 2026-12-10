@@ -998,23 +998,23 @@ namespace EasyRed2HumanAI
             if (dist <= 0.05f)
                 return false;
 
-            float dirSq = dir.sqrMagnitude;
+            float dirSq = VecSqrMag(in dir);
             if (dirSq < 1e-6f)
                 return false;
 
-            Vector3 normDir = Mathf.Abs(dirSq - 1.0f) > 0.01f ? (dir / Mathf.Sqrt(dirSq)) : dir;
+            Vector3 normDir = Abs(dirSq - 1.0f) > 0.01f ? VecScale(in dir, 1f / Sqrt(dirSq)) : dir;
             int mask = GetMovementObstacleMask();
 
             if (Physics.Raycast(origin, normDir, out RaycastHit rayHit, dist, mask, QueryTriggerInteraction.Ignore) &&
-                Mathf.Abs(rayHit.normal.y) < 0.68f)
+                Abs(rayHit.normal.y) < 0.68f)
             {
                 return true;
             }
 
             // Catch wall corners, thin pillars, and doorframes within body radius without false-blocking walkable slopes/ramps.
-            float sphereDist = Mathf.Max(0.10f, dist - 0.05f);
-            if (Physics.SphereCast(origin + Vector3.up * 0.34f, 0.20f, normDir, out RaycastHit sphereHit, sphereDist, mask, QueryTriggerInteraction.Ignore) &&
-                Mathf.Abs(sphereHit.normal.y) < 0.68f)
+            float sphereDist = Max(0.10f, dist - 0.05f);
+            if (Physics.SphereCast(VecAddScaled(in origin, in VecUp, 0.34f), 0.20f, normDir, out RaycastHit sphereHit, sphereDist, mask, QueryTriggerInteraction.Ignore) &&
+                Abs(sphereHit.normal.y) < 0.68f)
             {
                 return true;
             }
@@ -1026,25 +1026,24 @@ namespace EasyRed2HumanAI
 
         public static bool IsDirectSegmentBlockedByWall(Vector3 fromFeetPos, Vector3 toFeetPos, out float flatDist, bool ignoreVehicleObstacles = false)
         {
-            Vector3 flatDelta = toFeetPos - fromFeetPos;
-            flatDelta.y = 0f;
-            float flatSq = flatDelta.sqrMagnitude;
-            flatDist = flatSq > 1e-8f ? Mathf.Sqrt(flatSq) : 0f;
+            Vector3 flatDelta = Vec3(toFeetPos.x - fromFeetPos.x, 0f, toFeetPos.z - fromFeetPos.z);
+            float flatSq = VecSqrMag(in flatDelta);
+            flatDist = flatSq > 1e-8f ? Sqrt(flatSq) : 0f;
 
             // Reject multi-floor / foundation vertical drops regardless of horizontal distance
             // (closes the <= 0.15m pure-vertical drop loophole).
-            if (Mathf.Abs(toFeetPos.y - fromFeetPos.y) > 0.85f)
+            if (Abs(toFeetPos.y - fromFeetPos.y) > 0.85f)
                 return true;
 
             int solidMask = GetSolidEnvironmentMask();
-            Vector3 startLift = fromFeetPos + Vector3.up * 0.34f;
-            Vector3 endLift = toFeetPos + Vector3.up * 0.34f;
+            Vector3 startLift = VecAddScaled(in fromFeetPos, in VecUp, 0.34f);
+            Vector3 endLift = VecAddScaled(in toFeetPos, in VecUp, 0.34f);
             if ((Physics.Linecast(startLift, endLift, out RaycastHit fwdSlabHit, solidMask, QueryTriggerInteraction.Ignore) &&
                  (!ignoreVehicleObstacles || !IsVehicleCollider(fwdSlabHit.collider)) &&
-                 (!IsTerrainCollider(fwdSlabHit.collider) || Mathf.Abs(fwdSlabHit.normal.y) < 0.62f)) ||
+                 (!IsTerrainCollider(fwdSlabHit.collider) || Abs(fwdSlabHit.normal.y) < 0.62f)) ||
                 (Physics.Linecast(endLift, startLift, out RaycastHit revSlabHit, solidMask, QueryTriggerInteraction.Ignore) &&
                  (!ignoreVehicleObstacles || !IsVehicleCollider(revSlabHit.collider)) &&
-                 (!IsTerrainCollider(revSlabHit.collider) || Mathf.Abs(revSlabHit.normal.y) < 0.62f)))
+                 (!IsTerrainCollider(revSlabHit.collider) || Abs(revSlabHit.normal.y) < 0.62f)))
             {
                 return true;
             }
@@ -1052,14 +1051,14 @@ namespace EasyRed2HumanAI
             if (flatSq <= 0.15f * 0.15f)
                 return false;
 
-            Vector3 dir = flatDelta / flatDist;
+            Vector3 dir = VecScale(in flatDelta, 1f / flatDist);
             if (ignoreVehicleObstacles)
             {
-                return Physics.Raycast(fromFeetPos + Vector3.up * 0.48f, dir, out RaycastHit obsHit, flatDist, GetMovementObstacleMask(), QueryTriggerInteraction.Ignore) &&
-                       Mathf.Abs(obsHit.normal.y) < 0.68f &&
+                return Physics.Raycast(VecAddScaled(in fromFeetPos, in VecUp, 0.48f), dir, out RaycastHit obsHit, flatDist, GetMovementObstacleMask(), QueryTriggerInteraction.Ignore) &&
+                       Abs(obsHit.normal.y) < 0.68f &&
                        !IsVehicleCollider(obsHit.collider);
             }
-            return IsMovementBlockedByObstacle(fromFeetPos + Vector3.up * 0.48f, dir, flatDist);
+            return IsMovementBlockedByObstacle(VecAddScaled(in fromFeetPos, in VecUp, 0.48f), dir, flatDist);
         }
 
         /// <summary>
@@ -1079,18 +1078,17 @@ namespace EasyRed2HumanAI
             bool ignoreVehicleObstacles = false)
         {
             snappedTargetPos = rawTargetPos;
-            Vector3 flatDelta = rawTargetPos - fromFeetPos;
-            flatDelta.y = 0f;
-            float flatSq = flatDelta.sqrMagnitude;
-            flatDist = flatSq > 1e-8f ? Mathf.Sqrt(flatSq) : 0f;
+            Vector3 flatDelta = Vec3(rawTargetPos.x - fromFeetPos.x, 0f, rawTargetPos.z - fromFeetPos.z);
+            float flatSq = VecSqrMag(in flatDelta);
+            flatDist = flatSq > 1e-8f ? Sqrt(flatSq) : 0f;
 
             bool steppingOffVehicleHull = IsFootBotStandingOnVehicleHull(fromFeetPos);
             bool ignoreVeh = steppingOffVehicleHull || ignoreVehicleObstacles;
-            float effectiveMaxUpY = steppingOffVehicleHull ? Mathf.Max(maxStepDeltaY, 2.85f) : maxStepDeltaY;
+            float effectiveMaxUpY = steppingOffVehicleHull ? Max(maxStepDeltaY, 2.85f) : maxStepDeltaY;
             float requestedDownY = maxStepDownDeltaY > maxStepDeltaY ? maxStepDownDeltaY : maxStepDeltaY;
-            float effectiveMaxDownY = steppingOffVehicleHull ? Mathf.Max(requestedDownY, 4.2f) : requestedDownY;
-            float maxRawUpY = Mathf.Max(1.05f, effectiveMaxUpY + 0.35f);
-            float maxRawDownY = Mathf.Max(1.05f, effectiveMaxDownY + 0.35f);
+            float effectiveMaxDownY = steppingOffVehicleHull ? Max(requestedDownY, 4.2f) : requestedDownY;
+            float maxRawUpY = Max(1.05f, effectiveMaxUpY + 0.35f);
+            float maxRawDownY = Max(1.05f, effectiveMaxDownY + 0.35f);
 
             float rawDeltaY = rawTargetPos.y - fromFeetPos.y;
             if (flatDist > maxFlatDist || rawDeltaY > maxRawUpY || rawDeltaY < -maxRawDownY)
@@ -1099,16 +1097,16 @@ namespace EasyRed2HumanAI
             // Sub-12cm in-place nudge: keep current floor Y so micro-jitter never drifts vertically.
             if (!steppingOffVehicleHull && flatSq <= 0.12f * 0.12f)
             {
-                snappedTargetPos = new Vector3(rawTargetPos.x, fromFeetPos.y, rawTargetPos.z);
+                snappedTargetPos = Vec3(rawTargetPos.x, fromFeetPos.y, rawTargetPos.z);
                 return true;
             }
 
             int solidMask = GetSolidEnvironmentMask();
-            float probeTopY = Mathf.Max(fromFeetPos.y, rawTargetPos.y) + 0.75f;
+            float probeTopY = Max(fromFeetPos.y, rawTargetPos.y) + 0.75f;
             float probeDist = (probeTopY - fromFeetPos.y) + effectiveMaxDownY + 0.15f;
             if (!Physics.Raycast(
-                    new Vector3(rawTargetPos.x, probeTopY, rawTargetPos.z),
-                    Vector3.down,
+                    Vec3(rawTargetPos.x, probeTopY, rawTargetPos.z),
+                    VecDown,
                     out RaycastHit floorHit,
                     probeDist,
                     solidMask,
@@ -1123,9 +1121,9 @@ namespace EasyRed2HumanAI
             if (snappedDeltaY > effectiveMaxUpY || snappedDeltaY < -effectiveMaxDownY)
                 return false;
 
-            snappedTargetPos = new Vector3(rawTargetPos.x, floorHit.point.y, rawTargetPos.z);
+            snappedTargetPos = Vec3(rawTargetPos.x, floorHit.point.y, rawTargetPos.z);
 
-            Vector3 dir = flatDist > 1e-4f ? (flatDelta / flatDist) : Vector3.forward;
+            Vector3 dir = flatDist > 1e-4f ? VecScale(in flatDelta, 1f / flatDist) : VecForward;
 
             // When intentionally stepping down off a >0.45m elevated ledge/trench rim/rubble/wreck/hull onto lower ground,
             // validate horizontal chest-height exit clearance, vertical drop-shaft clearance (blocking upper-floor slab penetration),
@@ -1138,9 +1136,9 @@ namespace EasyRed2HumanAI
                     return false;
                 }
 
-                Vector3 chestStart = fromFeetPos + Vector3.up * 0.90f;
-                Vector3 chestEnd = new Vector3(snappedTargetPos.x, chestStart.y, snappedTargetPos.z);
-                Vector3 dropShaftBottom = snappedTargetPos + Vector3.up * 0.35f;
+                Vector3 chestStart = VecAddScaled(in fromFeetPos, in VecUp, 0.90f);
+                Vector3 chestEnd = Vec3(snappedTargetPos.x, chestStart.y, snappedTargetPos.z);
+                Vector3 dropShaftBottom = VecAddScaled(in snappedTargetPos, in VecUp, 0.35f);
 
                 if (flatDist > 0.12f)
                 {
@@ -1148,7 +1146,7 @@ namespace EasyRed2HumanAI
                          (!ignoreVeh || !IsVehicleCollider(chestFwdHit.collider))) ||
                         (Physics.Linecast(chestEnd, chestStart, out RaycastHit chestRevHit, solidMask, QueryTriggerInteraction.Ignore) &&
                          (!ignoreVeh || !IsVehicleCollider(chestRevHit.collider))) ||
-                        (!ignoreVeh && IsMovementBlockedByObstacle(chestStart, dir, Mathf.Min(flatDist, 2.2f))))
+                        (!ignoreVeh && IsMovementBlockedByObstacle(chestStart, dir, Min(flatDist, 2.2f))))
                     {
                         return false;
                     }
@@ -1167,8 +1165,8 @@ namespace EasyRed2HumanAI
                 if (ignoreVeh)
                 {
                     int hitCount = Physics.OverlapCapsuleNonAlloc(
-                        snappedTargetPos + Vector3.up * 0.54f,
-                        snappedTargetPos + Vector3.up * 1.45f,
+                        VecAddScaled(in snappedTargetPos, in VecUp, 0.54f),
+                        VecAddScaled(in snappedTargetPos, in VecUp, 1.45f),
                         0.24f,
                         _stepOffCapsuleHits,
                         GetMovementObstacleMask(),
@@ -1176,13 +1174,13 @@ namespace EasyRed2HumanAI
                     for (int hi = 0; hi < hitCount; hi++)
                     {
                         Collider c = _stepOffCapsuleHits[hi];
-                        if (c != null && !IsVehicleCollider(c))
+                        if (IsUnityAlive(c) && !IsVehicleCollider(c))
                             return false;
                     }
                 }
                 else if (Physics.CheckCapsule(
-                        snappedTargetPos + Vector3.up * 0.54f,
-                        snappedTargetPos + Vector3.up * 1.45f,
+                        VecAddScaled(in snappedTargetPos, in VecUp, 0.54f),
+                        VecAddScaled(in snappedTargetPos, in VecUp, 1.45f),
                         0.24f,
                         GetMovementObstacleMask(),
                         QueryTriggerInteraction.Ignore))
@@ -1196,19 +1194,19 @@ namespace EasyRed2HumanAI
             // Bidirectional +0.34m chord check: catches one-sided Unity MeshCollider floor slabs/ceilings
             // both when stepping downward off/through an upper floor and upward under a stair/ceiling slab,
             // without false-blocking gentle convex TerrainCollider ground.
-            Vector3 startLift = fromFeetPos + Vector3.up * 0.34f;
-            Vector3 endLift = snappedTargetPos + Vector3.up * 0.34f;
+            Vector3 startLift = VecAddScaled(in fromFeetPos, in VecUp, 0.34f);
+            Vector3 endLift = VecAddScaled(in snappedTargetPos, in VecUp, 0.34f);
             if ((Physics.Linecast(startLift, endLift, out RaycastHit fwdHit, solidMask, QueryTriggerInteraction.Ignore) &&
-                 (!IsTerrainCollider(fwdHit.collider) || Mathf.Abs(fwdHit.normal.y) < 0.62f) &&
+                 (!IsTerrainCollider(fwdHit.collider) || Abs(fwdHit.normal.y) < 0.62f) &&
                  (!ignoreVeh || !IsVehicleCollider(fwdHit.collider))) ||
                 (Physics.Linecast(endLift, startLift, out RaycastHit revHit, solidMask, QueryTriggerInteraction.Ignore) &&
-                 (!IsTerrainCollider(revHit.collider) || Mathf.Abs(revHit.normal.y) < 0.62f) &&
+                 (!IsTerrainCollider(revHit.collider) || Abs(revHit.normal.y) < 0.62f) &&
                  (!ignoreVeh || !IsVehicleCollider(revHit.collider))))
             {
                 return false;
             }
 
-            if (flatDist > 0.12f && !ignoreVeh && IsMovementBlockedByObstacle(fromFeetPos + Vector3.up * 0.48f, dir, flatDist))
+            if (flatDist > 0.12f && !ignoreVeh && IsMovementBlockedByObstacle(VecAddScaled(in fromFeetPos, in VecUp, 0.48f), dir, flatDist))
                 return false;
 
             return true;
@@ -1774,13 +1772,10 @@ namespace EasyRed2HumanAI
 
         private static ColliderEnvMeta GetColliderEnvMeta(Collider col)
         {
-            if (ReferenceEquals(col, null) || col == null)
+            if (!IsUnityAlive(col))
                 return default;
 
             IntPtr ptr = col.Pointer;
-            if (ptr == IntPtr.Zero)
-                return default;
-
             if (_vehicleColliderCache.TryGetValue(ptr, out ColliderEnvMeta cached))
                 return cached;
 
@@ -1788,20 +1783,20 @@ namespace EasyRed2HumanAI
             try
             {
                 Transform tr = col.transform;
-                Transform root = tr != null ? tr.root : null;
-                if (root != null && root.Pointer != IntPtr.Zero)
+                Transform root = IsUnityAlive(tr) ? tr.root : null;
+                if (IsUnityAlive(root))
                     meta.RootPtr = root.Pointer;
 
                 Rigidbody rb = col.attachedRigidbody;
-                if (rb != null && rb.GetComponent<Vehicle>() != null)
+                if (IsUnityAlive(rb) && IsUnityAlive(rb.GetComponent<Vehicle>()))
                 {
                     meta.IsVehicle = true;
                 }
-                else if (tr != null)
+                else if (IsUnityAlive(tr))
                 {
-                    if (root != null && root.GetComponent<Vehicle>() != null)
+                    if (IsUnityAlive(root) && IsUnityAlive(root.GetComponent<Vehicle>()))
                         meta.IsVehicle = true;
-                    else if (col.GetComponentInParent<Vehicle>() != null)
+                    else if (IsUnityAlive(col.GetComponentInParent<Vehicle>()))
                         meta.IsVehicle = true;
                 }
             }
@@ -1890,8 +1885,8 @@ namespace EasyRed2HumanAI
         public static bool IsFootBotStandingOnVehicleHull(Vector3 feetPos)
         {
             return Physics.Raycast(
-                       feetPos + Vector3.up * 0.45f,
-                       Vector3.down,
+                       VecAddScaled(in feetPos, in VecUp, 0.45f),
+                       VecDown,
                        out RaycastHit hit,
                        1.15f,
                        GetSolidEnvironmentMask(),
@@ -1992,15 +1987,15 @@ namespace EasyRed2HumanAI
                     int nc = GetPathNodesCountFast(path.Pointer);
                     if (nc > 0 || (nc < 0 && path.NodesCount >= 1))
                     {
-                        Vector3 nodePt;
-                        if (!TryGetCurrentPathNodePointFast(path.Pointer, out nodePt))
-                            nodePt = path.CurrentNode.point;
-                        if (IsOnBridgeOrNarrowCrossing(nodePt))
-                            return true;
+                        if (TryGetCurrentPathNodePoint(path, out Vector3 nodePt))
+                        {
+                            if (IsOnBridgeOrNarrowCrossing(nodePt))
+                                return true;
 
-                        Vector3 toNode = new Vector3(nodePt.x - myPos.x, 0f, nodePt.z - myPos.z);
-                        if (VecSqrMag(in toNode) > 10.5f * 10.5f)
-                            probeTarget = nodePt;
+                            Vector3 toNode = new Vector3(nodePt.x - myPos.x, 0f, nodePt.z - myPos.z);
+                            if (VecSqrMag(in toNode) > 10.5f * 10.5f)
+                                probeTarget = nodePt;
+                        }
                     }
                 }
             }
@@ -3113,10 +3108,10 @@ namespace EasyRed2HumanAI
 
         public static void WarmWorldSnapshotIfDue()
         {
-            if (!VisionConfig.EnableMod.Value || Time.timeSinceLevelLoad < 2.0f || IsHeavyWorkFrame() || IsFrameSpike(0.026f))
+            if (!VisionConfig.EnableMod.Value || FastTimeSinceLevelLoad < 2.0f || IsHeavyWorkFrame() || IsFrameSpike(0.026f))
                 return;
 
-            float now = Time.time;
+            float now = FastTime;
             if (_lastWorldSnapshotTime < 0f || (now - _lastWorldSnapshotTime) >= 0.32f)
             {
                 EnsureWorldSnapshot(0.32f);
@@ -3597,13 +3592,18 @@ namespace EasyRed2HumanAI
             if (!hasVisibleTarget)
                 return true;
 
-            if (candidateDistSq > 12.0f * 12.0f)
+            if (candidateDistSq > 18.0f * 18.0f)
                 return false;
 
-            if (currentTargetDist <= 0.1f || currentTargetDist > 16.0f)
-                return true;
+            float candDist = Sqrt(candidateDistSq);
+            if (candDist <= 12.0f)
+            {
+                if (currentTargetDist <= 0.1f || currentTargetDist > 16.0f)
+                    return true;
+                return currentTargetDist > candDist + 5.5f;
+            }
 
-            return currentTargetDist > Sqrt(candidateDistSq) + 5.5f;
+            return currentTargetDist > candDist + 10.0f;
         }
 
         internal static bool ShouldProcessUrgentWakeFrame(int wakeCount, int connectedPlayers, float dt)
@@ -3894,6 +3894,40 @@ namespace EasyRed2HumanAI
             }
         }
 
+        internal enum ZombieRecoveryAction : byte
+        {
+            None = 0,
+            RepathCurrentDest = 1,
+            ForceStopAndClearStalePath = 2,
+            ClearTargetAndRepathTask = 3
+        }
+
+        internal static ZombieRecoveryAction EvaluateZombieStallRecovery(
+            bool hasPath,
+            bool hasPathRequest,
+            bool pathCalcLocked,
+            byte priorRecoveries,
+            bool hasDestinationAssigned,
+            float stationarySeconds)
+        {
+            if (hasPathRequest)
+                return ZombieRecoveryAction.None;
+
+            if (!hasPath && !pathCalcLocked)
+            {
+                return (priorRecoveries >= 1 && hasDestinationAssigned)
+                    ? ZombieRecoveryAction.ClearTargetAndRepathTask
+                    : ZombieRecoveryAction.RepathCurrentDest;
+            }
+
+            if (stationarySeconds < 16.0f)
+                return ZombieRecoveryAction.None;
+
+            return (priorRecoveries >= 1 && hasDestinationAssigned)
+                ? ZombieRecoveryAction.ClearTargetAndRepathTask
+                : ZombieRecoveryAction.ForceStopAndClearStalePath;
+        }
+
         private static void AuditWorldSoldiersForAnomalies(float now)
         {
             if (now < _nextAnomalyWatchdogScanTime && (now + 5.0f) >= _nextAnomalyWatchdogScanTime)
@@ -4021,16 +4055,16 @@ namespace EasyRed2HumanAI
                     {
                         if (h.WatchdogStationarySince <= 0f ||
                             now < h.WatchdogStationarySince ||
-                            (ws.Pos - h.WatchdogAnchorPos).sqrMagnitude > 0.35f * 0.35f)
+                            (ws.Pos - h.WatchdogAnchorPos).sqrMagnitude > 0.35f * 0.35f ||
+                            IsOnCoverFast(h) ||
+                            UsingBipodFast(u) ||
+                            IsSoldierInVehicleOrTransition(u))
                         {
                             h.WatchdogAnchorPos = ws.Pos;
                             h.WatchdogStationarySince = now;
                         }
                         else if (now - h.WatchdogStationarySince > 15.0f &&
-                                 now >= h.NextAnomalyAlertTime &&
-                                 !u.IsOnCover() &&
-                                 !u.UsingBipod() &&
-                                 !IsSoldierInVehicleOrTransition(u))
+                                 now >= h.NextAnomalyAlertTime)
                         {
                             SoldierAI ai = h.Ai != null ? h.Ai : u.aiController;
                             if (ai != null)
@@ -4065,11 +4099,40 @@ namespace EasyRed2HumanAI
                                             !u.isInHandsAnimation &&
                                             !u.isInBodyAnimation)
                                         {
-                                            if (!ai.HasPath && !ai.HasPathRequest && !ai.PathCalculationLocked)
+                                            ZombieRecoveryAction action = EvaluateZombieStallRecovery(
+                                                ai.HasPath,
+                                                ai.HasPathRequest,
+                                                ai.PathCalculationLocked,
+                                                h.Stance.ZombieRecoveries,
+                                                u.HasDestinationAssigned,
+                                                now - h.WatchdogStationarySince);
+
+                                            switch (action)
                                             {
-                                                ai.moveDirectlyToward_end = 0f;
-                                                if (h.Stance.ZombieRecoveries >= 1 && u.HasDestinationAssigned)
-                                                {
+                                                case ZombieRecoveryAction.RepathCurrentDest:
+                                                    ai.moveDirectlyToward_end = 0f;
+                                                    if (effDest.sqrMagnitude > 1f)
+                                                    {
+                                                        h.Stance.ZombieRecoveries++;
+                                                        ai.MoveDestination = effDest;
+                                                        ai.UpdatePath();
+                                                    }
+                                                    break;
+
+                                                case ZombieRecoveryAction.ForceStopAndClearStalePath:
+                                                    ai.moveDirectlyToward_end = 0f;
+                                                    try { ai.Stop(true); } catch { }
+                                                    if (effDest.sqrMagnitude > 1f)
+                                                    {
+                                                        h.Stance.ZombieRecoveries++;
+                                                        ai.MoveDestination = effDest;
+                                                        ai.UpdatePath();
+                                                    }
+                                                    break;
+
+                                                case ZombieRecoveryAction.ClearTargetAndRepathTask:
+                                                    ai.moveDirectlyToward_end = 0f;
+                                                    try { ai.Stop(true); } catch { }
                                                     u.targetDestination = null;
                                                     InvalidateTargetDestinationCache(u);
                                                     h.Stance.ZombieRecoveries = 0;
@@ -4078,13 +4141,7 @@ namespace EasyRed2HumanAI
                                                         ai.MoveDestination = u.joinedSquad.currentTask.GetTaskDestination();
                                                         ai.UpdatePath();
                                                     }
-                                                }
-                                                else if (effDest.sqrMagnitude > 1f)
-                                                {
-                                                    h.Stance.ZombieRecoveries++;
-                                                    ai.MoveDestination = effDest;
-                                                    ai.UpdatePath();
-                                                }
+                                                    break;
                                             }
 
                                             if (!u.IsOnCover() && u.m_pose == SoldierPose.Idle && u.GetSuppressionValue() >= 45f)
@@ -4488,7 +4545,7 @@ namespace EasyRed2HumanAI
 
         public static void RefreshActiveLandMinesIfDue()
         {
-            float now = Time.time;
+            float now = FastTime;
             bool runTrackedRefresh = now >= _nextActiveMineScanTime || now < _nextActiveMineScanTime - 2.0f;
             bool runSpawnedChunk = now >= _nextActiveMineChunkTime || now < _nextActiveMineChunkTime - 2.5f;
             if (!runTrackedRefresh && !runSpawnedChunk)
@@ -4509,11 +4566,12 @@ namespace EasyRed2HumanAI
 
                     if (!ReferenceEquals(m.Ref, null))
                     {
-                        if (m.Ref == null || m.Ref.Pointer == IntPtr.Zero || m.Ref.exploded)
+                        if (!IsUnityAlive(m.Ref) || m.Ref.exploded)
                             continue;
 
-                        if (m.Ref.transform != null)
-                            m.Pos = m.Ref.transform.position;
+                        Transform mineTr = m.Ref.transform;
+                        if (IsUnityAlive(mineTr))
+                            m.Pos = FastGetPosition(mineTr);
                     }
 
                     ActiveLandMines[writeIdx++] = m;
@@ -4556,7 +4614,7 @@ namespace EasyRed2HumanAI
                 for (int i = start; i < end; i++)
                 {
                     ItemObject io = spawned[i];
-                    if (ReferenceEquals(io, null) || io == null || io.Pointer == IntPtr.Zero)
+                    if (!IsUnityAlive(io))
                         continue;
 
                     IntPtr ptr = io.Pointer;
@@ -4564,17 +4622,20 @@ namespace EasyRed2HumanAI
                         continue;
 
                     ItemGrenade ig = io.TryCast<ItemGrenade>();
-                    if (ig == null ||
+                    if (!IsUnityAlive(ig) ||
                         (ig.fuseType != FuseType.VehiclePressionFuse && ig.fuseType != FuseType.InfantryPressionFuse))
                     {
                         _nonMineSpawnedItemPtrs.Add(ptr);
                         continue;
                     }
 
-                    if (!ig.activated || ig.exploded || ig.transform == null)
+                    if (!ig.activated || ig.exploded)
+                        continue;
+                    Transform igTr = ig.transform;
+                    if (!IsUnityAlive(igTr))
                         continue;
 
-                    RegisterPlacedMine(ig.transform.position, ig, ig.fuseType == FuseType.VehiclePressionFuse);
+                    RegisterPlacedMine(FastGetPosition(igTr), ig, ig.fuseType == FuseType.VehiclePressionFuse);
                 }
 
                 if (end >= count)

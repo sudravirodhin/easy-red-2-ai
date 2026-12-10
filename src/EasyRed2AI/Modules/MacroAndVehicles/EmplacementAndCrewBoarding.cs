@@ -307,6 +307,84 @@ namespace EasyRed2HumanAI
                 }
                 else if (!isStaticGun &&
                          !isTransport &&
+                         veh.peopleInside > 0 &&
+                         veh.HasSpace() &&
+                         !veh.IsDisabled() &&
+                         veh.life > 0 &&
+                         (vehH == null || !vehH.CrewRetreatedFrom))
+                {
+                    // 1A-Partial: Re-board alive foot crewmen back into their squad's partially-crewed operational tank/AFV
+                    // (e.g., survivor who finished track repair or was revived via syringe while commander/driver fought on).
+                    Squad partialCrewSq = veh.GetSquadInside();
+                    if (partialCrewSq != null &&
+                        partialCrewSq.Pointer != IntPtr.Zero &&
+                        partialCrewSq.IsVehicleCrew &&
+                        !partialCrewSq.InChargeTime() &&
+                        !IsSquadActivelyRetreating(partialCrewSq.Pointer, now) &&
+                        !AiCore.HasAnyHumanPlayerInSquad(partialCrewSq) &&
+                        !AiCore.IsSquadOwnedOrOccupiedByRemoteHuman(partialCrewSq) &&
+                        partialCrewSq.units != null)
+                    {
+                        var crewUnits = partialCrewSq.units;
+                        for (int cIdx = 0; cIdx < crewUnits.Count; cIdx++)
+                        {
+                            Soldier cUnit = crewUnits[cIdx];
+                            if (cUnit == null || cUnit.Pointer == IntPtr.Zero)
+                                continue;
+                            bool onFootAlive = cUnit.IsAlive &&
+                                               !cUnit.IsInjured &&
+                                               !cUnit.isBleeding &&
+                                               !cUnit.HasSurrended() &&
+                                               !cUnit.IsOnVehicle() &&
+                                               !AiCore.IsAnyHumanPlayerSoldier(cUnit) &&
+                                               AiCore.IsLocallyOwnedBot(cUnit) &&
+                                               !cUnit.dontLeaveVehicle &&
+                                               (cUnit.Params == null || (!cUnit.Params.neverLeaveVehicle && cUnit.Params.canMove));
+                            if (!onFootAlive || cUnit.GetSuppressionValue() >= 35.0f)
+                                continue;
+                            if (cUnit.transform == null || (cUnit.transform.position - vehPos).sqrMagnitude > 75.0f * 75.0f)
+                                continue;
+                            if (_assignedEmplacementUntil.TryGetValue(cUnit.Pointer, out float cUntil) && now < cUntil)
+                                continue;
+
+                            AiCore.SoldierFastHandles cH = AiCore.GetOrCreateSoldierHandles(cUnit);
+                            AiCore.CachedDestKind cDestKind = cH != null ? AiCore.ResolveTargetDestination(cH) : AiCore.CachedDestKind.None;
+                            bool busyRepairOrHeal = cUnit.IsCarryingBody() ||
+                                                    cDestKind == AiCore.CachedDestKind.VehicleRepair ||
+                                                    cDestKind == AiCore.CachedDestKind.MedicHeal;
+
+                            if (!ShouldFootCrewmanRemountPartialTank(
+                                    isVehicleCrewSquad: true,
+                                    isHumanSquad: false,
+                                    squadRetreating: false,
+                                    vehOperational: true,
+                                    vehHasCrewInside: true,
+                                    vehHasSpace: true,
+                                    vehCrewRetreatedFrom: false,
+                                    crewmanAliveOnFoot: true,
+                                    crewmanRepairingOrHealing: busyRepairOrHeal))
+                            {
+                                continue;
+                            }
+
+                            if (!Photon.Pun.PhotonNetwork.InRoom || AiCore.TryConsumeBotRpcBudget(0.45f))
+                            {
+                                _assignedEmplacementUntil[cUnit.Pointer] = now + 15.0f;
+                                _assignedEmplacementVehicle[cUnit.Pointer] = vehPtr;
+                                if (cH != null)
+                                    cH.Stance.CombatCrouchLockUntil = 0f;
+                                if (cUnit.aiController != null)
+                                    SetBotPose(cUnit.aiController, cUnit, SoldierPose.Idle, true);
+                                AiCore.AssignBotCoverOrDestination(cUnit.aiController, cUnit, veh.Cast<AiDestination>());
+                                StaticGunsStaffedCount++;
+                                TrySayTacticalVoice(cUnit, partialCrewSq, VoiceManager.VoiceClip.illTakeHisSeat, 0.2f);
+                            }
+                        }
+                    }
+                }
+
+                if (!isStaticGun &&
+                         !isTransport &&
                          veh.HasDriver() &&
                          !AiCore.RequiresTrainedVehicleCrew(vehH, veh) &&
                          (vehH == null || !vehH.CrewRetreatedFrom) &&
@@ -2006,9 +2084,62 @@ namespace EasyRed2HumanAI
             }
         }
 
+        internal static bool ShouldFootCrewmanRemountPartialTank(
+            bool isVehicleCrewSquad,
+            bool isHumanSquad,
+            bool squadRetreating,
+            bool vehOperational,
+            bool vehHasCrewInside,
+            bool vehHasSpace,
+            bool vehCrewRetreatedFrom,
+            bool crewmanAliveOnFoot,
+            bool crewmanRepairingOrHealing)
+        {
+            return isVehicleCrewSquad &&
+                   !isHumanSquad &&
+                   !squadRetreating &&
+                   vehOperational &&
+                   vehHasCrewInside &&
+                   vehHasSpace &&
+                   !vehCrewRetreatedFrom &&
+                   crewmanAliveOnFoot &&
+                   !crewmanRepairingOrHealing;
+        }
+
+        internal static bool ShouldHoldAmphibiousDismountInWater(
+            bool forceExit,
+            bool isHumanSquad,
+            bool isVehicleInWater,
+            bool isHullBurningOrDoomed)
+        {
+            return !forceExit && !isHumanSquad && isVehicleInWater && !isHullBurningOrDoomed;
+        }
+
         [HarmonyPatch(typeof(Squad), nameof(Squad.OrderLeaveVehicle))]
         public static class Squad_OrderLeaveVehicle_Patch
         {
+            public static bool Prefix(Squad __instance, Vehicle __0, bool __1)
+            {
+                try
+                {
+                    if (!VisionConfig.EnableMod.Value || __instance == null || __instance.Pointer == IntPtr.Zero || __0 == null || __0.Pointer == IntPtr.Zero)
+                        return true;
+
+                    VehicleWithWheels wheeled = __0.TryCast<VehicleWithWheels>();
+                    FloatingObject floater = wheeled != null ? wheeled.floatingObject : null;
+                    bool inWater = (floater != null && floater.OnWater) || AiCore.IsVehicleInWater(__0);
+                    if (!inWater)
+                        return true;
+
+                    bool isHumanSq = AiCore.HasAnyHumanPlayerInSquad(__instance) || AiCore.IsSquadOwnedOrOccupiedByRemoteHuman(__instance);
+                    bool hullDoomed = __0.IsDisabled() || __0.life <= 0 || __0.GetDamage() >= 90;
+                    if (ShouldHoldAmphibiousDismountInWater(__1, isHumanSq, inWater, hullDoomed))
+                        return false;
+                }
+                catch { }
+                return true;
+            }
+
             public static void Postfix(Squad __instance, Vehicle __0, bool __1)
             {
                 try
@@ -2222,16 +2353,59 @@ namespace EasyRed2HumanAI
             }
         }
 
+        internal static bool ShouldDelayAiArmorFieldRepair(
+            bool isHumanSquad,
+            bool isHullBurningOrDoomed,
+            float secondsSinceArmorCombat,
+            bool isUnderFire,
+            bool hasHullShelterFromThreats)
+        {
+            if (isHumanSquad || isHullBurningOrDoomed)
+                return false;
+            if (isUnderFire)
+                return true;
+            if (!hasHullShelterFromThreats && secondsSinceArmorCombat >= 0f && secondsSinceArmorCombat < 5.5f)
+                return true;
+            return false;
+        }
+
         [HarmonyPatch(typeof(Squad), nameof(Squad.OrderRepairVehicle))]
         public static class Squad_OrderRepairVehicle_Patch
         {
-            public static void Prefix(Squad __instance, Vehicle __0, out bool __state)
+            public static bool Prefix(Squad __instance, Vehicle __0, out bool __state)
             {
                 __state = false;
                 try
                 {
                     if (!VisionConfig.EnableMod.Value || __instance == null || __instance.Pointer == IntPtr.Zero)
-                        return;
+                        return true;
+
+                    bool isHumanSq = AiCore.HasAnyHumanPlayerInSquad(__instance) || AiCore.IsSquadOwnedOrOccupiedByRemoteHuman(__instance);
+                    if (!isHumanSq && __0 != null && __0.Pointer != IntPtr.Zero && !__0.IsStatic())
+                    {
+                        float now = Time.time;
+                        AiCore.VehicleFastHandles vh = AiCore.GetOrCreateVehicleHandles(__0);
+                        MovableVehicle mov = __0.TryCast<MovableVehicle>();
+                        bool hullDoomed = __0.IsDisabled() ||
+                                          __0.life <= 0 ||
+                                          __0.GetDamage() >= 90 ||
+                                          (mov != null && mov.GetPercentageDamageFor(VehicleInternalPart.fuelTank) <= 0.05f);
+                        float lastCombat = vh != null ? Mathf.Max(vh.LastArmorCombatEventTime, vh.LastTurretFiredTime) : 0f;
+                        float secSinceCombat = lastCombat > 0f ? (now - lastCombat) : 999f;
+                        bool underFire = vh != null && now < vh.UnderFireUntil;
+                        bool hasShelter = false;
+                        if (!underFire && vh != null && vh.LastHazardPos.sqrMagnitude > 0.1f && __0.transform != null)
+                        {
+                            Vector3 hullPos = __0.transform.position + Vector3.up * 1.1f;
+                            Vector3 toHaz = vh.LastHazardPos - hullPos;
+                            float hDist = toHaz.magnitude;
+                            if (hDist > 2.0f)
+                                hasShelter = AiCore.RaycastEnvironment(hullPos, toHaz / hDist, hDist - 1.0f, __0.transform.root, out _);
+                        }
+
+                        if (ShouldDelayAiArmorFieldRepair(false, hullDoomed, secSinceCombat, underFire, hasShelter))
+                            return false;
+                    }
 
                     Soldier localAiMech = FindBestLocalAiMechanic(__instance, __0);
                     if (localAiMech != null)
@@ -2242,6 +2416,7 @@ namespace EasyRed2HumanAI
                     }
                 }
                 catch { }
+                return true;
             }
 
             public static void Postfix(Squad __instance, Vehicle __0, bool __state)
@@ -2257,6 +2432,9 @@ namespace EasyRed2HumanAI
                     {
                         return;
                     }
+
+                    if (!__state && !AiCore.HasAnyHumanPlayerInSquad(__instance) && !AiCore.IsSquadOwnedOrOccupiedByRemoteHuman(__instance))
+                        return;
 
                     bool inRoom = Photon.Pun.PhotonNetwork.InRoom;
                     bool isMaster = !inRoom || Photon.Pun.PhotonNetwork.IsMasterClient;

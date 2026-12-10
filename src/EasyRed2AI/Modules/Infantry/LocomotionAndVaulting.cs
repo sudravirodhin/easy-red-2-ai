@@ -16,11 +16,12 @@ namespace EasyRed2HumanAI
             float targetDist,
             float angleDegToTarget,
             bool isCharging,
-            bool isInCoverDiveUnderFire)
+            bool isInCoverDiveUnderFire,
+            bool inHaltHysteresis = false)
         {
             return targetDist > 0.1f &&
-                   targetDist <= 10.0f &&
-                   angleDegToTarget > 52.0f &&
+                   targetDist <= 12.0f &&
+                   (angleDegToTarget > 35.0f || inHaltHysteresis) &&
                    !isCharging &&
                    !isInCoverDiveUnderFire;
         }
@@ -189,12 +190,21 @@ namespace EasyRed2HumanAI
                                                (h.MoveOverride.Kind == AiCore.BotMoveOverrideKind.VehicleEvade && now < h.MoveOverride.ExpireTime) ||
                                                (h.MoveOverride.Kind == AiCore.BotMoveOverrideKind.GrenadeReflex && now < h.MoveOverride.ExpireTime);
 
-                    if (hasEnemyFire &&
+                    float liveVisDist = __instance.distFromTarget;
+                    Vector3 closeVisPos = Vector3.zero;
+                    bool hasLiveVisCenter = hasEnemyFire && AiCore.TryGetVisibleTargetCenterFast(__instance, out closeVisPos);
+                    if (hasLiveVisCenter)
+                    {
+                        float dx = closeVisPos.x - myPos.x;
+                        float dz = closeVisPos.z - myPos.z;
+                        liveVisDist = AiCore.Sqrt(dx * dx + dz * dz);
+                    }
+
+                    if (hasLiveVisCenter &&
                         !exemptFromFlankHalt &&
-                        __instance.distFromTarget > 0.1f &&
-                        __instance.distFromTarget <= 10.0f &&
-                        !IsTargetUnengageableOnFoot(__instance, soldier, ptr, now) &&
-                        AiCore.TryGetVisibleTargetCenterFast(__instance, out Vector3 closeVisPos))
+                        liveVisDist > 0.1f &&
+                        liveVisDist <= 12.0f &&
+                        !IsTargetUnengageableOnFoot(__instance, soldier, ptr, now))
                     {
                         Vector3 fwdRef = __instance.dir;
                         fwdRef.y = 0f;
@@ -204,8 +214,9 @@ namespace EasyRed2HumanAI
                         float flankAngle = AiCore.VecSqrMag(in fwdRef) > 0.01f && AiCore.VecSqrMag(in toClose) > 0.01f
                             ? AiCore.VecHorizAngle(in fwdRef, in toClose)
                             : 0f;
-                        if (ShouldHaltMovingBotForCloseFlank(__instance.distFromTarget, flankAngle, isChargingNow, isInCoverDiveUnderFire))
+                        if (ShouldHaltMovingBotForCloseFlank(liveVisDist, flankAngle, isChargingNow, isInCoverDiveUnderFire, now < h.Combat.CqbHaltUntil))
                         {
+                            h.Combat.CqbHaltUntil = now + 0.60f;
                             h.LastMoveTimeFrame = frame;
                             h.CachedIsMoveTimeResult = false;
                             __result = false;
@@ -236,8 +247,8 @@ namespace EasyRed2HumanAI
                     }
 
                     bool hasCloseEngageableEnemy = hasEnemyFire &&
-                                                   __instance.distFromTarget >= 8.5f &&
-                                                   __instance.distFromTarget <= 28.0f &&
+                                                   liveVisDist >= 8.5f &&
+                                                   liveVisDist <= 28.0f &&
                                                    !IsTargetUnengageableOnFoot(__instance, soldier, ptr, now);
                     bool inCoverNow = AiCore.IsOnCoverFast(h);
 
@@ -245,7 +256,7 @@ namespace EasyRed2HumanAI
                         (remDistSq <= 10.5f * 10.5f && (!hasCloseEngageableEnemy || isInCoverDiveUnderFire)) ||
                         (!hasPersonalCoverLock && (isChargingNow || AiCore.IsSquadInChargeTimeFast(sq, now))) ||
                         exemptFromFlankHalt ||
-                        (hasEnemyFire && __instance.distFromTarget > 0.1f && __instance.distFromTarget <= 8.5f) ||
+                        (h.Combat.CachedInPointBlankMelee && liveVisDist <= 5.5f) ||
                         (supp >= 18f && !inCoverNow && destKind == AiCore.CachedDestKind.CombatCover && remDistSq <= 9.5f * 9.5f) ||
                         (VisionConfig.EnableBridgeCrossingDiscipline.Value && !inCoverNow && AiCore.IsOnBridgeOrNarrowCrossing(myPos));
 
@@ -492,7 +503,7 @@ namespace EasyRed2HumanAI
 
         private static bool IsBarbedWireCollider(Collider col)
         {
-            if (col == null || col.Pointer == IntPtr.Zero)
+            if (!AiCore.IsUnityAlive(col))
                 return false;
 
             IntPtr colPtr = col.Pointer;
@@ -500,14 +511,16 @@ namespace EasyRed2HumanAI
                 return cached;
 
             bool isWire = IsBarbedWireName(col.name);
-            if (!isWire && col.transform != null)
+            Transform tr = !isWire ? col.transform : null;
+            if (!isWire && AiCore.IsUnityAlive(tr))
             {
-                Transform p1 = col.transform.parent;
-                if (p1 != null)
+                Transform p1 = tr.parent;
+                if (AiCore.IsUnityAlive(p1))
                 {
                     isWire = IsBarbedWireName(p1.name);
-                    if (!isWire && p1.parent != null)
-                        isWire = IsBarbedWireName(p1.parent.name);
+                    Transform p2 = !isWire ? p1.parent : null;
+                    if (!isWire && AiCore.IsUnityAlive(p2))
+                        isWire = IsBarbedWireName(p2.name);
                 }
             }
 
@@ -527,30 +540,38 @@ namespace EasyRed2HumanAI
             out string vaultOrRejectReason)
         {
             vaultOrRejectReason = "wall_obstacle";
-            Vector3 myPos = tr.position;
+            tr.GetPositionAndRotation(out Vector3 myPos, out Quaternion trRot);
 
-            Vector3 fwd = tr.forward;
+            Vector3 fwd = AiCore.QuaternionForward(in trRot);
             fwd.y = 0f;
-            if (fwd.sqrMagnitude < 0.001f)
+            float fwdSq = AiCore.VecSqrMag(in fwd);
+            if (fwdSq < 0.001f)
             {
                 vaultOrRejectReason = "bad_forward";
                 return false;
             }
-            fwd.Normalize();
+            fwd = AiCore.VecScale(in fwd, 1f / MathF.Sqrt(fwdSq));
 
             // 1. Check current path-segment move vector (ai.dir) OR final MoveDestination so multi-node paths
             //    that turn a corner 50-150m later are never falsely rejected as "not_moving_across"!
             Vector3 curMoveDir = ai.dir;
             curMoveDir.y = 0f;
-            bool movingForwardAlongSegment = curMoveDir.sqrMagnitude > 0.04f && Vector3.Dot(fwd, curMoveDir.normalized) >= 0.30f;
+            float curMoveSq = AiCore.VecSqrMag(in curMoveDir);
+            Vector3 curMoveNorm = curMoveSq > 0.04f ? AiCore.VecScale(in curMoveDir, 1f / MathF.Sqrt(curMoveSq)) : AiCore.VecZero;
+            bool movingForwardAlongSegment = curMoveSq > 0.04f && AiCore.VecDot(in fwd, in curMoveNorm) >= 0.30f;
             if (!movingForwardAlongSegment)
             {
-                Vector3 toDest = ai.MoveDestination - myPos;
-                toDest.y = 0f;
-                if (toDest.sqrMagnitude > 0.36f && Vector3.Dot(fwd, toDest.normalized) < 0.30f)
+                Vector3 moveDest = ai.MoveDestination;
+                Vector3 toDest = AiCore.Vec3(moveDest.x - myPos.x, 0f, moveDest.z - myPos.z);
+                float toDestSq = AiCore.VecSqrMag(in toDest);
+                if (toDestSq > 0.36f)
                 {
-                    vaultOrRejectReason = "not_moving_across";
-                    return false;
+                    Vector3 toDestNorm = AiCore.VecScale(in toDest, 1f / MathF.Sqrt(toDestSq));
+                    if (AiCore.VecDot(in fwd, in toDestNorm) < 0.30f)
+                    {
+                        vaultOrRejectReason = "not_moving_across";
+                        return false;
+                    }
                 }
             }
 
@@ -560,19 +581,24 @@ namespace EasyRed2HumanAI
             int vaultMask = AiCore.GetMovementObstacleMask();
             int groundMask = AiCore.GetSolidEnvironmentMask();
             RaycastHit frontHit;
-            Vector3 sphereOrigin = myPos + Vector3.up * 0.50f - fwd * 0.22f;
+            Vector3 sphereOrigin = AiCore.Vec3(myPos.x - fwd.x * 0.22f, myPos.y + 0.50f - fwd.y * 0.22f, myPos.z - fwd.z * 0.22f);
             bool foundFace = Physics.SphereCast(sphereOrigin, 0.22f, fwd, out frontHit, 1.15f, vaultMask, QueryTriggerInteraction.Ignore);
-            if (!foundFace || frontHit.distance <= 0.001f)
+            if (!foundFace || frontHit.m_Distance <= 0.001f)
             {
-                if (!Physics.Raycast(myPos + Vector3.up * 0.38f - fwd * 0.15f, fwd, out frontHit, 1.05f, vaultMask, QueryTriggerInteraction.Ignore) &&
-                    !Physics.Raycast(myPos + Vector3.up * 0.78f - fwd * 0.15f, fwd, out frontHit, 1.05f, vaultMask, QueryTriggerInteraction.Ignore))
+                if (!Physics.Raycast(AiCore.Vec3(myPos.x - fwd.x * 0.15f, myPos.y + 0.38f, myPos.z - fwd.z * 0.15f), fwd, out frontHit, 1.05f, vaultMask, QueryTriggerInteraction.Ignore) &&
+                    !Physics.Raycast(AiCore.Vec3(myPos.x - fwd.x * 0.15f, myPos.y + 0.78f, myPos.z - fwd.z * 0.15f), fwd, out frontHit, 1.05f, vaultMask, QueryTriggerInteraction.Ignore))
                 {
                     vaultOrRejectReason = "no_solid_face";
                     return false;
                 }
             }
 
-            float horizToWall = MathF.Sqrt((frontHit.point.x - myPos.x) * (frontHit.point.x - myPos.x) + (frontHit.point.z - myPos.z) * (frontHit.point.z - myPos.z));
+            Vector3 frontPt = frontHit.m_Point;
+            Vector3 frontNorm = frontHit.m_Normal;
+            float frontDist = frontHit.m_Distance;
+            float dxWall = frontPt.x - myPos.x;
+            float dzWall = frontPt.z - myPos.z;
+            float horizToWall = MathF.Sqrt(dxWall * dxWall + dzWall * dzWall);
             if (horizToWall > 0.88f)
             {
                 vaultOrRejectReason = "too_far";
@@ -590,26 +616,29 @@ namespace EasyRed2HumanAI
             float maxVaultDropY = (isRoomOrTrenchTrapped && !soldier.isBleeding) ? 6.2f : 1.68f;
             bool hasVaultWater = AiCore.TryGetActiveWaterLevel(out float vaultWaterY);
 
-            Vector2 landingHoriz = new Vector2(vaultPos.x - myPos.x, vaultPos.z - myPos.z);
+            float landDx = vaultPos.x - myPos.x;
+            float landDz = vaultPos.z - myPos.z;
+            float landHorizSq = landDx * landDx + landDz * landDz;
             float initRise = vaultPos.y - myPos.y;
             float initDrop = myPos.y - vaultPos.y;
-            bool landingValid = vaultPos.sqrMagnitude > 0.04f &&
-                                landingHoriz.sqrMagnitude >= 0.16f &&
-                                landingHoriz.sqrMagnitude <= 2.05f * 2.05f &&
+            bool landingValid = AiCore.VecSqrMag(in vaultPos) > 0.04f &&
+                                landHorizSq >= 0.16f &&
+                                landHorizSq <= 2.05f * 2.05f &&
                                 initRise <= 1.68f &&
                                 initDrop <= maxVaultDropY &&
                                 (!hasVaultWater || vaultPos.y > vaultWaterY + 0.15f) &&
-                                !Physics.CheckSphere(vaultPos + Vector3.up * 0.95f, 0.20f, vaultMask | AiCore.GetSolidEnvironmentMask(), QueryTriggerInteraction.Ignore);
+                                !Physics.CheckSphere(AiCore.Vec3(vaultPos.x, vaultPos.y + 0.95f, vaultPos.z), 0.20f, vaultMask | groundMask, QueryTriggerInteraction.Ignore);
             if (!landingValid)
             {
-                Vector3 landProbeStart = myPos + fwd * Mathf.Clamp(frontHit.distance + 0.68f, 0.95f, 1.38f) + Vector3.up * 1.68f;
+                float landFwd = AiCore.Clamp(frontDist + 0.68f, 0.95f, 1.38f);
+                Vector3 landProbeStart = AiCore.Vec3(myPos.x + fwd.x * landFwd, myPos.y + 1.68f, myPos.z + fwd.z * landFwd);
                 float rayDist = maxVaultDropY > 2.0f ? (1.68f + maxVaultDropY + 0.60f) : 3.20f;
-                if (!Physics.Raycast(landProbeStart, Vector3.down, out RaycastHit landHit, rayDist, groundMask, QueryTriggerInteraction.Ignore) ||
-                    landHit.normal.y < 0.62f ||
-                    landHit.colliderInstanceID == 0 ||
-                    (hasVaultWater && landHit.point.y <= vaultWaterY + 0.15f) ||
-                    (landHit.point.y - myPos.y) > 1.68f ||
-                    (myPos.y - landHit.point.y) > maxVaultDropY)
+                if (!Physics.Raycast(landProbeStart, AiCore.VecDown, out RaycastHit landHit, rayDist, groundMask, QueryTriggerInteraction.Ignore) ||
+                    landHit.m_Normal.y < 0.62f ||
+                    landHit.m_Collider == 0 ||
+                    (hasVaultWater && landHit.m_Point.y <= vaultWaterY + 0.15f) ||
+                    (landHit.m_Point.y - myPos.y) > 1.68f ||
+                    (myPos.y - landHit.m_Point.y) > maxVaultDropY)
                 {
                     vaultOrRejectReason = AiCore.IsVehicleColliderHit(in landHit) ? "vehicle_hull" : "no_landing";
                     return false;
@@ -620,14 +649,15 @@ namespace EasyRed2HumanAI
                     return false;
                 }
                 Collider landCol = landHit.collider;
-                if (landCol == null ||
+                Vector3 landHitPt = landHit.m_Point;
+                if (!AiCore.IsUnityAlive(landCol) ||
                     landCol.gameObject.layer == 4 ||
-                    Physics.CheckSphere(landHit.point + Vector3.up * 0.95f, 0.20f, vaultMask, QueryTriggerInteraction.Ignore))
+                    Physics.CheckSphere(AiCore.Vec3(landHitPt.x, landHitPt.y + 0.95f, landHitPt.z), 0.20f, vaultMask, QueryTriggerInteraction.Ignore))
                 {
                     vaultOrRejectReason = "no_landing";
                     return false;
                 }
-                vaultPos = landHit.point;
+                vaultPos = landHitPt;
             }
 
             if (AiCore.IsVehicleColliderHit(in frontHit))
@@ -644,7 +674,7 @@ namespace EasyRed2HumanAI
                 // Carved terrain trench walls are steep unwalkable cuts (>= ~52 deg normally, widened to ~40 deg when
                 // stuck in a trench) with a genuine step-up onto the parapet lip; ordinary hills/bumps are rejected.
                 float maxTerrainNormalY = stuckEscalated ? 0.76f : 0.62f;
-                if (Mathf.Abs(frontHit.normal.y) > maxTerrainNormalY || vaultLandingRise < 0.45f)
+                if (AiCore.Abs(frontNorm.y) > maxTerrainNormalY || vaultLandingRise < 0.45f)
                 {
                     vaultOrRejectReason = "terrain_slope";
                     return false;
@@ -655,7 +685,7 @@ namespace EasyRed2HumanAI
                 float maxWallNormalY = vaultLandingRise >= 0.45f
                     ? (stuckEscalated ? 0.78f : 0.68f)
                     : 0.60f;
-                if (Mathf.Abs(frontHit.normal.y) > maxWallNormalY)
+                if (AiCore.Abs(frontNorm.y) > maxWallNormalY)
                 {
                     // Allow vertical walls AND battered wooden/earth trench revetment walls when stepping up onto a parapet
                     // lip, while rejecting walkable <= 45 deg sloped ramps.
@@ -666,17 +696,18 @@ namespace EasyRed2HumanAI
 
             // 3. Reject full-height walls (> 1.68m) and measure true obstacle crest height at BOTH +3cm (thin 4-12cm wooden
             //    fences / stone walls where +16cm previously overshot onto the far-side floor!) AND +20cm (thicker parapets).
-            Vector3 intoWall = new Vector3(-frontHit.normal.x, 0f, -frontHit.normal.z);
-            intoWall = intoWall.sqrMagnitude > 0.01f ? intoWall.normalized : fwd;
+            Vector3 intoWall = AiCore.Vec3(-frontNorm.x, 0f, -frontNorm.z);
+            float intoWallSq = AiCore.VecSqrMag(in intoWall);
+            intoWall = intoWallSq > 0.01f ? AiCore.VecScale(in intoWall, 1f / MathF.Sqrt(intoWallSq)) : fwd;
 
-            int wallProbeMask = vaultMask | AiCore.GetSolidEnvironmentMask();
+            int wallProbeMask = vaultMask | groundMask;
             if (Physics.CheckSphere(
-                    new Vector3(frontHit.point.x + intoWall.x * 0.06f, myPos.y + 1.76f, frontHit.point.z + intoWall.z * 0.06f),
+                    AiCore.Vec3(frontPt.x + intoWall.x * 0.06f, myPos.y + 1.76f, frontPt.z + intoWall.z * 0.06f),
                     0.12f,
                     wallProbeMask,
                     QueryTriggerInteraction.Ignore) ||
                 Physics.CheckSphere(
-                    new Vector3(frontHit.point.x + intoWall.x * 0.24f, myPos.y + 1.76f, frontHit.point.z + intoWall.z * 0.24f),
+                    AiCore.Vec3(frontPt.x + intoWall.x * 0.24f, myPos.y + 1.76f, frontPt.z + intoWall.z * 0.24f),
                     0.12f,
                     wallProbeMask,
                     QueryTriggerInteraction.Ignore))
@@ -691,13 +722,13 @@ namespace EasyRed2HumanAI
             for (int pIdx = 0; pIdx < 2; pIdx++)
             {
                 float inset = pIdx == 0 ? 0.03f : 0.20f;
-                Vector3 crestProbeOrigin = new Vector3(
-                    frontHit.point.x + intoWall.x * inset,
+                Vector3 crestProbeOrigin = AiCore.Vec3(
+                    frontPt.x + intoWall.x * inset,
                     myPos.y + 1.74f,
-                    frontHit.point.z + intoWall.z * inset);
-                if (Physics.Raycast(crestProbeOrigin, Vector3.down, out RaycastHit crestHit, 1.50f, vaultMask, QueryTriggerInteraction.Ignore))
+                    frontPt.z + intoWall.z * inset);
+                if (Physics.Raycast(crestProbeOrigin, AiCore.VecDown, out RaycastHit crestHit, 1.50f, vaultMask, QueryTriggerInteraction.Ignore))
                 {
-                    float probedCrest = crestHit.point.y - myPos.y;
+                    float probedCrest = crestHit.m_Point.y - myPos.y;
                     if (probedCrest > crestHeight)
                     {
                         crestHeight = probedCrest;
@@ -721,7 +752,7 @@ namespace EasyRed2HumanAI
                 BarbedWireStuckState wireSt = vaultH != null ? vaultH.Combat.BarbedWireStuck : default;
                 if (wireSt.LastSeenTime <= 0f ||
                     now - wireSt.LastSeenTime > 2.2f ||
-                    (myPos - wireSt.AnchorPos).sqrMagnitude > 1.35f)
+                    AiCore.VecDistSq(in myPos, in wireSt.AnchorPos) > 1.35f)
                 {
                     if (vaultH != null)
                     {
@@ -760,7 +791,7 @@ namespace EasyRed2HumanAI
             }
 
             bool allowRooftopBailJump = vaultH != null && vaultH.Combat.ConsecutiveNoFloorVaultRejects >= 4;
-            float effectiveMaxDropY = allowRooftopBailJump ? Mathf.Max(maxVaultDropY, 7.5f) : maxVaultDropY;
+            float effectiveMaxDropY = allowRooftopBailJump ? AiCore.Max(maxVaultDropY, 7.5f) : maxVaultDropY;
             if (!HasClearVaultArcAndLanding(myPos, vaultPos, vaultMask, crestHeight, out vaultOrRejectReason, effectiveMaxDropY))
             {
                 if (vaultH != null && vaultOrRejectReason == "no_landing_floor" && vaultH.Combat.ConsecutiveNoFloorVaultRejects < 250)
@@ -773,34 +804,37 @@ namespace EasyRed2HumanAI
             // 4. Far-side grade & trench-lip level-off check:
             // Reject staircases or continuous hills/bluffs that keep rising beyond the lip, while allowing
             // genuine trench exits where the ground levels off onto the parapet / battlefield above!
-            Vector3 farOrigin = myPos + fwd * (frontHit.distance + 0.88f) + Vector3.up * (crestHeight + 0.65f);
-            if (Physics.Raycast(farOrigin, Vector3.down, out RaycastHit farHit, crestHeight + 1.85f, groundMask, QueryTriggerInteraction.Ignore))
+            float farDist = frontDist + 0.88f;
+            Vector3 farOrigin = AiCore.Vec3(myPos.x + fwd.x * farDist, myPos.y + crestHeight + 0.65f, myPos.z + fwd.z * farDist);
+            if (Physics.Raycast(farOrigin, AiCore.VecDown, out RaycastHit farHit, crestHeight + 1.85f, groundMask, QueryTriggerInteraction.Ignore))
             {
                 if (AiCore.IsVehicleColliderHit(in farHit))
                 {
                     vaultOrRejectReason = "vehicle_hull";
                     return false;
                 }
-                if (farHit.point.y > myPos.y + crestHeight + 0.18f)
+                Vector3 farHitPt = farHit.m_Point;
+                if (farHitPt.y > myPos.y + crestHeight + 0.18f)
                 {
                     vaultOrRejectReason = "uphill_ramp";
                     return false;
                 }
 
-                bool farIsElevatedTerrain = farHit.point.y > myPos.y + 0.35f &&
+                bool farIsElevatedTerrain = farHitPt.y > myPos.y + 0.35f &&
                                             AiCore.IsTerrainCollider(farHit.collider);
-                bool isBatteredTrenchRevetment = !frontIsTerrain && Mathf.Abs(frontHit.normal.y) > 0.58f;
+                bool isBatteredTrenchRevetment = !frontIsTerrain && AiCore.Abs(frontNorm.y) > 0.58f;
                 if (frontIsTerrain || farIsElevatedTerrain || isBatteredTrenchRevetment)
                 {
-                    if (farHit.normal.y < 0.80f)
+                    if (farHit.m_Normal.y < 0.80f)
                     {
                         vaultOrRejectReason = "terrain_hillside";
                         return false;
                     }
 
-                    Vector3 beyondOrigin = myPos + fwd * (frontHit.distance + 1.48f) + Vector3.up * (crestHeight + 0.85f);
-                    if (Physics.Raycast(beyondOrigin, Vector3.down, out RaycastHit beyondHit, crestHeight + 2.05f, groundMask, QueryTriggerInteraction.Ignore) &&
-                        beyondHit.point.y > farHit.point.y + 0.24f)
+                    float beyondDist = frontDist + 1.48f;
+                    Vector3 beyondOrigin = AiCore.Vec3(myPos.x + fwd.x * beyondDist, myPos.y + crestHeight + 0.85f, myPos.z + fwd.z * beyondDist);
+                    if (Physics.Raycast(beyondOrigin, AiCore.VecDown, out RaycastHit beyondHit, crestHeight + 2.05f, groundMask, QueryTriggerInteraction.Ignore) &&
+                        beyondHit.m_Point.y > farHitPt.y + 0.24f)
                     {
                         vaultOrRejectReason = "terrain_hillside";
                         return false;
@@ -822,10 +856,10 @@ namespace EasyRed2HumanAI
         /// </summary>
         private static bool TryStepOffIntoTrench(SoldierAI ai, Soldier soldier, AiCore.SoldierFastHandles h, float now)
         {
-            if (ai.moveDirectlyToward_end > now || h.Tr == null)
+            if (ai.moveDirectlyToward_end > now || !AiCore.IsUnityAlive(h.Tr))
                 return false;
 
-            Vector3 myPos = h.Tr.position;
+            Vector3 myPos = AiCore.FastGetPosition(h.Tr);
             if (AiCore.IsOnBridgeOrNarrowCrossing(myPos))
                 return false;
 
@@ -833,16 +867,18 @@ namespace EasyRed2HumanAI
                 return false;
 
             Vector3 dest = ai.MoveDestination;
-            Vector3 toDestFlat = new Vector3(dest.x - myPos.x, 0f, dest.z - myPos.z);
-            float flatDistSq = toDestFlat.sqrMagnitude;
+            Vector3 toDestFlat = AiCore.Vec3(dest.x - myPos.x, 0f, dest.z - myPos.z);
+            float flatDistSq = AiCore.VecSqrMag(in toDestFlat);
             if (flatDistSq < 0.49f)
                 return false;
 
-            float flatDist = Mathf.Sqrt(flatDistSq);
-            Vector3 toDestDir = toDestFlat / flatDist;
-            Vector3 curDirFlat = new Vector3(ai.dir.x, 0f, ai.dir.z);
-            float dirAlignment = curDirFlat.sqrMagnitude > 0.01f
-                ? Vector3.Dot(curDirFlat.normalized, toDestDir)
+            float flatDist = AiCore.Sqrt(flatDistSq);
+            Vector3 toDestDir = AiCore.VecScale(in toDestFlat, 1f / flatDist);
+            Vector3 rawDir = ai.dir;
+            Vector3 curDirFlat = AiCore.Vec3(rawDir.x, 0f, rawDir.z);
+            float curDirSq = AiCore.VecSqrMag(in curDirFlat);
+            float dirAlignment = curDirSq > 0.01f
+                ? AiCore.VecDot(AiCore.VecScale(in curDirFlat, 1f / MathF.Sqrt(curDirSq)), in toDestDir)
                 : -1f;
 
             float destDropY = myPos.y - dest.y;
@@ -854,8 +890,8 @@ namespace EasyRed2HumanAI
             if (!pathDetouringOrFailed)
                 return false;
 
-            float stepDist = Mathf.Clamp(flatDist, 1.35f, 2.35f);
-            Vector3 rawStepTarget = new Vector3(
+            float stepDist = AiCore.Clamp(flatDist, 1.35f, 2.35f);
+            Vector3 rawStepTarget = AiCore.Vec3(
                 myPos.x + toDestDir.x * stepDist,
                 myPos.y - 1.35f,
                 myPos.z + toDestDir.z * stepDist);
@@ -879,7 +915,7 @@ namespace EasyRed2HumanAI
             if (destIsInsideTrench)
             {
                 // Destination itself is at trench depth: ensure the step-off lands near the destination's floor level.
-                if (Mathf.Abs(snappedDropPos.y - dest.y) > 1.10f)
+                if (AiCore.Abs(snappedDropPos.y - dest.y) > 1.10f)
                     return false;
             }
             else
@@ -890,18 +926,18 @@ namespace EasyRed2HumanAI
                     return false;
 
                 int groundMask = AiCore.GetSolidEnvironmentMask();
-                Vector3 aheadProbe = new Vector3(
+                Vector3 aheadProbe = AiCore.Vec3(
                     snappedDropPos.x + toDestDir.x * 1.15f,
                     snappedDropPos.y + 1.20f,
                     snappedDropPos.z + toDestDir.z * 1.15f);
-                if (!Physics.Raycast(aheadProbe, Vector3.down, out RaycastHit aheadHit, 2.00f, groundMask, QueryTriggerInteraction.Ignore) ||
-                    aheadHit.point.y < snappedDropPos.y - 0.55f)
+                if (!Physics.Raycast(aheadProbe, AiCore.VecDown, out RaycastHit aheadHit, 2.00f, groundMask, QueryTriggerInteraction.Ignore) ||
+                    aheadHit.m_Point.y < snappedDropPos.y - 0.55f)
                 {
                     return false;
                 }
             }
 
-            float stepDuration = Mathf.Clamp(stepDist / 2.2f, 0.55f, 1.10f);
+            float stepDuration = AiCore.Clamp(stepDist / 2.2f, 0.55f, 1.10f);
             ai.MoveDirectlyToward(snappedDropPos, stepDuration);
             h.Combat.NextVaultCheckTime = now + stepDuration + 0.35f;
             return true;
@@ -1115,14 +1151,8 @@ namespace EasyRed2HumanAI
                 if (preNodes == 0 || (preNodes < 0 && path.NodesCount <= 0))
                     return;
 
-                Vector3 nodePos;
-                if (!AiCore.TryGetCurrentPathNodePointFast(path.Pointer, out nodePos))
-                {
-                    A.g curNode = path.CurrentNode;
-                    if (curNode == null)
-                        return;
-                    nodePos = curNode.point;
-                }
+                if (!AiCore.TryGetCurrentPathNodePoint(path, out Vector3 nodePos))
+                    return;
 
                 Vector3 myPos = AiCore.GetCachedPosition(h, frameCount);
                 float dx = nodePos.x - myPos.x;
@@ -1151,14 +1181,8 @@ namespace EasyRed2HumanAI
                 if (!ReferenceEquals(postPath, null) && postPath.Pointer != IntPtr.Zero &&
                     (postNodes > 0 || (postNodes < 0 && postPath.NodesCount > 0)))
                 {
-                    Vector3 nextPt;
-                    if (!AiCore.TryGetCurrentPathNodePointFast(postPath.Pointer, out nextPt))
-                    {
-                        A.g nextNode = postPath.CurrentNode;
-                        if (nextNode == null)
-                            return;
-                        nextPt = nextNode.point;
-                    }
+                    if (!AiCore.TryGetCurrentPathNodePoint(postPath, out Vector3 nextPt))
+                        return;
                     ai.dir = AiCore.VecSub(in nextPt, in myPos);
                     soldier.CheckInteractionInWalkRange(myPos, nextPt);
                 }
@@ -1183,14 +1207,14 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value || __instance == null)
+                    if (!VisionConfig.EnableMod.Value || ReferenceEquals(__instance, null) || __instance.Pointer == IntPtr.Zero)
                         return;
 
                     AiCore.SoldierFastHandles h = AiCore.GetOrCreateSoldierHandlesByAi(__instance);
-                    if (!AiCore.IsLocallyOwnedBot(h) || h.Tr == null || AiCore.IsSoldierInVehicleOrTransition(h.Ref))
+                    if (!AiCore.IsLocallyOwnedBot(h) || !AiCore.IsUnityAlive(h.Tr) || AiCore.IsSoldierInVehicleOrTransition(h.Ref))
                         return;
 
-                    float now = Time.time;
+                    float now = AiCore.FastTime;
                     if (TryGetProtectedBotMoveOverride(h.Ptr, now, out Vector3 moveOverride))
                     {
                         __result = moveOverride;
@@ -1204,11 +1228,11 @@ namespace EasyRed2HumanAI
                         return;
 
                     Soldier soldier = h.Ref;
-                    Vector3 myPos = h.Tr.position;
+                    Vector3 myPos = AiCore.FastGetPosition(h.Tr);
                     Vector3 moveDest = __instance.MoveDestination;
                     bool onBridgeSpan = false;
 
-                    if (bridgeEnabled && (__result - moveDest).sqrMagnitude > 1.0f)
+                    if (bridgeEnabled && AiCore.VecDistSq(in __result, in moveDest) > 1.0f)
                     {
                         // Cancel vanilla's 5m-35m sideways waypoint scatter when on, targeting, or approaching a bridge,
                         // OR when sideways scatter flings the waypoint into water or down an embankment/ravine below the roadbed.
@@ -1247,23 +1271,23 @@ namespace EasyRed2HumanAI
                     // Keep squad-follower formation slots away from known armed mines
                     if (!onBridgeSpan &&
                         AiCore.TryGetNearbyKnownMine(__result, 4.5f, false, out Vector3 minePos) &&
-                        (moveDest - minePos).sqrMagnitude > 4.5f * 4.5f)
+                        AiCore.VecDistSq(in moveDest, in minePos) > 4.5f * 4.5f)
                     {
-                        Vector3 away = __result - minePos;
-                        away.y = 0f;
-                        Vector3 awayDir = away.sqrMagnitude > 0.04f ? away.normalized : Vector3.right;
-                        Vector3 mineAvoid = minePos + awayDir * 5.0f;
+                        Vector3 away = AiCore.Vec3(__result.x - minePos.x, 0f, __result.z - minePos.z);
+                        float awaySq = AiCore.VecSqrMag(in away);
+                        Vector3 awayDir = awaySq > 0.04f ? AiCore.VecScale(in away, 1f / MathF.Sqrt(awaySq)) : AiCore.VecRight;
+                        Vector3 mineAvoid = AiCore.VecAddScaled(in minePos, in awayDir, 5.0f);
                         if (Physics.Raycast(
-                                mineAvoid + Vector3.up * 6.0f,
-                                Vector3.down,
+                                AiCore.Vec3(mineAvoid.x, mineAvoid.y + 6.0f, mineAvoid.z),
+                                AiCore.VecDown,
                                 out RaycastHit avoidGround,
                                 14.0f,
                                 AiCore.GetSolidEnvironmentMask(),
                                 QueryTriggerInteraction.Ignore) &&
-                            avoidGround.normal.y >= 0.58f &&
-                            (!AiCore.TryGetActiveWaterLevel(out float avoidWaterY) || avoidGround.point.y > avoidWaterY - 0.15f))
+                            avoidGround.m_Normal.y >= 0.58f &&
+                            (!AiCore.TryGetActiveWaterLevel(out float avoidWaterY) || avoidGround.m_Point.y > avoidWaterY - 0.15f))
                         {
-                            __result = avoidGround.point;
+                            __result = avoidGround.m_Point;
                         }
                         else
                         {
@@ -1284,8 +1308,11 @@ namespace EasyRed2HumanAI
                             out Vector3 clearStepDir))
                     {
                         Vector3 deflected = fwdDist <= 4.5f
-                            ? (lane.FeetPos - lane.AimDirFlat * 1.75f + clearStepDir * 1.15f)
-                            : (__result + clearStepDir * 2.15f);
+                            ? AiCore.Vec3(
+                                lane.FeetPos.x - lane.AimDirFlat.x * 1.75f + clearStepDir.x * 1.15f,
+                                lane.FeetPos.y - lane.AimDirFlat.y * 1.75f + clearStepDir.y * 1.15f,
+                                lane.FeetPos.z - lane.AimDirFlat.z * 1.75f + clearStepDir.z * 1.15f)
+                            : AiCore.VecAddScaled(in __result, in clearStepDir, 2.15f);
 
                         if (!onBridgeSpan || AiCore.IsSafeBridgeDeckStep(myPos, deflected, out deflected))
                         {
@@ -1304,8 +1331,8 @@ namespace EasyRed2HumanAI
                             out float vSignedLat,
                             out Vector3 vClearDir))
                     {
-                        float pushDist = Mathf.Max(2.2f, (vCorr.HalfWidth + 2.55f) - Mathf.Abs(vSignedLat));
-                        Vector3 deflectedVeh = __result + vClearDir * pushDist;
+                        float pushDist = AiCore.Max(2.2f, (vCorr.HalfWidth + 2.55f) - AiCore.Abs(vSignedLat));
+                        Vector3 deflectedVeh = AiCore.VecAddScaled(in __result, in vClearDir, pushDist);
                         if (!onBridgeSpan || AiCore.IsSafeBridgeDeckStep(myPos, deflectedVeh, out deflectedVeh))
                         {
                             __result = deflectedVeh;
@@ -1321,30 +1348,35 @@ namespace EasyRed2HumanAI
         // =====================================================================
         private static bool IsAnySquadmateApproachingDoor(Squad squad, Soldier self, Vector3 doorPos)
         {
-            if (squad == null || squad.units == null)
+            if (ReferenceEquals(squad, null) || squad.Pointer == IntPtr.Zero || squad.units == null)
                 return false;
 
             var units = squad.units;
             int count = units.Count;
+            IntPtr selfPtr = self.Pointer;
             for (int i = 0; i < count; i++)
             {
                 Soldier ally = units[i];
-                if (ally == null || !ally.IsAlive || ally.Pointer == self.Pointer || ally.transform == null)
+                if (!AiCore.IsUnityAlive(ally) || !AiCore.IsAliveFast(ally) || ally.Pointer == selfPtr)
                     continue;
 
-                Vector3 allyPos = ally.transform.position;
-                Vector3 toDoor = doorPos - allyPos;
-                toDoor.y = 0f;
-                float dSq = toDoor.sqrMagnitude;
+                AiCore.SoldierFastHandles allyH = AiCore.GetOrCreateSoldierHandles(ally);
+                Transform allyTr = allyH != null ? allyH.Tr : ally.transform;
+                if (!AiCore.IsUnityAlive(allyTr))
+                    continue;
+
+                Vector3 allyPos = AiCore.FastGetPosition(allyTr);
+                Vector3 toDoor = AiCore.Vec3(doorPos.x - allyPos.x, 0f, doorPos.z - allyPos.z);
+                float dSq = AiCore.VecSqrMag(in toDoor);
                 if (dSq <= 2.25f)
                     return true;
 
-                SoldierAI allyAi = ally.aiController;
-                if (dSq <= 16.0f && allyAi != null && allyAi.IsMoving())
+                SoldierAI allyAi = allyH != null ? allyH.Ai : ally.aiController;
+                if (dSq <= 16.0f && AiCore.IsUnityAlive(allyAi) && allyAi.IsMoving())
                 {
-                    Vector3 allyMove = allyAi.MoveDestination - allyPos;
-                    allyMove.y = 0f;
-                    if (allyMove.sqrMagnitude > 0.04f && Vector3.Dot(allyMove.normalized, toDoor.normalized) > 0.25f)
+                    Vector3 allyDest = allyAi.MoveDestination;
+                    Vector3 allyMove = AiCore.Vec3(allyDest.x - allyPos.x, 0f, allyDest.z - allyPos.z);
+                    if (AiCore.VecSqrMag(in allyMove) > 0.04f && AiCore.VecDot(AiCore.VecNorm(in allyMove), AiCore.VecNorm(in toDoor)) > 0.25f)
                         return true;
                 }
             }
@@ -1361,53 +1393,54 @@ namespace EasyRed2HumanAI
                 {
                     if (!VisionConfig.EnableMod.Value ||
                         !VisionConfig.EnableStrategicDoorDiscipline.Value ||
-                        __instance == null ||
+                        !AiCore.IsUnityAlive(__instance) ||
                         __0 == null)
                     {
                         return true;
                     }
 
-                    if (!AiCore.IsLocallyOwnedBot(__instance))
+                    AiCore.SoldierFastHandles doorH = AiCore.GetOrCreateSoldierHandles(__instance);
+                    if (!AiCore.IsLocallyOwnedBot(doorH))
                         return true;
 
                     int len = __0.Length;
                     if (len == 0)
                         return false;
 
-                    AiCore.SoldierFastHandles doorH = AiCore.GetOrCreateSoldierHandles(__instance);
-                    float now = Time.time;
-
-                    if (doorH == null || now < doorH.Combat.NextBotDoorCheckTime)
+                    float now = AiCore.FastTime;
+                    if (now < doorH.Combat.NextBotDoorCheckTime)
                         return false;
 
                     doorH.Combat.NextBotDoorCheckTime = now + 0.30f;
                     IntPtr botPtr = doorH.Ptr;
 
-                    Transform botTransform = __instance.transform;
-                    if (botTransform == null)
+                    Transform botTransform = doorH.Tr;
+                    if (!AiCore.IsUnityAlive(botTransform))
                         return false;
 
-                    Vector3 botPos = botTransform.position;
-                    Vector3 botFwd = botTransform.forward;
+                    botTransform.GetPositionAndRotation(out Vector3 botPos, out Quaternion botRot);
+                    Vector3 botFwd = AiCore.QuaternionForward(in botRot);
                     botFwd.y = 0f;
-                    if (botFwd.sqrMagnitude > 0.001f)
-                        botFwd.Normalize();
+                    float botFwdSq = AiCore.VecSqrMag(in botFwd);
+                    if (botFwdSq > 0.001f)
+                        botFwd = AiCore.VecScale(in botFwd, 1f / MathF.Sqrt(botFwdSq));
 
-                    Transform botRoot = botTransform.root;
-                    IntPtr botRootPtr = botRoot != null ? botRoot.Pointer : IntPtr.Zero;
+                    IntPtr botRootPtr = AiCore.IsUnityAlive(doorH.RootTr) ? doorH.RootTr.Pointer : IntPtr.Zero;
 
-                    SoldierAI ai = __instance.aiController;
-                    bool isMoving = ai != null && ai.IsMoving();
+                    SoldierAI ai = doorH.Ai;
+                    bool hasAi = AiCore.IsUnityAlive(ai);
+                    bool isMoving = hasAi && ai.IsMoving();
                     Vector3 moveDir = botFwd;
-                    if (isMoving && ai != null)
+                    if (isMoving)
                     {
-                        Vector3 toDest = ai.MoveDestination - botPos;
-                        toDest.y = 0f;
-                        if (toDest.sqrMagnitude > 0.04f)
-                            moveDir = toDest.normalized;
+                        Vector3 dest = ai.MoveDestination;
+                        Vector3 toDest = AiCore.Vec3(dest.x - botPos.x, 0f, dest.z - botPos.z);
+                        float toDestSq = AiCore.VecSqrMag(in toDest);
+                        if (toDestSq > 0.04f)
+                            moveDir = AiCore.VecScale(in toDest, 1f / MathF.Sqrt(toDestSq));
                     }
 
-                    float curSupp = __instance.GetSuppressionValue();
+                    float curSupp = AiCore.GetSuppressionFast(__instance);
                     // Never slam open doors shut just because a soldier is reloading; only close exposed doorways
                     // under heavy suppression (>= 58) or while bleeding out so indoor defenders keep their firing lane!
                     bool isDoorVulnerable = curSupp >= 58f || __instance.isBleeding;
@@ -1417,11 +1450,12 @@ namespace EasyRed2HumanAI
 
                     Squad squad = __instance.joinedSquad;
                     Vector3 threatDir = GetEffectiveThreatDirection(__instance, squad, botPos, botFwd);
+                    float threatSq = AiCore.VecSqrMag(in threatDir);
 
                     for (int i = 0; i < len; i++)
                     {
                         Collider col = __0[i];
-                        if (col == null || col.Pointer == IntPtr.Zero)
+                        if (!AiCore.IsUnityAlive(col))
                             continue;
 
                         IntPtr colPtr = col.Pointer;
@@ -1429,7 +1463,7 @@ namespace EasyRed2HumanAI
                         {
                             InteragibleDoor resolvedDoor = null;
                             InteragibleDoorAdditionalInteractor addInt = col.GetComponent<InteragibleDoorAdditionalInteractor>();
-                            if (addInt != null && addInt.connectedDoor != null)
+                            if (AiCore.IsUnityAlive(addInt) && AiCore.IsUnityAlive(addInt.connectedDoor))
                             {
                                 resolvedDoor = addInt.connectedDoor;
                             }
@@ -1440,10 +1474,10 @@ namespace EasyRed2HumanAI
 
                             IntPtr rPtr = IntPtr.Zero;
                             bool isShutter = false;
-                            if (resolvedDoor != null && resolvedDoor.transform != null)
+                            if (AiCore.IsUnityAlive(resolvedDoor) && AiCore.IsUnityAlive(resolvedDoor.transform))
                             {
                                 Transform dRoot = resolvedDoor.transform.root;
-                                if (dRoot != null)
+                                if (AiCore.IsUnityAlive(dRoot))
                                     rPtr = dRoot.Pointer;
 
                                 Bounds b = col.bounds;
@@ -1476,21 +1510,20 @@ namespace EasyRed2HumanAI
                         }
 
                         InteragibleDoor door = info.Door;
-                        if (door == null || door.Pointer == IntPtr.Zero || !door.interactable)
+                        if (!AiCore.IsUnityAlive(door) || !door.interactable)
                             continue;
 
                         if (info.RootPtr != IntPtr.Zero && info.RootPtr == botRootPtr)
                             continue;
 
                         Transform doorTr = door.transform;
-                        if (doorTr == null)
+                        if (!AiCore.IsUnityAlive(doorTr))
                             continue;
 
-                        Vector3 doorPos = doorTr.position;
-                        Vector3 toDoor = doorPos - botPos;
-                        toDoor.y = 0f;
-                        float distSq = toDoor.sqrMagnitude;
-                        Vector3 toDoorDir = distSq > 0.001f ? toDoor / Mathf.Sqrt(distSq) : botFwd;
+                        Vector3 doorPos = AiCore.FastGetPosition(doorTr);
+                        Vector3 toDoor = AiCore.Vec3(doorPos.x - botPos.x, 0f, doorPos.z - botPos.z);
+                        float distSq = AiCore.VecSqrMag(in toDoor);
+                        Vector3 toDoorDir = distSq > 0.001f ? AiCore.VecScale(in toDoor, 1f / AiCore.Sqrt(distSq)) : botFwd;
 
                         IntPtr doorPtr = door.Pointer;
                         bool onCooldown = _nextDoorToggleTime.TryGetValue(doorPtr, out float nextToggle) && now < nextToggle;
@@ -1504,8 +1537,8 @@ namespace EasyRed2HumanAI
                                     !onCooldown &&
                                     !isShutterVulnerable &&
                                     distSq <= 3.24f &&
-                                    (Vector3.Dot(botFwd, toDoorDir) > 0.35f ||
-                                     (threatDir.sqrMagnitude > 0.01f && Vector3.Dot(toDoorDir, threatDir) > 0.35f)))
+                                    (AiCore.VecDot(in botFwd, in toDoorDir) > 0.35f ||
+                                     (threatSq > 0.01f && AiCore.VecDot(in toDoorDir, in threatDir) > 0.35f)))
                                 {
                                     if (AiCore.TryConsumeBotRpcBudget(0.25f, AiCore.BotRpcPriority.Low))
                                     {
@@ -1521,17 +1554,17 @@ namespace EasyRed2HumanAI
                             }
                             else
                             {
-                                bool walkingThrough = isMoving && ((distSq <= 2.25f && Vector3.Dot(moveDir, toDoorDir) > -0.15f) || Vector3.Dot(moveDir, toDoorDir) > 0.20f);
-                                bool facingClose = distSq <= 1.96f && Vector3.Dot(botFwd, toDoorDir) > 0.35f;
+                                bool walkingThrough = isMoving && ((distSq <= 2.25f && AiCore.VecDot(in moveDir, in toDoorDir) > -0.15f) || AiCore.VecDot(in moveDir, in toDoorDir) > 0.20f);
+                                bool facingClose = distSq <= 1.96f && AiCore.VecDot(in botFwd, in toDoorDir) > 0.35f;
                                 bool openDoor = walkingThrough || facingClose;
                                 if (!openDoor &&
                                     !isMoving &&
                                     !onCooldown &&
                                     !isDoorVulnerable &&
                                     distSq <= 6.25f &&
-                                    threatDir.sqrMagnitude > 0.01f &&
-                                    Vector3.Dot(toDoorDir, threatDir) > 0.45f &&
-                                    Vector3.Dot(botFwd, toDoorDir) > 0.35f)
+                                    threatSq > 0.01f &&
+                                    AiCore.VecDot(in toDoorDir, in threatDir) > 0.45f &&
+                                    AiCore.VecDot(in botFwd, in toDoorDir) > 0.35f)
                                 {
                                     if (AiCore.TryConsumeBotRpcBudget(0.25f, AiCore.BotRpcPriority.Low))
                                         openDoor = true;
@@ -1554,7 +1587,7 @@ namespace EasyRed2HumanAI
                                 if (!isMoving &&
                                     isShutterVulnerable &&
                                     distSq <= 5.76f &&
-                                    (threatDir.sqrMagnitude < 0.01f || Vector3.Dot(toDoorDir, threatDir) > 0.15f))
+                                    (threatSq < 0.01f || AiCore.VecDot(in toDoorDir, in threatDir) > 0.15f))
                                 {
                                     shouldClose = true;
                                 }
@@ -1564,13 +1597,13 @@ namespace EasyRed2HumanAI
                                 bool passedThroughDoor = isMoving &&
                                                          distSq >= 1.44f &&
                                                          distSq <= 7.84f &&
-                                                         Vector3.Dot(moveDir, toDoorDir) < -0.35f;
+                                                         AiCore.VecDot(in moveDir, in toDoorDir) < -0.35f;
 
                                 bool exposedIndoorDoor = !isMoving &&
                                                          isDoorVulnerable &&
                                                          distSq <= 6.25f &&
-                                                         threatDir.sqrMagnitude > 0.01f &&
-                                                         Vector3.Dot(toDoorDir, threatDir) > 0.30f;
+                                                         threatSq > 0.01f &&
+                                                         AiCore.VecDot(in toDoorDir, in threatDir) > 0.30f;
 
                                 if ((passedThroughDoor || exposedIndoorDoor) &&
                                     !IsAnySquadmateApproachingDoor(squad, __instance, doorPos))
@@ -1678,7 +1711,7 @@ namespace EasyRed2HumanAI
 
             // Never trust vanilla's pre-filled (myPos + fwd * 1.12m) if there is no solid walkable landing surface beneath it.
             float downDist = maxDropDeltaY > 2.0f ? (1.15f + maxDropDeltaY + 0.35f) : 3.0f;
-            if (!Physics.Raycast(vaultPos + Vector3.up * 1.15f, Vector3.down, out RaycastHit landFloorHit, downDist, solidMask, QueryTriggerInteraction.Ignore) ||
+            if (!Physics.Raycast(AiCore.VecAddScaled(in vaultPos, in AiCore.VecUp, 1.15f), AiCore.VecDown, out RaycastHit landFloorHit, downDist, solidMask, QueryTriggerInteraction.Ignore) ||
                 landFloorHit.normal.y < 0.55f ||
                 (landFloorHit.point.y - myPos.y) > 1.68f ||
                 (myPos.y - landFloorHit.point.y) > maxDropDeltaY)
@@ -1698,28 +1731,28 @@ namespace EasyRed2HumanAI
             }
 
             Vector3 landPt = landFloorHit.point;
-            Vector3 horizDelta = new Vector3(landPt.x - myPos.x, 0f, landPt.z - myPos.z);
-            float horizDist = horizDelta.magnitude;
+            Vector3 horizDelta = AiCore.Vec3(landPt.x - myPos.x, 0f, landPt.z - myPos.z);
+            float horizDist = AiCore.VecMag(in horizDelta);
             if (horizDist < 0.20f)
             {
                 rejectReason = "bad_landing_dist";
                 return false;
             }
 
-            Vector3 horizDir = horizDelta / horizDist;
-            float baseHeight = Mathf.Clamp(crestHeight, 0.55f, 1.55f);
-            float arcLowY = Mathf.Max(myPos.y, landPt.y) + baseHeight + 0.24f;
+            Vector3 horizDir = AiCore.VecScale(in horizDelta, 1f / horizDist);
+            float baseHeight = AiCore.Clamp(crestHeight, 0.55f, 1.55f);
+            float arcLowY = AiCore.Max(myPos.y, landPt.y) + baseHeight + 0.24f;
             float arcHighY = arcLowY + 0.28f;
 
-            if (Physics.SphereCast(new Vector3(myPos.x, arcLowY, myPos.z), 0.19f, horizDir, out RaycastHit lowArcHit, horizDist, blockMask, QueryTriggerInteraction.Ignore) &&
-                Mathf.Abs(lowArcHit.normal.y) < 0.72f)
+            if (Physics.SphereCast(AiCore.Vec3(myPos.x, arcLowY, myPos.z), 0.19f, horizDir, out RaycastHit lowArcHit, horizDist, blockMask, QueryTriggerInteraction.Ignore) &&
+                AiCore.Abs(lowArcHit.normal.y) < 0.72f)
             {
                 rejectReason = "blocked_behind_wall";
                 return false;
             }
 
-            if (Physics.SphereCast(new Vector3(myPos.x, arcHighY, myPos.z), 0.19f, horizDir, out RaycastHit highArcHit, horizDist, blockMask, QueryTriggerInteraction.Ignore) &&
-                Mathf.Abs(highArcHit.normal.y) < 0.72f)
+            if (Physics.SphereCast(AiCore.Vec3(myPos.x, arcHighY, myPos.z), 0.19f, horizDir, out RaycastHit highArcHit, horizDist, blockMask, QueryTriggerInteraction.Ignore) &&
+                AiCore.Abs(highArcHit.normal.y) < 0.72f)
             {
                 rejectReason = "blocked_behind_wall";
                 return false;
@@ -1727,14 +1760,14 @@ namespace EasyRed2HumanAI
 
             float dropDist = arcLowY - (landPt.y + 0.34f);
             if (dropDist > 0.10f &&
-                Physics.SphereCast(new Vector3(landPt.x, arcLowY, landPt.z), 0.18f, Vector3.down, out RaycastHit dropHit, dropDist, blockMask, QueryTriggerInteraction.Ignore) &&
-                Mathf.Abs(dropHit.normal.y) < 0.72f)
+                Physics.SphereCast(AiCore.Vec3(landPt.x, arcLowY, landPt.z), 0.18f, AiCore.VecDown, out RaycastHit dropHit, dropDist, blockMask, QueryTriggerInteraction.Ignore) &&
+                AiCore.Abs(dropHit.normal.y) < 0.72f)
             {
                 rejectReason = "landing_occupied";
                 return false;
             }
 
-            if (Physics.CheckCapsule(landPt + Vector3.up * 0.34f, landPt + Vector3.up * 1.48f, 0.19f, blockMask, QueryTriggerInteraction.Ignore))
+            if (Physics.CheckCapsule(AiCore.VecAddScaled(in landPt, in AiCore.VecUp, 0.34f), AiCore.VecAddScaled(in landPt, in AiCore.VecUp, 1.48f), 0.19f, blockMask, QueryTriggerInteraction.Ignore))
             {
                 rejectReason = "landing_occupied";
                 return false;

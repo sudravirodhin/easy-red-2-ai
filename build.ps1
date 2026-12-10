@@ -125,7 +125,30 @@ function Sync-Er2CacheIfNeeded {
         return
     }
 
-    $cacheDir = Join-Path $WorkspaceRoot "tools\er2_cache"
+    $steamAppsDir = Split-Path (Split-Path $ResolvedGameDir -Parent) -Parent
+    $acfPath = Join-Path $steamAppsDir "appmanifest_1324780.acf"
+    $steamBetaKey = "public"
+    if (Test-Path $acfPath) {
+        try {
+            $acfRaw = Get-Content $acfPath -Raw -ErrorAction SilentlyContinue
+            if ($acfRaw -match '"BetaKey"\s+"([^"]+)"') {
+                $steamBetaKey = $Matches[1]
+            }
+        } catch {}
+    }
+    $isSteamBeta = -not [string]::IsNullOrWhiteSpace($steamBetaKey) -and
+        -not [string]::Equals($steamBetaKey, "public", [System.StringComparison]::OrdinalIgnoreCase)
+
+    $cacheDir = if ($isSteamBeta) {
+        Join-Path $WorkspaceRoot "tools\er2_cache_beta"
+    } else {
+        Join-Path $WorkspaceRoot "tools\er2_cache"
+    }
+    $targetInterop = if ($isSteamBeta) {
+        Join-Path $WorkspaceRoot "tools\bepinex\beta_interop"
+    } else {
+        Join-Path $WorkspaceRoot "tools\bepinex\extracted\BepInEx\interop"
+    }
     $manifestPath = Join-Path $cacheDir "manifest.json"
     $gameAsmItem = Get-Item (Join-Path $ResolvedGameDir "GameAssembly.dll")
     $curBytes = $gameAsmItem.Length
@@ -178,16 +201,17 @@ function Sync-Er2CacheIfNeeded {
         return
     }
 
-    Write-Host "[0/2] GameAssembly change or -RebuildCache detected: re-ripping ER2 disassembly, Lua scripts & interop cache..." -ForegroundColor Yellow
+    $branchLabel = if ($isSteamBeta) { "Steam Beta ('$steamBetaKey')" } else { "Steam Public (Stable)" }
+    Write-Host "[0/2] GameAssembly change or -RebuildCache detected on ${branchLabel}: updating $cacheDir..." -ForegroundColor Yellow
 
     $gameInterop = Join-Path $ResolvedGameDir "BepInEx\interop"
-    $localInterop = Join-Path $WorkspaceRoot "tools\bepinex\extracted\BepInEx\interop"
-    if ((Test-Path (Join-Path $gameInterop "Assembly-CSharp.dll")) -and (Test-Path $localInterop)) {
+    if (Test-Path (Join-Path $gameInterop "Assembly-CSharp.dll")) {
+        New-Item -ItemType Directory -Force -Path $targetInterop | Out-Null
         $srcVer = (Get-Item (Join-Path $gameInterop "Assembly-CSharp.dll")).LastWriteTimeUtc
-        $dstDll = Join-Path $localInterop "Assembly-CSharp.dll"
+        $dstDll = Join-Path $targetInterop "Assembly-CSharp.dll"
         if (-not (Test-Path $dstDll) -or $srcVer -gt (Get-Item $dstDll).LastWriteTimeUtc) {
-            Write-Host "  -> Syncing updated BepInEx\interop\*.dll into tools\bepinex\extracted\BepInEx\interop..." -ForegroundColor Cyan
-            Copy-Item -Path (Join-Path $gameInterop "*.dll") -Destination $localInterop -Force
+            Write-Host "  -> Syncing updated BepInEx\interop\*.dll into $targetInterop..." -ForegroundColor Cyan
+            Copy-Item -Path (Join-Path $gameInterop "*.dll") -Destination $targetInterop -Force
         }
     }
 
@@ -195,6 +219,16 @@ function Sync-Er2CacheIfNeeded {
         & dotnet $inspectDll --build-cache $cacheDir $ResolvedGameDir
         if ($LASTEXITCODE -ne 0) {
             throw "InspectInterop.dll --build-cache failed with exit code $LASTEXITCODE"
+        }
+    }
+
+    if (-not $isSteamBeta) {
+        $stableCache = Join-Path $WorkspaceRoot "tools\er2_cache_stable"
+        $stableInterop = Join-Path $WorkspaceRoot "tools\bepinex\stable_interop"
+        Copy-Item -Path "$cacheDir\*" -Destination $stableCache -Recurse -Force
+        if (Test-Path $targetInterop) {
+            New-Item -ItemType Directory -Force -Path $stableInterop | Out-Null
+            Copy-Item -Path "$targetInterop\*" -Destination $stableInterop -Force
         }
     }
 }
@@ -270,6 +304,9 @@ if (Test-Path $verifySrc) {
             "/r:$dotnetDir\System.Collections.dll" `
             "/r:$dotnetDir\System.Linq.dll" `
             "/r:$dotnetDir\System.Reflection.dll" `
+            "/r:$dotnetDir\System.Reflection.Metadata.dll" `
+            "/r:$dotnetDir\System.Collections.Immutable.dll" `
+            "/r:$dotnetDir\System.Memory.dll" `
             "/r:$dotnetDir\System.IO.FileSystem.dll" `
             "/r:$dotnetDir\netstandard.dll" `
             "/out:$verifyDll" `
@@ -278,9 +315,28 @@ if (Test-Path $verifySrc) {
             throw "Failed to compile HarmonyPatch signature verifier"
         }
     }
-    & dotnet exec --runtimeconfig $cscRuntimeConfig $verifyDll "$buildDir\EasyRed2HumanAI.dll" $interopDir $coreDir $dotnetDir
+    $stableInteropDir = if (Test-Path (Join-Path $workspace "tools\bepinex\stable_interop\Assembly-CSharp.dll")) {
+        Join-Path $workspace "tools\bepinex\stable_interop"
+    } else {
+        $interopDir
+    }
+    $stableCacheDir = if (Test-Path (Join-Path $workspace "tools\er2_cache_stable\manifest.json")) {
+        Join-Path $workspace "tools\er2_cache_stable"
+    } else {
+        Join-Path $workspace "tools\er2_cache"
+    }
+    & dotnet exec --runtimeconfig $cscRuntimeConfig $verifyDll "$buildDir\EasyRed2HumanAI.dll" $stableInteropDir $coreDir $dotnetDir $stableCacheDir
     if ($LASTEXITCODE -ne 0) {
-        throw "HarmonyPatch signature verification failed! Fix parameter types/indices before deploying."
+        throw "Stable HarmonyPatch/metadata verification failed! Fix mismatches before deploying."
+    }
+
+    $betaInteropDir = Join-Path $workspace "tools\bepinex\beta_interop"
+    $betaCacheDir = Join-Path $workspace "tools\er2_cache_beta"
+    if (Test-Path (Join-Path $betaInteropDir "Assembly-CSharp.dll")) {
+        & dotnet exec --runtimeconfig $cscRuntimeConfig $verifyDll "$buildDir\EasyRed2HumanAI.dll" $betaInteropDir $coreDir $dotnetDir $betaCacheDir --secondary
+        if ($LASTEXITCODE -ne 0) {
+            throw "Beta HarmonyPatch/metadata verification failed! Fix mismatches or guard Beta drift before deploying."
+        }
     }
 }
 

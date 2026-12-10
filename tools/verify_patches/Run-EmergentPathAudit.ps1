@@ -204,6 +204,13 @@ $partMissionOv
             if (a.EndsWith("_allies", StringComparison.OrdinalIgnoreCase) && b.EndsWith("_allies", StringComparison.OrdinalIgnoreCase)) return true;
             return a.EndsWith("_axis", StringComparison.OrdinalIgnoreCase) && b.EndsWith("_axis", StringComparison.OrdinalIgnoreCase);
         }
+
+        public static float Abs(float v) => v < 0f ? -v : v;
+        public static float Min(float a, float b) => a < b ? a : b;
+        public static float Max(float a, float b) => a > b ? a : b;
+        public static float Clamp(float v, float mn, float mx) => v < mn ? mn : (v > mx ? mx : v);
+        public static float Clamp01(float v) => v < 0f ? 0f : (v > 1f ? 1f : v);
+        public static float Lerp(float a, float b, float t) => a + (b - a) * Clamp01(t);
     }
 
     public static partial class VeteranAndTacticsPatches

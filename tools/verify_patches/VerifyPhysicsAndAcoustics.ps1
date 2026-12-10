@@ -48,6 +48,7 @@ function Slice-LinesBetween {
 $aiLines = Get-Content $aiCoreFile
 $aiFovPart = Slice-LinesBetween $aiLines '^\s*public static float EvaluateHumanSquintHalfFov\(' '^\s*return Lerp\(Min\(midHalfFov, 64\.0f\)' 1
 $aiRelThresholdPart = Slice-LinesBetween $aiLines '^\s*internal static float ComputeRelativeSpikeThreshold\(' '^\s*return scaled > minFloor \? scaled : minFloor;' 1
+$aiSeqHzPart = Slice-LinesBetween $aiLines '^\s*internal static float ComputeDesiredSeqUpdateHz\(' '^\s*private static void UpdateBaselineFrameDtIfNewFrame\(' -2
 
 $visLines = Get-Content $visFile
 $visPartA = Slice-LinesBetween $visLines '^\s*private struct RecentGunfireEntry' '_explosionSeqCounter = 1;' 0
@@ -95,6 +96,7 @@ $gvOppAtGrenPart = Slice-LinesBetween $gvLines '^\s*internal static bool ShouldI
 $caLines = Get-Content $caFile
 $caTurretWallPart = Slice-LinesBetween $caLines '^\s*internal static bool IsTurretDirectFireBlockedByWall\(' '^\s*internal static bool ShouldBlockTurretFriendlyFire\(' -2
 $caMgSweepPart = Slice-LinesBetween $caLines '^\s*internal static int SelectNextMgSweepClusterIndex\(' '^\s*private static bool CanTurretSeeWithIntercom\(' -2
+$caIndirectArtyPart = Slice-LinesBetween $caLines '^\s*internal static bool CanIndirectArtilleryEngageClusterWithoutRadio\(' '^\s*public static void TryPrioritizeKnownTargetForTurret\(' -2
 $caTurretFfPart = Slice-LinesBetween $caLines '^\s*private static bool IsFriendlySoldierInTurretFireDanger\(' '^\s*\[HarmonyPatch\(typeof\(Squad\),' -2
 
 $locLines = Get-Content $locFile
@@ -107,6 +109,9 @@ $ccAnglesPart = Slice-LinesBetween $ccLines '^\s*private static readonly float\[
 $ccBallisticPart = Slice-LinesBetween $ccLines '^\s*private static bool TrySolveFixedAngleBallistic\(' '^\s*internal static float ComputeThrowableFriendlySafeRadius\(' -2
 $ccMortarGrenPart = Slice-LinesBetween $ccLines '^\s*internal enum KneeMortarFireSafety\b' '^\s*private static float FindClosestFriendlyDistToPointForMortar\(' -2
 $ccBayonetPart = Slice-LinesBetween $ccLines '^\s*internal enum SituationalBayonetAction\b' '^\s*private static bool HasMountedBayonet\(' -2
+$ccGrenScorePart = Slice-LinesBetween $ccLines '^\s*internal static float ScoreGrenadeEscapeCandidate\(' '^\s*private static bool TryFindGrenadeEscapePosition\(' -2
+$gvTransportPart = Slice-LinesBetween $gvLines '^\s*internal static bool ShouldTransportEarlyUnloadForArmor\(' '^\s*private static bool IsTransportShoreUsableForDismount\(' -2
+$tbEmptyKitPart = Slice-LinesBetween $turLines '^\s*internal static bool ShouldAllowEmptyToolboxVehicleAbandon\(' '^\s*\[HarmonyPatch\(typeof\(AIVehicle\), nameof\(AIVehicle\.RetreatCrew\)\)\]' -2
 $scavLines = Get-Content $scavFile
 $scavPriorityPart = Slice-LinesBetween $scavLines '^\s*internal static float ScoreScavengeWeaponDistanceMult\(' '^\s*private static bool DoesSoldierHoldCompatibleAmmo\(' -2
 
@@ -118,7 +123,8 @@ $stLines = Get-Content $stFile
 $stStealthPart = Slice-LinesBetween $stLines '^\s*internal static bool EvaluateTacticalStealthCrouch\(' '^\s*internal static bool ShouldBotStealthCrouch\(' -2
 $stProneSafetyPart = Slice-LinesBetween $stLines '^\s*internal static bool EvaluateProneSafetyVsWin\(' '^\s*internal static bool ShouldBotChooseOrStayProneForSafety\(' -2
 $stLofPart = Slice-LinesBetween $stLines '^\s*private static bool HasClearLineOfFireAtHeight\(' '^\s*private static bool TrySidestepWallObstruction\(' -2
-$stHvtPart = Slice-LinesBetween $stLines '^\s*internal static bool DoesFactionTargetUnarmedMedics\(' '^\s*internal static void TryUpdateSquadBuildingStrongpoint\(' -2
+$stHvtPart = Slice-LinesBetween $stLines '^\s*internal static bool ShouldAllowHvtTargetCandidate\(' '^\s*internal static void TryUpdateSquadBuildingStrongpoint\(' -2
+$stFlankWpPart = Slice-LinesBetween $stLines '^\s*internal static bool ShouldPreserveFlankWaypointDestination\(' '^\s*private static readonly List<MissionObjective> _reusableMoveOrderObjectives' -2
 $stSettlePart = Slice-LinesBetween $stLines '^\s*internal static float ComputeCoverSettleDuration\(' '^\s*internal static bool IsCoverSpotVantageOrWindow\(' -2
 $stReactDelayPart = Slice-LinesBetween $stLines '^\s*internal static float EvaluateInfantrySightReactionDelay\(' '^\s*\[HarmonyPatch\(typeof\(SoldierAI\), nameof\(SoldierAI\.RotateAndFireToward\)\)\]' -4
 $stPartialExposurePart = Slice-LinesBetween $stLines '^\s*internal static float ComputePartialExposureSpreadMultiplier\(' '^\s*private static void RecordExposedOverWallAim\(' -2
@@ -126,14 +132,20 @@ $stPartialExposurePart = Slice-LinesBetween $stLines '^\s*internal static float 
 $tnLines = Get-Content $tnFile
 $tnEnemyHealSafetyPart = Slice-LinesBetween $tnLines '^\s*internal static bool EvaluateMedicConfidentlySafeForEnemyHeal\(' '^\s*internal static bool IsMedicConfidentlySafeToHealEnemy\(' -2
 $tnMedicApproachPart = Slice-LinesBetween $tnLines '^\s*internal enum MedicApproachDecision\b' '^\s*private static void ClearMedicHealDestinationState\(' -2
+$tnShellingPart = Slice-LinesBetween $tnLines '^\s*internal enum ShellingEscapeStatus\b' '^\s*private static ActiveBarragePocket\[\] _friendlyArtilleryZones' -2
+$tnArtyGatePart = Slice-LinesBetween $tnLines '^\s*internal static Vector3 ComputeProjectedArtilleryTarget\(' '^\s*internal static void ClearBarrageCoordinationCaches\(' -2
+$tnHoldReleasePart = Slice-LinesBetween $tnLines '^\s*internal static bool ShouldBlockAutoHoldFireCancel\(' '^\s*\[HarmonyPatch\(typeof\(Squad\), nameof\(Squad\.SetHoldFireOrder\)\)\]' -2
 $thmLines = Get-Content $thmFile
 $thmGrenadeClearancePart = Slice-LinesBetween $thmLines '^\s*internal static bool EvaluateGrenadeFriendlyClearance\(' '^\s*private static bool IsUnitFacingTowardTarget\(' -2
+$thmBlastPart = Slice-LinesBetween $thmLines '^\s*internal static int ComputeBlastSuppressionAmount\(' '^\s*internal static void RecordSoldierUnderFire\(' -2
+$thmLastKnownPart = Slice-LinesBetween $thmLines '^\s*internal static float ComputeLastKnownSuppressionWindowSeconds\(' '^\s*private static void TryShareDefenderDoorwayCallout\(' -2
 $aiNightPart = Slice-LinesBetween $aiLines '^\s*internal static void ComputeNightDarknessAndSightFloor\(' '^\s*darkness01 = darkness;' 1
 $aiDisguisePart = Slice-LinesBetween $aiLines '^\s*public static bool EvaluateDisguiseStateStep\(' '^\s*clearProgressSec = elapsed;' 2
 $stCoverBreakPart = Slice-LinesBetween $stLines '^\s*internal static float ComputeAttackerCoverMinDwell\(' '^\s*internal static bool HasLocalDirectionalCoverBreakThreat\(Soldier soldier' -2
 $gvStandoffSlotPart = Slice-LinesBetween $gvLines '^\s*internal static float ScoreMultiVehicleStandoffSlot\(' '^\s*private static void TryApplyArmorObjectiveStandoff' -2
 $emLines = Get-Content $emFile
 $emDetourYieldPart = Slice-LinesBetween $emLines '^\s*internal static bool ShouldYieldBoundToAStarDetour\(' '^\s*internal static bool ShouldYieldBoundToAStarDetour\(' 1
+$emRecoverLifePart = Slice-LinesBetween $emLines '^\s*internal static bool ShouldUseOwnedRecoverLifeInCalmCover\(' '^\s*internal static bool ShouldYieldBoundToAStarDetour\(' -2
 $sqMapArtilleryFmtPart = Slice-LinesBetween $sqMapLines '^\s*internal static string FormatArtilleryStatusLine\(' '^\s*private static string GetCachedArtilleryStatus' -2
 $sqMapGuiRotPart = Slice-LinesBetween $sqMapLines '^\s*internal static void ComputeScaledGuiRotationParams\(' '^\s*private static void ApplyScaledGuiRotation\(' -2
 $sqMapRadioLinkPart = Slice-LinesBetween $sqMapLines '^\s*internal enum PlayerHqMapLinkMode\b' '^\s*private static PlayerHqMapLinkMode ResolveLocalPlayerHqMapLinkMode\(' -2
@@ -141,7 +153,7 @@ $reloadLines = Get-Content $reloadFile
 $reloadClampPart = Slice-LinesBetween $reloadLines '^\s*internal static int ClampOverrideReloadAmmo\(' '^\s*private static void ResetTacticalReloadCancelState' -2
 $reloadBloodQueuePart = Slice-LinesBetween $reloadLines '^\s*internal static int SelectBloodMaterialTargetQueue\(' '^\s*private static bool IsTempMaterialInstance\(' -2
 $cfgHudLines = Get-Content $cfgHudFile
-$cfgHotkeyGatePart = Slice-LinesBetween $cfgHudLines '^\s*internal static bool ShouldAcceptHotkeyDispatch\(' '^\s*internal static bool ShouldAcceptHotkeyDispatch\(' 3
+$cfgHotkeyGatePart = Slice-LinesBetween $cfgHudLines '^\s*internal static bool ShouldAllowDebugHotkey\(' '^\s*internal static bool ShouldAcceptHotkeyDispatch\(' 3
 $aiMissionOvPart = Slice-LinesBetween $aiLines '^\s*public struct MissionAiOverrides' '^\s*private static string SanitizeOverrideFileStem\(' -2
 $gvStandoffBandPart = Slice-LinesBetween $gvLines '^\s*internal static void ComputeVehicleStandoffBand\(' '^\s*internal static bool EvaluateTrackedTankHullFacing\(' -2
 $gvHullFacingPart = Slice-LinesBetween $gvLines '^\s*internal static bool EvaluateTrackedTankHullFacing\(' '^\s*internal static void TryUpdateTrackedTankArmorFacing\(' -2
@@ -149,9 +161,15 @@ $macroDirFile = Join-Path $workspace "src\EasyRed2AI\Modules\MacroAndVehicles\Ma
 $macroDirLines = Get-Content $macroDirFile
 $macroFrontlinePart = Slice-LinesBetween $macroDirLines '^\s*internal static float ComputeDefenderFrontlineExposureScore\(' '^\s*internal static bool TryGetActiveFrontlineWatchForSoldier\(' -2
 $macroCoordPart = Slice-LinesBetween $macroDirLines '^\s*internal enum CoordinatedCounterattackAction' '^\s*private static bool IsObjectiveKnownDefendedByIntel\(' -2
+$macroTaskPart = Slice-LinesBetween $macroDirLines '^\s*internal static bool ShouldAllowMacroTaskAssignment\(' '^\s*private static void AssignAiSquadMacroTask\(' -2
+$macroHqGatePart = Slice-LinesBetween $macroDirLines '^\s*internal enum PendingHqOrderKind\b' '^\s*internal struct PlayerPendingHqOrderState\b' -2
+$aiAtmospherePart = Slice-LinesBetween $aiLines '^\s*public static BattleAtmosphereArchetype ResolveBattleAtmosphere\(' '^\s*return BattleAtmosphereArchetype\.None;' 1
+$wqZombiePart = Slice-LinesBetween $wqLines '^\s*internal enum ZombieRecoveryAction\b' '^\s*private static void AuditWorldSoldiersForAnomalies\(' -2
 $empLines = Get-Content $empFile
 $empTankRepairPart = Slice-LinesBetween $empLines '^\s*internal enum PlayerRepairOrderDispatch\b' '^\s*private static Soldier FindBestLocalAiMechanic\(' -2
 $empEmpRoleShoutPart = Slice-LinesBetween $empLines '^\s*public const float UnreachableEmplacementShoutRadius\b' '^\s*private static void CountSquadEmplacementRoles\(' -2
+$empRemountAmphibPart = Slice-LinesBetween $empLines '^\s*internal static bool ShouldFootCrewmanRemountPartialTank\(' '^\s*\[HarmonyPatch\(typeof\(Squad\), nameof\(Squad\.OrderLeaveVehicle\)\)\]' -2
+$empRepairDelayPart = Slice-LinesBetween $empLines '^\s*internal static bool ShouldDelayAiArmorFieldRepair\(' '^\s*\[HarmonyPatch\(typeof\(Squad\), nameof\(Squad\.OrderRepairVehicle\)\)\]' -2
 
 $mcFile = Join-Path $workspace "src\EasyRed2AI\Core\ModCompat.cs"
 $mcLines = Get-Content $mcFile
@@ -477,6 +495,11 @@ if ($pluginRaw -notmatch 'SafePatch\(typeof\(VeteranAndTacticsPatches\.PlayerCon
     $modCompatRaw -notmatch 'DeathScreenSetPlayerGuardPrefix') {
     throw "Regression: #47 Lights-Out Death SetPlayer(null) guard patches and EnsureDeathScreenEffectBridgeArmed must be wired in Plugin.cs and ModCompat.cs!"
 }
+if ($cfgHudRaw -notmatch '\[MethodImpl\(MethodImplOptions\.NoInlining\)\][\s\S]{0,120}UnityInput\.Current' -or
+    $tnRaw -notmatch 'Squad_GiveRadioRequest_Patch[\s\S]*?Postfix\([^\)]*bool\s+__runOriginal[\s\S]*?!__runOriginal' -or
+    $pluginRaw -notmatch 'IsLegacyBepInEx6Runtime\(\)[\s\S]*?legacyBepInEx6') {
+    throw "Regression: ConfigMenuAndHud NoInlining UnityInput guard, Squad_GiveRadioRequest_Patch __runOriginal check, or Plugin.IsLegacyBepInEx6Runtime guard is missing!"
+}
 $activeHealFnMatch = [regex]::Match($tnRaw, 'internal static bool IsActivelyHealingTeammate[\s\S]*?\r?\n        \}')
 if (-not $activeHealFnMatch.Success -or
     $activeHealFnMatch.Value -match 'patient\.isBleeding' -or
@@ -587,7 +610,9 @@ namespace UnityEngine
     {
         public static float Abs(float v) => v < 0f ? -v : v;
         public static float Max(float a, float b) => a > b ? a : b;
+        public static int Max(int a, int b) => a > b ? a : b;
         public static float Min(float a, float b) => a < b ? a : b;
+        public static int Min(int a, int b) => a < b ? a : b;
         public static float Sqrt(float v) => MathF.Sqrt(v);
         public static float Clamp(float v, float mn, float mx) => v < mn ? mn : (v > mx ? mx : v);
         public static float Clamp01(float v) => Clamp(v, 0f, 1f);
@@ -595,6 +620,7 @@ namespace UnityEngine
         public static int RoundToInt(float v) => (int)MathF.Round(v);
     }
 
+    public enum KeyCode { None = 0, F = 102, F5 = 286, F6 = 287, F7 = 288, F8 = 289, F9 = 290, F10 = 291, Escape = 27 }
     public enum QueryTriggerInteraction { UseGlobal = 0, Ignore = 1, Collide = 2 }
 
     public class Collider
@@ -932,6 +958,8 @@ public class GenericGun
 }
 public class Spottable
 {
+    private static long _nextPtr = 5000;
+    public IntPtr Pointer { get; } = new IntPtr(System.Threading.Interlocked.Increment(ref _nextPtr));
     public bool IsAir;
     public bool IsVeh;
     public Vector3 SpotPos;
@@ -1150,6 +1178,10 @@ namespace EasyRed2HumanAI
         public static readonly Vector3 VecUp = new Vector3(0f, 1f, 0f);
         public static readonly Vector3 VecDown = new Vector3(0f, -1f, 0f);
         public static readonly Vector3 VecForward = new Vector3(0f, 0f, 1f);
+        public static readonly Vector3 VecRight = new Vector3(1f, 0f, 0f);
+        public static Vector3 FastGetPosition(Transform tr) => tr != null ? tr.position : VecZero;
+        public static Vector3 FastGetForward(Transform tr) => tr != null ? tr.forward : VecForward;
+        public static Vector3 FastGetRight(Transform tr) => tr != null ? tr.right : VecRight;
         public static Vector3 Vec3(float x, float y, float z) => new Vector3(x, y, z);
         public static Vector3 VecAdd(in Vector3 a, in Vector3 b) => new Vector3(a.x + b.x, a.y + b.y, a.z + b.z);
         public static Vector3 VecSub(in Vector3 a, in Vector3 b) => new Vector3(a.x - b.x, a.y - b.y, a.z - b.z);
@@ -1177,6 +1209,7 @@ namespace EasyRed2HumanAI
             float m = MathF.Sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
             return m > 1e-6f ? new Vector3(v.x / m, v.y / m, v.z / m) : VecZero;
         }
+        public static Vector3 VecLerp(in Vector3 a, in Vector3 b, float t) { t = Clamp01(t); return new Vector3(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t); }
         public static float VecAngle(in Vector3 a, in Vector3 b) => Vector3.Angle(a, b);
         public static float VecHorizAngle(in Vector3 a, in Vector3 b) => Vector3.Angle(new Vector3(a.x, 0f, a.z), new Vector3(b.x, 0f, b.z));
         public static float Clamp(float v, float mn, float mx) => v < mn ? mn : (v > mx ? mx : v);
@@ -1220,9 +1253,12 @@ $wqSmokeDedupPart
 $wqProxWakePart
 $wqCoverResvPart
 $aiRelThresholdPart
+$aiSeqHzPart
 $aiNightPart
 $aiDisguisePart
 $aiMissionOvPart
+$aiAtmospherePart
+$wqZombiePart
     }
 
     internal static class EmergentEngine
@@ -1280,6 +1316,7 @@ $gvEscortCapPart
 $gvRepairHelperPart
 $caTurretWallPart
 $caMgSweepPart
+$caIndirectArtyPart
 $caTurretFfPart
 $ffWallPart
 $ffConePart
@@ -1324,6 +1361,20 @@ $sqMapRadioLinkPart
 $reloadBloodQueuePart
 $tnMedicApproachPart
 $dsLightsOutPart
+$stFlankWpPart
+$thmBlastPart
+$thmLastKnownPart
+$ccGrenScorePart
+$gvTransportPart
+$tnShellingPart
+$tnArtyGatePart
+$tnHoldReleasePart
+$tbEmptyKitPart
+$emRecoverLifePart
+$macroTaskPart
+$macroHqGatePart
+$empRemountAmphibPart
+$empRepairDelayPart
 
         public static bool TestIsMuzzleBlockedByWall(Soldier shooter, Vector3 targetPos, float dist, bool targetIsVehicle = false) =>
             IsMuzzleBlockedByWall(shooter, targetPos, dist, targetIsVehicle);
@@ -2961,20 +3012,24 @@ $mcDeathScreenGuardPart
                            !AiCore.ShouldTriggerCloseProximityWake(bPos, bFwd, new Vector3(0f, 8.0f, 8f), SoldierPose.Idle, false),
                         "11O Close-proximity wake must wake frontal <=25m and loud point-blank <=6m while leaving rear crouch-walk & prone stealth flankers unwoken!");
 
-                    Assert(VeteranAndTacticsPatches.ShouldHaltMovingBotForCloseFlank(8.0f, 70f, false, false) &&
-                           !VeteranAndTacticsPatches.ShouldHaltMovingBotForCloseFlank(8.0f, 35f, false, false) &&
-                           !VeteranAndTacticsPatches.ShouldHaltMovingBotForCloseFlank(12.0f, 70f, false, false) &&
-                           !VeteranAndTacticsPatches.ShouldHaltMovingBotForCloseFlank(8.0f, 70f, true, false) &&
-                           !VeteranAndTacticsPatches.ShouldHaltMovingBotForCloseFlank(8.0f, 70f, false, true),
-                        "11O Close-flank halt must fire strictly for >52 deg <=10m non-charging non-cover-dive encounters!");
+                    Assert(VeteranAndTacticsPatches.ShouldHaltMovingBotForCloseFlank(8.0f, 70f, false, false, false) &&
+                           VeteranAndTacticsPatches.ShouldHaltMovingBotForCloseFlank(11.5f, 40f, false, false, false) &&
+                           !VeteranAndTacticsPatches.ShouldHaltMovingBotForCloseFlank(8.0f, 30f, false, false, false) &&
+                           VeteranAndTacticsPatches.ShouldHaltMovingBotForCloseFlank(8.0f, 25f, false, false, true) &&
+                           !VeteranAndTacticsPatches.ShouldHaltMovingBotForCloseFlank(13.0f, 70f, false, false, false) &&
+                           !VeteranAndTacticsPatches.ShouldHaltMovingBotForCloseFlank(8.0f, 70f, true, false, false) &&
+                           !VeteranAndTacticsPatches.ShouldHaltMovingBotForCloseFlank(8.0f, 70f, false, true, false),
+                        "11O Close-flank halt must fire strictly for >35 deg <=12m (or active 0.6s hysteresis) non-charging non-cover-dive encounters!");
 
                     Assert(AiCore.ShouldWakeBotForCloseEnemy(false, 99f, 400f) &&
                            AiCore.ShouldWakeBotForCloseEnemy(true, 40f, 64f) &&
-                           AiCore.ShouldWakeBotForCloseEnemy(true, 14f, 25f) &&
+                           AiCore.ShouldWakeBotForCloseEnemy(true, 17f, 25f) &&
+                           AiCore.ShouldWakeBotForCloseEnemy(true, 40f, 225f) &&
                            !AiCore.ShouldWakeBotForCloseEnemy(true, 6f, 64f) &&
-                           !AiCore.ShouldWakeBotForCloseEnemy(true, 40f, 225f) &&
+                           !AiCore.ShouldWakeBotForCloseEnemy(true, 20f, 225f) &&
+                           !AiCore.ShouldWakeBotForCloseEnemy(true, 40f, 400f) &&
                            AiCore.ShouldWakeBotForCloseEnemy(true, 0f, 81f),
-                        "11O ShouldWakeBotForCloseEnemy must wake bots with no target or facing closer <=12m threats!");
+                        "11O ShouldWakeBotForCloseEnemy must wake bots with no target or facing significantly closer <=18m threats!");
 
                     Assert(AiCore.ShouldProcessUrgentWakeFrame(1, 1, 0.033f) &&
                            !AiCore.ShouldProcessUrgentWakeFrame(1, 1, 0.050f) &&
@@ -3499,6 +3554,22 @@ $mcDeathScreenGuardPart
                            reinfIdx >= 0 && maxUnitsIdx >= 0 && recoilIdx >= 0 && workshopIdx >= 0 &&
                            ModCompatHarness.GetRuleTier(tankIdx) == CompatModTier.CleanCompanion,
                         "11AB Issue #1 plugin NamePrefix rules must classify all expected community plugins!");
+
+                    int ervHudIdx = ModCompatHarness.MatchKnownModRuleIndex("unknown.erv", "ER2 Battle HUD");
+                    int ervAudioIdx = ModCompatHarness.MatchKnownModRuleIndex("unknown.erv2", "ER V Company Gun Audio");
+                    int rockIdx = ModCompatHarness.MatchKnownModRuleIndex("unknown.rock", "ER2 Rock Traversal Trial");
+                    int artyCdIdx = ModCompatHarness.MatchKnownModRuleIndex("unknown.artycd", "ER2 Artillery System Cooldown");
+                    Assert(ervHudIdx >= 0 &&
+                           ModCompatHarness.GetRuleTier(ervHudIdx) == CompatModTier.HeavyOverhaul &&
+                           (ModCompatHarness.GetRuleYieldFlags(ervHudIdx) & CompatYieldFlags.NativeDetours) != 0 &&
+                           (ModCompatHarness.GetRuleYieldFlags(ervHudIdx) & CompatYieldFlags.RealisticVehicleArmor) != 0 &&
+                           ervAudioIdx >= 0 && ModCompatHarness.GetRuleTier(ervAudioIdx) == CompatModTier.CleanCompanion &&
+                           ModCompatHarness.GetRuleYieldFlags(ervAudioIdx) == CompatYieldFlags.None &&
+                           rockIdx >= 0 && ModCompatHarness.GetRuleTier(rockIdx) == CompatModTier.CleanCompanion &&
+                           ModCompatHarness.GetRuleYieldFlags(rockIdx) == CompatYieldFlags.None &&
+                           artyCdIdx >= 0 && ModCompatHarness.GetRuleTier(artyCdIdx) == CompatModTier.CleanCompanion &&
+                           ModCompatHarness.GetRuleYieldFlags(artyCdIdx) == CompatYieldFlags.None,
+                        "11AB Issue #2 ER-V Battle HUD must yield NativeDetours + armor hooks while companion/cooldown mods remain CleanCompanion!");
                     Assert(unknownIdx == -1, "11AB Unregistered third-party plugin must return -1!");
                     Assert(VeteranAndTacticsPatches.TryParseHqSnapshotPayload("v1|0|1|1|Able,0,10,20,30,40", out var legacySnap) &&
                            legacySnap.SquadCount == 1 &&
@@ -3907,6 +3978,318 @@ $mcDeathScreenGuardPart
                            tail[0] == sortedCamp[startMission] &&
                            tail[tail.Count - 1] == "M5",
                         "11AJ-I Remaining-campaign tail ordering failed!");
+
+                    // ===== v1.1.9 Workstream Verification Suite (11AK) =====
+                    // 11AK-A: Bolt-work reload duck, semi-auto recoil follow-up & calm-cover RecoverLife item (#54, #57, #58)
+                    Assert(VeteranAndTacticsPatches.ShouldDuckCoverForReload(true, false) &&
+                           VeteranAndTacticsPatches.ShouldDuckCoverForReload(false, true) &&
+                           !VeteranAndTacticsPatches.ShouldDuckCoverForReload(false, false),
+                        "11AK-A ShouldDuckCoverForReload must only duck for non-bolt reload or empty magazine!");
+
+                    Assert(VeteranAndTacticsPatches.ShouldAllowSemiAutoFollowUpShot(false, false, false, false, true, false, false, 4.0f, 12.0f, 65.0f, 0, out float saDelay) &&
+                           saDelay >= 0.42f && saDelay <= 0.58f &&
+                           !VeteranAndTacticsPatches.ShouldAllowSemiAutoFollowUpShot(true, false, false, false, true, false, false, 4.0f, 12.0f, 65.0f, 0, out _) &&
+                           !VeteranAndTacticsPatches.ShouldAllowSemiAutoFollowUpShot(false, true, false, false, true, false, false, 4.0f, 12.0f, 65.0f, 0, out _) &&
+                           !VeteranAndTacticsPatches.ShouldAllowSemiAutoFollowUpShot(false, false, true, false, true, false, false, 4.0f, 12.0f, 65.0f, 0, out _) &&
+                           !VeteranAndTacticsPatches.ShouldAllowSemiAutoFollowUpShot(false, false, false, false, true, false, false, 4.0f, 40.0f, 65.0f, 0, out _) &&
+                           !VeteranAndTacticsPatches.ShouldAllowSemiAutoFollowUpShot(false, false, false, false, true, false, false, 4.0f, 12.0f, 65.0f, 1, out _),
+                        "11AK-A Semi-auto follow-up shot must allow 1 recoil-gated follow-up on semi-auto rifles under low suppression only!");
+
+                    Assert(VeteranAndTacticsPatches.ShouldUseOwnedRecoverLifeInCalmCover(45, false, false, false, false, true, 2.0f, 50f, 40f) &&
+                           !VeteranAndTacticsPatches.ShouldUseOwnedRecoverLifeInCalmCover(85, false, false, false, false, true, 2.0f, 50f, 40f) &&
+                           !VeteranAndTacticsPatches.ShouldUseOwnedRecoverLifeInCalmCover(45, true, false, false, false, true, 2.0f, 50f, 40f) &&
+                           !VeteranAndTacticsPatches.ShouldUseOwnedRecoverLifeInCalmCover(45, false, false, false, true, true, 2.0f, 50f, 40f) &&
+                           !VeteranAndTacticsPatches.ShouldUseOwnedRecoverLifeInCalmCover(45, false, false, false, false, false, 2.0f, 50f, 40f) &&
+                           !VeteranAndTacticsPatches.ShouldUseOwnedRecoverLifeInCalmCover(45, false, false, false, false, true, 12.0f, 50f, 40f),
+                        "11AK-A ShouldUseOwnedRecoverLifeInCalmCover must gate backpack heal on injured calm sheltered lull!");
+
+                    // 11AK-C: Blast shielding, grenade route safety, shelling commitment & outdoor defender shift (#36, #65, #64, #48)
+                    int rawSupp = VeteranAndTacticsPatches.ComputeBlastSuppressionAmount(28, 4.0f, 5.0f, false);
+                    int wallSupp = VeteranAndTacticsPatches.ComputeBlastSuppressionAmount(28, 4.0f, 5.0f, true);
+                    int fireballSupp = VeteranAndTacticsPatches.ComputeBlastSuppressionAmount(28, 1.2f, 5.0f, true);
+                    Assert(rawSupp == 28 && wallSupp < rawSupp && wallSupp >= 4 && fireballSupp == 28,
+                        $"11AK-C ComputeBlastSuppressionAmount unexpected (raw={rawSupp}, wall={wallSupp}, fireball={fireballSupp})!");
+
+                    Assert(VeteranAndTacticsPatches.ScoreGrenadeEscapeCandidate(false, true, 100f, 0, false) < -1000f &&
+                           VeteranAndTacticsPatches.ScoreGrenadeEscapeCandidate(true, false, 36f, 0, false) > VeteranAndTacticsPatches.ScoreGrenadeEscapeCandidate(false, true, 100f, 0, false) &&
+                           VeteranAndTacticsPatches.ScoreGrenadeEscapeCandidate(true, true, 49f, 1, true) > VeteranAndTacticsPatches.ScoreGrenadeEscapeCandidate(true, false, 49f, 1, false),
+                        "11AK-C ScoreGrenadeEscapeCandidate must reject blocked paths despite wall shielding!");
+
+                    Assert(VeteranAndTacticsPatches.EvaluateShellingEscapeCommitment(true, true, 102f, 109f, 3.0f, 0.5f) == VeteranAndTacticsPatches.ShellingEscapeStatus.KeepCommitted &&
+                           VeteranAndTacticsPatches.EvaluateShellingEscapeCommitment(true, true, 105f, 109f, 0.4f, 3.0f) == VeteranAndTacticsPatches.ShellingEscapeStatus.PickNewExit &&
+                           VeteranAndTacticsPatches.EvaluateShellingEscapeCommitment(true, false, 110f, 109f, 12.0f, 0.0f) == VeteranAndTacticsPatches.ShellingEscapeStatus.EscapeComplete,
+                        "11AK-C EvaluateShellingEscapeCommitment must commit until escaped or stalled >2.5s!");
+
+                    Assert(!VeteranAndTacticsPatches.ShouldDefendingSquadShiftFromShelling(true, true, 5, true) &&
+                           !VeteranAndTacticsPatches.ShouldDefendingSquadShiftFromShelling(true, false, 1, true) &&
+                           VeteranAndTacticsPatches.ShouldDefendingSquadShiftFromShelling(true, false, 2, true),
+                        "11AK-C Strict YM #48: indoor roofed defenders hunker; exposed outdoor defenders shift after >=2 repeated hits!");
+
+                    // 11AK-D: Amphibious shore hold, Radio-Net-gated armor early unload & SL/Radioman halftrack seat swap (#53, #19, #46)
+                    Assert(VeteranAndTacticsPatches.ShouldHoldAmphibiousDismountInWater(false, false, true, false) &&
+                           !VeteranAndTacticsPatches.ShouldHoldAmphibiousDismountInWater(false, false, false, false) &&
+                           !VeteranAndTacticsPatches.ShouldHoldAmphibiousDismountInWater(false, false, true, true) &&
+                           !VeteranAndTacticsPatches.ShouldHoldAmphibiousDismountInWater(true, false, true, false),
+                        "11AK-D Amphibious transport must stay aboard while afloat unless forced or hull doomed!");
+
+                    Assert(VeteranAndTacticsPatches.ShouldTransportEarlyUnloadForArmor(true, true, false, true, true, 95f, 0f) &&
+                           !VeteranAndTacticsPatches.ShouldTransportEarlyUnloadForArmor(true, true, false, false, true, 95f, 0f) &&
+                           !VeteranAndTacticsPatches.ShouldTransportEarlyUnloadForArmor(true, true, true, true, true, 95f, 0f) &&
+                           VeteranAndTacticsPatches.ShouldTransportEarlyUnloadForArmor(true, true, false, false, false, 999f, 12f),
+                        "11AK-D Early armor unload must gate remote armor intel behind Radio Net (unless direct damage)!");
+
+                    Assert(VeteranAndTacticsPatches.ShouldSwapPriorityRoleBeforeTransportUnload(true, true) &&
+                           !VeteranAndTacticsPatches.ShouldSwapPriorityRoleBeforeTransportUnload(true, false) &&
+                           !VeteranAndTacticsPatches.ShouldSwapPriorityRoleBeforeTransportUnload(false, true),
+                        "11AK-D Transport role swap must only pair SL/Radioman with eligible rifleman passenger!");
+
+                    // 11AK-E: Armor repair combat lull, empty-toolbox running-tank retention, partial remount & retreat task lock (#59, #66, #47, #60)
+                    Assert(VeteranAndTacticsPatches.ShouldDelayAiArmorFieldRepair(false, false, 3.0f, false, false) &&
+                           !VeteranAndTacticsPatches.ShouldDelayAiArmorFieldRepair(false, false, 6.0f, false, false) &&
+                           !VeteranAndTacticsPatches.ShouldDelayAiArmorFieldRepair(false, false, 2.0f, false, true) &&
+                           !VeteranAndTacticsPatches.ShouldDelayAiArmorFieldRepair(true, false, 1.0f, true, false),
+                        "11AK-E AI armor repair must wait 5.5s combat lull unless sheltered/burning/player-ordered!");
+
+                    Assert(!VeteranAndTacticsPatches.ShouldAllowEmptyToolboxVehicleAbandon(false, false, true, true, true) &&
+                           VeteranAndTacticsPatches.ShouldAllowEmptyToolboxVehicleAbandon(false, false, true, true, false) &&
+                           VeteranAndTacticsPatches.ShouldAllowEmptyToolboxVehicleAbandon(true, false, true, true, true) &&
+                           VeteranAndTacticsPatches.ShouldAllowEmptyToolboxVehicleAbandon(false, false, true, false, true),
+                        "11AK-E Operational driving/armed tank with 0 repair kits must not abandon!");
+
+                    Assert(VeteranAndTacticsPatches.ShouldFootCrewmanRemountPartialTank(true, false, false, true, true, true, false, true, false) &&
+                           !VeteranAndTacticsPatches.ShouldFootCrewmanRemountPartialTank(true, false, false, true, false, true, false, true, false) &&
+                           !VeteranAndTacticsPatches.ShouldFootCrewmanRemountPartialTank(true, false, false, true, true, true, false, true, true),
+                        "11AK-E Partial tank remount must reboard idle foot crewmen without stealing active repair/medic tasks!");
+
+                    Assert(VeteranAndTacticsPatches.ShouldAllowMacroTaskAssignment(false) &&
+                           !VeteranAndTacticsPatches.ShouldAllowMacroTaskAssignment(true),
+                        "11AK-E MacroObjectiveDirector must never overwrite retreating squad's MissionTaskRetreat!");
+
+                    // 11AK-F: Range-gated AT switching & 3-6s local-only doorway/MG/bearing memory (#20, #7, #8, #21)
+                    var atWaitCloseInf = VeteranAndTacticsPatches.DecideAtWeaponSelection(
+                        hasTarget: true, targetIsArmoredVehicle: true, dist: 58.0f,
+                        g0IsAt: false, g0HasAmmo: true, g0DamageRange: 90f,
+                        stowedAtSlot: 1, stowedAtDamageRange: 50f,
+                        stowedNonAtSlot: -1, stowedNonAtDamageRange: 0f,
+                        hasCloseInfantryThreat: true, closeInfantryDist: 12.0f);
+                    var atEngageCloseArmor = VeteranAndTacticsPatches.DecideAtWeaponSelection(
+                        hasTarget: true, targetIsArmoredVehicle: true, dist: 28.0f,
+                        g0IsAt: false, g0HasAmmo: true, g0DamageRange: 90f,
+                        stowedAtSlot: 1, stowedAtDamageRange: 50f,
+                        stowedNonAtSlot: -1, stowedNonAtDamageRange: 0f,
+                        hasCloseInfantryThreat: true, closeInfantryDist: 12.0f);
+                    Assert(atWaitCloseInf.Action == VeteranAndTacticsPatches.AtWeaponSwitchAction.HoldSlot0AndFinalize &&
+                           atEngageCloseArmor.Action == VeteranAndTacticsPatches.AtWeaponSwitchAction.SwitchToSlotAndFinalize,
+                        "11AK-F Distant armor with <=18m infantry threat must keep primary firearm until armor enters optimal AT range!");
+
+                    Assert(VeteranAndTacticsPatches.ComputeLastKnownSuppressionWindowSeconds(true, false, 40, false) > 3.5f &&
+                           VeteranAndTacticsPatches.ComputeLastKnownSuppressionWindowSeconds(false, true, 5, false) < 2.0f &&
+                           VeteranAndTacticsPatches.ComputeLastKnownSuppressionWindowSeconds(true, false, 2, false) == 0f,
+                        "11AK-F Stationary MG last-known suppression window must extend (3.5-5.5s) while respecting ammo gate!");
+
+                    Assert(VeteranAndTacticsPatches.ShouldShareLastSeenDoorwayCallout(true, true, false, 20f, 10f, 0.8f, true, 225f) &&
+                           !VeteranAndTacticsPatches.ShouldShareLastSeenDoorwayCallout(false, true, false, 20f, 10f, 0.8f, true, 225f) &&
+                           !VeteranAndTacticsPatches.ShouldShareLastSeenDoorwayCallout(true, true, false, 20f, 10f, 3.0f, true, 225f),
+                        "11AK-F Defender last-seen doorway callout must trigger in 0.25-1.8s age window on defending squads only!");
+
+                    Assert(VeteranAndTacticsPatches.ShouldUseUnseenIncomingBearingOnly(14.0f, 10.0f, 18.0f, false, out bool ufExpFalse) && !ufExpFalse &&
+                           !VeteranAndTacticsPatches.ShouldUseUnseenIncomingBearingOnly(16.5f, 10.0f, 18.0f, false, out bool ufExpTrue) && ufExpTrue &&
+                           !VeteranAndTacticsPatches.ShouldUseUnseenIncomingBearingOnly(12.0f, 10.0f, 18.0f, true, out _),
+                        "11AK-F Unseen incoming fire bearing must decay after 5.5s when attacker stays unseen!");
+
+                    // 11AK-G & H: Player HoldFire protection, flank waypoint continuity, midfield hold release & CQB/HVT priorities (#56, #50, #62, #1, #2)
+                    Assert(VeteranAndTacticsPatches.ShouldBlockAutoHoldFireCancel(true, false, true, false, false, true, true, false, false, false) &&
+                           !VeteranAndTacticsPatches.ShouldBlockAutoHoldFireCancel(true, false, true, false, true, true, true, false, false, false) &&
+                           !VeteranAndTacticsPatches.ShouldBlockAutoHoldFireCancel(true, false, true, false, false, true, true, true, false, false) &&
+                           !VeteranAndTacticsPatches.ShouldBlockAutoHoldFireCancel(true, false, true, false, false, true, true, false, true, false) &&
+                           !VeteranAndTacticsPatches.ShouldBlockAutoHoldFireCancel(true, false, true, false, false, true, true, false, false, true),
+                        "11AK-G Player HoldFire must survive distant sightings while yielding to explicit Fire-At-Will, spotted/bleeding, or <12m compromise!");
+
+                    Assert(VeteranAndTacticsPatches.ShouldPreserveFlankWaypointDestination(true, true, false, 25f, false) &&
+                           !VeteranAndTacticsPatches.ShouldPreserveFlankWaypointDestination(true, true, false, 7.5f, false) &&
+                           !VeteranAndTacticsPatches.ShouldPreserveFlankWaypointDestination(true, true, true, 25f, false),
+                        "11AK-G Flank DestinationWaypoint must stay protected until within 9m or coverReached!");
+
+                    Assert(VeteranAndTacticsPatches.ShouldReleaseStaleMidfieldHoldOrder(true, false, false, true, false, true, false, true, 65f) &&
+                           !VeteranAndTacticsPatches.ShouldReleaseStaleMidfieldHoldOrder(true, true, false, true, false, true, false, true, 65f) &&
+                           !VeteranAndTacticsPatches.ShouldReleaseStaleMidfieldHoldOrder(true, false, false, true, true, true, false, true, 65f),
+                        "11AK-G Midfield Order.defend must advance back to objective once threat & hold directive clear!");
+
+                    Assert(!VeteranAndTacticsPatches.ShouldAllowHvtTargetCandidate(25f, 40f, false) &&
+                           VeteranAndTacticsPatches.ShouldAllowHvtTargetCandidate(50f, 65f, false) &&
+                           !VeteranAndTacticsPatches.ShouldAllowHvtTargetCandidate(50f, 75f, false) &&
+                           VeteranAndTacticsPatches.ShouldAllowHvtTargetCandidate(50f, 80f, true) &&
+                           !VeteranAndTacticsPatches.ShouldKeepCommittedTarget(45f, 16f, 5f, 60f, true) &&
+                           VeteranAndTacticsPatches.ShouldAllowUnderFireAttackerSwitch(20f, 25f) &&
+                           !VeteranAndTacticsPatches.ShouldAllowUnderFireAttackerSwitch(20f, 45f),
+                        "11AK-H HVT <=30m floor, +20m/+35m cap, <=18m CQB hysteresis override & UnderFire distance guard failed!");
+
+                    // 11AK-I: Artillery cooldown/safety/segment-advance gates & Debug Hotkey toggle (#4, #3)
+                    Assert(VeteranAndTacticsPatches.EvaluateAiExplosiveArtilleryGate(true, true, 50f, 45f, 75f, true, false) &&
+                           VeteranAndTacticsPatches.EvaluateAiExplosiveArtilleryGate(false, false, 50f, 45f, 75f, true, false) &&
+                           !VeteranAndTacticsPatches.EvaluateAiExplosiveArtilleryGate(false, true, 80f, 40f, 75f, false, true) &&
+                           !VeteranAndTacticsPatches.EvaluateAiExplosiveArtilleryGate(false, true, 150f, 40f, 75f, true, true) &&
+                           !VeteranAndTacticsPatches.EvaluateAiExplosiveArtilleryGate(false, true, 150f, 40f, 75f, false, false) &&
+                           VeteranAndTacticsPatches.EvaluateAiExplosiveArtilleryGate(false, true, 150f, 40f, 75f, false, true) &&
+                           !VeteranAndTacticsPatches.CanIndirectArtilleryEngageClusterWithoutRadio(true, false) &&
+                           VeteranAndTacticsPatches.CanIndirectArtilleryEngageClusterWithoutRadio(true, true) &&
+                           VeteranAndTacticsPatches.CanIndirectArtilleryEngageClusterWithoutRadio(false, false),
+                        "11AK-I Explosive AI artillery gate & Mageret non-radio indirect targeting block must enforce cooldown, danger-close, and high-value target while leaving direct self-defense, direct-fire HE, player & smoke untouched!");
+
+                    Assert(VeteranAndTacticsPatches.ShouldRetainFriendlyBarrageZone(55f, 50f, false, 8.0f) &&
+                           !VeteranAndTacticsPatches.ShouldRetainFriendlyBarrageZone(59f, 50f, false, 8.0f) &&
+                           VeteranAndTacticsPatches.DoesAdvanceSegmentIntersectBarrage(new Vector3(0f, 0f, 0f), new Vector3(0f, 0f, 100f), new Vector3(15f, 0f, 40f), 52f, 65f) &&
+                           !VeteranAndTacticsPatches.DoesAdvanceSegmentIntersectBarrage(new Vector3(0f, 0f, 0f), new Vector3(0f, 0f, -60f), new Vector3(0f, 0f, 80f), 52f, 65f),
+                        "11AK-I Friendly barrage +8s splash-down retention and 65m advance-segment intersection failed!");
+
+                    Vector3 projArty = VeteranAndTacticsPatches.ComputeProjectedArtilleryTarget(new Vector3(0f, 0f, 0f), new Vector3(0f, 0f, 50f));
+                    Assert(projArty.z > 135f &&
+                           VisionPatches.ShouldAllowDebugHotkey(KeyCode.F8, true) &&
+                           !VisionPatches.ShouldAllowDebugHotkey(KeyCode.F8, false) &&
+                           !VisionPatches.ShouldAllowDebugHotkey(KeyCode.F9, false) &&
+                           !VisionPatches.ShouldAllowDebugHotkey(KeyCode.F10, false) &&
+                           VisionPatches.ShouldAllowDebugHotkey(KeyCode.F5, false) &&
+                           VisionPatches.ShouldAllowDebugHotkey(KeyCode.F6, false) &&
+                           VisionPatches.ShouldAllowDebugHotkey(KeyCode.F7, false) &&
+                           VisionPatches.ShouldAllowDebugHotkey(KeyCode.F, false),
+                        "11AK-I Artillery projection & EnableDebugHotkeys F8/F9/F10 gating (preserving F5/F6/F7/F) failed!");
+
+                    // 11AK-J: Player-SL HQ order cadence & overwrite protection, Iwo Jima theater readiness & Zombie stall recovery
+                    Assert(VeteranAndTacticsPatches.EvaluatePlayerHqOrderPostGate(
+                               100f, false, VeteranAndTacticsPatches.PendingHqOrderKind.None, false, false,
+                               VeteranAndTacticsPatches.PendingHqOrderKind.ObjectiveTask, false, 0f, 0f, 0f) ==
+                           VeteranAndTacticsPatches.PlayerHqOrderPostDecision.AllowNew,
+                        "11AK-J Fresh player HQ order should be allowed!");
+                    Assert(VeteranAndTacticsPatches.EvaluatePlayerHqOrderPostGate(
+                               105f, true, VeteranAndTacticsPatches.PendingHqOrderKind.TacticalFlank, false, true,
+                               VeteranAndTacticsPatches.PendingHqOrderKind.TacticalFlank, false, 140f, 120f, 0f) ==
+                           VeteranAndTacticsPatches.PlayerHqOrderPostDecision.RefreshSameTarget,
+                        "11AK-J Same-target pending flank must refresh silently!");
+                    Assert(VeteranAndTacticsPatches.EvaluatePlayerHqOrderPostGate(
+                               105f, true, VeteranAndTacticsPatches.PendingHqOrderKind.ObjectiveTask, false, false,
+                               VeteranAndTacticsPatches.PendingHqOrderKind.TacticalFlank, false, 140f, 120f, 0f) ==
+                           VeteranAndTacticsPatches.PlayerHqOrderPostDecision.SuppressActiveOrder,
+                        "11AK-J Distinct TacticalFlank must not overwrite active pending ObjectiveTask!");
+                    Assert(VeteranAndTacticsPatches.EvaluatePlayerHqOrderPostGate(
+                               110f, true, VeteranAndTacticsPatches.PendingHqOrderKind.TacticalFlank, false, false,
+                               VeteranAndTacticsPatches.PendingHqOrderKind.ObjectiveTask, true, 140f, 120f, 0f) ==
+                           VeteranAndTacticsPatches.PlayerHqOrderPostDecision.SuppressActiveOrder,
+                        "11AK-J UrgentDefend must respect 20s urgent floor when preempting!");
+                    Assert(VeteranAndTacticsPatches.EvaluatePlayerHqOrderPostGate(
+                               125f, true, VeteranAndTacticsPatches.PendingHqOrderKind.TacticalFlank, false, false,
+                               VeteranAndTacticsPatches.PendingHqOrderKind.ObjectiveTask, true, 140f, 120f, 0f) ==
+                           VeteranAndTacticsPatches.PlayerHqOrderPostDecision.AllowNew,
+                        "11AK-J UrgentDefend may preempt non-urgent pending order once past 20s urgent floor!");
+                    Assert(VeteranAndTacticsPatches.EvaluatePlayerHqOrderPostGate(
+                               125f, true, VeteranAndTacticsPatches.PendingHqOrderKind.ObjectiveTask, true, false,
+                               VeteranAndTacticsPatches.PendingHqOrderKind.ObjectiveTask, true, 140f, 120f, 0f) ==
+                           VeteranAndTacticsPatches.PlayerHqOrderPostDecision.SuppressActiveOrder,
+                        "11AK-J Active UrgentDefend must not be clobbered by another UrgentDefend!");
+                    Assert(VeteranAndTacticsPatches.EvaluatePlayerHqOrderPostGate(
+                               130f, false, VeteranAndTacticsPatches.PendingHqOrderKind.None, false, false,
+                               VeteranAndTacticsPatches.PendingHqOrderKind.TacticalFlank, false, 150f, 120f, 0f) ==
+                           VeteranAndTacticsPatches.PlayerHqOrderPostDecision.SuppressCooldown,
+                        "11AK-J Non-urgent HQ order must respect cooldown window!");
+                    Assert(VeteranAndTacticsPatches.EvaluatePlayerHqOrderPostGate(
+                               155f, false, VeteranAndTacticsPatches.PendingHqOrderKind.None, false, false,
+                               VeteranAndTacticsPatches.PendingHqOrderKind.ObjectiveTask, false, 150f, 120f, 175f) ==
+                           VeteranAndTacticsPatches.PlayerHqOrderPostDecision.SuppressCommitted,
+                        "11AK-J Objective suggestion must respect squad task commitment window!");
+
+                    var iwoBeachAtmo = AiCore.ResolveBattleAtmosphere(
+                        "customterrain",
+                        "blackest sands sp_me_iwo jima_a2jem0bj",
+                        "UnitedStates_allies",
+                        "Japan_axis",
+                        string.Empty,
+                        string.Empty,
+                        1945,
+                        false,
+                        true,
+                        false,
+                        false,
+                        false);
+                    var iwoSuribachiAtmo = AiCore.ResolveBattleAtmosphere(
+                        "customterrain",
+                        "suribachi fortress sp_me_iwo jima_u6o3rxm4",
+                        "UnitedStates_allies",
+                        "Japan_axis",
+                        string.Empty,
+                        string.Empty,
+                        1945,
+                        false,
+                        false,
+                        false,
+                        false,
+                        true);
+                    var iwoMeatGrinderAtmo = AiCore.ResolveBattleAtmosphere(
+                        "customterrain",
+                        "the meat grinder sp_me_iwo jima_r5o1rb45",
+                        "UnitedStates_allies",
+                        "Japan_axis",
+                        string.Empty,
+                        string.Empty,
+                        1945,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false);
+                    Assert(iwoBeachAtmo == AiCore.BattleAtmosphereArchetype.AmphibiousBeachhead &&
+                           iwoSuribachiAtmo == AiCore.BattleAtmosphereArchetype.PacificBunkerAndNightGyokusai &&
+                           iwoMeatGrinderAtmo == AiCore.BattleAtmosphereArchetype.PacificBunkerAndNightGyokusai,
+                        $"11AK-J Iwo Jima atmospheres unexpected: beach={iwoBeachAtmo}, suribachi={iwoSuribachiAtmo}, meat={iwoMeatGrinderAtmo}");
+
+                    var iwoBeachTheater = new AiCore.BattleTheaterSnapshot
+                    {
+                        BattleDataPtr = new IntPtr(9101),
+                        Year = 1945,
+                        InvadersFactionId = "UnitedStates_allies",
+                        DefendersFactionId = "Japan_axis",
+                        LocationLower = "blackest sands sp_me_iwo jima_a2jem0bj",
+                        Atmosphere = iwoBeachAtmo,
+                        IsAmphibiousBeachMap = true
+                    };
+                    var iwoInlandTheater = new AiCore.BattleTheaterSnapshot
+                    {
+                        BattleDataPtr = new IntPtr(9102),
+                        Year = 1945,
+                        InvadersFactionId = "UnitedStates_allies",
+                        DefendersFactionId = "Japan_axis",
+                        LocationLower = "the meat grinder sp_me_iwo jima_r5o1rb45",
+                        Atmosphere = iwoMeatGrinderAtmo
+                    };
+                    Assert(VeteranAndTacticsPatches.IsLateWarPacificAttritionBattle(in iwoBeachTheater) &&
+                           VeteranAndTacticsPatches.IsLateWarPacificAttritionBattle(in iwoInlandTheater),
+                        "11AK-J Both coastal & inland Iwo Jima missions must trigger Late-War Pacific Attrition!");
+
+                    AiCore.CurrentTheater = iwoInlandTheater;
+                    AiCore.BattleTheaterGeneration++;
+                    var jpnIwoDef = VeteranAndTacticsPatches.GetFactionCommandProfile("Japan_axis");
+                    Assert(!jpnIwoDef.AllowGyokusaiDesperation && jpnIwoDef.GarrisonSquadRatio >= 0.30f,
+                        $"11AK-J Iwo Jima Japanese defender profile must enforce Kuribayashi defense (banzai={jpnIwoDef.AllowGyokusaiDesperation}, gar={jpnIwoDef.GarrisonSquadRatio})!");
+
+                    Assert(AiCore.EvaluateZombieStallRecovery(false, true, false, 0, true, 18f) == AiCore.ZombieRecoveryAction.None &&
+                           AiCore.EvaluateZombieStallRecovery(false, false, false, 0, true, 16f) == AiCore.ZombieRecoveryAction.RepathCurrentDest &&
+                           AiCore.EvaluateZombieStallRecovery(false, false, false, 1, true, 30f) == AiCore.ZombieRecoveryAction.ClearTargetAndRepathTask &&
+                           AiCore.EvaluateZombieStallRecovery(true, false, false, 0, true, 15.5f) == AiCore.ZombieRecoveryAction.None &&
+                           AiCore.EvaluateZombieStallRecovery(true, false, false, 0, true, 16.5f) == AiCore.ZombieRecoveryAction.ForceStopAndClearStalePath &&
+                           AiCore.EvaluateZombieStallRecovery(true, false, false, 1, true, 32.0f) == AiCore.ZombieRecoveryAction.ClearTargetAndRepathTask,
+                        "11AK-J Zombie stall recovery must escalate cleanly for both no-path and stale-path stalls!");
+
+                    // ===== v1.1.9-beta3 30 FPS Scheduler & Relative Hitch Threshold (11AL) =====
+                    Assert(MathF.Abs(AiCore.ComputeDesiredSeqUpdateHz(70, 1, 0.005f, 0.005f, 0) - 0f) < 0.001f &&
+                           MathF.Abs(AiCore.ComputeDesiredSeqUpdateHz(140, 4, 0.005f, 0.005f, 0) - 0f) < 0.001f &&
+                           MathF.Abs(AiCore.ComputeDesiredSeqUpdateHz(140, 1, 0.005f, 0.005f, 0) - 145f) < 0.001f &&
+                           MathF.Abs(AiCore.ComputeDesiredSeqUpdateHz(100, 1, 0.0166f, 0.0166f, 60) - 135f) < 0.001f &&
+                           MathF.Abs(AiCore.ComputeDesiredSeqUpdateHz(140, 1, 0.0333f, 0.0333f, 30) - 60f) < 0.001f &&
+                           MathF.Abs(AiCore.ComputeDesiredSeqUpdateHz(140, 1, 0.0420f, 0.0333f, 30) - 0f) < 0.001f &&
+                           MathF.Abs(AiCore.ComputeDesiredSeqUpdateHz(140, 1, 0.0333f, 0.0333f, 0) - 0f) < 0.001f &&
+                           MathF.Abs(AiCore.ComputeDesiredSeqUpdateHz(140, 2, 0.0333f, 0.0333f, 30) - 50f) < 0.001f,
+                        "11AL ComputeDesiredSeqUpdateHz must handle <=75 bots, >=4 players, SP 200/60/30FPS, spikes, struggling uncapped, and Co-op 2p 30FPS!");
+                    Assert(AiCore.ComputeRelativeSpikeThreshold(0.03333f, 0.028f, 1.45f) * 1000f > 45f &&
+                           MathF.Abs(AiCore.ComputeRelativeSpikeThreshold(0.005f, 0.028f, 1.45f) * 1000f - 28f) < 0.01f,
+                        "11AL ComputeRelativeSpikeThreshold must raise 30FPS hitch bar (>45ms) and preserve 28ms floor on high FPS!");
                 }
                 finally
                 {

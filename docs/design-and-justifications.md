@@ -218,3 +218,29 @@ Offsets `engine_source.time` to a deterministic per-plane phase, clamps `doppler
 4. **Live Uncapped `F8` Benchmarks, Flight Recorder & `BotActionTrace` ([`HitchProfiler.cs`](../src/EasyRed2AI/Core/HitchProfiler.cs), [`BotActionTrace.cs`](../src/EasyRed2AI/Core/BotActionTrace.cs))**:
    * **Verified Live `1920x1080` Uncapped `F8` A/B Benchmarks (`NativeDetours: 28`, `PatchErrs: 0`, VSync OFF)**: `0.41–0.56ms/f` total Mod CPU, `1.02–1.53 KB/f` `.NET 6` allocs, and **`0` `.NET 6` GCs during `F8 ON`** across `1.0x` standard matches (`Omaha Beach 208.9 FPS`, `Cutting off Bastogne 195.3 FPS`, `Mamayev / Stalingrad 256.0 FPS`) and `2.0x` heavy stress (`146–261` active bots & `40–52` vehicles: `Bastogne 185.1 FPS` vs. `136.3 FPS` vanilla, `Stalingrad 206.9 FPS` vs. `138.4 FPS` vanilla), with all `5` runtime diagnostic toggles defaulting `OFF`.
    * **Test System Specs**: Live profiling runs were conducted on an **AMD Ryzen 7 9800X3D (8-Core), AMD Radeon RX 7900 XTX, 64 GB RAM (Windows 11 Pro)**. Allocation caps (`KB/frame`), `28` native detours, chunked frame budgets, spatial caches, `< 40 FPS` brain-tick backoff, and Host ping governing address CPU/GC stalls independent of hardware tier.
+
+---
+
+## 9. Community Feedback & Feature Triage Policy (WWII Realism & Feasibility Gate)
+
+Community suggestions and bug reports are valuable signal, **not a checklist to appease**. Every external suggestion must pass four gates before entering a release plan:
+
+1. **WWII Historical Realism First**: Evaluate every proposal against authentic WWII infantry, armor, artillery, and command-net doctrine (human sight, hearing, and reaction limits; cover discipline; distinct NCO/radioman/crew responsibilities) rather than arcade/War Thunder meta or individual player preference.
+2. **Verified Root Cause Before Scope**: Confirm every claimed bug or missing mechanic directly against `GameAssembly.dll` disassembly (`InspectInterop.dll --type/--asm`) and the current `src/EasyRed2AI` implementation before scoping work. Decline ideas that are already handled, already present in vanilla ER2, or misdiagnosed.
+3. **Engine & Rule-6 ("Less is More") Feasibility**: Do not fight vanilla `AIVehicle` / `AIPlane` driving and flight FSMs, do not spawn runtime `Squad` objects mid-battle where they can break custom Workshop `Lua_Squad` triggers or HQ force ratios, and avoid brittle reflection patches on vanilla radial menus.
+4. **Performance, Co-op Parity & Anti-Bloat Discipline**: Every accepted addition must stay within the `< 1ms/f` Mod CPU budget, introduce zero uncached hot-loop sweeps or `GetComponentInParent` walks, preserve full Host/Client Co-op parity, and justify its maintenance footprint ahead of structural refactors.
+
+### Permanently Declined / Out-of-Scope Ledger
+
+Settled rejections are recorded below so future planning sessions do not re-litigate them without a new engine discovery or reproducible bug:
+
+| ID | Proposal | Gate Result | Reason & Verified Evidence |
+|---|---|---|---|
+| `#44` | War Thunder-style diamond tank hull angling (`v1.1.8`) | **Rejected** | Ahistorical WWII armored doctrine; `v1.1.7` straight frontal hull facing remains the realistic default per community consensus. |
+| `YM #63` | Runtime squad-splitting for halftrack crew vs. passengers (`v1.1.9`) | **Rejected** | Spawning mid-match `Squad` instances mutates `Squad.AllSquads`, risks breaking Workshop `Lua_Squad` triggers and HQ force ratios, and clutters the `M`-map for short-lived transports. Keep lightweight seat-exit priority (`YM #46`) instead. |
+| `YM #45` | Lone survivor joins same-objective foot squad after unloading (`v1.1.9`) | **Skipped** | Already handled by vanilla `Squad.UpdateSquadData` (`0x18080C561`) auto-merge and `SoldierGoapExecution.TryLinkUpOrJoinFriendlySquad`, while keeping working-vehicle crews separate. |
+| `YM #55` | Player radioman cursor spot-marking for artillery (`v1.1.9`) | **Rejected** | Vanilla `InvokeOrder.RequestArtillery*_AsRadioman` (`0x1806761B0` / `0x1806760E0` / `0x180676280`) already supports cursor spot-marking when no SL request is active; hiding it while an SL request awaits confirmation preserves authentic WWII SL-spotter vs. Radioman-operator asymmetry without brittle `PlayerController.OpenOrdersMenu` reflection patches. |
+| `YM #49` | Relaxing `HasAnyHumanPlayerInSquad` guards when player MG joins AI-led squad (`v1.1.9`) | **Rejected** | Misdiagnosed / Co-op hazard: vanilla `Squad.Leader` (`0x18080D0B0`) already returns `units[0]` (the AI SL until killed). Weakening human-squad safety guards risks AI HQ hijacking player-occupied squads in Co-op. |
+| `YM #51` | Repositioning vehicles off wall/cab-blocked firing positions (`v1.1.9`) | **Rejected** | Fails Rule 6 ("Less is More"): forcing `AIVehicle` off firing positions on transient obstruction hits risks driving hull-down armor into open fire, and cab-arc heuristics are fragile across 100+ vehicle prefabs. |
+| `YM #52` | Narrow-bridge vehicle column braking choreography (`v1.1.9`) | **Rejected** | Fails Rule 6 ("Less is More"): vehicle-to-vehicle braking on bridges is vanilla `AIVehicle` collision physics; layering custom column overrides risks creating worse traffic deadlocks. |
+| `YM #67` | Throwing hand smoke *after* enemy fire eases (`v1.1.9`) | **Rejected** | Fails WWII realism & redundancy: BH already deploys `SquadSmokePush` / `PopSmoke` under active pressure; throwing scarce smoke onto quiet streets wastes grenades and telegraphs movement. |

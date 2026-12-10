@@ -116,6 +116,15 @@ namespace EasyRed2HumanAI
         private static List<ScavengeInventoryEntry> _stagingScavengeInventories = new List<ScavengeInventoryEntry>(64);
         private static readonly List<AmmoRefillCrate> _activeAmmoRefillCrates = new List<AmmoRefillCrate>(32);
         private static readonly Dictionary<IntPtr, CachedBoxOverrideInfo> _cachedBoxOverrides = new Dictionary<IntPtr, CachedBoxOverrideInfo>(64);
+        private const byte BoxCapResolved = 1 << 0;
+        private const byte BoxCapAmmo = 1 << 1;
+        private const byte BoxCapAtWeapon = 1 << 2;
+        private const byte BoxCapAtGrenade = 1 << 3;
+        private const byte BoxCapFragGrenade = 1 << 4;
+        private const byte BoxCapSmokeGrenade = 1 << 5;
+        private const byte BoxCapBandage = 1 << 6;
+        private static readonly Dictionary<string, byte> _cachedOverrideItemCaps = new Dictionary<string, byte>(128, StringComparer.Ordinal);
+        private static readonly HashSet<string> _pendingAsyncOverrideItemIds = new HashSet<string>(StringComparer.Ordinal);
         private static readonly Dictionary<string, string> _cachedMagazineSocketsByItemId = new Dictionary<string, string>(256, StringComparer.Ordinal);
         private static float _nextFreeFloorItemsSnapshotTime;
         private static int _floorScanCursor;
@@ -135,6 +144,7 @@ namespace EasyRed2HumanAI
                         return;
 
                     IntPtr ptr = __instance.Pointer;
+                    bool alreadyTracked = false;
                     for (int i = _activeAmmoRefillCrates.Count - 1; i >= 0; i--)
                     {
                         AmmoRefillCrate existing = _activeAmmoRefillCrates[i];
@@ -144,13 +154,116 @@ namespace EasyRed2HumanAI
                         }
                         else if (existing.Pointer == ptr)
                         {
-                            return;
+                            alreadyTracked = true;
                         }
                     }
 
-                    _activeAmmoRefillCrates.Add(__instance);
+                    if (!alreadyTracked)
+                        _activeAmmoRefillCrates.Add(__instance);
+
+                    var overrideContent = __instance.overrideContent;
+                    if (overrideContent != null)
+                    {
+                        int len = overrideContent.Length;
+                        for (int i = 0; i < len; i++)
+                        {
+                            string itemId = overrideContent[i];
+                            if (!string.IsNullOrEmpty(itemId))
+                                EnqueueAsyncOverrideItemWarm(itemId);
+                        }
+                    }
                 }
                 catch { }
+            }
+        }
+
+        private static byte ClassifyOverridePrefab(UnityEngine.Object loadedObj)
+        {
+            byte caps = BoxCapResolved;
+            if (loadedObj == null)
+                return caps;
+
+            ItemObject prefab = loadedObj.TryCast<ItemObject>();
+            if (prefab == null)
+            {
+                GameObject go = loadedObj.TryCast<GameObject>();
+                if (go != null)
+                    prefab = go.GetComponent<ItemObject>();
+            }
+            if (prefab == null || prefab.Pointer == IntPtr.Zero)
+                return caps;
+
+            GenericGun gunPrefab = prefab.TryCast<GenericGun>();
+            if (gunPrefab != null)
+            {
+                if (gunPrefab.IsAtWeapon())
+                    caps |= BoxCapAtWeapon;
+                return caps;
+            }
+
+            if (prefab.TryCast<AmmoItem>() != null)
+                return (byte)(caps | BoxCapAmmo);
+
+            VirtualItem vi = prefab.ToVirtualItem();
+            if (vi == null)
+                return caps;
+
+            if (vi.TryCast<VirtualATGrenade>() != null)
+                caps |= BoxCapAtGrenade;
+            else if (vi.TryCast<VirtualGrenade>() != null)
+                caps |= BoxCapFragGrenade;
+            else if (vi.TryCast<VirtualSmokeGrenade>() != null)
+                caps |= BoxCapSmokeGrenade;
+            else if (vi.TryCast<VirtualBandages>() != null)
+                caps |= BoxCapBandage;
+            else if (vi.TryCast<VirtualMagazineItem>() != null || vi.TryCast<VirtualAmmo>() != null)
+                caps |= BoxCapAmmo;
+
+            return caps;
+        }
+
+        private static void EnqueueAsyncOverrideItemWarm(string itemId)
+        {
+            if (string.IsNullOrEmpty(itemId) || _cachedOverrideItemCaps.ContainsKey(itemId))
+                return;
+
+            if (!_pendingAsyncOverrideItemIds.Add(itemId))
+                return;
+
+            MonoBehaviour coroutineHost = ItemsDatabase.instance;
+            if (coroutineHost == null)
+                coroutineHost = BattleManager.instance;
+            if (coroutineHost == null)
+            {
+                _pendingAsyncOverrideItemIds.Remove(itemId);
+                return;
+            }
+
+            try
+            {
+                var cb = Il2CppInterop.Runtime.DelegateSupport.ConvertDelegate<Il2CppSystem.Action<UnityEngine.Object>>(
+                    (Action<UnityEngine.Object>)(loadedObj =>
+                    {
+                        try
+                        {
+                            if (_cachedOverrideItemCaps.Count > 512)
+                                _cachedOverrideItemCaps.Clear();
+                            _cachedOverrideItemCaps[itemId] = ClassifyOverridePrefab(loadedObj);
+                        }
+                        catch
+                        {
+                            _cachedOverrideItemCaps[itemId] = BoxCapResolved;
+                        }
+                        finally
+                        {
+                            _pendingAsyncOverrideItemIds.Remove(itemId);
+                        }
+                    }));
+                coroutineHost.StartCoroutine(ItemsDatabase.LoadAndCachePropAsync(itemId, cb));
+            }
+            catch
+            {
+                _pendingAsyncOverrideItemIds.Remove(itemId);
             }
         }
 
@@ -163,6 +276,7 @@ namespace EasyRed2HumanAI
                 return cached;
 
             CachedBoxOverrideInfo info = new CachedBoxOverrideInfo { Valid = true };
+            bool allResolved = true;
             if (overrideContent == null || overrideContent.Length == 0)
             {
                 info.IsDefaultWeaponAmmo = true;
@@ -177,42 +291,29 @@ namespace EasyRed2HumanAI
                     if (string.IsNullOrEmpty(itemId))
                         continue;
 
-                    ItemObject prefab = ItemsDatabase.GetItemObject(itemId);
-                    if (prefab == null || prefab.Pointer == IntPtr.Zero)
-                        continue;
-
-                    GenericGun gunPrefab = prefab.TryCast<GenericGun>();
-                    if (gunPrefab != null)
+                    if (!_cachedOverrideItemCaps.TryGetValue(itemId, out byte caps))
                     {
-                        if (allowTakeWeapon && gunPrefab.IsAtWeapon())
-                            info.HasAtWeapon = true;
+                        allResolved = false;
+                        EnqueueAsyncOverrideItemWarm(itemId);
                         continue;
                     }
 
-                    if (prefab.TryCast<AmmoItem>() != null)
-                    {
+                    if ((caps & BoxCapAtWeapon) != 0 && allowTakeWeapon)
+                        info.HasAtWeapon = true;
+                    if ((caps & BoxCapAmmo) != 0)
                         info.HasAmmo = true;
-                        continue;
-                    }
-
-                    VirtualItem vi = prefab.ToVirtualItem();
-                    if (vi == null)
-                        continue;
-
-                    if (vi.TryCast<VirtualATGrenade>() != null)
+                    if ((caps & BoxCapAtGrenade) != 0)
                         info.HasAtGrenade = true;
-                    else if (vi.TryCast<VirtualGrenade>() != null)
+                    if ((caps & BoxCapFragGrenade) != 0)
                         info.HasFragGrenade = true;
-                    else if (vi.TryCast<VirtualSmokeGrenade>() != null)
+                    if ((caps & BoxCapSmokeGrenade) != 0)
                         info.HasSmokeGrenade = true;
-                    else if (vi.TryCast<VirtualBandages>() != null)
+                    if ((caps & BoxCapBandage) != 0)
                         info.HasBandage = true;
-                    else if (vi.TryCast<VirtualMagazineItem>() != null || vi.TryCast<VirtualAmmo>() != null)
-                        info.HasAmmo = true;
                 }
             }
 
-            if (boxPtr != IntPtr.Zero)
+            if (allResolved && boxPtr != IntPtr.Zero)
             {
                 if (_cachedBoxOverrides.Count > 256)
                     _cachedBoxOverrides.Clear();
