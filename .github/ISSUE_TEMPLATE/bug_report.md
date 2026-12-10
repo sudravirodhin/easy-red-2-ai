@@ -6,11 +6,12 @@ labels: bug
 ---
 
 ## Environment
-- **Battle Hardened Version:** *(e.g. `v1.0.0`)*
-- **Easy Red 2 Steam Build / Branch:** *(e.g. Build `921` / Public)*
+- **Battle Hardened Version:** *(e.g. `v1.1.10`)*
+- **Easy Red 2 Steam Build / Branch:** *(e.g. Build `921` Public, or experimental `publicbeta` / Iwo Jima)*
+- **BepInEx Version:** *(e.g. `6.0.0-be.791+`, Quartermaster default, or older bundle like `be.755`)*
 - **OS / Runtime:** *(e.g. Windows 11 / Linux Steam Deck Proton Experimental / macOS)*
 - **Mode:** *(Singleplayer / Co-op Host / Co-op Client — note whether teammates are modded or vanilla)*
-- **Other Installed BepInEx / Workshop Mods:** *(e.g. Realism Overhaul, Gunplay Overhaul, Workshop map)*
+- **Other Installed BepInEx / Workshop Mods:** *(e.g. ER-V 2.0 / ER2 Battle HUD, BloodWorks v2.0.0, Artillery Cooldown, AI Rescue System, ACM, Realism Overhaul, Workshop map)*
 
 ## What Happened
 <!-- Clear description of what occurred vs. what you expected -->
