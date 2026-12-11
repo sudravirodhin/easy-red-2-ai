@@ -653,7 +653,7 @@ namespace EasyRed2HumanAI
                     if (!VisionConfig.EnableMod.Value)
                         return;
 
-                    bool allowWoodPen = VisionConfig.EnableThinCoverBulletPenetration.Value;
+                    bool allowWoodPen = ModCompat.IsEnabled(VisionConfig.EnableThinCoverBulletPenetration, CompatYieldFlags.ThinCoverPenetration);
                     bool allowHumanPen = VisionConfig.EnableHumanBulletOverPenetration.Value;
                     if (!allowWoodPen && !allowHumanPen)
                         return;
@@ -2199,7 +2199,7 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value || !VisionConfig.EnableParachuteWindDrift.Value)
+                    if (!VisionConfig.EnableMod.Value || !ModCompat.IsEnabled(VisionConfig.EnableParachuteWindDrift, CompatYieldFlags.ParachuteWindDrift))
                         return;
 
                     if (__instance == null || __instance.Pointer == IntPtr.Zero || __instance.transform == null)
@@ -2229,7 +2229,7 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value || !VisionConfig.EnableParachuteWindDrift.Value)
+                    if (!VisionConfig.EnableMod.Value || !ModCompat.IsEnabled(VisionConfig.EnableParachuteWindDrift, CompatYieldFlags.ParachuteWindDrift))
                         return;
 
                     if (__instance == null || __instance.Pointer == IntPtr.Zero || __instance.transform == null)

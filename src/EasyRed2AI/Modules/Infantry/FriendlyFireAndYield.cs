@@ -278,7 +278,7 @@ namespace EasyRed2HumanAI
                 return false;
 
             Vector3 spotPos = target.SpotPosition();
-            if (spotPos.y <= torsoPos.y + 0.14f)
+            if (spotPos.y <= torsoPos.y + 0.04f)
                 return false;
 
             Transform shooterTr = shooter.transform;
@@ -295,9 +295,10 @@ namespace EasyRed2HumanAI
             }
             Transform myRoot = shooterTr.root;
 
-            for (int i = 0; i < 2; i++)
+            for (int i = 0; i < 3; i++)
             {
-                Vector3 cand = AiCore.VecLerp(in torsoPos, in spotPos, i == 0 ? 0.75f : 0.88f);
+                float lerpT = i == 0 ? 0.75f : (i == 1 ? 0.88f : 0.98f);
+                Vector3 cand = AiCore.VecLerp(in torsoPos, in spotPos, lerpT);
                 if (IsMuzzleBlockedByWall(shooter, cand, distToTarget))
                     continue;
 
@@ -543,17 +544,17 @@ namespace EasyRed2HumanAI
             if (now < friendH.Combat.NextFriendlyStepAsideTime)
                 return;
 
-            friendH.Combat.NextFriendlyStepAsideTime = now + 1.8f;
+            friendH.Combat.NextFriendlyStepAsideTime = now + 3.8f;
 
             SoldierAI friendAi = friend.aiController;
             bool hasFriendAi = AiCore.IsUnityAlive(friendAi);
-            // If standing right in front of the shooter (<= 6.5m), duck into a crouch so the gunner can fire over them immediately
-            if (distSq <= 6.5f * 6.5f && friend.m_pose == SoldierPose.Idle && hasFriendAi)
+            // If standing right in front of the shooter (<= 5.0m), duck into a crouch so the gunner can fire over them immediately
+            if (distSq <= 5.0f * 5.0f && friend.m_pose == SoldierPose.Idle && hasFriendAi)
             {
                 SetBotPose(friendAi, friend, SoldierPose.Crouch);
             }
 
-            if (!hasFriendAi || friend.IsOnCover() || !AiCore.CanBotMoveAutonomously(friend))
+            if (!hasFriendAi || friend.IsOnCover() || now < friendH.Stance.LocalCoverProtectedUntil || !AiCore.CanBotMoveAutonomously(friend))
                 return;
 
             Vector3 fireDir = AiCore.VecSub(in targetPos, in gunPos);
@@ -767,7 +768,8 @@ namespace EasyRed2HumanAI
                         float halfWidth = lane.HalfCorridorWidth + Mathf.Max(0f, fwd) * 0.035f;
                         float rayY = lane.AimOrigin.y + lane.AimDir3D.y * Mathf.Max(0f, fwd);
 
-                        bool insideCorridor = fwd >= 0.30f &&
+                        bool insideCorridor = (lane.IsAdsOrFiring || fwd <= 4.5f) &&
+                                              fwd >= 0.30f &&
                                               fwd <= lane.MaxClearForward &&
                                               Mathf.Abs(sLat) <= halfWidth &&
                                               rayY <= botPos.y + 2.35f &&
@@ -833,9 +835,10 @@ namespace EasyRed2HumanAI
                                 {
                                     if (!isMovingNow)
                                     {
-                                        bool canVacateCover = !bot.IsOnCover() ||
+                                        bool protectedNoCover = now < botH.Stance.LocalCoverProtectedUntil;
+                                        bool canVacateCover = (!bot.IsOnCover() && !protectedNoCover) ||
                                                               (lane.IsAdsOrFiring &&
-                                                               fwd <= 4.8f &&
+                                                               fwd <= 3.0f &&
                                                                !HasActiveGoapCoverLock(botPtr, now) &&
                                                                !IsActivelyHeadingToEmplacement(bot, now));
                                         if (canVacateCover)
@@ -870,7 +873,7 @@ namespace EasyRed2HumanAI
 
                             if (yielded)
                             {
-                                botH.Combat.NextFriendlyStepAsideTime = now + 1.55f;
+                                botH.Combat.NextFriendlyStepAsideTime = now + 3.5f;
                                 PlayerCrosshairYieldsCount++;
                                 FriendlyFirePrevented++;
                             }

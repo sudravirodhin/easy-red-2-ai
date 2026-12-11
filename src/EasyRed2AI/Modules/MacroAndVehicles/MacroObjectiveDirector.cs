@@ -3508,7 +3508,7 @@ namespace EasyRed2HumanAI
                     RefreshSquadHeaderLabel();
                 }
 
-                PlayerController.HintToPlayer($"HQ Radio: Copy — {state.ShortActionLabel} (squad ordered)", false);
+                AiCore.ShowPlayerOrderOrRadioNotification($"HQ Radio: Copy — {state.ShortActionLabel} (squad ordered)");
             }
             catch { }
         }
@@ -3538,7 +3538,7 @@ namespace EasyRed2HumanAI
 
             try
             {
-                PlayerController.HintToPlayer("HQ Radio: Balked HQ order — holding current initiative (reassigning net)", false);
+                AiCore.ShowPlayerOrderOrRadioNotification("HQ Radio: Balked HQ order — holding current initiative (reassigning net)");
             }
             catch { }
         }
@@ -3987,7 +3987,7 @@ namespace EasyRed2HumanAI
                         string distBearing = pPos.HasValue
                             ? $" \u2014 {AiCore.FormatRelativeBearingAndDistance(pPos.Value, matchedObj.GetTaskPosition())}"
                             : "";
-                        PlayerController.HintToPlayer($"Squad Radio: {verb} {objLabel}{distBearing}", false);
+                        AiCore.ShowPlayerOrderOrRadioNotification($"Squad Radio: {verb} {objLabel}{distBearing}");
                     }
                     else
                     {
@@ -4000,7 +4000,7 @@ namespace EasyRed2HumanAI
                             catch { }
                         }
                         string cleanDesc = string.IsNullOrWhiteSpace(desc) ? "Updated objective" : desc.Trim();
-                        PlayerController.HintToPlayer($"Squad Order: {cleanDesc}{distBearing}", false);
+                        AiCore.ShowPlayerOrderOrRadioNotification($"Squad Order: {cleanDesc}{distBearing}");
                     }
                 }
                 catch { }

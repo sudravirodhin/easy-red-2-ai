@@ -151,6 +151,7 @@ namespace EasyRed2HumanAI
         public static ConfigEntry<bool> EnableMapSquadLabels;
         public static ConfigEntry<bool> EnableRadioMapHqOverlay;
         public static ConfigEntry<bool> EnableCoopVanillaHqRadioChat;
+        public static ConfigEntry<int> OrderNotificationMode;
         public static ConfigEntry<bool> EnableVanillaPvpMode;
         private static bool[] _prePvpSnapshot;
 
@@ -949,6 +950,14 @@ namespace EasyRed2HumanAI
                 "EnableCoopVanillaHqRadioChat",
                 true,
                 "Co-op Host: Send brief rate-limited [HQ Radio] plan updates to unmodded vanilla Co-op teammates whose squad has an active radio link.");
+
+            OrderNotificationMode = config.Bind(
+                "8. Ballistics & Immersion",
+                "OrderNotificationMode",
+                0,
+                new ConfigDescription(
+                    "Player QoL: HQ & Squad order notification style (0 = Compact Corner Dispatch [default], 1 = Minimal M-Map & Voice Only, 2 = Vanilla Center Banner).",
+                    new AcceptableValueRange<int>(0, 2)));
             if (EnableVanillaPvpMode != null && EnableVanillaPvpMode.Value)
                 ApplyVanillaPvpMode(true);
         }

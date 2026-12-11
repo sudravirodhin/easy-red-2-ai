@@ -16,6 +16,8 @@ namespace EasyRed2HumanAI
     {
         private static string _toastMessage = "";
         private static float _toastExpireTime;
+        private static string _radioDispatchMessage = "";
+        private static float _radioDispatchExpireTime;
         private static bool _showConfigMenu;
         private static bool _showMapPicker;
         private static bool _showDogTagArchive;
@@ -193,6 +195,14 @@ namespace EasyRed2HumanAI
             _toastMessage = msg;
             _toastExpireTime = Time.unscaledTime + duration;
             AiCore.EnqueueAsyncLog(false, msg);
+        }
+
+        public static void ShowRadioDispatch(string msg, float duration = 5.5f)
+        {
+            if (string.IsNullOrEmpty(msg))
+                return;
+            _radioDispatchMessage = msg;
+            _radioDispatchExpireTime = Time.unscaledTime + duration;
         }
 
         // =====================================================================
@@ -803,7 +813,8 @@ namespace EasyRed2HumanAI
                         return;
 
                     bool hasToast = AiCore.FastUnscaledTime < _toastExpireTime && !string.IsNullOrEmpty(_toastMessage);
-                    if (!menuOpen && !hasToast)
+                    bool hasDispatch = AiCore.FastUnscaledTime < _radioDispatchExpireTime && !string.IsNullOrEmpty(_radioDispatchMessage);
+                    if (!menuOpen && !hasToast && !hasDispatch)
                         return;
 
                     oldDepth = GUI.depth;
@@ -816,8 +827,9 @@ namespace EasyRed2HumanAI
                     if (AiCore.Abs(uiScale - 1.0f) > 0.001f)
                         GUI.matrix = Matrix4x4.TRS(AiCore.VecZero, AiCore.QuatIdentity, AiCore.Vec3(uiScale, uiScale, 1f));
 
-                    if (hasToast)
-                        DrawToastBox(virtualW);
+                    float toastBottomY = hasToast ? DrawToastBox(virtualW) : 0f;
+                    if (hasDispatch && !menuOpen)
+                        DrawRadioDispatchPill(virtualW, toastBottomY);
                     if (menuOpen)
                         DrawActiveMenuOverlay(virtualW, virtualH);
                 }
@@ -874,6 +886,47 @@ namespace EasyRed2HumanAI
                 }
                 GUI.color = _colorWhite;
                 return toastBottomY;
+            }
+
+            private static void DrawRadioDispatchPill(float virtualW, float startY)
+            {
+                float rem = _radioDispatchExpireTime - AiCore.FastUnscaledTime;
+                if (rem <= 0f || string.IsNullOrEmpty(_radioDispatchMessage))
+                    return;
+
+                float alpha = rem < 1.0f ? Mathf.Clamp01(rem) : 1.0f;
+                bool multiLine = _radioDispatchMessage.Length > 68 || _radioDispatchMessage.IndexOf('\n') >= 0;
+                float boxW = AiCore.Min(virtualW - 40f, 480f);
+                float boxH = multiLine ? 46f : 30f;
+                float boxY = startY > 0f ? (startY + 8f) : 20f;
+
+                GUI.color = new Color(0.06f, 0.08f, 0.06f, 0.78f * alpha);
+                GUI.Box(new Rect(20f, boxY, boxW, boxH), "");
+
+                GUIStyle lblStyle = GUI.skin != null ? GUI.skin.label : null;
+                bool oldWrap = false;
+                int oldSize = 0;
+                TextAnchor oldAlign = TextAnchor.UpperLeft;
+                if (lblStyle != null)
+                {
+                    oldWrap = lblStyle.wordWrap;
+                    oldSize = lblStyle.fontSize;
+                    oldAlign = lblStyle.alignment;
+                    lblStyle.wordWrap = true;
+                    lblStyle.fontSize = 12;
+                    lblStyle.alignment = TextAnchor.MiddleLeft;
+                }
+
+                GUI.color = new Color(0.95f, 0.91f, 0.72f, 0.96f * alpha);
+                GUI.Label(new Rect(30f, boxY + 2f, boxW - 20f, boxH - 4f), _radioDispatchMessage);
+
+                if (lblStyle != null)
+                {
+                    lblStyle.wordWrap = oldWrap;
+                    lblStyle.fontSize = oldSize;
+                    lblStyle.alignment = oldAlign;
+                }
+                GUI.color = _colorWhite;
             }
 
             private static bool DrawActiveMenuOverlay(float virtualW, float virtualH)
@@ -939,6 +992,10 @@ namespace EasyRed2HumanAI
                     float uNow = AiCore.FastUnscaledTime;
                     bool modOn = VisionConfig.EnableMod.Value;
                     bool hasToast = uNow < _toastExpireTime && !string.IsNullOrEmpty(_toastMessage);
+                    bool hasRadioDispatch = !menuOpen &&
+                                            modOn &&
+                                            uNow < _radioDispatchExpireTime &&
+                                            !string.IsNullOrEmpty(_radioDispatchMessage);
                     bool hasDeathBanner = modOn &&
                                           VisionConfig.EnableDeathScreenAttribution.Value &&
                                           uNow < VeteranAndTacticsPatches.ActiveDeathAttributionExpireTime &&
@@ -952,7 +1009,7 @@ namespace EasyRed2HumanAI
                                      ModCompat.IsImmersiveHudMapOpen() ||
                                      Corvostudio.GUI.RadioMenu.IsOpen());
 
-                    if (!menuOpen && !hasToast && !hasDeathBanner && !hasSpecHud && !hasPerfOverlay && !hasHqMap)
+                    if (!menuOpen && !hasToast && !hasRadioDispatch && !hasDeathBanner && !hasSpecHud && !hasPerfOverlay && !hasHqMap)
                     {
                         VeteranAndTacticsPatches.DrawInWorldSquadMemberNames();
                         return;
@@ -976,6 +1033,8 @@ namespace EasyRed2HumanAI
                     }
 
                     float toastBottomY = hasToast ? DrawToastBox(virtualW) : 0f;
+                    if (hasRadioDispatch)
+                        DrawRadioDispatchPill(virtualW, toastBottomY);
 
                     // Render Death Screen Kill Attribution fallback banner (if native DeathPanel is hidden)
                     if (modOn &&
@@ -1864,6 +1923,21 @@ namespace EasyRed2HumanAI
                         DrawToggleButton(colLeftX, ref yL, colW, rowH, "Show Welcome Field Guide on Startup", VisionConfig.ShowStartupFieldGuide);
                         DrawToggleButton(colLeftX, ref yL, colW, rowH, "Radio-Gated M-Map HQ Command Net Overlay", VisionConfig.EnableRadioMapHqOverlay);
                         DrawToggleButton(colLeftX, ref yL, colW, rowH, "Co-op Vanilla Client [HQ Radio] Chat Briefs", VisionConfig.EnableCoopVanillaHqRadioChat);
+                        int notifMode = VisionConfig.OrderNotificationMode != null ? Mathf.Clamp(VisionConfig.OrderNotificationMode.Value, 0, 2) : 0;
+                        string notifLabel = notifMode == 1
+                            ? "[SET] HQ & Order Notices: Minimal (M-Map & Voice)"
+                            : (notifMode == 2
+                                ? "[SET] HQ & Order Notices: Vanilla Center Banner"
+                                : "[SET] HQ & Order Notices: Compact Corner Dispatch");
+                        Color notifTint = notifMode == 0
+                            ? new Color(0.55f, 0.96f, 0.72f, 1.0f)
+                            : (notifMode == 1 ? new Color(0.55f, 0.88f, 1.0f, 1.0f) : new Color(1.0f, 0.78f, 0.42f, 1.0f));
+                        DrawCycleButton(colLeftX, ref yL, colW, rowH, notifLabel + " [Click]", notifTint, () =>
+                        {
+                            if (VisionConfig.OrderNotificationMode == null) return;
+                            int cur = Mathf.Clamp(VisionConfig.OrderNotificationMode.Value, 0, 2);
+                            VisionConfig.OrderNotificationMode.Value = (cur + 1) % 3;
+                        });
 
                         DrawSectionHeaderWithBundle(colRightX, ref yR, colW, "Player QoL & Obituary",
                             VisionConfig.EnableQuickTapSpot,
@@ -3278,7 +3352,7 @@ namespace EasyRed2HumanAI
 
                             if (!playerRose && !HasSoldierRisenToOccasion(localPlayer))
                             {
-                                try { PlayerController.HintToPlayer("Chain of Command: You are now Acting Squad Leader!", false); } catch { }
+                                AiCore.ShowPlayerOrderOrRadioNotification("Chain of Command: You are now Acting Squad Leader!");
                             }
                             RefreshBottomLeftSquadRosterVisuals();
                         }
@@ -3829,7 +3903,7 @@ namespace EasyRed2HumanAI
                     if (localPlayer != null && __0.Pointer == localPlayer.Pointer)
                     {
                         _warnedWipedSquadByPlayerSoldier.Remove(__0.Pointer);
-                        try { PlayerController.HintToPlayer($"Linked up \u2014 joined {callsign}!", false); } catch { }
+                        AiCore.ShowPlayerOrderOrRadioNotification($"Linked up \u2014 joined {callsign}!");
                     }
                     else if (__0.IsPlayer() && AiCore.IsInMultiplayerRoom() && AiCore.IsMasterClient())
                     {

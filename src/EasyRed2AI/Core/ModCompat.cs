@@ -34,7 +34,14 @@ namespace EasyRed2HumanAI
         AntiStacking = 1u << 16,
         TacticalRetreatsAndRegroup = 1u << 17,
         PlaneAudioSmoothing = 1u << 18,
-        AiArtilleryFactionCooldown = 1u << 19
+        AiArtilleryFactionCooldown = 1u << 19,
+        BoundingOverwatch = 1u << 20,
+        ThinCoverPenetration = 1u << 21,
+        SmartApcDismount = 1u << 22,
+        ParachuteWindDrift = 1u << 23,
+        SpectatorHudRetention = 1u << 24,
+        ProceduralMicroCover = 1u << 25,
+        AutoPeekOverCover = 1u << 26
     }
 
     public enum CompatModTier
@@ -51,7 +58,7 @@ namespace EasyRed2HumanAI
     /// </summary>
     public static class ModCompat
     {
-        private const int BitCount = 20;
+        private const int BitCount = 27;
         private const string AiRescueGuid = "2ndarium.Rescue.System";
         private const string DeathScreenEffectGuid = "er2.deathscreen.effect";
         private const string ImmersiveHudGuid = "cochonnes.er2.immersivehud";
@@ -130,6 +137,23 @@ namespace EasyRed2HumanAI
                 CompatYieldFlags.UrgentVehicleCruiseSpeed |
                 CompatYieldFlags.ProactiveEmplacementStaffing,
                 "F7 (Dogtag Archive)"),
+            new ModRule(
+                "ca.antoi.er2.tacticalai",
+                "ER2 Realism Overhaul",
+                CompatModTier.HeavyOverhaul,
+                CompatYieldFlags.BoundingOverwatch |
+                CompatYieldFlags.MacroObjectiveDirector |
+                CompatYieldFlags.AntiStacking |
+                CompatYieldFlags.ProactiveEmplacementStaffing |
+                CompatYieldFlags.CombinedArmsPrioritySupport |
+                CompatYieldFlags.ThinCoverPenetration |
+                CompatYieldFlags.SmartApcDismount |
+                CompatYieldFlags.ParachuteWindDrift |
+                CompatYieldFlags.SpectatorHudRetention |
+                CompatYieldFlags.ProceduralMicroCover |
+                CompatYieldFlags.AutoPeekOverCover,
+                hotkeyNote: null,
+                namePrefix: "Easy Red 2 Realism Overhaul"),
             new ModRule(
                 "AdvancedCombatMovement",
                 "ACM",
@@ -460,6 +484,13 @@ namespace EasyRed2HumanAI
             MapEntry(VisionConfig.EnableTacticalRetreatsAndRegroup, CompatYieldFlags.TacticalRetreatsAndRegroup);
             MapEntry(VisionConfig.EnableCoordinatedChargeDiscipline, CompatYieldFlags.TacticalRetreatsAndRegroup);
             MapEntry(VisionConfig.EnablePlaneAudioSmoothing, CompatYieldFlags.PlaneAudioSmoothing);
+            MapEntry(VisionConfig.EnableBoundingOverwatch, CompatYieldFlags.BoundingOverwatch);
+            MapEntry(VisionConfig.EnableThinCoverBulletPenetration, CompatYieldFlags.ThinCoverPenetration);
+            MapEntry(VisionConfig.EnableSmartApcDismount, CompatYieldFlags.SmartApcDismount);
+            MapEntry(VisionConfig.EnableParachuteWindDrift, CompatYieldFlags.ParachuteWindDrift);
+            MapEntry(VisionConfig.EnableSpectatorHudRetention, CompatYieldFlags.SpectatorHudRetention);
+            MapEntry(VisionConfig.EnableProceduralMicroCover, CompatYieldFlags.ProceduralMicroCover);
+            MapEntry(VisionConfig.EnableAutoPeekOverCover, CompatYieldFlags.AutoPeekOverCover);
         }
 
         private static void MapEntry(ConfigEntry<bool> entry, CompatYieldFlags flag)

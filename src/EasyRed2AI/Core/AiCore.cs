@@ -832,6 +832,7 @@ namespace EasyRed2HumanAI
             public float NextIncomingFireSuppressTime;
             public float NextBlastMaskCheckTime;
             public float CachedBlastDeafening01;
+            public float WatchDirHoldUntil;
             public bool WasMovingLastWatchTick;
             public bool LearnedUniformRegistered;
             public bool IsDisguisedInEnemyUniform;
@@ -889,6 +890,11 @@ namespace EasyRed2HumanAI
             public float LastWallSideCheckTime;
             public bool LastWallSideExposed;
             public float PostGrenadeCoverReselectUntil;
+            public byte CoverShelterFailStreak;
+            public IntPtr CoverTransitDestPtr;
+            public float CoverTransitBestDistSq;
+            public float CoverTransitNoProgressSince;
+            public float WallSideReprobeCooldownUntil;
         }
 
         internal struct SoldierCombatState
@@ -968,6 +974,9 @@ namespace EasyRed2HumanAI
             public byte SemiAutoFollowUpCount;
             public Vector3 FrozenMeleeFlankDir;
             public IntPtr FrozenMeleeFlankTargetPtr;
+            public IntPtr LastSeenEnemyArmorPtr;
+            public Vector3 LastSeenEnemyArmorPos;
+            public float LastSeenEnemyArmorUntil;
         }
 
         internal struct SoldierGoapState
@@ -1181,6 +1190,7 @@ namespace EasyRed2HumanAI
             public IntPtr LastMgSweepTargetPtr;
             public float NextInfantryEscortScanTime;
             public int CachedTrailingEscortCount;
+            public int CachedMidEscortCount;
             public VehicleDamageableWheelPart[] CachedWheelParts;
             public VehicleDamageableTrackPart[] CachedTrackParts;
             public bool MobilityPartsChecked;
@@ -1216,6 +1226,8 @@ namespace EasyRed2HumanAI
             public Vector3 ArmorFacingDir;
             public float NextArmorFacingScanTime;
             public int SavedVanillaFaceMaxYAngle;
+            public bool ForwardTurretDeadZoneChecked;
+            public bool HasForwardTurretDeadZone;
             public float NextCrewFactionCheckTime;
             internal EmergentEngine.VehicleEmergentState Emergent;
         }
@@ -5564,6 +5576,32 @@ namespace EasyRed2HumanAI
             }
         }
 
+        /// <summary>
+        /// Routes local HQ/squad order notifications according to <see cref="VisionConfig.OrderNotificationMode"/>
+        /// while keeping urgent artillery/friendly-blast warnings clearly visible.
+        /// </summary>
+        public static void ShowPlayerOrderOrRadioNotification(string message, bool isUrgentDanger = false)
+        {
+            if (string.IsNullOrEmpty(message))
+                return;
+
+            if (isUrgentDanger)
+            {
+                try { PlayerController.HintToPlayer(message, false); } catch { }
+                return;
+            }
+
+            int mode = VisionConfig.OrderNotificationMode != null ? VisionConfig.OrderNotificationMode.Value : 0;
+            if (mode <= 0)
+            {
+                VisionPatches.ShowRadioDispatch(message, 5.5f);
+            }
+            else if (mode >= 2)
+            {
+                try { PlayerController.HintToPlayer(message, false); } catch { }
+            }
+        }
+
         public static void TryShowLocalPlayerRadioHint(
             Squad targetSquad,
             string message,
@@ -5583,11 +5621,7 @@ namespace EasyRed2HumanAI
                 _nextLocalPlayerRadioHintTime = bypassCooldown
                     ? Mathf.Max(_nextLocalPlayerRadioHintTime, now + minInterval)
                     : (now + minInterval);
-                try
-                {
-                    PlayerController.HintToPlayer(message, false);
-                }
-                catch { }
+                ShowPlayerOrderOrRadioNotification(message, isUrgentDanger: false);
             }
 
             if (!notifyRemoteVanillaSquadmates ||
@@ -7797,13 +7831,24 @@ namespace EasyRed2HumanAI
         }
 
         /// <summary>
-        /// Rotates a soldier's body horizontally toward <paramref name="flatDir"/> via
-        /// <see cref="Soldier.RotateToward"/> while preventing native <c>RotateToward</c>
-        /// (<c>0x18076060C</c>) from forcing <c>pointGunEndTime = Time.time + 1.5f</c> (which raises
-        /// the rifle into the shooting posture) or twisting <c>lookRotation.leftRight</c> against
-        /// <c>LookForward</c> when the soldier is not actively aiming at an enemy.
+        /// Bounds a <see cref="Soldier.RotateToward"/> delta-time input so native
+        /// <c>signedAngle * 5.0f * dt</c> never exceeds <paramref name="maxDegPerSec"/> or snaps on FPS dips.
         /// </summary>
-        public static void RotateBodyWithoutRaisingGun(Soldier soldier, Vector3 flatDir, float deltaTime)
+        internal static float ClampTurnDeltaForMaxRate(float angleDeg, float rawDt, float maxDegPerSec)
+        {
+            if (rawDt <= 0f || maxDegPerSec <= 0f || angleDeg <= 0.01f)
+                return 0f;
+
+            float dt = rawDt > 0.05f ? 0.05f : rawDt;
+            float maxStepDeg = maxDegPerSec * dt;
+            float maxDtForCap = maxStepDeg / Max(1.0f, angleDeg * 5.0f);
+            return dt < maxDtForCap ? dt : maxDtForCap;
+        }
+
+        /// <summary>
+        /// Rotates a soldier smoothly toward horizontal <paramref name="flatDir"/> using a bounded turn rate.
+        /// </summary>
+        public static void RotateSoldierClamped(Soldier soldier, Vector3 flatDir, float deltaTime, float maxDegPerSec = 360f)
         {
             SoldierFastHandles h = GetOrCreateSoldierHandles(soldier);
             if (h == null || ReferenceEquals(h.Ref, null) || !IsUnityNativePtrAlive(h.Ptr) || deltaTime <= 0f)
@@ -7816,6 +7861,36 @@ namespace EasyRed2HumanAI
 
             Vector3 normDir = VecScale(in flatDir, 1f / MathF.Sqrt(sq));
             Soldier s = h.Ref;
+            float angleDeg = HorizontalAngleToDirection(s, normDir);
+            float clampedDt = ClampTurnDeltaForMaxRate(angleDeg, deltaTime, maxDegPerSec);
+            if (clampedDt > 0f)
+                s.RotateToward(normDir, clampedDt);
+        }
+
+        /// <summary>
+        /// Rotates a soldier's body horizontally toward <paramref name="flatDir"/> via
+        /// <see cref="Soldier.RotateToward"/> while clamping angular turn speed and preventing native
+        /// <c>RotateToward</c> (<c>0x18076060C</c>) from forcing <c>pointGunEndTime = Time.time + 1.5f</c>
+        /// or twisting <c>lookRotation.leftRight</c> when the soldier is not actively aiming at an enemy.
+        /// </summary>
+        public static void RotateBodyWithoutRaisingGun(Soldier soldier, Vector3 flatDir, float deltaTime, float maxDegPerSec = 260f)
+        {
+            SoldierFastHandles h = GetOrCreateSoldierHandles(soldier);
+            if (h == null || ReferenceEquals(h.Ref, null) || !IsUnityNativePtrAlive(h.Ptr) || deltaTime <= 0f)
+                return;
+
+            flatDir.y = 0f;
+            float sq = VecSqrMag(in flatDir);
+            if (sq < 0.001f)
+                return;
+
+            Vector3 normDir = VecScale(in flatDir, 1f / MathF.Sqrt(sq));
+            Soldier s = h.Ref;
+            float angleDeg = HorizontalAngleToDirection(s, normDir);
+            float clampedDt = ClampTurnDeltaForMaxRate(angleDeg, deltaTime, maxDegPerSec);
+            if (clampedDt <= 0f)
+                return;
+
             float now = FastTime;
             float prevPointGunEnd = s.pointGunEndTime;
             SoldierAI ai = h.Ai;
@@ -7827,7 +7902,7 @@ namespace EasyRed2HumanAI
 
             if (isActivelyAiming)
             {
-                s.RotateToward(normDir, deltaTime);
+                s.RotateToward(normDir, clampedDt);
                 return;
             }
 
@@ -7842,7 +7917,7 @@ namespace EasyRed2HumanAI
             float prevLeftRight = lookRot != null ? lookRot.leftRight : 0f;
             float prevUpDown = lookRot != null ? lookRot.upDown : 0f;
 
-            s.RotateToward(normDir, deltaTime);
+            s.RotateToward(normDir, clampedDt);
 
             s.pointGunEndTime = s.isTowardWallTps
                 ? Min(prevPointGunEnd, now)

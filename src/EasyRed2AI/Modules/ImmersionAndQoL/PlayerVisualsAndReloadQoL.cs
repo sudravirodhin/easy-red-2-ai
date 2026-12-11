@@ -161,7 +161,7 @@ namespace EasyRed2HumanAI
 
         public static void MaintainSpectatorHudVisibility()
         {
-            if (!VisionConfig.EnableSpectatorHudRetention.Value)
+            if (!ModCompat.IsEnabled(VisionConfig.EnableSpectatorHudRetention, CompatYieldFlags.SpectatorHudRetention))
                 return;
 
             if (CinematicCameraGUI.instance == null || !CinematicCameraGUI.cinematicCameraEnabled)
@@ -883,7 +883,7 @@ namespace EasyRed2HumanAI
                     _lastMissionStatusFlagsMirrored = mirroredNow;
 
                     bool showSpecBar = canShowOverlays &&
-                                       VisionConfig.EnableSpectatorHudRetention.Value &&
+                                       ModCompat.IsEnabled(VisionConfig.EnableSpectatorHudRetention, CompatYieldFlags.SpectatorHudRetention) &&
                                        ActiveSpectatorHudMode != SpectatorTacticalHudMode.CleanCinema;
                     if (!showSpecBar)
                     {
@@ -1039,7 +1039,7 @@ namespace EasyRed2HumanAI
                     bool wantWorldMarker = canShowOverlays &&
                                            allow3DMarkers &&
                                            isPublicObjective &&
-                                           VisionConfig.EnableSpectatorHudRetention.Value &&
+                                           ModCompat.IsEnabled(VisionConfig.EnableSpectatorHudRetention, CompatYieldFlags.SpectatorHudRetention) &&
                                            ActiveSpectatorHudMode != SpectatorTacticalHudMode.CleanCinema;
 
                     if (!wantWorldMarker)

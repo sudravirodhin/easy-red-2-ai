@@ -5,6 +5,40 @@ For pre-compiled downloads, see **[GitHub Releases](https://github.com/sudraviro
 
 ---
 
+## `v1.1.11` — Stance & Cover Stability, Smooth Turning, `ER2 Realism Overhaul` Auto-Compat, Rear-AA Halftrack Broadsides, Live Grenade Scatter, Compact Corner Dispatch & Decluttered `M`-Map
+
+### 1. Stance Stability, Cover Commitment & Smooth Turning (`Biarchus Longpretzel Misholder`, `lovlxshed`, `vros` — `AiCore.cs`, `StanceAndCoverTactics.cs`, `ThreatMemoryAndWatchSectors.cs`, `FriendlyFireAndYield.cs`, `LocomotionAndVaulting.cs`, `EmergentRuntimeBridge.cs`, `SoldierGoapExecution.cs`, `TeamNetAndSquadCommand.cs`, `MacroObjectiveDirector.cs`)
+* Hardened pose dwell locks (`PoseLockUntil`, `CombatCrouchLockUntil`, `ShouldBypassPoseLockForTransition`) and raised the Crouch-to-Idle lift threshold (`> 8.0m`) to stop crouch/stand bouncing and pose stutter.
+* Protected committed and in-transit cover slots (`HasCommittedOrSettledCoverDestination`, `3.5s` cover-seek cooldown, `5.5s` wall reprobe cooldown) so bots finish moving into claimed cover instead of swapping covers mid-stride.
+* Added rate-clamped smooth rotation (`ClampTurnDeltaForMaxRate`, `RotateSoldierClamped`, `RotateBodyWithoutRaisingGun`), removed long-range `70m`/`75m` moving snap-pulls, added stationary watch-sector hysteresis (`EvaluateStationaryWatchDirectionSwitch`, `>= 32°`), calmed friendly fire-cone/crosshair yields inside protected cover, and bounded hammer flank holds to `22s`.
+
+### 2. Automatic Compatibility for `ER2 Realism Overhaul` (`ca.antoi.er2.tacticalai`) (`Biarchus Longpretzel Misholder` — `ModCompat.cs`, `Plugin.cs`, `StanceAndCoverTactics.cs`, `BallisticsAndArmorRealism.cs`, `PlayerVisualsAndReloadQoL.cs`, `GroundVehicleTactics.cs`, `TeamNetAndSquadCommand.cs`, `ConfigMenuAndHud.cs`)
+* Added `[BepInDependency("ca.antoi.er2.tacticalai", BepInDependency.DependencyFlags.SoftDependency)]` in `Plugin.cs` and a `HeavyOverhaul` `ModRule` (`"ca.antoi.er2.tacticalai"` with `"Easy Red 2 Realism Overhaul"` prefix fallback), expanding `CompatYieldFlags` to `27` flags (`BoundingOverwatch`, `ThinCoverPenetration`, `SmartApcDismount`, `ParachuteWindDrift`, `SpectatorHudRetention`, `ProceduralMicroCover`, `AutoPeekOverCover`).
+* When *ER2 Realism Overhaul* is present, *Battle Hardened* automatically yields overlapping micro-cover, auto-peek, bounding overwatch, spacing, thin-cover penetration, APC dismount, parachute wind drift, and spectator HUD hooks at startup without editing your `.cfg`.
+
+### 3. Rear-AA / Front-Dead-Zone Halftrack Broadsides (`lovlxshed` — `GroundVehicleTactics.cs`, `VehicleRoadkillAndRightOfWay.cs`)
+* Extended AI hull-facing (`HasWheeledForwardTurretDeadZone`, `ComputeBroadsideFlankHeading`, `EvaluateBroadsideFlankHullFacing`) so wheeled rear-mounted AA and cab-obstructed gun carriers (such as the M15 CGMC) angle a `±90°` broadside against ground threats to clear forward cab dead zones while holding the hull steady when engaging aircraft overhead.
+
+### 4. Live Grenade Scatter Primary + Close-Feet Kick-Back (`lovlxshed` — `CloseCombatAndSupport.cs`)
+* Added `0.08s` active-grenade wake scanning (`WakeThreatenedBotsForLiveGrenades`, `EvaluateGrenadeReflexReactionDelay`), prioritizing fast lateral or cover-hugging sprint scatter and urgent-fuse dive-prone (`<= 0.75s`), while restricting enemy grenade kick-backs strictly to grenades landing `<= 2.0m` away with `>= 1.10s` fuse remaining and a clear kick lane.
+
+### 5. Compact Corner Dispatch Notices & Decluttered `M`-Map Player Locator (`lovlxshed`, `BobCranesTripod` — `VisionConfig.cs`, `AiCore.cs`, `ConfigMenuAndHud.cs`, `SquadMapAndWorldMarkers.cs`, `TeamNetAndSquadCommand.cs`)
+* Added `OrderNotificationMode` (`132` total config options; `F6` Tab 5 -> *HQ & Order Notices* cycles between `0 = Compact Corner Dispatch` [default muted top-left olive pill via `ShowPlayerOrderOrRadioNotification`, `ShowRadioDispatch`, and `DrawRadioDispatchPill`], `1 = Minimal M-Map & Voice Only`, and `2 = Vanilla Center Banner`; danger-close artillery warnings remain clearly visible).
+* Softened `M`-map hatched/frontline underlayers, hid unpinned single-squad pills in zoomed-out `CMD VIEW`, added a `26px` badge clearance offset (`AdjustMapBadgeForPlayerClearance`), and drew a topmost gold compass ring + facing chevron marking the local player (`DrawLocalPlayerMapLocator`).
+
+### 6. Combined-Arms Pacing & Counter-Bipod Reveal (`GroundVehicleTactics.cs`, `CombinedArmsAndTurrets.cs`, `StanceAndCoverTactics.cs`, `VisionRangeAndCamo.cs`, `AiCore.WorldQuery.cs`)
+* Direct-sight close threats (`<= 145m` enemy armor, `<= 65m` AT, `<= 38m` CQB infantry) bypass turret radioman delays (`ComputeTurretTargetPriorityScore`).
+* Tanks hold/match pace with approaching infantry screens (`ShouldHoldArmorStandoffForApproachingInfantry`, `ComputeCombinedArmsCatchupTankSpeedCapKmh`), non-AT infantry urgently evade enemy armor (`ShouldAntiTankBotPrioritizeEnemyArmor`), and deployed firing bipod MGs project an extended muzzle-flash visibility reveal (`ComputeFiringRevealVisibilityBonus`).
+
+### Verification (`v1.1.11`)
+* **Automated (`.\build.ps1 -Test` & `--review-map`):** `36` C# files (`132` config options), **`241` HarmonyPatch signatures**, `20` Win64 `INativeDetour` hooks, `377` TypeRefs, and `2080` MemberRefs verified against **both `stable_interop` and `beta_interop` (`0` mismatches)**; `9` Animator literals (`0` mismatches); `68` dicts & `29` sets (`0` leaks); `14` Co-op RPC sites (`0` unthrottled); **`94/94` Emergent H.A.R.M. tests**; **`914` Physics/Geometry/Vision/Armor/Compat assertions (`0` failures)**; **`729` deterministic battle simulations** (`0/8` zero-tolerance loss counters across `6,158` live-state audits, `8/8` determinism, `243/243` cross-seed emergence, **`99.1%` plausible deaths**); Path Auditor `CRITICAL:0 HIGH:0 MEDIUM:0` (`Checksum:0x910CDE1F30040F11`).
+* **Live `1920x1080` Multi-Map A/B Battery (`24` runs across `5` maps, `PatchErrs=0`, `0` trace anomalies):**
+  * **Uncapped `1.0x` (`0.14–0.30 ms/f` Mod CPU):** Anzio `221.0` vs `155.6 FPS` (`P99 116` vs `74`) | Bastogne `287.2` vs `177.3 FPS` (`P99 136` vs `95`) | Omaha `185.7` vs `193.0 FPS` (`P99 122` vs `123`) | Stalingrad `291.5` vs `319.7 FPS` (`P99 153` vs `169`) | Iwo Jima `322.2` vs `392.2 FPS` (`P99 185` vs `265`).
+  * **Heavy `2.0x` (~158–159 bots, Uncapped, `0.34–0.37 ms/f` Mod CPU):** Bastogne `230.9` vs `231.3 FPS` (`P99 118` vs `81 FPS`) | Omaha `176.7` vs `160.4 FPS` (`P99 106` vs `104 FPS`).
+  * **Locked `30 FPS` (`1.0x` & `2.0x` on Bastogne, Stalingrad, Iwo Jima):** Held **`29.9–30.0 FPS`** (`P99 29–30 FPS / 33.4–34.0ms`, matching Vanilla) at **`0.29–0.58 ms/f` Mod CPU** across all `5` locked-30 runs.
+
+---
+
 ## `v1.1.10` — Binary-Verified `ER-V 2.0` & `Artillery Cooldown` Auto-Compat Hotfix
 
 ### Multi-Mod Compatibility & Hotkey Interop (`ModCompat.cs`, `Plugin.cs`, `BallisticsAndArmorRealism.cs`, `TeamNetAndSquadCommand.cs`, `ConfigMenuAndHud.cs`)

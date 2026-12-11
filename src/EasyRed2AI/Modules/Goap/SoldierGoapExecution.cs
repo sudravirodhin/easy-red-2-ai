@@ -2343,7 +2343,12 @@ namespace EasyRed2HumanAI
 
             if (!hasActiveDest)
             {
-                if (shGoap != null && now < shGoap.Goap.NextIndividualFallbackTime)
+                bool armorEvadeUrgent = shGoap != null &&
+                                        now < shGoap.Combat.LastSeenEnemyArmorUntil &&
+                                        !HasUsableAntiTankCapability(soldier);
+                if (shGoap != null &&
+                    now < shGoap.Goap.NextIndividualFallbackTime &&
+                    !(armorEvadeUrgent && now >= shGoap.Goap.NextIndividualFallbackTime - 28.0f))
                 {
                     AiCore.ClearBotMoveOverride(shGoap, AiCore.BotMoveOverrideKind.EmergencyFallback);
                     plan.PlanExpireTime = 0f;
@@ -2353,7 +2358,9 @@ namespace EasyRed2HumanAI
 
                 Vector3 threatRef = board.HasActiveThreat
                     ? board.ThreatPosition
-                    : (myPos + (soldier.transform != null ? soldier.transform.forward * 16.0f : Vector3.forward * 16.0f));
+                    : (armorEvadeUrgent
+                        ? shGoap.Combat.LastSeenEnemyArmorPos
+                        : (myPos + (soldier.transform != null ? soldier.transform.forward * 16.0f : Vector3.forward * 16.0f)));
                 if (ai.visibleTarget != null && AiCore.TryGetSpottableCenter(ai.visibleTarget, out Vector3 visThreat))
                     threatRef = visThreat;
 
@@ -2371,7 +2378,7 @@ namespace EasyRed2HumanAI
                 {
                     if (shGoap != null)
                     {
-                        shGoap.Goap.NextIndividualFallbackTime = now + 18.0f;
+                        shGoap.Goap.NextIndividualFallbackTime = now + (armorEvadeUrgent ? 5.0f : 18.0f);
                         shGoap.Emergent.NextPlanTime = now;
                     }
                     plan.PlanExpireTime = 0f;
@@ -2382,7 +2389,7 @@ namespace EasyRed2HumanAI
                 if (shGoap != null)
                 {
                     AiCore.SetBotMoveOverride(shGoap, AiCore.BotMoveOverrideKind.EmergencyFallback, fbDest, fbEnd);
-                    shGoap.Goap.NextIndividualFallbackTime = now + 38.0f;
+                    shGoap.Goap.NextIndividualFallbackTime = now + (armorEvadeUrgent ? 10.0f : 38.0f);
                 }
                 TacticalRetreatsCount++;
                 GoapPlansExecutedCount++;
@@ -3853,7 +3860,7 @@ namespace EasyRed2HumanAI
 
             if (isLocalPlayer)
             {
-                try { PlayerController.HintToPlayer(warnMsg, false); } catch { }
+                AiCore.ShowPlayerOrderOrRadioNotification(warnMsg);
             }
             else if (remoteVanillaOwner != null)
             {

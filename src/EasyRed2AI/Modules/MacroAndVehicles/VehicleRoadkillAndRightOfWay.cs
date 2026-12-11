@@ -866,7 +866,7 @@ namespace EasyRed2HumanAI
             vehH.AiVehChecked = true;
             TryEvaluateLoneDriverCombatOrBailout(aiVeh, veh, vehH, now);
 
-            if (VisionConfig.EnableSmartApcDismount.Value)
+            if (ModCompat.IsEnabled(VisionConfig.EnableSmartApcDismount, CompatYieldFlags.SmartApcDismount))
             {
                 if (now >= vehH.NextApcCheckTime)
                 {
@@ -1183,7 +1183,7 @@ namespace EasyRed2HumanAI
                 try
                 {
                     if (!VisionConfig.EnableMod.Value ||
-                        !VisionConfig.EnableSmartApcDismount.Value ||
+                        !ModCompat.IsEnabled(VisionConfig.EnableSmartApcDismount, CompatYieldFlags.SmartApcDismount) ||
                         __instance == null)
                     {
                         return;

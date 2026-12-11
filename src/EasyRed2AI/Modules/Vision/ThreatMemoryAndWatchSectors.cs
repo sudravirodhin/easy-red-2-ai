@@ -2190,6 +2190,19 @@ namespace EasyRed2HumanAI
                 }
             }
 
+            internal static bool EvaluateStationaryWatchDirectionSwitch(
+                float now,
+                float holdUntil,
+                bool hasExistingDir,
+                float angleDeltaDeg,
+                bool isUrgentThreat)
+            {
+                if (!hasExistingDir || isUrgentThreat)
+                    return true;
+
+                return now >= holdUntil && angleDeltaDeg >= 32.0f;
+            }
+
             private static void TryEnqueueAcousticUrgentWake(AiCore.SoldierFastHandles h, SoldierAI ai, float now)
             {
                 if (h == null)
@@ -2263,7 +2276,7 @@ namespace EasyRed2HumanAI
                                 __state.PieHandled = true;
                                 __instance.MoveFPSOptimized(1.0f, __0);
                                 if (AiCore.VecSqrMag(in h.Combat.PointBlankFaceDir) > 0.01f)
-                                    soldier.RotateToward(h.Combat.PointBlankFaceDir, __0 * 2.5f);
+                                    AiCore.RotateSoldierClamped(soldier, h.Combat.PointBlankFaceDir, __0 * 1.8f, 360f);
                                 return false;
                             case 5:
                                 __state.PieHandled = true;
@@ -2348,6 +2361,20 @@ namespace EasyRed2HumanAI
                     Vector3 endpoint = GetCachedMoveEndpoint(h, __instance, soldier, out int nodesCount);
                     float remDistSq = AiCore.IsUnityAlive(h.Tr) ? AiCore.VecDistSq(in endpoint, in myPos) : 100f;
 
+                    // Priority live-grenade sprint escape: bolt upright immediately, overriding CQB walk & stealth crouch.
+                    if (h.MoveOverride.Kind == AiCore.BotMoveOverrideKind.GrenadeReflex &&
+                        now < h.MoveOverride.ExpireTime &&
+                        remDistSq > 1.2f * 1.2f)
+                    {
+                        if (soldier.m_pose != SoldierPose.Idle)
+                            SetBotPose(__instance, soldier, SoldierPose.Idle, true);
+                        soldier.SetGunTriggerPressed(false);
+                        __state.PieHandled = true;
+                        h.Vision.LastMovementRoutineCatchUpMode = 1;
+                        __instance.MoveOptimized(true, __0);
+                        return false;
+                    }
+
                     // Frame-1 Prone-Crawl Recovery: never keep belly-crawling while moving once hands/bandage lock ends.
                     // Lift straight to Idle (or Crouch for short shifts, reloads, repair, stealth, or < 0.8m overhangs).
                     if (soldier.m_pose == SoldierPose.Prone)
@@ -2391,12 +2418,15 @@ namespace EasyRed2HumanAI
                         }
                     }
                     // Frame-1 Rise from Crouch to Upright Sprint when starting or resuming a bound (eliminates 0.8s crouch-waddle lag)
-                    else if (remDistSq > 5.5f * 5.5f &&
+                    else if (remDistSq > 8.0f * 8.0f &&
                              destKind != AiCore.CachedDestKind.VehicleRepair &&
                              !__instance.knifeCharge &&
                              (AiCore.HasPathFast(__instance) || __instance.moveDirectlyToward_end > now) &&
                              now >= h.Stance.StanceDropHoldFireUntil &&
                              now >= h.Stance.NextStandLiftAttemptTime &&
+                             now >= h.Stance.CombatCrouchLockUntil &&
+                             now >= h.Stance.PoseLockUntil &&
+                             now >= h.Combat.NextFriendlyStepAsideTime &&
                              (!AiCore.HasEnemyAndCanFireAtHimFast(__instance) || AiCore.IsChargingFast(h, now)) &&
                              (soldier.m_pose != SoldierPose.Idle || __instance.actualPose != SoldierPose.Idle) &&
                              !AiCore.IsInHandsAnimationFast(soldier, now) &&
@@ -2475,7 +2505,7 @@ namespace EasyRed2HumanAI
                                     if (AiCore.HasEnemyAndCanFireAtHimFast(__instance) && AiCore.GetRawVisibleTargetPtr(__instance) != IntPtr.Zero)
                                         __instance.RotateAndFireToward(pbEnemyPos, __0);
                                     else
-                                        soldier.RotateToward(faceDir, __0 * 2.5f);
+                                        AiCore.RotateSoldierClamped(soldier, faceDir, __0 * 1.8f, 360f);
                                     return false;
                                 }
                             }
@@ -2673,14 +2703,12 @@ namespace EasyRed2HumanAI
                             }
                             else if (now >= h.Vision.StationaryWatch.NextEvalTime)
                             {
-                                h.Vision.StationaryWatch.NextEvalTime = now + 0.18f;
+                                h.Vision.StationaryWatch.NextEvalTime = now + 0.32f;
                                 string obsFac = AiCore.GetCachedFaction(h, now);
                                 Vector3 mSoundPos = AiCore.VecZero;
                                 bool hasMovingAcoustic = !string.IsNullOrEmpty(obsFac) &&
-                                    ((VisionPatches.TryGetNearestCloseAcousticThreat(obsPos, obsFac, now, out mSoundPos, out float mAcousticDist, out _) &&
-                                      mAcousticDist <= 18.0f) ||
-                                     VisionPatches.TryGetNearestEnemyGunfirePosition(obsPos, obsFac, 70.0f, 3.0f, out mSoundPos) ||
-                                     AiCore.TryGetNearestAudibleEnemyVehicle(obsPos, obsFac, 75.0f, now, out mSoundPos, out _, out _, out _));
+                                    VisionPatches.TryGetNearestCloseAcousticThreat(obsPos, obsFac, now, out mSoundPos, out float mAcousticDist, out _) &&
+                                    mAcousticDist <= 14.0f;
                                 if (hasMovingAcoustic)
                                 {
                                     Vector3 toSound = AiCore.Vec3(mSoundPos.x - obsPos.x, 0f, mSoundPos.z - obsPos.z);
@@ -2716,9 +2744,9 @@ namespace EasyRed2HumanAI
 
                             if (hasReflexDir)
                             {
-                                float reflexTurnDt = now < h.Vision.UnderFireUntil ? (__0 * 1.55f) : (__0 * 1.25f);
-                                AiCore.RotateBodyWithoutRaisingGun(soldier, reflexDir, reflexTurnDt);
-                                __instance.moveLookingTarget = true;
+                                bool isUnderFireMoving = now < h.Vision.UnderFireUntil;
+                                float reflexTurnDt = isUnderFireMoving ? (__0 * 1.35f) : __0;
+                                AiCore.RotateBodyWithoutRaisingGun(soldier, reflexDir, reflexTurnDt, isUnderFireMoving ? 290f : 220f);
                                 if (now >= soldier.alertEndTime - 1.0f)
                                     soldier.SetAlertedFor(4.0f);
                                 TryEnqueueAcousticUrgentWake(h, __instance, now);
@@ -2958,10 +2986,28 @@ namespace EasyRed2HumanAI
                             }
                         }
 
-                        float jitter = (AiCore.GetDeterministicHash(ptr, 89) & 15) * 0.005f;
+                        if (hasWatchDir && wState.HasWatchDir && AiCore.VecSqrMag(in wState.WatchDir) > 0.01f)
+                        {
+                            float angleDelta = AiCore.VecAngle(in wState.WatchDir, in watchDir);
+                            if (!EvaluateStationaryWatchDirectionSwitch(now, h.Vision.WatchDirHoldUntil, true, angleDelta, hasActiveWatchContact))
+                            {
+                                watchDir = wState.WatchDir;
+                            }
+                            else
+                            {
+                                h.Vision.WatchDirHoldUntil = now + (hasActiveWatchContact ? 0.85f : 1.65f);
+                            }
+                        }
+                        else if (hasWatchDir)
+                        {
+                            h.Vision.WatchDirHoldUntil = now + (hasActiveWatchContact ? 0.85f : 1.65f);
+                        }
+
+                        float jitter = (AiCore.GetDeterministicHash(ptr, 89) & 15) * 0.01f;
+                        float watchEvalInterval = (now < h.Vision.UnderFireUntil || hasActiveWatchContact) ? 0.28f : 0.55f;
                         h.Vision.StationaryWatch = new StationaryWatchState
                         {
-                            NextEvalTime = now + 0.22f + jitter,
+                            NextEvalTime = now + watchEvalInterval + jitter,
                             HasWatchDir = hasWatchDir,
                             WatchDir = watchDir
                         };
@@ -2970,7 +3016,9 @@ namespace EasyRed2HumanAI
                     if (hasWatchDir)
                     {
                         float angle = AiCore.HorizontalAngleToDirection(soldier, watchDir);
-                        float turnDt = now < h.Vision.UnderFireUntil ? (__0 * 1.45f) : __0;
+                        bool underFireWatch = now < h.Vision.UnderFireUntil;
+                        float turnDt = underFireWatch ? (__0 * 1.35f) : __0;
+                        float maxWatchDegPerSec = underFireWatch ? 290f : 210f;
                         if (h.Vision.IsTurningToWatchSector)
                         {
                             if (angle <= 4.0f)
@@ -2979,14 +3027,14 @@ namespace EasyRed2HumanAI
                             }
                             else
                             {
-                                AiCore.RotateBodyWithoutRaisingGun(soldier, watchDir, turnDt);
+                                AiCore.RotateBodyWithoutRaisingGun(soldier, watchDir, turnDt, maxWatchDegPerSec);
                             }
                         }
                         else if (angle > 14.0f)
                         {
                             h.Vision.IsTurningToWatchSector = true;
                             ThreatSectorOrientationsCount++;
-                            AiCore.RotateBodyWithoutRaisingGun(soldier, watchDir, turnDt);
+                            AiCore.RotateBodyWithoutRaisingGun(soldier, watchDir, turnDt, maxWatchDegPerSec);
                         }
                     }
                 }

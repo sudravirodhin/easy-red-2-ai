@@ -3021,6 +3021,7 @@ namespace EasyRed2HumanAI
             public bool IsMachineGunner;
             public bool IsAntiTank;
             public bool IsSniper;
+            public bool IsUsingBipod;
         }
 
         private static void RefreshSoldierRoleTagsIfNeeded(Soldier u, SoldierFastHandles h, float now)
@@ -3322,7 +3323,8 @@ namespace EasyRed2HumanAI
                                 HasHeadgear = u.hasHeadgear,
                                 IsMachineGunner = uHandles.Combat.CachedIsMachineGunner,
                                 IsAntiTank = uHandles.Combat.CachedHasUsableAt,
-                                IsSniper = uHandles.Combat.CachedIsSniper
+                                IsSniper = uHandles.Combat.CachedIsSniper,
+                                IsUsingBipod = !isOnVeh && UsingBipodFast(u)
                             };
                             addedUnits++;
                         }
@@ -3525,7 +3527,8 @@ namespace EasyRed2HumanAI
                             HasHeadgear = u.hasHeadgear,
                             IsMachineGunner = dh.Combat.CachedIsMachineGunner,
                             IsAntiTank = dh.Combat.CachedHasUsableAt,
-                            IsSniper = dh.Combat.CachedIsSniper
+                            IsSniper = dh.Combat.CachedIsSniper,
+                            IsUsingBipod = !u.IsOnVehicle() && UsingBipodFast(u)
                         };
                     }
                 }

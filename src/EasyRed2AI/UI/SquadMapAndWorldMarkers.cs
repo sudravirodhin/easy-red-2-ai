@@ -2816,6 +2816,54 @@ namespace EasyRed2HumanAI
             GUI.Label(new Rect(x - 2f, y - 2f, w + 4f, 19f), text);
         }
 
+        private static Vector2 AdjustMapBadgeForPlayerClearance(Vector2 centerLocal, bool hasPlayerLocal, Vector2 playerLocal, Rect localBounds)
+        {
+            if (!hasPlayerLocal)
+                return centerLocal;
+
+            Vector2 diff = centerLocal - playerLocal;
+            if (diff.sqrMagnitude >= 26f * 26f)
+                return centerLocal;
+
+            float shiftedY = centerLocal.y >= playerLocal.y
+                ? playerLocal.y + 26f
+                : playerLocal.y - 34f;
+            centerLocal.y = Mathf.Clamp(shiftedY, localBounds.yMin + 4f, Mathf.Max(localBounds.yMin + 4f, localBounds.yMax - 20f));
+            return centerLocal;
+        }
+
+        private static void DrawLocalPlayerMapLocator(Vector2 playerLocal, Vector2 fwdLocal, Rect localBounds)
+        {
+            if (!localBounds.Contains(playerLocal))
+                return;
+
+            const int segments = 12;
+            const float radius = 11.5f;
+            const float step = (Mathf.PI * 2f) / segments;
+            Color ringHalo = new Color(0.05f, 0.06f, 0.08f, 0.92f);
+            Color ringCore = new Color(1.0f, 0.90f, 0.24f, 0.98f);
+            for (int i = 0; i < segments; i++)
+            {
+                float a0 = i * step;
+                float a1 = (i + 1) * step;
+                Vector2 c0 = playerLocal + new Vector2(Mathf.Cos(a0), Mathf.Sin(a0)) * radius;
+                Vector2 c1 = playerLocal + new Vector2(Mathf.Cos(a1), Mathf.Sin(a1)) * radius;
+                if (ClipSegmentToRect(ref c0, ref c1, localBounds))
+                {
+                    DrawScreenLine(c0, c1, 3.4f, ringHalo);
+                    DrawScreenLine(c0, c1, 1.8f, ringCore);
+                }
+            }
+
+            Vector2 normFwd = fwdLocal.sqrMagnitude > 1e-4f ? fwdLocal.normalized : new Vector2(0f, -1f);
+            DrawMapArrowHead(playerLocal + normFwd * 13.5f, normFwd, localBounds, 2.2f, 8.5f, new Color(1.0f, 0.90f, 0.24f, 1.0f));
+
+            GUI.color = ringHalo;
+            GUI.DrawTexture(new Rect(playerLocal.x - 3f, playerLocal.y - 3f, 6f, 6f), Texture2D.whiteTexture);
+            GUI.color = ringCore;
+            GUI.DrawTexture(new Rect(playerLocal.x - 2f, playerLocal.y - 2f, 4f, 4f), Texture2D.whiteTexture);
+        }
+
         private static void DrawMapAlertGlyph(Vector2 centerLocal, Rect localBounds, string glyph, Color badgeColor, float boxSize)
         {
             if (string.IsNullOrEmpty(glyph) || !localBounds.Contains(centerLocal))
@@ -3504,6 +3552,27 @@ namespace EasyRed2HumanAI
                         lbl.wordWrap = false;
                     }
 
+                    bool hasPlayerLocal = false;
+                    Vector2 playerLocal = default;
+                    Vector2 playerFwdLocal = new Vector2(0f, -1f);
+                    if (playerAlive && AiCore.IsUnityAlive(lpSol.transform))
+                    {
+                        Vector3 lpWorldPos = lpSol.transform.position;
+                        if (TryProjectWorldPosToActiveMap(useTopoMap, mm, topoContentRt, topoUiCam, topoMapRect, lpWorldPos, uiScale, out Vector2 lpGui))
+                        {
+                            playerLocal = lpGui - clipOrigin;
+                            hasPlayerLocal = localBounds.Contains(playerLocal);
+                            if (hasPlayerLocal && TryProjectWorldPosToActiveMap(useTopoMap, mm, topoContentRt, topoUiCam, topoMapRect, lpWorldPos + lpSol.transform.forward * 15f, uiScale, out Vector2 lpFwdGui))
+                            {
+                                Vector2 fwdDelta = lpFwdGui - lpGui;
+                                if (fwdDelta.sqrMagnitude > 1.0f)
+                                    playerFwdLocal = fwdDelta.normalized;
+                            }
+                        }
+                    }
+
+                    float underAlpha = isZoomedIn ? 0.88f : 0.76f;
+
                     // Underlayer 1: Front Line Seam (#1/#3 curved crimson frontline with enemy-facing ticks)
                     bool hasFront = snap.HasFrontLine;
                     float fx0 = snap.FrontX0, fz0 = snap.FrontZ0, fx1 = snap.FrontX1, fz1 = snap.FrontZ1, fdx = snap.FrontDirX, fdz = snap.FrontDirZ;
@@ -3522,11 +3591,13 @@ namespace EasyRed2HumanAI
                     }
                     if (hasFront)
                     {
-                        DrawToothedTacticalLine(useTopoMap, mm, topoContentRt, topoUiCam, topoMapRect, uiScale, clipOrigin, localBounds, fx0, fz0, fx1, fz1, fdx, fdz, isZoomedIn, HqColFrontLine, dashed: false);
+                        Color softFront = new Color(HqColFrontLine.r, HqColFrontLine.g, HqColFrontLine.b, HqColFrontLine.a * underAlpha);
+                        DrawToothedTacticalLine(useTopoMap, mm, topoContentRt, topoUiCam, topoMapRect, uiScale, clipOrigin, localBounds, fx0, fz0, fx1, fz1, fdx, fdz, isZoomedIn, softFront, dashed: false);
                     }
                     if (snap.HasDefLine)
                     {
-                        Color defCol = snap.DefBreached ? HqColDefLineBreached : HqColDefLine;
+                        Color baseDefCol = snap.DefBreached ? HqColDefLineBreached : HqColDefLine;
+                        Color defCol = new Color(baseDefCol.r, baseDefCol.g, baseDefCol.b, baseDefCol.a * underAlpha);
                         DrawToothedTacticalLine(useTopoMap, mm, topoContentRt, topoUiCam, topoMapRect, uiScale, clipOrigin, localBounds, snap.DefX0, snap.DefZ0, snap.DefX1, snap.DefZ1, snap.DefDirX, snap.DefDirZ, isZoomedIn, defCol, dashed: snap.DefBreached);
                     }
 
@@ -3555,6 +3626,7 @@ namespace EasyRed2HumanAI
 
                             if (z.Kind == HqMapZoneKind.ArtilleryBarrage)
                             {
+                                Color softArty = new Color(HqColArtyZone.r, HqColArtyZone.g, HqColArtyZone.b, HqColArtyZone.a * underAlpha);
                                 bool insideFull =
                                     zLocal.x - screenRad >= localBounds.xMin &&
                                     zLocal.x + screenRad <= localBounds.xMax &&
@@ -3562,21 +3634,29 @@ namespace EasyRed2HumanAI
                                     zLocal.y + screenRad <= localBounds.yMax;
                                 if (insideFull)
                                 {
-                                    DrawMapAtlasSprite(iconTexs, zLocal, sizePx, 0f, TexIdxDangerHatched, HqColArtyZone);
-                                    DrawMapAtlasSprite(iconTexs, zLocal, sizePx, 90f, TexIdxDangerHatched, HqColArtyZone);
+                                    DrawMapAtlasSprite(iconTexs, zLocal, sizePx, 0f, TexIdxDangerHatched, softArty);
+                                    DrawMapAtlasSprite(iconTexs, zLocal, sizePx, 90f, TexIdxDangerHatched, softArty);
                                 }
                                 if (isZoomedIn && localBounds.Contains(zLocal))
-                                    DrawMapBadge(new Vector2(zLocal.x, zLocal.y - screenRad * 0.25f), localBounds, "ARTY", HqColArtyZone, 42f);
+                                {
+                                    Vector2 artyBadgePos = AdjustMapBadgeForPlayerClearance(new Vector2(zLocal.x, zLocal.y - screenRad * 0.25f), hasPlayerLocal, playerLocal, localBounds);
+                                    DrawMapBadge(artyBadgePos, localBounds, "ARTY", HqColArtyZone, 42f);
+                                }
                             }
                             else if (z.Kind == HqMapZoneKind.DangerHotspot)
                             {
-                                DrawMapAtlasSprite(iconTexs, zLocal, sizePx, 0f, TexIdxDangerHatched, HqColDangerZone);
+                                Color softDanger = new Color(HqColDangerZone.r, HqColDangerZone.g, HqColDangerZone.b, HqColDangerZone.a * underAlpha);
+                                DrawMapAtlasSprite(iconTexs, zLocal, sizePx, 0f, TexIdxDangerHatched, softDanger);
                             }
                             else
                             {
-                                DrawMapAtlasSprite(iconTexs, zLocal, sizePx, 0f, TexIdxDashedCircle, HqColSmokeZone);
+                                Color softSmoke = new Color(HqColSmokeZone.r, HqColSmokeZone.g, HqColSmokeZone.b, HqColSmokeZone.a * underAlpha);
+                                DrawMapAtlasSprite(iconTexs, zLocal, sizePx, 0f, TexIdxDashedCircle, softSmoke);
                                 if (isZoomedIn && localBounds.Contains(zLocal))
-                                    DrawMapBadge(new Vector2(zLocal.x, zLocal.y - screenRad * 0.25f), localBounds, "SMK", HqColSmokeZone, 38f);
+                                {
+                                    Vector2 smkBadgePos = AdjustMapBadgeForPlayerClearance(new Vector2(zLocal.x, zLocal.y - screenRad * 0.25f), hasPlayerLocal, playerLocal, localBounds);
+                                    DrawMapBadge(smkBadgePos, localBounds, "SMK", HqColSmokeZone, 38f);
+                                }
                             }
                         }
                     }
@@ -3646,11 +3726,15 @@ namespace EasyRed2HumanAI
                                         DrawMapAtlasSprite(iconTexs, localFrom, 18f, 0f, TexIdxInfantryBox, roleCol);
                                 }
 
-                                string roleWord = GetHqRoleBadge(mc.Role);
-                                string badge = mc.MemberCount >= 2
-                                    ? $"{mc.MemberCount}x {roleWord}"
-                                    : roleWord;
-                                DrawMapBadge(new Vector2(localFrom.x, localFrom.y + 11f), localBounds, badge, roleCol, mc.MemberCount >= 2 ? 58f : 48f);
+                                if (mc.MemberCount >= 2 || mc.HasPinned)
+                                {
+                                    string roleWord = GetHqRoleBadge(mc.Role);
+                                    string badge = mc.MemberCount >= 2
+                                        ? $"{mc.MemberCount}x {roleWord}"
+                                        : roleWord;
+                                    Vector2 badgePos = AdjustMapBadgeForPlayerClearance(new Vector2(localFrom.x, localFrom.y + 11f), hasPlayerLocal, playerLocal, localBounds);
+                                    DrawMapBadge(badgePos, localBounds, badge, roleCol, mc.MemberCount >= 2 ? 58f : 48f);
+                                }
                                 if (mc.HasPinned)
                                     DrawMapAlertGlyph(new Vector2(localFrom.x + 11f, localFrom.y - 11f), localBounds, "!", HqColPinnedAlert, 14f);
                             }
@@ -3705,12 +3789,16 @@ namespace EasyRed2HumanAI
                                 string badge = !string.IsNullOrEmpty(e.Callsign)
                                     ? $"{e.Callsign}:{roleWord}"
                                     : roleWord;
-                                DrawMapBadge(new Vector2(localFrom.x, localFrom.y + 10f), localBounds, badge, roleCol, badge.Length > 7 ? 74f : 52f);
+                                Vector2 badgePos = AdjustMapBadgeForPlayerClearance(new Vector2(localFrom.x, localFrom.y + 10f), hasPlayerLocal, playerLocal, localBounds);
+                                DrawMapBadge(badgePos, localBounds, badge, roleCol, badge.Length > 7 ? 74f : 52f);
                                 if (e.IsPinned)
                                     DrawMapAlertGlyph(new Vector2(localFrom.x + 11f, localFrom.y - 11f), localBounds, "!", HqColPinnedAlert, 14f);
                             }
                         }
                     }
+
+                    if (hasPlayerLocal)
+                        DrawLocalPlayerMapLocator(playerLocal, playerFwdLocal, localBounds);
 
                     if (lbl != null)
                     {

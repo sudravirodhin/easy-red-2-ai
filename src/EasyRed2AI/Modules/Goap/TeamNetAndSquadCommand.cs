@@ -1031,13 +1031,9 @@ namespace EasyRed2HumanAI
                     if (dSq <= warnR * warnR && now >= _nextLocalArtyWarnToastTime)
                     {
                         _nextLocalArtyWarnToastTime = now + 10.0f;
-                        try
-                        {
-                            PlayerController.HintToPlayer(
-                                $"HQ Radio: DANGER CLOSE \u2014 Friendly artillery inbound ({Mathf.RoundToInt(Mathf.Sqrt(dSq))}m), clear area!",
-                                false);
-                        }
-                        catch { }
+                        AiCore.ShowPlayerOrderOrRadioNotification(
+                            $"HQ Radio: DANGER CLOSE \u2014 Friendly artillery inbound ({Mathf.RoundToInt(Mathf.Sqrt(dSq))}m), clear area!",
+                            isUrgentDanger: true);
                         break;
                     }
                 }
@@ -2609,6 +2605,64 @@ namespace EasyRed2HumanAI
                         if (board.SuppressHoldUntil < now + 1.5f)
                             board.SuppressHoldUntil = now + 1.5f;
                     }
+                }
+            }
+
+            if (!board.ThreatIsArmor && !string.IsNullOrEmpty(leaderFac))
+            {
+                RefreshCombinedArmsIntelIfNeeded();
+                int gvCount = _activeGroundVehicles.Count;
+                float bestArmorSq = 65.0f * 65.0f;
+                int bestGvIdx = -1;
+                for (int gi = 0; gi < gvCount; gi++)
+                {
+                    ActiveGroundVehicleInfo gv = _activeGroundVehicles[gi];
+                    if (!gv.IsCombatArmored ||
+                        gv.VehPtr == IntPtr.Zero ||
+                        !AiCore.IsUnityAlive(gv.Veh) ||
+                        AiCore.AreSameSideFactions(leaderFac, gv.Faction))
+                    {
+                        continue;
+                    }
+
+                    float dSq = AiCore.VecDistSq(in gv.Position, in sqCenter);
+                    if (dSq > bestArmorSq)
+                        continue;
+
+                    bool memberSpotted = false;
+                    if (units != null)
+                    {
+                        int uc = units.Count;
+                        for (int ui = 0; ui < uc; ui++)
+                        {
+                            Soldier su = units[ui];
+                            if (AiCore.IsUnityAlive(su) &&
+                                AiCore.TryGetSoldierHandles(su.Pointer, out AiCore.SoldierFastHandles suH) &&
+                                suH != null &&
+                                suH.Combat.LastSeenEnemyArmorPtr == gv.VehPtr &&
+                                now < suH.Combat.LastSeenEnemyArmorUntil)
+                            {
+                                memberSpotted = true;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (memberSpotted || dSq <= 42.0f * 42.0f || IsTankThreateningPosition(gv.Veh, sqCenter, 65.0f))
+                    {
+                        bestArmorSq = dSq;
+                        bestGvIdx = gi;
+                    }
+                }
+
+                if (bestGvIdx >= 0)
+                {
+                    ActiveGroundVehicleInfo armorInfo = _activeGroundVehicles[bestGvIdx];
+                    board.HasActiveThreat = true;
+                    board.ThreatIsArmor = true;
+                    if (AiCore.IsValidAliveSpottable(armorInfo.Spottable))
+                        board.PrimaryTarget = armorInfo.Spottable;
+                    board.ThreatPosition = armorInfo.Position;
                 }
             }
 
@@ -4505,6 +4559,7 @@ namespace EasyRed2HumanAI
                         try
                         {
                             bestHammerSq.AttackFromSide(flankDir, threatPos, 20.0f);
+                            bestHammerSq.timed_order_end = Mathf.Max(bestHammerSq.timed_order_end, now + 22.0f);
                             issuedSquadCoverOrderThisTick = true;
                         }
                         catch { }
@@ -4585,6 +4640,7 @@ namespace EasyRed2HumanAI
                         try
                         {
                             bestHammerSq.AttackFromSide(flankDir, threatPos, 20.0f);
+                            bestHammerSq.timed_order_end = Mathf.Max(bestHammerSq.timed_order_end, now + 22.0f);
                             issuedSquadCoverOrderThisTick = true;
                         }
                         catch { }
@@ -4669,6 +4725,7 @@ namespace EasyRed2HumanAI
                     try
                     {
                         sq.AttackFromSide(pincerFlankDir, taskPos, 22.0f);
+                        sq.timed_order_end = Mathf.Max(sq.timed_order_end, now + 22.0f);
                         issuedSquadCoverOrderThisTick = true;
                     }
                     catch { }

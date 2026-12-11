@@ -858,6 +858,11 @@ namespace EasyRed2HumanAI
             bool gunEmpty = AiCore.IsHeldGunEmptyOrReloading(soldier, heldGun);
             AiCore.GetCachedInventoryFlags(h, now, heldGun, out bool hasBandage, out bool hasSmoke, out bool hasFrag, out bool hasUsableArms);
             bool hasAtCap = VeteranAndTacticsPatches.HasUsableAntiTankCapability(soldier);
+            bool recentCloseEnemyArmor = !hasAtCap &&
+                                         now < h.Combat.LastSeenEnemyArmorUntil &&
+                                         h.Combat.LastSeenEnemyArmorPtr != IntPtr.Zero &&
+                                         AiCore.VecDistSq(in myPos, in h.Combat.LastSeenEnemyArmorPos) <= 58.0f * 58.0f;
+            isEvadingArmor = isEvadingArmor || recentCloseEnemyArmor;
 
             // Platform-relative CanHarm: rifleman targeting heavy tank gets CanHarm = 0!
             float canHarm = 0f;
@@ -3513,7 +3518,7 @@ namespace EasyRed2HumanAI
         {
             resolvedThreatDir = Vector3.zero;
             rearWallPoint = Vector3.zero;
-            if (!VisionConfig.EnableSmartWallSideCover.Value || s == null)
+            if (!VisionConfig.EnableSmartWallSideCover.Value || s == null || (h != null && now < h.Stance.WallSideReprobeCooldownUntil))
                 return false;
 
             const float WallThreatMaxRange = 140.0f;
@@ -3971,7 +3976,11 @@ namespace EasyRed2HumanAI
             }
 
             if (h != null)
-                h.Stance.LastWallSideCheckTime = 0f;
+            {
+                h.Stance.LastWallSideCheckTime = now;
+                h.Stance.WallSideReprobeCooldownUntil = now + 5.5f;
+                h.Stance.LocalCoverProtectedUntil = AiCore.Max(h.Stance.LocalCoverProtectedUntil, now + 7.5f);
+            }
         }
 
         internal static void EmergentRunSmoke(SoldierAI ai, Soldier s, Squad sq, IntPtr ptr, AiCore.SoldierFastHandles h, ref SquadBlackboard b, ref BotGoapPlan p, float supp, float dist, Vector3 pos, float now)

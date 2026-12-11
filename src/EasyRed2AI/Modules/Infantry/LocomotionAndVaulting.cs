@@ -277,7 +277,7 @@ namespace EasyRed2HumanAI
                         return false;
                     }
 
-                    if (!VisionConfig.EnableBoundingOverwatch.Value)
+                    if (!ModCompat.IsEnabled(VisionConfig.EnableBoundingOverwatch, CompatYieldFlags.BoundingOverwatch))
                         return true;
 
                     Vector3 orderAnchor = AiCore.GetMoveDestinationFast(__instance);

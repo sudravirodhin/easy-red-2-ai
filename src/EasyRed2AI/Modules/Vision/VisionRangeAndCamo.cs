@@ -1116,23 +1116,37 @@ namespace EasyRed2HumanAI
             }
 
             float now = Time.time;
-            // Also catch sustained full-auto fire if trigger is currently depressed
             if (s.pressTriggerRequest)
-            {
                 h.Vision.LastFiredTime = now;
-                return VisionConfig.FiringSightRangeBonus.Value;
-            }
 
             float firedAt = h.Vision.LastFiredTime;
-            if (firedAt > 0f)
-            {
-                float elapsed = now - firedAt;
-                if (elapsed >= 0f && elapsed < duration)
-                {
-                    float t = 1.0f - (elapsed / duration);
-                    return VisionConfig.FiringSightRangeBonus.Value * t;
-                }
-            }
+            float elapsed = firedAt > 0f ? (now - firedAt) : 999f;
+            return ComputeFiringRevealVisibilityBonus(
+                VisionConfig.FiringSightRangeBonus.Value,
+                duration,
+                elapsed,
+                s.pressTriggerRequest,
+                AiCore.UsingBipodFast(s),
+                s.hasMg || h.Combat.CachedIsMachineGunner);
+        }
+
+        internal static float ComputeFiringRevealVisibilityBonus(
+            float baseBonus,
+            float duration,
+            float elapsed,
+            bool triggerPressed,
+            bool isUsingBipod,
+            bool isMachineGunner)
+        {
+            if (duration <= 0f)
+                return 0f;
+
+            float effDuration = isUsingBipod ? duration * 1.65f : duration;
+            float effBonus = isUsingBipod ? (baseBonus + (isMachineGunner ? 45.0f : 25.0f)) : baseBonus;
+            if (triggerPressed)
+                return effBonus;
+            if (elapsed >= 0f && elapsed < effDuration)
+                return effBonus * (1.0f - (elapsed / effDuration));
             return 0f;
         }
 
@@ -1382,7 +1396,10 @@ namespace EasyRed2HumanAI
                 float night01 = (VisionConfig.EnableRealisticNightDarkness != null && VisionConfig.EnableRealisticNightDarkness.Value)
                     ? AiCore.NightDarkness01
                     : 0f;
-                float sinceShot = h.Vision.LastFiredTime > 0f ? (now - h.Vision.LastFiredTime) : 999f;
+                float rawSinceShot = h.Vision.LastFiredTime > 0f ? (now - h.Vision.LastFiredTime) : 999f;
+                float sinceShot = (AiCore.UsingBipodFast(s) && rawSinceShot <= 2.6f)
+                    ? rawSinceShot * (1.85f / 2.6f)
+                    : rawSinceShot;
                 float firingBonus = night01 > 0.05f ? 0f : GetFiringVisibilityBonus(s);
 
                 return ComputeEffectiveSoldierSightRange(

@@ -17,6 +17,7 @@ namespace EasyRed2HumanAI
     [BepInDependency("2ndarium.Rescue.System", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("com.stixsworldhd.easyred2.ungodlyballistics", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("er2realismfixesnoverhaul", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("ca.antoi.er2.tacticalai", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("AdvancedCombatMovement", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("com.stixsworldhd.easyred2.ungodlyai", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("drax.ER2_GunplayOverhaul", BepInDependency.DependencyFlags.SoftDependency)]
@@ -52,7 +53,7 @@ namespace EasyRed2HumanAI
     {
         public const string PluginGuid = "com.antigravity.easyred2.humanai";
         public const string PluginName = "Easy Red 2 - Battle Hardened";
-        public const string PluginVersion = "1.1.10";
+        public const string PluginVersion = "1.1.11";
         public const string DisplayVersion = PluginVersion;
 
         internal static Plugin Instance;

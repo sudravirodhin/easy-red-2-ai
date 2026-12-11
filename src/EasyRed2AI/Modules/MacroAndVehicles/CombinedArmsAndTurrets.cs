@@ -63,6 +63,7 @@ namespace EasyRed2HumanAI
         {
             public IntPtr VehPtr;
             public Vehicle Veh;
+            public Spottable Spottable;
             public string Faction;
             public Vector3 Position;
             public Vector3 Forward;
@@ -71,6 +72,8 @@ namespace EasyRed2HumanAI
             public float HalfLength;
             public float SpeedMs;
             public bool IsTank;
+            public bool IsCombatArmored;
+            public bool HasMainTurret;
             public bool IsPlayerInsideOrDriving;
             public bool IsStoppedOrShooting;
         }
@@ -445,11 +448,16 @@ namespace EasyRed2HumanAI
                             float spd = AiCore.Abs(mv.GetCurrentSpeed());
                             IntPtr vPtr = v.Pointer;
                             Vector3 tDest = _claimedVehicleDestinations.TryGetValue(vPtr, out Vector3 cd) ? cd : vPos;
+                            bool isTank = !ReferenceEquals(v.TryCast<VehicleTank>(), null);
+                            bool hasMainTurret = AiCore.IsUnityAlive(v.GetMainTurret(false));
+                            bool isCombatArmored = v.CanFight() && (isTank || (!v.IsTransportVehicle() && GetVehicleMaxHullArmorMm(v) >= 12.0f));
+                            Spottable vSpot = AiCore.GetCachedSpottable(vh) ?? v.Cast<Spottable>();
 
                             _activeGroundVehicles.Add(new ActiveGroundVehicleInfo
                             {
                                 VehPtr = vPtr,
                                 Veh = v,
+                                Spottable = vSpot,
                                 Faction = vf,
                                 Position = vPos,
                                 Forward = vFwd,
@@ -457,7 +465,9 @@ namespace EasyRed2HumanAI
                                 HalfWidth = extX,
                                 HalfLength = extY,
                                 SpeedMs = spd,
-                                IsTank = !ReferenceEquals(v.TryCast<VehicleTank>(), null),
+                                IsTank = isTank,
+                                IsCombatArmored = isCombatArmored,
+                                HasMainTurret = hasMainTurret,
                                 IsPlayerInsideOrDriving = AiCore.IsAnyHumanPlayerInsideVehicle(v) || AiCore.IsAnyHumanPlayerDriving(v),
                                 IsStoppedOrShooting = spd < 1.15f
                             });
@@ -543,6 +553,7 @@ namespace EasyRed2HumanAI
                 Soldier primaryFoot = null;
                 Vector3 primaryFootPos = sqPos;
                 bool hasPrimaryFoot = false;
+                int primaryFootRank = 0;
                 Soldier secondaryFoot = null;
                 bool hasSecondaryFoot = false;
                 bool anyUnitSpottedOrFiring = false;
@@ -559,26 +570,44 @@ namespace EasyRed2HumanAI
                     if (!AiCore.IsUnityAlive(u))
                         continue;
 
-                    if (uSnap.IsSpotted || VisionPatches.HasFiredRecently(u, 3.5f))
+                    bool uFired = VisionPatches.HasFiredRecently(u, uSnap.IsUsingBipod ? 6.5f : 3.5f);
+                    if (uSnap.IsSpotted || uFired)
                         anyUnitSpottedOrFiring = true;
 
                     if (!uSnap.IsOnVehicle)
                     {
+                        int rank = 1;
+                        if ((uSnap.IsUsingBipod || uSnap.IsMachineGunner || u.hasMg) && uFired)
+                            rank = 5;
+                        else if (uSnap.IsUsingBipod)
+                            rank = 4;
+                        else if (u.hasMg || u.isAtUnit || uSnap.IsMachineGunner || uSnap.IsAntiTank)
+                            rank = 3;
+                        else if (u.m_pose == SoldierPose.Idle || uSnap.IsSpotted || uFired)
+                            rank = 2;
+
                         if (!hasPrimaryFoot)
                         {
                             primaryFoot = u;
                             primaryFootPos = uSnap.Pos;
+                            primaryFootRank = rank;
                             hasPrimaryFoot = true;
+                        }
+                        else if (rank > primaryFootRank)
+                        {
+                            if (!hasSecondaryFoot && !ReferenceEquals(primaryFoot, null))
+                            {
+                                secondaryFoot = primaryFoot;
+                                hasSecondaryFoot = true;
+                            }
+                            primaryFoot = u;
+                            primaryFootPos = uSnap.Pos;
+                            primaryFootRank = rank;
                         }
                         else if (!hasSecondaryFoot)
                         {
                             secondaryFoot = u;
                             hasSecondaryFoot = true;
-                        }
-                        else if (u.hasMg || u.isAtUnit || u.m_pose == SoldierPose.Idle)
-                        {
-                            primaryFoot = u;
-                            primaryFootPos = uSnap.Pos;
                         }
                     }
                 }
@@ -667,38 +696,60 @@ namespace EasyRed2HumanAI
 
             Vector3 targetPos = target.GetCenterOfUnit();
             float dist = Vector3.Distance(originPos, targetPos);
-            float score = -(dist * 0.12f);
+            bool isVeh = target.IsWheeledVehicleOrTank();
+            bool targetHasMainTurret = false;
+            bool targetIsAt = false;
+            bool targetIsEmplacedFiringMg = false;
+            bool isPinPoint = false;
+            bool isMarked = false;
+            bool isHalfMarked = false;
+            bool isEngagingFriendlies = false;
 
-            if (target.IsWheeledVehicleOrTank())
+            if (isVeh)
             {
-                score += hasHeavyGun ? 52.0f : 24.0f;
                 Vehicle v = target.TryCast<Vehicle>();
                 if (v != null)
                 {
+                    targetHasMainTurret = AiCore.IsUnityAlive(v.GetMainTurret(false));
                     Squad vSq = v.GetSquadInside();
                     if (vSq != null)
                     {
-                        if (vSq.isMarkedPinPoint) score += 55.0f;
-                        else if (vSq.isMarked) score += 45.0f;
-                        else if (vSq.isHalfMarked) score += 28.0f;
-                        if (vSq.IsEnemyAwareOfThisSquad) score += 20.0f;
+                        isPinPoint = vSq.isMarkedPinPoint;
+                        isMarked = vSq.isMarked;
+                        isHalfMarked = vSq.isHalfMarked;
+                        isEngagingFriendlies = vSq.IsEnemyAwareOfThisSquad;
                     }
                 }
             }
             else
             {
-                score += 10.0f;
                 Soldier s = target.TryCast<Soldier>();
-                if (s != null && s.joinedSquad != null)
+                if (s != null)
                 {
-                    Squad sq = s.joinedSquad;
-                    if (sq.isMarkedPinPoint) score += 55.0f;
-                    else if (sq.isMarked) score += 45.0f;
-                    else if (sq.isHalfMarked) score += 28.0f;
-                    if (sq.IsEnemyAwareOfThisSquad) score += 24.0f;
+                    if (AiCore.TryGetSoldierHandles(s.Pointer, out AiCore.SoldierFastHandles sh) && sh != null)
+                    {
+                        targetIsAt = sh.Combat.CachedHasUsableAt;
+                        targetIsEmplacedFiringMg = AiCore.UsingBipodFast(s) &&
+                                                   (s.hasMg || sh.Combat.CachedIsMachineGunner) &&
+                                                   VisionPatches.HasFiredRecently(s, 6.5f);
+                    }
+                    else
+                    {
+                        targetIsAt = s.isAtUnit;
+                    }
+
+                    if (s.joinedSquad != null)
+                    {
+                        Squad sq = s.joinedSquad;
+                        isPinPoint = sq.isMarkedPinPoint;
+                        isMarked = sq.isMarked;
+                        isHalfMarked = sq.isHalfMarked;
+                        isEngagingFriendlies = sq.IsEnemyAwareOfThisSquad;
+                    }
                 }
             }
 
+            bool nearRadio = false;
             for (int r = 0; r < _activeRadioRequests.Count; r++)
             {
                 ActiveRadioSupportInfo req = _activeRadioRequests[r];
@@ -706,12 +757,23 @@ namespace EasyRed2HumanAI
                     AiCore.AreSameSideFactions(req.Faction, myFaction) &&
                     (req.Position - targetPos).sqrMagnitude <= 85.0f * 85.0f)
                 {
-                    score += 50.0f;
+                    nearRadio = true;
                     break;
                 }
             }
 
-            return score;
+            return ComputeTurretTargetPriorityScore(
+                distMeters: dist,
+                hasHeavyGun: hasHeavyGun,
+                isVehicle: isVeh,
+                targetHasMainTurret: targetHasMainTurret,
+                targetIsAntiTank: targetIsAt,
+                targetIsEmplacedFiringMg: targetIsEmplacedFiringMg,
+                isPinPoint: isPinPoint,
+                isMarked: isMarked,
+                isHalfMarked: isHalfMarked,
+                nearRadio: nearRadio,
+                isEngagingFriendlies: isEngagingFriendlies);
         }
 
         internal static int SelectNextMgSweepClusterIndex(int eligibleCount, int prevCursor)
@@ -847,6 +909,58 @@ namespace EasyRed2HumanAI
             // RadioRequest fire missions (FindBestArtilleryRequest) so AiArtilleryFactionCooldownSeconds
             // and external artillery cooldown mods (e.g. ER2 Artillery System Cooldown) are respected.
             return !isIndirectOrArty || canDirectlySee;
+        }
+
+        internal static float ComputeTurretTargetPriorityScore(
+            float distMeters,
+            bool hasHeavyGun,
+            bool isVehicle,
+            bool targetHasMainTurret,
+            bool targetIsAntiTank,
+            bool targetIsEmplacedFiringMg,
+            bool isPinPoint,
+            bool isMarked,
+            bool isHalfMarked,
+            bool nearRadio,
+            bool isEngagingFriendlies,
+            float clusterUnitBonus = 0f)
+        {
+            float distPenalty = distMeters <= 120.0f
+                ? (distMeters * 0.14f)
+                : (16.8f + (distMeters - 120.0f) * 0.26f);
+
+            float score = clusterUnitBonus - distPenalty;
+            if (isVehicle)
+            {
+                score += hasHeavyGun ? 48.0f : 18.0f;
+                if (hasHeavyGun && targetHasMainTurret)
+                    score += Mathf.Lerp(95.0f, 0f, Mathf.Clamp01((distMeters - 45.0f) / 115.0f));
+                else
+                    score += Mathf.Lerp(45.0f, 0f, Mathf.Clamp01((distMeters - 35.0f) / 85.0f));
+            }
+            else
+            {
+                score += 10.0f;
+                if (targetIsAntiTank && distMeters <= 75.0f)
+                    score += Mathf.Lerp(78.0f, 18.0f, Mathf.Clamp01((distMeters - 18.0f) / 57.0f));
+                else if (distMeters <= 45.0f)
+                    score += Mathf.Lerp(52.0f, 8.0f, Mathf.Clamp01((distMeters - 12.0f) / 33.0f));
+                if (targetIsEmplacedFiringMg && distMeters <= 180.0f)
+                    score += 26.0f;
+            }
+
+            float intelScale = distMeters <= 140.0f
+                ? 1.0f
+                : Mathf.Lerp(1.0f, 0.45f, Mathf.Clamp01((distMeters - 140.0f) / 160.0f));
+
+            if (isPinPoint) score += 42.0f * intelScale;
+            else if (isMarked) score += 34.0f * intelScale;
+            else if (isHalfMarked) score += 20.0f * intelScale;
+
+            if (nearRadio) score += 36.0f * intelScale;
+            if (isEngagingFriendlies) score += 18.0f * intelScale;
+
+            return score;
         }
 
         public static void TryPrioritizeKnownTargetForTurret(TurretAI turretAi, Vehicle veh)
@@ -1292,19 +1406,42 @@ namespace EasyRed2HumanAI
                     if (loneButtonedUpArmor && AiCore.VecAngle(in curFireDir, in dirToCand) > 32.0f)
                         continue;
 
-                    float candScore = cluster.BasePriority + (isVehCand && hasHeavyGun ? 35.0f : 0f) - (dist * 0.12f);
+                    Vehicle candVeh = isVehCand ? cand.TryCast<Vehicle>() : null;
+                    bool candHasMainTurret = candVeh != null && AiCore.IsUnityAlive(candVeh.GetMainTurret(false));
+                    bool candIsAt = false;
+                    bool candIsEmplacedFiringMg = false;
+                    if (!isVehCand)
+                    {
+                        if (AiCore.TryGetSoldierHandles(cand.Pointer, out AiCore.SoldierFastHandles candSolH) && candSolH != null)
+                        {
+                            candIsAt = candSolH.Combat.CachedHasUsableAt;
+                            candIsEmplacedFiringMg = AiCore.UsingBipodFast(candSolH.Ref) &&
+                                                     (candSolH.Ref.hasMg || candSolH.Combat.CachedIsMachineGunner) &&
+                                                     VisionPatches.HasFiredRecently(candSolH.Ref, 6.5f);
+                        }
+                    }
+
+                    float candScore = ComputeTurretTargetPriorityScore(
+                        distMeters: dist,
+                        hasHeavyGun: hasHeavyGun,
+                        isVehicle: isVehCand,
+                        targetHasMainTurret: candHasMainTurret,
+                        targetIsAntiTank: candIsAt,
+                        targetIsEmplacedFiringMg: candIsEmplacedFiringMg,
+                        isPinPoint: false,
+                        isMarked: cluster.IsMarkedOrPinPoint,
+                        isHalfMarked: cluster.IsHalfMarked,
+                        nearRadio: cluster.NearRadioRequest,
+                        isEngagingFriendlies: cluster.IsEngagingFriendlies,
+                        clusterUnitBonus: AiCore.Min(cluster.BasePriority * 0.10f, 10.0f));
                     if (candScore <= bestScore)
                         continue;
 
                     if (!turret.CanShootInDirection(dirToCand, 1.0f))
                         continue;
 
-                    if (isVehCand)
-                    {
-                        Vehicle candVeh = cand.TryCast<Vehicle>();
-                        if (candVeh != null && !CanTurretEffectivelyDamageArmoredVehicle(turret, candVeh, dist))
-                            continue;
-                    }
+                    if (isVehCand && candVeh != null && !CanTurretEffectivelyDamageArmoredVehicle(turret, candVeh, dist))
+                        continue;
 
                     if (checkFF && (isIndirectOrArty || (hasHe && caliber >= 50.0f)))
                     {
@@ -1355,6 +1492,189 @@ namespace EasyRed2HumanAI
                     bestCandidate = cand;
                     bestAngleAdj = angleAdj;
                     break; // Found a valid visible target in this cluster
+                }
+            }
+
+            if (!isIndirectOrArty)
+            {
+                // Direct-sight close-threat Pass A: Close enemy combat armor (<= 145m) bypasses Radioman cluster gate
+                if (canDamageLightVehicles && _activeGroundVehicles.Count > 0)
+                {
+                    int gvCount = _activeGroundVehicles.Count;
+                    for (int gi = 0; gi < gvCount; gi++)
+                    {
+                        ActiveGroundVehicleInfo gv = _activeGroundVehicles[gi];
+                        if (!gv.IsCombatArmored ||
+                            gv.VehPtr == IntPtr.Zero ||
+                            !AiCore.IsUnityAlive(gv.Veh) ||
+                            AiCore.AreSameSideFactions(gv.Faction, myFaction))
+                        {
+                            continue;
+                        }
+
+                        Spottable gvSpot = AiCore.IsValidAliveSpottable(gv.Spottable) ? gv.Spottable : null;
+                        if (ReferenceEquals(gvSpot, null))
+                            continue;
+
+                        Vector3 gvPos = gvSpot.GetCenterOfUnit();
+                        Vector3 toGv = AiCore.VecSub(in gvPos, in firePos);
+                        float gvDist = AiCore.VecMag(in toGv);
+                        if (gvDist < 8.0f || gvDist > 145.0f)
+                            continue;
+
+                        Vector3 dirToGv = AiCore.VecScale(in toGv, 1.0f / gvDist);
+                        float maxCone = gvDist <= 70.0f ? 48.0f : 32.0f;
+                        if (loneButtonedUpArmor && AiCore.VecAngle(in curFireDir, in dirToGv) > maxCone)
+                            continue;
+
+                        float gvScore = ComputeTurretTargetPriorityScore(
+                            distMeters: gvDist,
+                            hasHeavyGun: hasHeavyGun,
+                            isVehicle: true,
+                            targetHasMainTurret: gv.HasMainTurret,
+                            targetIsAntiTank: false,
+                            targetIsEmplacedFiringMg: false,
+                            isPinPoint: false,
+                            isMarked: false,
+                            isHalfMarked: false,
+                            nearRadio: false,
+                            isEngagingFriendlies: true);
+                        if (gvScore <= bestScore)
+                            continue;
+
+                        if (!turret.CanShootInDirection(dirToGv, 1.0f) ||
+                            !CanTurretEffectivelyDamageArmoredVehicle(turret, gv.Veh, gvDist))
+                        {
+                            continue;
+                        }
+
+                        if (checkFF && hasHe && caliber >= 50.0f &&
+                            AiCore.IsIndirectFireImpactDangerClose(myFaction, gvPos, gunnerPtr, 20.0f, 26.0f))
+                        {
+                            continue;
+                        }
+
+                        float gvAngleAdj = Corvostudio.Weapons.BulletInstance.CalculateTrajectory(gvDist, bulletSpeed, bulletGrav, out bool gvReach);
+                        if (!gvReach || !CanTurretSeeWithIntercom(turretAi, gvSpot, canBypassGunSlitViaSpotter))
+                            continue;
+
+                        bestScore = gvScore;
+                        bestCandidate = gvSpot;
+                        bestAngleAdj = gvAngleAdj;
+                    }
+                }
+
+                // Direct-sight close-threat Pass B: Close AT (<= 65m) or CQB infantry (<= 38m)
+                bool hasCloseArmorDuel =
+                    (bestCandidate != null && bestCandidate.IsWheeledVehicleOrTank()) ||
+                    (curTarget != null && curTarget.IsWheeledVehicleOrTank() && Vector3.Distance(firePos, curTarget.GetCenterOfUnit()) <= 120.0f);
+                if (!hasCloseArmorDuel)
+                {
+                    AiCore.EnsureWorldSnapshot();
+                    int wCount = AiCore.WorldSoldierCount;
+                    var wSoldiers = AiCore.WorldSoldiers;
+                    int topIdx0 = -1, topIdx1 = -1, topIdx2 = -1;
+                    float topSc0 = bestScore, topSc1 = bestScore, topSc2 = bestScore;
+
+                    for (int wi = 0; wi < wCount; wi++)
+                    {
+                        ref AiCore.SoldierSnapshot ws = ref wSoldiers[wi];
+                        if (ws.Ptr == IntPtr.Zero ||
+                            ws.IsOnVehicle ||
+                            ws.HasSurrendered ||
+                            ws.IsInjured ||
+                            !AiCore.AreEnemyFactions(myFaction, ws.Faction))
+                        {
+                            continue;
+                        }
+
+                        float maxFootDist = ws.IsAntiTank ? 65.0f : 38.0f;
+                        Vector3 toFoot = AiCore.VecSub(in ws.Pos, in firePos);
+                        float dSq = AiCore.VecSqrMag(in toFoot);
+                        if (dSq < 36.0f || dSq > maxFootDist * maxFootDist)
+                            continue;
+
+                        float d = AiCore.Sqrt(dSq);
+                        Vector3 dirToFoot = AiCore.VecScale(in toFoot, 1.0f / d);
+                        float maxCone = d <= 24.0f ? 48.0f : 32.0f;
+                        if (loneButtonedUpArmor && AiCore.VecAngle(in curFireDir, in dirToFoot) > maxCone)
+                            continue;
+
+                        Soldier sRef = ws.Ref;
+                        bool firedRecently = !ReferenceEquals(sRef, null) && VisionPatches.HasFiredRecently(sRef, 4.0f);
+                        bool emplacedFiringMg = ws.IsUsingBipod &&
+                                                (ws.IsMachineGunner || (!ReferenceEquals(sRef, null) && sRef.hasMg)) &&
+                                                !ReferenceEquals(sRef, null) &&
+                                                VisionPatches.HasFiredRecently(sRef, 6.5f);
+                        float footScore = ComputeTurretTargetPriorityScore(
+                            distMeters: d,
+                            hasHeavyGun: hasHeavyGun,
+                            isVehicle: false,
+                            targetHasMainTurret: false,
+                            targetIsAntiTank: ws.IsAntiTank,
+                            targetIsEmplacedFiringMg: emplacedFiringMg,
+                            isPinPoint: false,
+                            isMarked: false,
+                            isHalfMarked: false,
+                            nearRadio: false,
+                            isEngagingFriendlies: firedRecently);
+
+                        if (footScore > topSc0)
+                        {
+                            topSc2 = topSc1; topIdx2 = topIdx1;
+                            topSc1 = topSc0; topIdx1 = topIdx0;
+                            topSc0 = footScore; topIdx0 = wi;
+                        }
+                        else if (footScore > topSc1)
+                        {
+                            topSc2 = topSc1; topIdx2 = topIdx1;
+                            topSc1 = footScore; topIdx1 = wi;
+                        }
+                        else if (footScore > topSc2)
+                        {
+                            topSc2 = footScore; topIdx2 = wi;
+                        }
+                    }
+
+                    for (int ci = 0; ci < 3; ci++)
+                    {
+                        int wi = ci == 0 ? topIdx0 : (ci == 1 ? topIdx1 : topIdx2);
+                        if (wi < 0)
+                            break;
+
+                        float cScore = ci == 0 ? topSc0 : (ci == 1 ? topSc1 : topSc2);
+                        if (cScore <= bestScore)
+                            continue;
+
+                        Soldier candSol = wSoldiers[wi].Ref;
+                        if (!AiCore.IsUnityAlive(candSol) || !AiCore.IsAliveFast(candSol) || AiCore.HasSurrendedFast(candSol))
+                            continue;
+
+                        Spottable cSpot = AiCore.GetCachedSpottableByPtr(wSoldiers[wi].Ptr) ?? candSol.TryCast<Spottable>();
+                        if (!AiCore.IsValidAliveSpottable(cSpot))
+                            continue;
+
+                        Vector3 cPos = cSpot.GetCenterOfUnit();
+                        Vector3 toC = AiCore.VecSub(in cPos, in firePos);
+                        float cDist = AiCore.VecMag(in toC);
+                        if (cDist < 6.0f || !turret.CanShootInDirection(AiCore.VecScale(in toC, 1.0f / cDist), 1.0f))
+                            continue;
+
+                        if (checkFF && hasHe && caliber >= 50.0f &&
+                            AiCore.IsIndirectFireImpactDangerClose(myFaction, cPos, gunnerPtr, 20.0f, 26.0f))
+                        {
+                            continue;
+                        }
+
+                        float cAngleAdj = Corvostudio.Weapons.BulletInstance.CalculateTrajectory(cDist, bulletSpeed, bulletGrav, out bool cReach);
+                        if (!cReach || !CanTurretSeeWithIntercom(turretAi, cSpot, canBypassGunSlitViaSpotter))
+                            continue;
+
+                        bestScore = cScore;
+                        bestCandidate = cSpot;
+                        bestAngleAdj = cAngleAdj;
+                        break;
+                    }
                 }
             }
 
@@ -2099,8 +2419,18 @@ namespace EasyRed2HumanAI
                     {
                         float now = Time.time;
                         IntPtr sqPtr = __instance.Pointer;
+                        bool holdingHammerFlank =
+                            __instance.order == Order.attackFromSide &&
+                            _squadBlackboards.TryGetValue(sqPtr, out SquadBlackboard flkB) &&
+                            flkB.NetDirective == SquadNetDirective.Hammer_WideFlankEnvelopment &&
+                            now < flkB.NetDirectiveExpireTime &&
+                            (!AiCore.IsUnityAlive(__instance.Leader) ||
+                             !AiCore.IsUnityAlive(__instance.Leader.transform) ||
+                             (__instance.Leader.transform.position - flkB.NetDirectiveTargetPos).sqrMagnitude > 22.0f * 22.0f);
+
                         bool holdTimedOrder =
                             __instance.timed_order_end > now ||
+                            holdingHammerFlank ||
                             IsSquadVehicleSeekingRepairStation(__instance) ||
                             IsSquadVehicleAnsweringTankSupport(__instance) ||
                             (_garrisonAssignedObjectiveBySquad.TryGetValue(sqPtr, out IntPtr garPtr) &&
