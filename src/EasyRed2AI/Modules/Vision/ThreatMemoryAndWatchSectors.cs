@@ -2384,17 +2384,52 @@ namespace EasyRed2HumanAI
                     Vector3 endpoint = GetCachedMoveEndpoint(h, __instance, soldier, out int nodesCount);
                     float remDistSq = AiCore.IsUnityAlive(h.Tr) ? AiCore.VecDistSq(in endpoint, in myPos) : 100f;
 
-                    // Priority live-grenade sprint escape: bolt upright immediately, overriding CQB walk & stealth crouch.
+                    // Priority live-grenade sprint escape: exclusive control, blind to enemies, immediate escape heading,
+                    // crisp turnaround pivot (drop sprint on >55 deg turns), and brace once at safe distance.
                     if (h.MoveOverride.Kind == AiCore.BotMoveOverrideKind.GrenadeReflex &&
-                        now < h.MoveOverride.ExpireTime &&
-                        remDistSq > 1.2f * 1.2f)
+                        now < h.MoveOverride.ExpireTime)
                     {
-                        if (soldier.m_pose != SoldierPose.Idle)
-                            SetBotPose(__instance, soldier, SoldierPose.Idle, true);
-                        soldier.SetGunTriggerPressed(false);
+                        ClearCombatTargetingForGrenadeEscape(__instance, soldier, h);
+
+                        Vector3 toEsc = AiCore.Vec3(h.MoveOverride.Dest.x - myPos.x, 0f, h.MoveOverride.Dest.z - myPos.z);
+                        float escDistSq = AiCore.VecSqrMag(in toEsc);
+                        if (escDistSq > 1.25f * 1.25f)
+                        {
+                            if (soldier.m_pose != SoldierPose.Idle)
+                                SetBotPose(__instance, soldier, SoldierPose.Idle, true);
+
+                            float escDist = AiCore.Sqrt(escDistSq);
+                            Vector3 steerDir = __instance.dir;
+                            steerDir.y = 0f;
+                            if (!AiCore.HasPathFast(__instance) || AiCore.VecSqrMag(in steerDir) < 0.01f)
+                            {
+                                steerDir = AiCore.VecScale(in toEsc, 1f / escDist);
+                                __instance.dir = steerDir;
+                            }
+
+                            float turnDeg = 0f;
+                            if (AiCore.IsUnityAlive(h.Tr))
+                            {
+                                Vector3 fwd = AiCore.GetCachedForward(h, frameCount);
+                                fwd.y = 0f;
+                                if (AiCore.VecSqrMag(in fwd) > 0.01f && AiCore.VecSqrMag(in steerDir) > 0.01f)
+                                    turnDeg = AiCore.VecAngle(in fwd, in steerDir);
+                            }
+
+                            bool shouldSprint = Logic.GrenadeAvoidancePolicy.ShouldSprintDuringGrenadeEscape(turnDeg, escDist);
+                            __state.PieHandled = true;
+                            h.Vision.LastMovementRoutineCatchUpMode = shouldSprint ? (byte)1 : (byte)2;
+                            __instance.MoveOptimized(shouldSprint, __0);
+                            return false;
+                        }
+
+                        if (__instance.IsMoving())
+                            __instance.Stop(false);
+                        if (soldier.m_pose != SoldierPose.Crouch && soldier.m_pose != SoldierPose.Prone)
+                            SetBotPose(__instance, soldier, SoldierPose.Crouch, true);
                         __state.PieHandled = true;
-                        h.Vision.LastMovementRoutineCatchUpMode = 1;
-                        __instance.MoveOptimized(true, __0);
+                        h.Vision.LastMovementRoutineCatchUpMode = 0;
+                        soldier.StopMove(soldier.m_pose, __0);
                         return false;
                     }
 

@@ -1,0 +1,79 @@
+namespace EasyRed2HumanAI.Logic
+{
+    /// <summary>
+    /// Pure, engine-free policies for Lights-Out Death Effect release safety,
+    /// standalone death-panel dismissal, conflict-safe debug hotkeys, and Welcome Guide revisions.
+    /// </summary>
+    public static class DeathScreenAndHotkeyPolicy
+    {
+        public const float LightsOutStuckFailsafeSeconds = 15.0f;
+
+        /// <summary>
+        /// Emergency failsafe only: never release Lights-Out just because RespawnPanel or SquadSelection opened;
+        /// only force-hide if a living soldier has taken over or the blackout stayed stuck past 15s.
+        /// </summary>
+        public static bool ShouldForceReleaseLightsOut(
+            bool lightsOutActive,
+            bool hasNewLivingPlayer,
+            float elapsedSec)
+        {
+            return lightsOutActive && (hasNewLivingPlayer || elapsedSec > LightsOutStuckFailsafeSeconds);
+        }
+
+        /// <summary>
+        /// Determines when Battle Hardened's instant-alpha DeathPanel hold should release:
+        /// while Lights-Out is active, never zero DeathPanel alpha (which hides its child overlay)
+        /// until a living soldier has taken over; standalone waits on squad selection until RespawnAfter completes.
+        /// </summary>
+        public static bool ShouldDismissInstantDeathPanel(
+            bool lightsOutActive,
+            bool respawnOpen,
+            bool selectingSquad,
+            bool respawnAfterFinished,
+            bool hasNewLivingPlayer)
+        {
+            if (lightsOutActive)
+                return hasNewLivingPlayer;
+
+            return hasNewLivingPlayer || respawnOpen || (selectingSquad && respawnAfterFinished);
+        }
+
+        /// <summary>
+        /// Never clamp vanilla RespawnAfter duration when Lights-Out is installed and enabled,
+        /// avoiding the synchronous state==0 race before ShowDeath sets _active.
+        /// </summary>
+        public static bool ShouldClampDeathScreenDuration(
+            float maxSeconds,
+            bool lightsOutInstalledAndEnabled,
+            bool lightsOutActive)
+        {
+            return maxSeconds > 0.05f && !lightsOutInstalledAndEnabled && !lightsOutActive;
+        }
+
+        /// <summary>
+        /// Gates F8/F9/F10 debug hotkeys, automatically requiring Ctrl when a companion mod claims that key.
+        /// </summary>
+        public static bool ShouldExecuteDebugHotkey(
+            bool isDebugKey,
+            bool enableDebugHotkeys,
+            bool requiresCtrlModifier,
+            bool ctrlHeld)
+        {
+            if (!isDebugKey)
+                return true;
+
+            if (!enableDebugHotkeys)
+                return false;
+
+            return !requiresCtrlModifier || ctrlHeld;
+        }
+
+        /// <summary>
+        /// Triggers a one-time Welcome Field Guide reopen whenever the saved revision lags the current release revision.
+        /// </summary>
+        public static bool ShouldAutoReopenFieldGuide(int savedRevision, int currentRevision)
+        {
+            return savedRevision < currentRevision;
+        }
+    }
+}

@@ -3600,6 +3600,7 @@ namespace EasyRed2HumanAI
                 public AiCore.SoldierFastHandles Handles;
                 public bool WasBleeding;
                 public bool SkippedForPing;
+                public bool SkippedForGrenadeEvade;
                 public float PrevPointGunEndTime;
                 public long VanillaStartStamp;
                 public Spottable PrevVisibleTarget;
@@ -3626,6 +3627,25 @@ namespace EasyRed2HumanAI
 
                     Soldier soldier = h.Ref;
                     __state.PrevPointGunEndTime = soldier.pointGunEndTime;
+
+                    if (HasActiveLiveGrenadesFast() &&
+                        ModCompat.IsEnabled(VisionConfig.EnableLiveGrenadeReflexes, CompatYieldFlags.LiveGrenadeReflexes))
+                    {
+                        float nowGren = AiCore.FastTime;
+                        Vector3 myGrenPos = AiCore.IsUnityAlive(h.Tr) ? AiCore.GetCachedPosition(h, AiCore.FastFrameCount) : AiCore.VecZero;
+                        bool onBridgeGren = VisionConfig.EnableBridgeCrossingDiscipline.Value &&
+                                            AiCore.IsOnBridgeOrNarrowCrossing(myGrenPos);
+                        if (onBridgeGren)
+                            h.Stance.NoProneUntil = nowGren + 3.5f;
+
+                        if (TryHandleLiveGrenadeReflex(__instance, soldier, h, GetPersonality(soldier), GetVeterancy01(soldier), onBridgeGren, nowGren))
+                        {
+                            ClearCombatTargetingForGrenadeEscape(__instance, soldier, h);
+                            __state.SkippedForGrenadeEvade = true;
+                            runVanilla = false;
+                            return false;
+                        }
+                    }
 
                     IntPtr seqVisPtr = AiCore.GetRawVisibleTargetPtr(__instance);
                     if (seqVisPtr != IntPtr.Zero &&
@@ -3755,7 +3775,7 @@ namespace EasyRed2HumanAI
                     if (!VisionConfig.EnableMod.Value || AiCore.FastTimeScale <= 0.01f || h == null || !AiCore.IsUnityAlive(soldier) || !AiCore.IsUnityAlive(h.Tr) || !AiCore.IsAliveFast(soldier) || AiCore.IsAnyHumanPlayerSoldier(soldier))
                         return;
 
-                    if (__state.SkippedForPing || AiCore.ShouldSkipBotCycleForNetworkPing())
+                    if (__state.SkippedForPing || __state.SkippedForGrenadeEvade || AiCore.ShouldSkipBotCycleForNetworkPing())
                         return;
 
                     IntPtr ptr = h.Ptr;
@@ -3881,7 +3901,9 @@ namespace EasyRed2HumanAI
                         h.Stance.NoProneUntil = now + 3.5f;
                     }
 
-                    if (TryHandleLiveGrenadeReflex(__instance, soldier, h, personality, vet01, isOnBridge, now))
+                    if (!HasActiveLiveGrenadesFast() &&
+                        h.Stance.PostGrenadeCoverReselectUntil > 0f &&
+                        TryHandleLiveGrenadeReflex(__instance, soldier, h, personality, vet01, isOnBridge, now))
                     {
                         return;
                     }
@@ -5779,6 +5801,7 @@ namespace EasyRed2HumanAI
 
                     if (VisionConfig.EnableShellShockSurrender.Value &&
                         curSupp >= 52f &&
+                        !(sh != null && sh.MoveOverride.Kind == AiCore.BotMoveOverrideKind.GrenadeReflex && now < sh.MoveOverride.ExpireTime) &&
                         TryEvaluateShellShockSurrender(__instance, soldier, pers, vet01, curSupp))
                     {
                         return;
@@ -6001,6 +6024,13 @@ namespace EasyRed2HumanAI
                     IntPtr ptr = h.Ptr;
                     int curFrame = AiCore.FastFrameCount;
                     float now = AiCore.FastTime;
+
+                    if (h.MoveOverride.Kind == AiCore.BotMoveOverrideKind.GrenadeReflex && now < h.MoveOverride.ExpireTime)
+                    {
+                        ClearCombatTargetingForGrenadeEscape(__instance, soldier, h);
+                        __state.BlockFire = true;
+                        return false;
+                    }
 
                     // Immediately abort firing if the current target is a surrendered prisoner, incapacitated casualty,
                     // or enemy undergoing syringe capture (prevents 1.0s-2.0s stale visibleTarget friendly executions!)

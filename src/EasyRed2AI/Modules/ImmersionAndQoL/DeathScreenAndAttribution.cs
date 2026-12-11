@@ -194,6 +194,7 @@ namespace EasyRed2HumanAI
         private static float _deathPanelCleanupUntilUnscaledTime;
         private static IntPtr _deathPanelVictimPtr;
         private static bool _deathPanelSawLightsOut;
+        private static bool _deathPanelRespawnAfterFinished;
         private static bool _deathPanelSkipLatched;
         private static float _deathPanelSkipLatchedUntil;
         private static int _deathPanelVictimViewId;
@@ -2813,7 +2814,6 @@ namespace EasyRed2HumanAI
                 try
                 {
                     if (!VisionConfig.EnableMod.Value ||
-                        VisionConfig.DeathScreenMaxSeconds == null ||
                         __instance == null ||
                         __instance.Pointer == IntPtr.Zero ||
                         _propState == null ||
@@ -2822,13 +2822,24 @@ namespace EasyRed2HumanAI
                         return;
                     }
 
-                    float maxSec = VisionConfig.DeathScreenMaxSeconds.Value;
-                    if (maxSec <= 0.05f || ModCompat.IsDeathScreenEffectActive())
+                    int curState = (int)_propState.GetValue(__instance);
+                    if (curState == 1)
+                    {
+                        _deathPanelRespawnAfterFinished = true;
+                        return;
+                    }
+
+                    if (curState != 0 || VisionConfig.DeathScreenMaxSeconds == null)
                         return;
 
-                    int curState = (int)_propState.GetValue(__instance);
-                    if (curState != 0)
+                    float maxSec = VisionConfig.DeathScreenMaxSeconds.Value;
+                    if (!Logic.DeathScreenAndHotkeyPolicy.ShouldClampDeathScreenDuration(
+                            maxSec,
+                            ModCompat.HasEnabledLightsOutMod(),
+                            ModCompat.IsDeathScreenEffectActive()))
+                    {
                         return;
+                    }
 
                     float curSec = (float)_propSec.GetValue(__instance);
                     if (curSec > maxSec)
@@ -2867,6 +2878,7 @@ namespace EasyRed2HumanAI
             _deathPanelCleanupUntilUnscaledTime = Time.unscaledTime + 15.0f;
             _deathPanelVictimPtr = victimPtr;
             _deathPanelSawLightsOut = ModCompat.IsDeathScreenEffectActive();
+            _deathPanelRespawnAfterFinished = false;
             _deathPanelSkipLatched = false;
             _deathPanelSkipLatchedUntil = 0f;
 
@@ -2903,6 +2915,7 @@ namespace EasyRed2HumanAI
             _deathPanelVictimViewId = 0;
             _deathPanelVictimRef = null;
             _deathPanelSawLightsOut = false;
+            _deathPanelRespawnAfterFinished = false;
             _deathPanelSkipLatched = false;
             _deathPanelSkipLatchedUntil = 0f;
             if (dp == null)
@@ -2972,13 +2985,18 @@ namespace EasyRed2HumanAI
             }
 
             bool lightsOutActive = ModCompat.IsDeathScreenEffectActive();
-            if (lightsOutActive && (respawnOpen || selectingSquad || hasNewLivingPlayer || elapsed > 12.0f))
+            if (Logic.DeathScreenAndHotkeyPolicy.ShouldForceReleaseLightsOut(lightsOutActive, hasNewLivingPlayer, elapsed))
             {
                 ModCompat.ReleaseDeathScreenEffectIfActive();
                 lightsOutActive = ModCompat.IsDeathScreenEffectActive();
             }
 
-            if (respawnOpen || selectingSquad)
+            if (Logic.DeathScreenAndHotkeyPolicy.ShouldDismissInstantDeathPanel(
+                    lightsOutActive,
+                    respawnOpen,
+                    selectingSquad,
+                    _deathPanelRespawnAfterFinished,
+                    hasNewLivingPlayer))
             {
                 ActiveDeathAttributionExpireTime = 0f;
                 FinishInstantDeathPanel(dp);
@@ -2987,13 +3005,6 @@ namespace EasyRed2HumanAI
 
             if (elapsed > 0.35f)
             {
-                if (hasNewLivingPlayer)
-                {
-                    ActiveDeathAttributionExpireTime = 0f;
-                    FinishInstantDeathPanel(dp);
-                    return;
-                }
-
                 if (!lightsOutActive && elapsed > 0.45f && !_deathPanelSkipLatched && DeathPanel.IsSkipping())
                 {
                     // Latch skip once Spacebar is held so releasing early never drops timeScale back to slow-mo with a locked cursor.
@@ -3066,24 +3077,6 @@ namespace EasyRed2HumanAI
             public static void Finalizer()
             {
                 ModCompat.SetSuppressLightsOutNullSetPlayer(false);
-            }
-        }
-
-        [HarmonyPatch(typeof(RespawnPanel), nameof(RespawnPanel.EnableRespawnPanel))]
-        public static class RespawnPanel_EnableRespawnPanel_Patch
-        {
-            public static void Postfix()
-            {
-                try { ModCompat.ReleaseDeathScreenEffectIfActive(); } catch { }
-            }
-        }
-
-        [HarmonyPatch(typeof(PlayerGUI), nameof(PlayerGUI.StartSquadSelection))]
-        public static class PlayerGUI_StartSquadSelection_Patch
-        {
-            public static void Postfix()
-            {
-                try { ModCompat.ReleaseDeathScreenEffectIfActive(); } catch { }
             }
         }
 

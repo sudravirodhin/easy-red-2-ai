@@ -5,8 +5,11 @@ namespace EasyRed2HumanAI
 {
     public static class VisionConfig
     {
+        public const int CurrentStartupFieldGuideRevision = 2;
+
         public static ConfigEntry<bool> EnableMod;
         public static ConfigEntry<bool> ShowStartupFieldGuide;
+        public static ConfigEntry<int> StartupFieldGuideRevision;
         public static ConfigEntry<bool> DebugLogging;
         public static ConfigEntry<bool> EnableHitchFlightRecorder;
         public static ConfigEntry<bool> EnablePerformanceOverlay;
@@ -172,6 +175,19 @@ namespace EasyRed2HumanAI
                 "ShowStartupFieldGuide",
                 true,
                 "Show the one-time Battle Hardened Field Guide card on the Main Menu at startup (auto-turns OFF once dismissed; re-open anytime from F6).");
+
+            StartupFieldGuideRevision = config.Bind(
+                "0. General",
+                "StartupFieldGuideRevision",
+                0,
+                "Internal revision counter for one-time Welcome Field Guide updates (automatically updated when dismissed).");
+
+            if (Logic.DeathScreenAndHotkeyPolicy.ShouldAutoReopenFieldGuide(
+                    StartupFieldGuideRevision.Value,
+                    CurrentStartupFieldGuideRevision))
+            {
+                ShowStartupFieldGuide.Value = true;
+            }
 
             EnableVanillaPvpMode = config.Bind(
                 "0. General",

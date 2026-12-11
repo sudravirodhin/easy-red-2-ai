@@ -53,7 +53,7 @@ namespace EasyRed2HumanAI
     {
         public const string PluginGuid = "com.antigravity.easyred2.humanai";
         public const string PluginName = "Easy Red 2 - Battle Hardened";
-        public const string PluginVersion = "1.1.12";
+        public const string PluginVersion = "1.1.13";
         public const string DisplayVersion = PluginVersion;
 
         internal static Plugin Instance;
@@ -296,8 +296,6 @@ namespace EasyRed2HumanAI
             SafePatch(typeof(VeteranAndTacticsPatches.SyncSoldier_SetControlledByPlayer_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.PlayerController_SetPlayer_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.PlayerController_SetPlayer_LightsOutGuard_Patch));
-            SafePatch(typeof(VeteranAndTacticsPatches.RespawnPanel_EnableRespawnPanel_Patch));
-            SafePatch(typeof(VeteranAndTacticsPatches.PlayerGUI_StartSquadSelection_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.MiniMapGUI_ShowPlayerList_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.PlayerGUI_RefreshSendAllOrSquadText_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Soldier_UseSyrynge_Patch));
@@ -466,8 +464,13 @@ namespace EasyRed2HumanAI
                 StartupHealthWarning = null;
             }
 
-            string cfgHotkeyLabel = VisionConfig.ConfigMenuHotkey != null ? VisionConfig.ConfigMenuHotkey.Value.ToString() : "F6";
-            Log.LogInfo($"{PluginName} v{DisplayVersion}{hitchTag}{traceTag} loaded! (Hotkeys: F5 Map Picker, {cfgHotkeyLabel} Config Menu / Shift+{cfgHotkeyLabel} Field Guide (Main Menu & in-battle), F7 Dogtag Archive, F8 Toggle ON/OFF, F9 Reload Config, F10 Show Live Stats)");
+            string mpKeyLbl = VisionConfig.MapPickerHotkey != null ? VisionPatches.FormatKeyLabel(VisionConfig.MapPickerHotkey.Value) : "F5";
+            string cfgHotkeyLabel = VisionConfig.ConfigMenuHotkey != null ? VisionPatches.FormatKeyLabel(VisionConfig.ConfigMenuHotkey.Value) : "F6";
+            string dtKeyLbl = VisionConfig.DogTagArchiveHotkey != null ? VisionPatches.FormatKeyLabel(VisionConfig.DogTagArchiveHotkey.Value) : "F7";
+            string f8Lbl = VisionPatches.FormatDebugHotkeyLabel(UnityEngine.KeyCode.F8);
+            string f9Lbl = VisionPatches.FormatDebugHotkeyLabel(UnityEngine.KeyCode.F9);
+            string f10Lbl = VisionPatches.FormatDebugHotkeyLabel(UnityEngine.KeyCode.F10);
+            Log.LogInfo($"{PluginName} v{DisplayVersion}{hitchTag}{traceTag} loaded! (Hotkeys: {mpKeyLbl} Map Picker, {cfgHotkeyLabel} Config Menu / Shift+{cfgHotkeyLabel} Field Guide, {dtKeyLbl} Dogtag Archive, {f8Lbl} Toggle ON/OFF, {f9Lbl} Reload Config, {f10Lbl} Show Live Stats)");
             Log.LogInfo($"Sight Ranges -> Standing: {VisionConfig.StandingSightRange.Value}m | Crouching: {VisionConfig.CrouchingSightRange.Value}m | Prone: {VisionConfig.ProneSightRange.Value}m | MaxOpticZoom: {VisionConfig.MaxOpticZoomMultiplier.Value}x");
             Log.LogInfo($"Tactics -> VeteranCurve: {VisionConfig.VeteranFullMaturitySeconds.Value}s | FFCone: {VisionConfig.FriendlyFireConeDegrees.Value} deg | AntiWall: {VisionConfig.EnableWallShootingPrevention.Value} | Vaulting: {VisionConfig.EnableWallVaulting.Value} | ExtendedRoomNames: {VisionConfig.EnableExtendedRoomNames.Value}");
             ScheduleBackgroundJitPrewarm();

@@ -115,5 +115,43 @@ namespace EasyRed2HumanAI.Logic
                 t = 1.0f;
             return 0.55f + 0.45f * t;
         }
+
+        /// <summary>
+        /// Keeps the bot committed to its chosen escape spot for the same live grenade instead of re-probing every 250ms,
+        /// unless the grenade rolls into that destination's blast zone or the fuse expires into the dive-prone window.
+        /// </summary>
+        public static bool ShouldRetainCommittedEscapeDestination(
+            bool hasActiveGrenadeMoveOverride,
+            bool sameGrenade,
+            float destDistFromGrenadeMeters,
+            float baseExplosionRadiusMeters,
+            bool isPhosphorus,
+            float fuseRemainingSec,
+            float botDistToDestMeters)
+        {
+            if (!hasActiveGrenadeMoveOverride || !sameGrenade)
+                return false;
+
+            float effectiveBlastRadius = Math.Max(3.5f, baseExplosionRadiusMeters) * FragmentsRadiusMult;
+            if (isPhosphorus && effectiveBlastRadius < 12.0f)
+                effectiveBlastRadius = 12.0f;
+
+            if (destDistFromGrenadeMeters < effectiveBlastRadius * 0.72f)
+                return false;
+
+            if (!isPhosphorus && fuseRemainingSec <= 0.65f && botDistToDestMeters > 1.8f)
+                return false;
+
+            return true;
+        }
+
+        /// <summary>
+        /// Drops sprint during sharp turnarounds (&gt; 55 deg) so bots pivot cleanly away from the grenade
+        /// instead of carving wide circular arcs, and stops sprinting once inside the arrival tolerance.
+        /// </summary>
+        public static bool ShouldSprintDuringGrenadeEscape(float turnAngleDeg, float distToDestMeters)
+        {
+            return distToDestMeters > 1.25f && turnAngleDeg <= 55.0f;
+        }
     }
 }

@@ -182,6 +182,44 @@ internal static class VerifyLogicCoreProgram
             AntiClipPolicy.ShouldAllowAntiClipRecovery(10f, 8f, false) &&
             AntiClipPolicy.ScoreAntiClipProbeDirection(0.8f, 1.5f) > AntiClipPolicy.ScoreAntiClipProbeDirection(-0.8f, 1.5f));
 
+        // 10. DeathScreenAndHotkeyPolicy & GrenadeAvoidancePolicy (v1.1.13)
+        Assert("28. Lights-Out emergency release never fires on respawn/selectingSquad, only living takeover or >15s stuck",
+            !DeathScreenAndHotkeyPolicy.ShouldForceReleaseLightsOut(true, false, 3.5f) &&
+            DeathScreenAndHotkeyPolicy.ShouldForceReleaseLightsOut(true, true, 1.0f) &&
+            DeathScreenAndHotkeyPolicy.ShouldForceReleaseLightsOut(true, false, 15.5f) &&
+            !DeathScreenAndHotkeyPolicy.ShouldForceReleaseLightsOut(false, true, 20.0f));
+        Assert("29. Instant DeathPanel holds Lights-Out blackout and waits for RespawnAfter on standalone squad selection",
+            !DeathScreenAndHotkeyPolicy.ShouldDismissInstantDeathPanel(true, true, true, true, false) &&
+            DeathScreenAndHotkeyPolicy.ShouldDismissInstantDeathPanel(true, false, false, false, true) &&
+            !DeathScreenAndHotkeyPolicy.ShouldDismissInstantDeathPanel(false, false, true, false, false) &&
+            DeathScreenAndHotkeyPolicy.ShouldDismissInstantDeathPanel(false, false, true, true, false) &&
+            DeathScreenAndHotkeyPolicy.ShouldDismissInstantDeathPanel(false, true, false, false, false));
+        Assert("30. DeathScreenMaxSeconds skips clamping whenever Lights-Out is installed & enabled (even pre-ShowDeath)",
+            !DeathScreenAndHotkeyPolicy.ShouldClampDeathScreenDuration(3.0f, true, false) &&
+            !DeathScreenAndHotkeyPolicy.ShouldClampDeathScreenDuration(3.0f, false, true) &&
+            !DeathScreenAndHotkeyPolicy.ShouldClampDeathScreenDuration(0f, false, false) &&
+            DeathScreenAndHotkeyPolicy.ShouldClampDeathScreenDuration(3.0f, false, false));
+        Assert("31. Colliding debug hotkeys require Ctrl while non-colliding/non-debug keys behave normally",
+            !DeathScreenAndHotkeyPolicy.ShouldExecuteDebugHotkey(true, true, true, false) &&
+            DeathScreenAndHotkeyPolicy.ShouldExecuteDebugHotkey(true, true, true, true) &&
+            DeathScreenAndHotkeyPolicy.ShouldExecuteDebugHotkey(true, true, false, false) &&
+            !DeathScreenAndHotkeyPolicy.ShouldExecuteDebugHotkey(true, false, false, true) &&
+            DeathScreenAndHotkeyPolicy.ShouldExecuteDebugHotkey(false, false, true, false));
+        Assert("32. Welcome Field Guide revision check triggers once when saved revision lags current",
+            DeathScreenAndHotkeyPolicy.ShouldAutoReopenFieldGuide(0, 2) &&
+            DeathScreenAndHotkeyPolicy.ShouldAutoReopenFieldGuide(1, 2) &&
+            !DeathScreenAndHotkeyPolicy.ShouldAutoReopenFieldGuide(2, 2));
+        Assert("33. Committed grenade escape spot stays locked unless invalidated by bounce/roll or <0.65s short-fuse dive",
+            GrenadeAvoidancePolicy.ShouldRetainCommittedEscapeDestination(true, true, 9.0f, 5.0f, false, 1.5f, 4.0f) &&
+            !GrenadeAvoidancePolicy.ShouldRetainCommittedEscapeDestination(true, false, 9.0f, 5.0f, false, 1.5f, 4.0f) &&
+            !GrenadeAvoidancePolicy.ShouldRetainCommittedEscapeDestination(true, true, 5.0f, 5.0f, false, 1.5f, 4.0f) &&
+            !GrenadeAvoidancePolicy.ShouldRetainCommittedEscapeDestination(true, true, 9.0f, 5.0f, false, 0.5f, 3.0f) &&
+            GrenadeAvoidancePolicy.ShouldRetainCommittedEscapeDestination(true, true, 9.0f, 5.0f, false, 0.5f, 1.4f));
+        Assert("34. Grenade escape drops sprint during >55 deg pivot and inside 1.25m arrival",
+            GrenadeAvoidancePolicy.ShouldSprintDuringGrenadeEscape(25f, 4.0f) &&
+            !GrenadeAvoidancePolicy.ShouldSprintDuringGrenadeEscape(95f, 4.0f) &&
+            !GrenadeAvoidancePolicy.ShouldSprintDuringGrenadeEscape(10f, 1.0f));
+
         Console.WriteLine($"VerifyLogicCore: {_passed} passed, {_failed} failed");
         return _failed == 0 ? 0 : 1;
     }

@@ -23,6 +23,14 @@ namespace EasyRed2HumanAI
         private static bool _showDogTagArchive;
         private static bool _showFieldGuideModal;
         private static bool _startupFieldGuideEvaluated;
+        private enum HotkeyRebindTarget
+        {
+            None = 0,
+            ConfigMenu = 1,
+            MapPicker = 2,
+            DogTagArchive = 3
+        }
+        private static HotkeyRebindTarget _rebindingTarget = HotkeyRebindTarget.None;
         private static int _isBenchOrHeadlessState = -1;
         private static int _lastModOverlayClosedFrame = -1;
         private static bool _revealMapPickerSpoilers;
@@ -135,9 +143,21 @@ namespace EasyRed2HumanAI
         private static void DismissFieldGuideModal(bool openConfigAfter = false)
         {
             _showFieldGuideModal = false;
+            _rebindingTarget = HotkeyRebindTarget.None;
+            bool cfgDirty = false;
             if (VisionConfig.ShowStartupFieldGuide != null && VisionConfig.ShowStartupFieldGuide.Value)
             {
                 VisionConfig.ShowStartupFieldGuide.Value = false;
+                cfgDirty = true;
+            }
+            if (VisionConfig.StartupFieldGuideRevision != null &&
+                VisionConfig.StartupFieldGuideRevision.Value < VisionConfig.CurrentStartupFieldGuideRevision)
+            {
+                VisionConfig.StartupFieldGuideRevision.Value = VisionConfig.CurrentStartupFieldGuideRevision;
+                cfgDirty = true;
+            }
+            if (cfgDirty)
+            {
                 try { Plugin.Instance.Config.Save(); } catch { }
             }
 
@@ -315,6 +335,129 @@ namespace EasyRed2HumanAI
             return input != null && (input.GetKey(KeyCode.LeftShift) || input.GetKey(KeyCode.RightShift));
         }
 
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool TryUnityInputAnyCtrlHeld()
+        {
+            var input = UnityInput.Current;
+            return input != null && (input.GetKey(KeyCode.LeftControl) || input.GetKey(KeyCode.RightControl));
+        }
+
+        private static bool IsAnyCtrlHeld()
+        {
+            if (!_unityInputUnavailable)
+            {
+                try
+                {
+                    if (TryUnityInputAnyCtrlHeld())
+                        return true;
+                }
+                catch (TypeLoadException)
+                {
+                    _unityInputUnavailable = true;
+                }
+                catch (MissingMethodException)
+                {
+                    _unityInputUnavailable = true;
+                }
+                catch (MissingMemberException)
+                {
+                    _unityInputUnavailable = true;
+                }
+                catch { }
+            }
+            try
+            {
+                if (UnityEngine.Input.GetKey(KeyCode.LeftControl) || UnityEngine.Input.GetKey(KeyCode.RightControl))
+                    return true;
+            }
+            catch { }
+            return TryIsInputSystemKey(KeyCode.LeftControl, requireJustPressed: false) ||
+                   TryIsInputSystemKey(KeyCode.RightControl, requireJustPressed: false);
+        }
+
+        internal static string FormatKeyLabel(KeyCode key)
+            => key == KeyCode.None ? "None" : key.ToString();
+
+        internal static string FormatDebugHotkeyLabel(KeyCode key)
+            => ModCompat.RequiresCtrlModifierForDebugKey(key, out _) ? ("Ctrl+" + key) : key.ToString();
+
+        private static bool IsValidRebindKey(KeyCode kc)
+        {
+            if (kc == KeyCode.None || kc == KeyCode.Escape)
+                return false;
+            if (kc >= KeyCode.Mouse0 && kc <= KeyCode.Mouse6)
+                return false;
+            switch (kc)
+            {
+                case KeyCode.LeftShift:
+                case KeyCode.RightShift:
+                case KeyCode.LeftControl:
+                case KeyCode.RightControl:
+                case KeyCode.LeftAlt:
+                case KeyCode.RightAlt:
+                case KeyCode.AltGr:
+                case KeyCode.LeftCommand:
+                case KeyCode.RightCommand:
+                case KeyCode.LeftWindows:
+                case KeyCode.RightWindows:
+                case KeyCode.CapsLock:
+                case KeyCode.Numlock:
+                case KeyCode.ScrollLock:
+                    return false;
+                default:
+                    return true;
+            }
+        }
+
+        private static void ApplyReboundHotkey(HotkeyRebindTarget target, KeyCode newKey)
+        {
+            string label;
+            switch (target)
+            {
+                case HotkeyRebindTarget.ConfigMenu:
+                    if (VisionConfig.ConfigMenuHotkey != null) VisionConfig.ConfigMenuHotkey.Value = newKey;
+                    label = "Feature Menu";
+                    break;
+                case HotkeyRebindTarget.MapPicker:
+                    if (VisionConfig.MapPickerHotkey != null) VisionConfig.MapPickerHotkey.Value = newKey;
+                    label = "Map Picker";
+                    break;
+                case HotkeyRebindTarget.DogTagArchive:
+                    if (VisionConfig.DogTagArchiveHotkey != null) VisionConfig.DogTagArchiveHotkey.Value = newKey;
+                    label = "Dogtag Archive";
+                    break;
+                default:
+                    _rebindingTarget = HotkeyRebindTarget.None;
+                    return;
+            }
+
+            _rebindingTarget = HotkeyRebindTarget.None;
+            try { Plugin.Instance.Config.Save(); } catch { }
+            ShowToast($"[Battle Hardened] {label} hotkey set to {FormatKeyLabel(newKey)}.", 2.8f);
+        }
+
+        private static void ApplySingleHotkeyMode()
+        {
+            _rebindingTarget = HotkeyRebindTarget.None;
+            if (VisionConfig.MapPickerHotkey != null) VisionConfig.MapPickerHotkey.Value = KeyCode.None;
+            if (VisionConfig.DogTagArchiveHotkey != null) VisionConfig.DogTagArchiveHotkey.Value = KeyCode.None;
+            if (VisionConfig.EnableDebugHotkeys != null) VisionConfig.EnableDebugHotkeys.Value = false;
+            try { Plugin.Instance.Config.Save(); } catch { }
+            KeyCode menuKey = VisionConfig.ConfigMenuHotkey != null ? VisionConfig.ConfigMenuHotkey.Value : KeyCode.F6;
+            ShowToast($"[Battle Hardened] Single-Hotkey Mode active: only {FormatKeyLabel(menuKey)} (Feature Menu) stays bound.", 3.6f);
+        }
+
+        private static void ResetHotkeysToDefaults()
+        {
+            _rebindingTarget = HotkeyRebindTarget.None;
+            if (VisionConfig.MapPickerHotkey != null) VisionConfig.MapPickerHotkey.Value = KeyCode.F5;
+            if (VisionConfig.ConfigMenuHotkey != null) VisionConfig.ConfigMenuHotkey.Value = KeyCode.F6;
+            if (VisionConfig.DogTagArchiveHotkey != null) VisionConfig.DogTagArchiveHotkey.Value = KeyCode.F7;
+            if (VisionConfig.EnableDebugHotkeys != null) VisionConfig.EnableDebugHotkeys.Value = true;
+            try { Plugin.Instance.Config.Save(); } catch { }
+            ShowToast("[Battle Hardened] Hotkeys reset to defaults (F5 / F6 / F7 + Debug keys).", 3.0f);
+        }
+
         private static bool IsHotkeyDown(KeyCode key)
         {
             if (key == KeyCode.None)
@@ -394,7 +537,7 @@ namespace EasyRed2HumanAI
             return currentFrame != lastHandledFrame;
         }
 
-        private static bool TryExecuteHotkeyAction(KeyCode pressedKey, bool shiftHeld, bool inBattle, int frame)
+        private static bool TryExecuteHotkeyAction(KeyCode pressedKey, bool shiftHeld, bool ctrlHeld, bool inBattle, int frame)
         {
             if (pressedKey == KeyCode.None || !ShouldAcceptHotkeyDispatch(frame, _lastHotkeyActionFrame))
                 return false;
@@ -407,6 +550,7 @@ namespace EasyRed2HumanAI
             {
                 if (!(_showConfigMenu || _showMapPicker || _showDogTagArchive || _showFieldGuideModal))
                     return false;
+                _rebindingTarget = HotkeyRebindTarget.None;
                 _showConfigMenu = false;
                 _showMapPicker = false;
                 _showDogTagArchive = false;
@@ -504,8 +648,13 @@ namespace EasyRed2HumanAI
             }
 
             bool debugHotkeysEnabled = VisionConfig.EnableDebugHotkeys == null || VisionConfig.EnableDebugHotkeys.Value;
-            if (!ShouldAllowDebugHotkey(pressedKey, debugHotkeysEnabled))
+            bool isDebugKey = pressedKey == KeyCode.F8 || pressedKey == KeyCode.F9 || pressedKey == KeyCode.F10;
+            bool requiresCtrl = isDebugKey && ModCompat.RequiresCtrlModifierForDebugKey(pressedKey, out _);
+            if (!ShouldAllowDebugHotkey(pressedKey, debugHotkeysEnabled) ||
+                !Logic.DeathScreenAndHotkeyPolicy.ShouldExecuteDebugHotkey(isDebugKey, debugHotkeysEnabled, requiresCtrl, ctrlHeld))
+            {
                 return false;
+            }
 
             if (pressedKey == KeyCode.F8)
             {
@@ -580,6 +729,22 @@ namespace EasyRed2HumanAI
                 return;
 
             KeyCode kc = curEv.keyCode;
+            if (_rebindingTarget != HotkeyRebindTarget.None)
+            {
+                if (kc == KeyCode.Escape)
+                {
+                    _rebindingTarget = HotkeyRebindTarget.None;
+                    _lastHotkeyActionFrame = Time.frameCount;
+                }
+                else if (IsValidRebindKey(kc))
+                {
+                    ApplyReboundHotkey(_rebindingTarget, kc);
+                    _lastHotkeyActionFrame = Time.frameCount;
+                }
+                try { curEv.Use(); } catch { }
+                return;
+            }
+
             if ((_showMapPicker || _showDogTagArchive) &&
                 GUIUtility.keyboardControl != 0 &&
                 kc >= KeyCode.A && kc <= KeyCode.Z)
@@ -588,7 +753,8 @@ namespace EasyRed2HumanAI
             }
 
             bool shiftHeld = curEv.shift || IsAnyShiftHeld();
-            if (TryExecuteHotkeyAction(kc, shiftHeld, inBattle, Time.frameCount))
+            bool ctrlHeld = curEv.control || IsAnyCtrlHeld();
+            if (TryExecuteHotkeyAction(kc, shiftHeld, ctrlHeld, inBattle, Time.frameCount))
             {
                 try { curEv.Use(); } catch { }
             }
@@ -609,38 +775,42 @@ namespace EasyRed2HumanAI
 
             MaybeTriggerStartupFieldGuide(inBattle);
 
+            if (_rebindingTarget != HotkeyRebindTarget.None)
+                return;
+
             KeyCode mapPickerKey = VisionConfig.MapPickerHotkey != null ? VisionConfig.MapPickerHotkey.Value : KeyCode.F5;
             KeyCode configMenuKey = VisionConfig.ConfigMenuHotkey != null ? VisionConfig.ConfigMenuHotkey.Value : KeyCode.F6;
             KeyCode dogTagKey = VisionConfig.DogTagArchiveHotkey != null ? VisionConfig.DogTagArchiveHotkey.Value : KeyCode.F7;
             bool shiftHeld = IsAnyShiftHeld();
+            bool ctrlHeld = IsAnyCtrlHeld();
 
             if (IsHotkeyDown(KeyCode.Escape) && (_showConfigMenu || _showMapPicker || _showDogTagArchive || _showFieldGuideModal))
             {
-                TryExecuteHotkeyAction(KeyCode.Escape, shiftHeld, inBattle, frame);
+                TryExecuteHotkeyAction(KeyCode.Escape, shiftHeld, ctrlHeld, inBattle, frame);
             }
             else if (mapPickerKey != KeyCode.None && IsHotkeyDown(mapPickerKey))
             {
-                TryExecuteHotkeyAction(mapPickerKey, shiftHeld, inBattle, frame);
+                TryExecuteHotkeyAction(mapPickerKey, shiftHeld, ctrlHeld, inBattle, frame);
             }
             else if (dogTagKey != KeyCode.None && IsHotkeyDown(dogTagKey))
             {
-                TryExecuteHotkeyAction(dogTagKey, shiftHeld, inBattle, frame);
+                TryExecuteHotkeyAction(dogTagKey, shiftHeld, ctrlHeld, inBattle, frame);
             }
             else if (configMenuKey != KeyCode.None && IsHotkeyDown(configMenuKey))
             {
-                TryExecuteHotkeyAction(configMenuKey, shiftHeld, inBattle, frame);
+                TryExecuteHotkeyAction(configMenuKey, shiftHeld, ctrlHeld, inBattle, frame);
             }
             else if ((VisionConfig.EnableDebugHotkeys == null || VisionConfig.EnableDebugHotkeys.Value) && IsHotkeyDown(KeyCode.F8))
             {
-                TryExecuteHotkeyAction(KeyCode.F8, shiftHeld, inBattle, frame);
+                TryExecuteHotkeyAction(KeyCode.F8, shiftHeld, ctrlHeld, inBattle, frame);
             }
             else if ((VisionConfig.EnableDebugHotkeys == null || VisionConfig.EnableDebugHotkeys.Value) && IsHotkeyDown(KeyCode.F9))
             {
-                TryExecuteHotkeyAction(KeyCode.F9, shiftHeld, inBattle, frame);
+                TryExecuteHotkeyAction(KeyCode.F9, shiftHeld, ctrlHeld, inBattle, frame);
             }
             else if (inBattle && (VisionConfig.EnableDebugHotkeys == null || VisionConfig.EnableDebugHotkeys.Value) && IsHotkeyDown(KeyCode.F10))
             {
-                TryExecuteHotkeyAction(KeyCode.F10, shiftHeld, inBattle, frame);
+                TryExecuteHotkeyAction(KeyCode.F10, shiftHeld, ctrlHeld, inBattle, frame);
             }
             else if (inBattle &&
                      !_showConfigMenu &&
@@ -649,7 +819,7 @@ namespace EasyRed2HumanAI
                      GUIUtility.keyboardControl == 0 &&
                      IsHotkeyDown(KeyCode.F))
             {
-                TryExecuteHotkeyAction(KeyCode.F, shiftHeld, inBattle, frame);
+                TryExecuteHotkeyAction(KeyCode.F, shiftHeld, ctrlHeld, inBattle, frame);
             }
         }
 
@@ -1302,8 +1472,8 @@ namespace EasyRed2HumanAI
 
             private static void DrawFieldGuideWindow(float virtualW, float virtualH)
             {
-                float panelW = Mathf.Min(virtualW - 60f, 780f);
-                float panelH = Mathf.Min(virtualH - 60f, 600f);
+                float panelW = Mathf.Min(virtualW - 60f, 800f);
+                float panelH = Mathf.Min(virtualH - 40f, 616f);
                 float panelX = (virtualW - panelW) * 0.5f;
                 float panelY = (virtualH - panelH) * 0.5f;
 
@@ -1354,8 +1524,8 @@ namespace EasyRed2HumanAI
                     }
 
                     // Personal Thank-You Card from Sudra
-                    float noteY = panelY + 48f;
-                    float noteH = 98f;
+                    float noteY = panelY + 44f;
+                    float noteH = 90f;
                     GUI.color = new Color(0.14f, 0.11f, 0.04f, 0.92f);
                     GUI.Box(new Rect(panelX + 18f, noteY, panelW - 36f, noteH), "");
                     GUI.color = new Color(0.98f, 0.82f, 0.34f, 0.95f);
@@ -1368,55 +1538,63 @@ namespace EasyRed2HumanAI
                         lbl.alignment = TextAnchor.UpperLeft;
                     }
                     GUI.color = new Color(1.0f, 0.90f, 0.48f, 1.0f);
-                    GUI.Label(new Rect(panelX + 32f, noteY + 8f, panelW - 60f, 20f), "A Personal Thank You:");
+                    GUI.Label(new Rect(panelX + 32f, noteY + 6f, panelW - 60f, 20f), "A Personal Thank You:");
 
                     if (lbl != null)
                     {
-                        lbl.fontSize = 13;
+                        lbl.fontSize = 12;
                         lbl.fontStyle = FontStyle.Normal;
                     }
                     GUI.color = new Color(0.96f, 0.94f, 0.86f, 1.0f);
-                    GUI.Label(new Rect(panelX + 32f, noteY + 28f, panelW - 60f, 64f),
+                    GUI.Label(new Rect(panelX + 32f, noteY + 26f, panelW - 60f, 58f),
                         "Thank you for downloading and playing Easy Red 2: Battle Hardened. Whether you're squadding up in Co-op, storming beaches, or sharing bug reports and historical ideas with us — your feedback directly shapes every update. See you on the line!\n— Sudra");
 
                     // Field Guide Pillars
-                    float guideY = noteY + noteH + 12f;
-                    float guideH = 266f;
+                    float guideY = noteY + noteH + 8f;
+                    float guideH = 196f;
                     GUI.color = new Color(0.05f, 0.07f, 0.10f, 0.88f);
                     GUI.Box(new Rect(panelX + 18f, guideY, panelW - 36f, guideH), "");
 
                     if (lbl != null)
                     {
-                        lbl.fontSize = 14;
+                        lbl.fontSize = 13;
                         lbl.fontStyle = FontStyle.Bold;
                     }
                     GUI.color = new Color(0.55f, 0.92f, 1.0f, 1.0f);
-                    GUI.Label(new Rect(panelX + 30f, guideY + 10f, panelW - 60f, 22f), "What Changes on the Battlefield:");
+                    GUI.Label(new Rect(panelX + 30f, guideY + 8f, panelW - 60f, 20f), "What Changes on the Battlefield:");
 
                     if (lbl != null)
                     {
-                        lbl.fontSize = 13;
+                        lbl.fontSize = 12;
                         lbl.fontStyle = FontStyle.Normal;
                     }
-                    float rowY = guideY + 38f;
+                    float rowY = guideY + 32f;
                     float rowW = panelW - 60f;
                     GUI.color = new Color(0.90f, 0.94f, 0.98f, 1.0f);
-                    GUI.Label(new Rect(panelX + 30f, rowY, rowW, 42f),
+                    GUI.Label(new Rect(panelX + 30f, rowY, rowW, 36f),
                         "\u2022 Tactical Infantry & Buildings: Bots hold settled cover longer, breach & clear rooms, occupy multi-floor buildings (Bunker-Down when shelled), yield friendly fire lines, and obey realistic sight/acoustic perception.");
-                    rowY += 46f;
-                    GUI.Label(new Rect(panelX + 30f, rowY, rowW, 42f),
+                    rowY += 39f;
+                    GUI.Label(new Rect(panelX + 30f, rowY, rowW, 36f),
                         "\u2022 21 Nation Doctrines & 9 Battle Atmospheres: Historical command styles (including Kuribayashi defense-in-depth on late-war Pacific maps, Order No. 227, Siege of Bastogne) with zero accuracy cheats.");
-                    rowY += 46f;
-                    GUI.Label(new Rect(panelX + 30f, rowY, rowW, 42f),
+                    rowY += 39f;
+                    GUI.Label(new Rect(panelX + 30f, rowY, rowW, 36f),
                         "\u2022 Radio-Gated HQ Net (M Map): While your squad has a live Radioman or vehicle radio, open the Tactical Map (M) to view Tier-3 HQ directives, flanking arrows, and squad roles.");
-                    rowY += 46f;
-                    GUI.Label(new Rect(panelX + 30f, rowY, rowW, 42f),
+                    rowY += 39f;
+                    GUI.Label(new Rect(panelX + 30f, rowY, rowW, 36f),
                         "\u2022 Co-op & Vanilla Parity: Host runs the tactical engine for unmodded vanilla / Steam Deck joiners, fixes [team] chat labels, and shows detailed remote PvP/Co-op kill attribution.");
 
-                    // Key Controls Bar
-                    float keysY = guideY + guideH + 10f;
-                    float keysH = 74f;
-                    GUI.color = new Color(0.06f, 0.09f, 0.08f, 0.90f);
+                    // Interactive Hotkeys & Mod Conflicts Card
+                    KeyCode cfgKey = VisionConfig.ConfigMenuHotkey != null ? VisionConfig.ConfigMenuHotkey.Value : KeyCode.F6;
+                    KeyCode mpKey = VisionConfig.MapPickerHotkey != null ? VisionConfig.MapPickerHotkey.Value : KeyCode.F5;
+                    KeyCode dtKey = VisionConfig.DogTagArchiveHotkey != null ? VisionConfig.DogTagArchiveHotkey.Value : KeyCode.F7;
+                    bool dbgOn = VisionConfig.EnableDebugHotkeys == null || VisionConfig.EnableDebugHotkeys.Value;
+                    string conflictSummary = ModCompat.BuildActiveHotkeyConflictsBanner(cfgKey, mpKey, dtKey, dbgOn);
+
+                    float keysY = guideY + guideH + 8f;
+                    float keysH = 168f;
+                    GUI.color = string.IsNullOrEmpty(conflictSummary)
+                        ? new Color(0.06f, 0.09f, 0.08f, 0.90f)
+                        : new Color(0.13f, 0.10f, 0.04f, 0.92f);
                     GUI.Box(new Rect(panelX + 18f, keysY, panelW - 36f, keysH), "");
                     if (lbl != null)
                     {
@@ -1424,32 +1602,95 @@ namespace EasyRed2HumanAI
                         lbl.fontStyle = FontStyle.Bold;
                     }
                     GUI.color = new Color(0.55f, 0.98f, 0.68f, 1.0f);
-                    GUI.Label(new Rect(panelX + 30f, keysY + 8f, panelW - 60f, 20f), "Essential Controls:");
+                    GUI.Label(new Rect(panelX + 30f, keysY + 6f, panelW - 60f, 20f), "Hotkeys & Mod Conflicts (Click any key to rebind):");
+
                     if (lbl != null)
                     {
                         lbl.fontSize = 12;
                         lbl.fontStyle = FontStyle.Normal;
                     }
+                    if (!string.IsNullOrEmpty(conflictSummary))
+                    {
+                        GUI.color = new Color(1.0f, 0.80f, 0.34f, 1.0f);
+                        GUI.Label(new Rect(panelX + 30f, keysY + 26f, panelW - 60f, 20f),
+                            $"Shared keys detected: {conflictSummary}  (F8/F9/F10 conflicts auto-require Ctrl+)");
+                    }
+                    else
+                    {
+                        GUI.color = new Color(0.64f, 0.95f, 0.72f, 1.0f);
+                        GUI.Label(new Rect(panelX + 30f, keysY + 26f, panelW - 60f, 20f),
+                            "No hotkey conflicts detected with installed mods. (All keys stay rebindable here or in Tab 5.)");
+                    }
+
+                    string dbgModSummary = dbgOn
+                        ? $"Toggle ON/OFF: {FormatDebugHotkeyLabel(KeyCode.F8)} | Reload: {FormatDebugHotkeyLabel(KeyCode.F9)} | Perf HUD: {FormatDebugHotkeyLabel(KeyCode.F10)}"
+                        : "Debug Hotkeys: OFF (no F8/F9/F10 binds active)";
                     GUI.color = new Color(0.88f, 0.95f, 0.90f, 1.0f);
-                    GUI.Label(new Rect(panelX + 30f, keysY + 30f, panelW - 60f, 38f),
-                        "F6: Feature Menu   |   Shift+F6: Field Guide   |   M: Tactical Map (HQ Radio Net)\nF5: Mission Picker   |   F7: Dogtag Archive   |   F8: Master On/Off   |   F10: Perf & AI HUD");
+                    GUI.Label(new Rect(panelX + 30f, keysY + 46f, panelW - 60f, 20f),
+                        $"Menu: {FormatKeyLabel(cfgKey)} (Shift+{FormatKeyLabel(cfgKey)}: Guide) | Map: {FormatKeyLabel(mpKey)} | Dogtags: {FormatKeyLabel(dtKey)} | {dbgModSummary}");
+
+                    float kx = panelX + 30f;
+                    float ky = keysY + 70f;
+                    float kBtnW = (panelW - 60f - 24f) / 4f;
+                    DrawQuickRebindButton(kx, ky, kBtnW, 25f, "Menu", cfgKey, HotkeyRebindTarget.ConfigMenu);
+                    DrawQuickRebindButton(kx + (kBtnW + 8f), ky, kBtnW, 25f, "Map", mpKey, HotkeyRebindTarget.MapPicker);
+                    DrawQuickRebindButton(kx + (kBtnW + 8f) * 2f, ky, kBtnW, 25f, "Dogtags", dtKey, HotkeyRebindTarget.DogTagArchive);
+
+                    GUI.color = dbgOn ? new Color(0.55f, 0.96f, 0.65f, 1.0f) : new Color(0.82f, 0.86f, 0.92f, 0.92f);
+                    if (GUI.Button(new Rect(kx + (kBtnW + 8f) * 3f, ky, kBtnW, 25f), dbgOn ? "Debug Keys: ON" : "Debug Keys: OFF") &&
+                        VisionConfig.EnableDebugHotkeys != null)
+                    {
+                        VisionConfig.EnableDebugHotkeys.Value = !dbgOn;
+                        try { Plugin.Instance.Config.Save(); } catch { }
+                    }
+
+                    float ky2 = keysY + 100f;
+                    GUI.color = new Color(0.95f, 0.78f, 0.45f, 0.96f);
+                    if (GUI.Button(new Rect(kx, ky2, kBtnW, 24f), "Clear Map Key") && VisionConfig.MapPickerHotkey != null)
+                    {
+                        _rebindingTarget = HotkeyRebindTarget.None;
+                        VisionConfig.MapPickerHotkey.Value = KeyCode.None;
+                        try { Plugin.Instance.Config.Save(); } catch { }
+                    }
+                    if (GUI.Button(new Rect(kx + (kBtnW + 8f), ky2, kBtnW, 24f), "Clear Dogtags Key") && VisionConfig.DogTagArchiveHotkey != null)
+                    {
+                        _rebindingTarget = HotkeyRebindTarget.None;
+                        VisionConfig.DogTagArchiveHotkey.Value = KeyCode.None;
+                        try { Plugin.Instance.Config.Save(); } catch { }
+                    }
+                    GUI.color = new Color(0.58f, 0.90f, 1.0f, 1.0f);
+                    if (GUI.Button(new Rect(kx + (kBtnW + 8f) * 2f, ky2, kBtnW, 24f), "Single-Hotkey Mode"))
+                    {
+                        ApplySingleHotkeyMode();
+                    }
+                    GUI.color = new Color(0.84f, 0.88f, 0.94f, 0.96f);
+                    if (GUI.Button(new Rect(kx + (kBtnW + 8f) * 3f, ky2, kBtnW, 24f), "Reset Defaults"))
+                    {
+                        ResetHotkeysToDefaults();
+                    }
+
+                    GUI.color = new Color(0.76f, 0.84f, 0.90f, 0.95f);
+                    GUI.Label(new Rect(panelX + 30f, keysY + 130f, panelW - 60f, 34f),
+                        _rebindingTarget != HotkeyRebindTarget.None
+                            ? "Listening... Press any new key to bind (Esc cancels). Modifier-only keys are ignored."
+                            : "Single-Hotkey Mode keeps only the Feature Menu key bound; Map Picker, Dogtags & Mod ON/OFF stay 1 click inside the menu.");
 
                     // Footer note & buttons
-                    float footerY = panelY + panelH - 82f;
+                    float footerY = panelY + panelH - 76f;
                     GUI.color = new Color(0.76f, 0.80f, 0.86f, 1.0f);
-                    GUI.Label(new Rect(panelX + 20f, footerY, panelW - 40f, 22f),
-                        "Displays once on first launch. Reopen or re-enable anytime with Shift+F6 or F6 -> Field Guide.");
+                    GUI.Label(new Rect(panelX + 20f, footerY, panelW - 40f, 20f),
+                        $"Displays once per update. Reopen anytime with Shift+{FormatKeyLabel(cfgKey)} or {FormatKeyLabel(cfgKey)} -> Field Guide.");
 
-                    float btnY = panelY + panelH - 50f;
+                    float btnY = panelY + panelH - 48f;
                     GUI.color = new Color(0.58f, 0.90f, 1.0f, 1.0f);
-                    if (GUI.Button(new Rect(panelX + 20f, btnY, 240f, 32f), "Open Feature Menu (F6)"))
+                    if (GUI.Button(new Rect(panelX + 20f, btnY, 250f, 32f), $"Open Feature Menu ({FormatKeyLabel(cfgKey)})"))
                     {
                         DismissFieldGuideModal(openConfigAfter: true);
                         return;
                     }
 
                     GUI.color = new Color(0.55f, 0.96f, 0.65f, 1.0f);
-                    if (GUI.Button(new Rect(panelX + panelW - 260f, btnY, 240f, 32f), "Dismiss & Deploy (Esc)"))
+                    if (GUI.Button(new Rect(panelX + panelW - 270f, btnY, 250f, 32f), "Dismiss & Deploy (Esc)"))
                     {
                         DismissFieldGuideModal();
                         return;
@@ -1466,6 +1707,54 @@ namespace EasyRed2HumanAI
                     }
                     GUI.color = Color.white;
                 }
+            }
+
+            private static void DrawQuickRebindButton(float x, float y, float w, float h, string label, KeyCode curKey, HotkeyRebindTarget target)
+            {
+                bool active = _rebindingTarget == target;
+                GUI.color = active ? new Color(1.0f, 0.84f, 0.30f, 1.0f) : new Color(0.84f, 0.92f, 1.0f, 1.0f);
+                string txt = active ? $"{label}: [Press Key...]" : $"{label}: {FormatKeyLabel(curKey)}";
+                if (GUI.Button(new Rect(x, y, w, h), txt))
+                {
+                    _rebindingTarget = active ? HotkeyRebindTarget.None : target;
+                }
+            }
+
+            private static void DrawHotkeyRebindRow(
+                float x,
+                ref float y,
+                float w,
+                string label,
+                KeyCode curKey,
+                HotkeyRebindTarget target,
+                ConfigEntry<KeyCode> clearEntry)
+            {
+                bool active = _rebindingTarget == target;
+                bool hasConflict = ModCompat.TryGetHotkeyConflictOwners(curKey, out string owners);
+                GUI.color = active
+                    ? new Color(1.0f, 0.84f, 0.30f, 1.0f)
+                    : (hasConflict ? new Color(1.0f, 0.74f, 0.36f, 1.0f) : new Color(0.86f, 0.92f, 0.98f, 1.0f));
+                string conflictTag = hasConflict ? $" [Shared: {owners}]" : "";
+                GUI.Label(new Rect(x, y + 1f, w - 166f, 20f), $"{label}: {FormatKeyLabel(curKey)}{conflictTag}");
+
+                float btnW = clearEntry != null ? 104f : 160f;
+                GUI.color = active ? new Color(1.0f, 0.84f, 0.30f, 1.0f) : new Color(0.68f, 0.90f, 1.0f, 1.0f);
+                if (GUI.Button(new Rect(x + w - 162f, y, btnW, 20f), active ? "Press a key..." : "Rebind"))
+                {
+                    _rebindingTarget = active ? HotkeyRebindTarget.None : target;
+                }
+
+                if (clearEntry != null)
+                {
+                    GUI.color = new Color(0.95f, 0.68f, 0.45f, 0.95f);
+                    if (GUI.Button(new Rect(x + w - 54f, y, 54f, 20f), "Clear"))
+                    {
+                        _rebindingTarget = HotkeyRebindTarget.None;
+                        clearEntry.Value = KeyCode.None;
+                        try { Plugin.Instance.Config.Save(); } catch { }
+                    }
+                }
+                y += 22f;
             }
 
             private static void DrawConfigMenu(float virtualW, float virtualH)
@@ -1882,7 +2171,10 @@ namespace EasyRed2HumanAI
                             VisionConfig.EnableBotActionTrace,
                             VisionConfig.EnableEmergentDebugTelemetry,
                             VisionConfig.DebugLogging);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Live Performance & Mod CPU Overlay (F8 A/B)", VisionConfig.EnablePerformanceOverlay);
+                        string f8Lbl = FormatDebugHotkeyLabel(KeyCode.F8);
+                        string f9Lbl = FormatDebugHotkeyLabel(KeyCode.F9);
+                        string f10Lbl = FormatDebugHotkeyLabel(KeyCode.F10);
+                        DrawToggleButton(colLeftX, ref yL, colW, rowH, $"Live Performance & Mod CPU Overlay ({f8Lbl} A/B)", VisionConfig.EnablePerformanceOverlay);
                         DrawToggleButton(colLeftX, ref yL, colW, rowH, "Hitch Flight Recorder (LogOutput + 15s Benchmarks)", VisionConfig.EnableHitchFlightRecorder);
                         DrawToggleButton(colLeftX, ref yL, colW, rowH, "Per-Bot Action Trace (BotActionTrace.jsonl)", VisionConfig.EnableBotActionTrace);
                         DrawToggleButton(colLeftX, ref yL, colW, rowH, "Emergent Signal Debug Telemetry", VisionConfig.EnableEmergentDebugTelemetry);
@@ -1956,7 +2248,11 @@ namespace EasyRed2HumanAI
                             VisionConfig.EnableTacticalReloadAndBipodCancel,
                             VisionConfig.EnableFriendlyBlastWarnings,
                             VisionConfig.EnableDebugHotkeys);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Master Mod Toggle (F8)", VisionConfig.EnableMod);
+                        string dbg8Lbl = FormatDebugHotkeyLabel(KeyCode.F8);
+                        string dbg9Lbl = FormatDebugHotkeyLabel(KeyCode.F9);
+                        string dbg10Lbl = FormatDebugHotkeyLabel(KeyCode.F10);
+                        KeyCode tab5DtKey = VisionConfig.DogTagArchiveHotkey != null ? VisionConfig.DogTagArchiveHotkey.Value : KeyCode.F7;
+                        DrawToggleButton(colRightX, ref yR, colW, rowH, $"Master Mod Toggle ({dbg8Lbl})", VisionConfig.EnableMod);
                         DrawToggleButton(colRightX, ref yR, colW, rowH, "Short-Press Orders Key to Spot", VisionConfig.EnableQuickTapSpot);
                         DrawToggleButton(colRightX, ref yR, colW, rowH, "Death Screen Kill Attribution + Age", VisionConfig.EnableDeathScreenAttribution);
                         float deathCap = VisionConfig.DeathScreenMaxSeconds != null ? VisionConfig.DeathScreenMaxSeconds.Value : 3.0f;
@@ -1969,7 +2265,7 @@ namespace EasyRed2HumanAI
                             float cur = VisionConfig.DeathScreenMaxSeconds.Value;
                             VisionConfig.DeathScreenMaxSeconds.Value = cur <= 0.05f ? 2.0f : (cur < 2.5f ? 3.0f : (cur < 4.5f ? 5.0f : (cur < 7.5f ? 8.0f : 0f)));
                         });
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Dogtag Collection Archive (F7)", VisionConfig.EnableDogTagArchive);
+                        DrawToggleButton(colRightX, ref yR, colW, rowH, $"Dogtag Collection Archive ({FormatKeyLabel(tab5DtKey)})", VisionConfig.EnableDogTagArchive);
                         DrawToggleButton(colRightX, ref yR, colW, rowH, "Objective Bar Faction + Side Names", VisionConfig.EnableObjectiveBarFactionNames);
                         DrawToggleButton(colRightX, ref yR, colW, rowH, "Spectator Tactical HUD + Overhead Net (F Cycles)", VisionConfig.EnableSpectatorHudRetention);
                         DrawToggleButton(colRightX, ref yR, colW, rowH, "Spectator Hovered-Bot H.A.R.M. Inspector (F Cycles)", VisionConfig.EnableSpectatorBotInspector);
@@ -1978,7 +2274,7 @@ namespace EasyRed2HumanAI
                         DrawToggleButton(colRightX, ref yR, colW, rowH, "Host Lobby Welcome MOTD (Joiners)", VisionConfig.EnableLobbyJoinMotd);
                         DrawToggleButton(colRightX, ref yR, colW, rowH, "Tactical Reload & Bipod Animation Cancel", VisionConfig.EnableTacticalReloadAndBipodCancel);
                         DrawToggleButton(colRightX, ref yR, colW, rowH, "Friendly Blast Warnings (HUD Banner + Co-op Chat)", VisionConfig.EnableFriendlyBlastWarnings);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Debug Hotkeys (F8 Mod / F9 Reload / F10 Stats)", VisionConfig.EnableDebugHotkeys);
+                        DrawToggleButton(colRightX, ref yR, colW, rowH, $"Debug Hotkeys ({dbg8Lbl} Mod / {dbg9Lbl} Reload / {dbg10Lbl} Stats)", VisionConfig.EnableDebugHotkeys);
 
                         yR += 6f;
                         float curMult = VisionConfig.UiScaleMultiplier != null
@@ -2017,13 +2313,40 @@ namespace EasyRed2HumanAI
                             Plugin.Instance.Config.Save();
                         }
                         yR += 25f;
+
+                        yR += 6f;
+                        KeyCode t5CfgKey = VisionConfig.ConfigMenuHotkey != null ? VisionConfig.ConfigMenuHotkey.Value : KeyCode.F6;
+                        KeyCode t5MpKey = VisionConfig.MapPickerHotkey != null ? VisionConfig.MapPickerHotkey.Value : KeyCode.F5;
+                        bool t5DbgOn = VisionConfig.EnableDebugHotkeys == null || VisionConfig.EnableDebugHotkeys.Value;
+                        string t5Conflict = ModCompat.BuildActiveHotkeyConflictsBanner(t5CfgKey, t5MpKey, tab5DtKey, t5DbgOn);
+                        GUI.color = new Color(0.55f, 0.82f, 1.0f, 1.0f);
+                        GUI.Label(new Rect(colRightX, yR, colW, 20f), "=== Hotkeys & Mod Conflicts (Click to Rebind) ===");
+                        yR += 20f;
+                        if (!string.IsNullOrEmpty(t5Conflict))
+                        {
+                            GUI.color = new Color(1.0f, 0.78f, 0.32f, 1.0f);
+                            GUI.Label(new Rect(colRightX, yR, colW, 18f), $"Shared: {t5Conflict}");
+                            yR += 18f;
+                        }
+                        DrawHotkeyRebindRow(colRightX, ref yR, colW, "Feature Menu", t5CfgKey, HotkeyRebindTarget.ConfigMenu, null);
+                        DrawHotkeyRebindRow(colRightX, ref yR, colW, "Map Picker", t5MpKey, HotkeyRebindTarget.MapPicker, VisionConfig.MapPickerHotkey);
+                        DrawHotkeyRebindRow(colRightX, ref yR, colW, "Dogtag Archive", tab5DtKey, HotkeyRebindTarget.DogTagArchive, VisionConfig.DogTagArchiveHotkey);
+
+                        float halfBtnW = (colW - 6f) * 0.5f;
+                        GUI.color = new Color(0.58f, 0.90f, 1.0f, 1.0f);
+                        if (GUI.Button(new Rect(colRightX, yR, halfBtnW, 22f), "Single-Hotkey Mode (Menu Only)"))
+                            ApplySingleHotkeyMode();
+                        GUI.color = new Color(0.84f, 0.88f, 0.94f, 0.96f);
+                        if (GUI.Button(new Rect(colRightX + halfBtnW + 6f, yR, halfBtnW, 22f), "Reset Hotkeys to Defaults"))
+                            ResetHotkeysToDefaults();
+                        yR += 24f;
                         break;
                 }
 
                 // Bottom Action Buttons
                 float bottomY = panelY + panelH - 38f;
                 GUI.color = new Color(0.75f, 0.90f, 1.0f, 1.0f);
-                if (GUI.Button(new Rect(panelX + 20f, bottomY, 300f, 26f), "Reload .cfg from Disk (F9)"))
+                if (GUI.Button(new Rect(panelX + 20f, bottomY, 300f, 26f), $"Reload .cfg from Disk ({FormatDebugHotkeyLabel(KeyCode.F9)})"))
                 {
                     Plugin.Instance.Config.Reload();
                     ModCompat.RefreshActiveMask();
@@ -2044,6 +2367,7 @@ namespace EasyRed2HumanAI
                 GUI.color = new Color(1.0f, 0.80f, 0.80f, 1.0f);
                 if (GUI.Button(new Rect(panelX + 700f, bottomY, 300f, 26f), _cachedCloseBtnText))
                 {
+                    _rebindingTarget = HotkeyRebindTarget.None;
                     _showConfigMenu = false;
                     _lastModOverlayClosedFrame = Time.frameCount;
                 }

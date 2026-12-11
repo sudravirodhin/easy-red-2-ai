@@ -8,6 +8,7 @@ using BepInEx.Configuration;
 using BepInEx.Logging;
 using BepInEx.Unity.IL2CPP;
 using HarmonyLib;
+using UnityEngine;
 
 namespace EasyRed2HumanAI
 {
@@ -71,6 +72,7 @@ namespace EasyRed2HumanAI
             public readonly CompatModTier Tier;
             public readonly CompatYieldFlags YieldFlags;
             public readonly string HotkeyNote;
+            public readonly KeyCode[] SharedHotkeys;
 
             public ModRule(
                 string guid,
@@ -78,7 +80,8 @@ namespace EasyRed2HumanAI
                 CompatModTier tier,
                 CompatYieldFlags yieldFlags,
                 string hotkeyNote = null,
-                string namePrefix = null)
+                string namePrefix = null,
+                KeyCode[] sharedHotkeys = null)
             {
                 Guid = guid;
                 NamePrefix = namePrefix;
@@ -86,6 +89,7 @@ namespace EasyRed2HumanAI
                 Tier = tier;
                 YieldFlags = yieldFlags;
                 HotkeyNote = hotkeyNote;
+                SharedHotkeys = sharedHotkeys;
             }
         }
 
@@ -97,8 +101,9 @@ namespace EasyRed2HumanAI
             public readonly CompatModTier Tier;
             public readonly CompatYieldFlags YieldFlags;
             public readonly string HotkeyNote;
+            public readonly KeyCode[] SharedHotkeys;
 
-            public DetectedModInfo(string guid, string shortName, string version, CompatModTier tier, CompatYieldFlags yieldFlags, string hotkeyNote)
+            public DetectedModInfo(string guid, string shortName, string version, CompatModTier tier, CompatYieldFlags yieldFlags, string hotkeyNote, KeyCode[] sharedHotkeys = null)
             {
                 Guid = guid;
                 ShortName = shortName;
@@ -106,6 +111,7 @@ namespace EasyRed2HumanAI
                 Tier = tier;
                 YieldFlags = yieldFlags;
                 HotkeyNote = hotkeyNote;
+                SharedHotkeys = sharedHotkeys;
             }
         }
 
@@ -122,7 +128,8 @@ namespace EasyRed2HumanAI
                 "UngodlyBallistics",
                 CompatModTier.GameplayCompanion,
                 CompatYieldFlags.RealisticVehicleArmor,
-                "F7 (Dogtag Archive)"),
+                "F7 (Dogtag Archive)",
+                sharedHotkeys: new[] { KeyCode.F7 }),
 
             // Heavy Overhauls (yield overlapping AI/vehicle subsystems; Smart NativeDetours fallback per-method)
             new ModRule(
@@ -136,7 +143,8 @@ namespace EasyRed2HumanAI
                 CompatYieldFlags.VehicleRoadAndClearPathing |
                 CompatYieldFlags.UrgentVehicleCruiseSpeed |
                 CompatYieldFlags.ProactiveEmplacementStaffing,
-                "F7 (Dogtag Archive)"),
+                "F7 (Dogtag Archive)",
+                sharedHotkeys: new[] { KeyCode.F7 }),
             new ModRule(
                 "ca.antoi.er2.tacticalai",
                 "ER2 Realism Overhaul",
@@ -168,7 +176,8 @@ namespace EasyRed2HumanAI
                 CompatYieldFlags.SmartApcDismount |
                 CompatYieldFlags.CombinedArmsPrioritySupport |
                 CompatYieldFlags.MacroObjectiveDirector,
-                "F9 (Restart Mission)"),
+                "F9 (Restart Mission)",
+                sharedHotkeys: new[] { KeyCode.F9 }),
             new ModRule(
                 "com.stixsworldhd.easyred2.ungodlyai",
                 "UngodlyAI",
@@ -178,7 +187,8 @@ namespace EasyRed2HumanAI
                 CompatYieldFlags.AntiStacking |
                 CompatYieldFlags.TacticalRetreatsAndRegroup |
                 CompatYieldFlags.CombinedArmsPrioritySupport,
-                "F6 (Feature Menu)"),
+                "F6 (Feature Menu)",
+                sharedHotkeys: new[] { KeyCode.F6 }),
 
             // Clean Companions (0 functional hook yield required; HarmonyX chains cleanly)
             new ModRule("drax.ER2_GunplayOverhaul", "Gunplay Overhaul", CompatModTier.CleanCompanion, CompatYieldFlags.None),
@@ -191,17 +201,17 @@ namespace EasyRed2HumanAI
             new ModRule("ER2_RealisticEffects", "Realistic Effects", CompatModTier.CleanCompanion, CompatYieldFlags.None),
             new ModRule("er2.community.cinematicbleedout", "Cinematic Bleedout", CompatModTier.CleanCompanion, CompatYieldFlags.None),
             new ModRule("ER2_BetterScopes", "Better Scopes", CompatModTier.CleanCompanion, CompatYieldFlags.None),
-            new ModRule("er2.turrettraversespeeds", "Turret Traverse", CompatModTier.CleanCompanion, CompatYieldFlags.None, "F6/F8 (diagnostics)"),
-            new ModRule("com.stixsworldhd.easyred2.ungodlygfx", "UngodlyGFX", CompatModTier.CleanCompanion, CompatYieldFlags.None, "F8 (Master Toggle)"),
+            new ModRule("er2.turrettraversespeeds", "Turret Traverse", CompatModTier.CleanCompanion, CompatYieldFlags.None, "F6/F8 (diagnostics)", sharedHotkeys: new[] { KeyCode.F6, KeyCode.F8 }),
+            new ModRule("com.stixsworldhd.easyred2.ungodlygfx", "UngodlyGFX", CompatModTier.CleanCompanion, CompatYieldFlags.None, "F8 (Master Toggle)", sharedHotkeys: new[] { KeyCode.F8 }),
             new ModRule("com.stixsworldhd.easyred2.killstreakannouncer", "Killstreak", CompatModTier.CleanCompanion, CompatYieldFlags.None),
             new ModRule("easyred2.customaudio", "CustomAudio", CompatModTier.CleanCompanion, CompatYieldFlags.None),
-            new ModRule("liam.easyred2.audio.workbench", "Audio Workbench", CompatModTier.CleanCompanion, CompatYieldFlags.None, "F6/F7 (Config/Dogtags)"),
-            new ModRule(DeathScreenEffectGuid, "Lights-Out Death", CompatModTier.CleanCompanion, CompatYieldFlags.None, "F8 (Master Toggle)"),
+            new ModRule("liam.easyred2.audio.workbench", "Audio Workbench", CompatModTier.CleanCompanion, CompatYieldFlags.None, "F6/F7 (Config/Dogtags)", sharedHotkeys: new[] { KeyCode.F6, KeyCode.F7 }),
+            new ModRule(DeathScreenEffectGuid, "Lights-Out Death", CompatModTier.CleanCompanion, CompatYieldFlags.None, "F8 (Master Toggle)", sharedHotkeys: new[] { KeyCode.F8 }),
             new ModRule("com.er2.modmanager", "ER2 Mod Manager", CompatModTier.CleanCompanion, CompatYieldFlags.None),
             new ModRule("er2.modmanager", "ER2 Mod Manager", CompatModTier.CleanCompanion, CompatYieldFlags.None),
 
             // Cochonnes Dynamic ER2 modular suite (Nexus #72)
-            new ModRule(ImmersiveHudGuid, "Immersive HUD", CompatModTier.GameplayCompanion, CompatYieldFlags.TacticalReloadAndBipodCancel, "M (Topo/Atlas Map)"),
+            new ModRule(ImmersiveHudGuid, "Immersive HUD", CompatModTier.GameplayCompanion, CompatYieldFlags.TacticalReloadAndBipodCancel, "M (Topo/Atlas Map)", sharedHotkeys: new[] { KeyCode.M }),
             new ModRule("cochonnes.er2.dynamicweather", "Dynamic Weather", CompatModTier.CleanCompanion, CompatYieldFlags.None),
             new ModRule("cochonnes.er2.immersiveeffects", "Immersive Effects", CompatModTier.CleanCompanion, CompatYieldFlags.None),
             new ModRule("cochonnes.er2.advancedmedic", "Advanced Medic", CompatModTier.CleanCompanion, CompatYieldFlags.None),
@@ -222,7 +232,8 @@ namespace EasyRed2HumanAI
                 CompatYieldFlags.QuickTapSpot |
                 CompatYieldFlags.PlaneAudioSmoothing,
                 "F7/F8/F10 (ER-V HUD/Reload/Splash)",
-                "ER2 Battle HUD"),
+                "ER2 Battle HUD",
+                new[] { KeyCode.F7, KeyCode.F8, KeyCode.F10 }),
             new ModRule(null, "ER-V Gun Audio", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER V Company Gun Audio"),
             new ModRule(null, "ER-V Color Grading", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER V Map Color Grading"),
             new ModRule("local.erv.decaldrop", "ER-V Decal Drop", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER V Decal Drag Import"),
@@ -286,6 +297,7 @@ namespace EasyRed2HumanAI
         private static readonly string[] _bitOwners = new string[BitCount];
         private static readonly List<DetectedModInfo> _detectedMods = new List<DetectedModInfo>(16);
         private static readonly Dictionary<ConfigEntry<bool>, CompatYieldFlags> _entryToFlag = new Dictionary<ConfigEntry<bool>, CompatYieldFlags>(BitCount + 4);
+        private static readonly Dictionary<KeyCode, string> _sharedHotkeyOwners = new Dictionary<KeyCode, string>(16);
 
         private static CompatYieldFlags _detectedYieldMask;
         private static CompatYieldFlags _sessionOverrideMask;
@@ -305,6 +317,7 @@ namespace EasyRed2HumanAI
         // Live Lights-Out Death Effect bridge (zero-alloc static bool field access)
         private static bool _hasDeathScreenEffectBridge;
         private static AccessTools.FieldRef<bool> _deathScreenEffectActiveRef;
+        private static Func<bool> _deathScreenEffectEnabledFn;
         private static Action _deathScreenEffectHideFn;
         private static MethodInfo _deathScreenSetPlayerPrefixMethod;
         private static bool _deathScreenBridgePatchAttempted;
@@ -356,6 +369,7 @@ namespace EasyRed2HumanAI
         public static void Initialize(ManualLogSource log)
         {
             _detectedMods.Clear();
+            _sharedHotkeyOwners.Clear();
             Array.Clear(_bitOwners, 0, _bitOwners.Length);
             _entryToFlag.Clear();
             _detectedYieldMask = CompatYieldFlags.None;
@@ -412,7 +426,8 @@ namespace EasyRed2HumanAI
                         if (matchedIdx >= 0)
                         {
                             ModRule rule = KnownModRules[matchedIdx];
-                            _detectedMods.Add(new DetectedModInfo(guid, rule.ShortName, ver, rule.Tier, rule.YieldFlags, rule.HotkeyNote));
+                            _detectedMods.Add(new DetectedModInfo(guid, rule.ShortName, ver, rule.Tier, rule.YieldFlags, rule.HotkeyNote, rule.SharedHotkeys));
+                            RecordSharedHotkeys(rule.SharedHotkeys, rule.ShortName);
                             if (rule.Tier == CompatModTier.HeavyOverhaul)
                                 HasHeavyOverhaul = true;
                             RecordBitOwners(rule.YieldFlags, rule.ShortName);
@@ -646,7 +661,95 @@ namespace EasyRed2HumanAI
             }
 
             if (hotkeyList.Length > 0)
-                log.LogInfo($"[ModCompat] Shared hotkey heads-up (rebindable in .cfg): {hotkeyList}");
+            {
+                string ctrlHint = BuildDebugCtrlShiftSummary();
+                string extra = string.IsNullOrEmpty(ctrlHint) ? "" : $" | Auto-protected: {ctrlHint}";
+                log.LogInfo($"[ModCompat] Shared hotkey heads-up (live rebindable in F6 / Welcome card): {hotkeyList}{extra}");
+            }
+        }
+
+        private static void RecordSharedHotkeys(KeyCode[] keys, string ownerShort)
+        {
+            if (keys == null || string.IsNullOrEmpty(ownerShort))
+                return;
+
+            for (int i = 0; i < keys.Length; i++)
+            {
+                KeyCode key = keys[i];
+                if (key == KeyCode.None)
+                    continue;
+
+                if (_sharedHotkeyOwners.TryGetValue(key, out string existing))
+                {
+                    if (existing.IndexOf(ownerShort, StringComparison.OrdinalIgnoreCase) < 0)
+                        _sharedHotkeyOwners[key] = existing + " + " + ownerShort;
+                }
+                else
+                {
+                    _sharedHotkeyOwners[key] = ownerShort;
+                }
+            }
+        }
+
+        private static string BuildDebugCtrlShiftSummary()
+        {
+            KeyCode[] dbg = { KeyCode.F8, KeyCode.F9, KeyCode.F10 };
+            var sb = new StringBuilder(64);
+            for (int i = 0; i < dbg.Length; i++)
+            {
+                if (RequiresCtrlModifierForDebugKey(dbg[i], out string owners))
+                {
+                    if (sb.Length > 0) sb.Append(", ");
+                    sb.Append($"{dbg[i]}->Ctrl+{dbg[i]} ({owners})");
+                }
+            }
+            return sb.ToString();
+        }
+
+        public static bool TryGetHotkeyConflictOwners(KeyCode key, out string owners)
+        {
+            owners = null;
+            if (!_initialized || !IsAutoCompatEnabled || key == KeyCode.None)
+                return false;
+            return _sharedHotkeyOwners.TryGetValue(key, out owners);
+        }
+
+        public static bool RequiresCtrlModifierForDebugKey(KeyCode key, out string owners)
+        {
+            owners = null;
+            if (key != KeyCode.F8 && key != KeyCode.F9 && key != KeyCode.F10)
+                return false;
+            return TryGetHotkeyConflictOwners(key, out owners);
+        }
+
+        public static string BuildActiveHotkeyConflictsBanner(KeyCode cfgKey, KeyCode mapKey, KeyCode dogTagKey, bool debugEnabled)
+        {
+            if (!_initialized || !IsAutoCompatEnabled || _sharedHotkeyOwners.Count == 0)
+                return string.Empty;
+
+            var sb = new StringBuilder(128);
+            AppendKeyConflict(sb, cfgKey, isDebug: false);
+            AppendKeyConflict(sb, mapKey, isDebug: false);
+            AppendKeyConflict(sb, dogTagKey, isDebug: false);
+            if (debugEnabled)
+            {
+                AppendKeyConflict(sb, KeyCode.F8, isDebug: true);
+                AppendKeyConflict(sb, KeyCode.F9, isDebug: true);
+                AppendKeyConflict(sb, KeyCode.F10, isDebug: true);
+            }
+            return sb.ToString();
+        }
+
+        private static void AppendKeyConflict(StringBuilder sb, KeyCode key, bool isDebug)
+        {
+            if (!TryGetHotkeyConflictOwners(key, out string owners))
+                return;
+            if (sb.Length > 0)
+                sb.Append(", ");
+            if (isDebug)
+                sb.Append($"{owners} ({key} -> Ctrl+{key})");
+            else
+                sb.Append($"{owners} ({key})");
         }
 
         private static void ResetAiRescueBridge()
@@ -681,6 +784,7 @@ namespace EasyRed2HumanAI
         {
             _hasDeathScreenEffectBridge = false;
             _deathScreenEffectActiveRef = null;
+            _deathScreenEffectEnabledFn = null;
             _deathScreenEffectHideFn = null;
             _deathScreenSetPlayerPrefixMethod = null;
             _deathScreenBridgePatchAttempted = false;
@@ -710,6 +814,15 @@ namespace EasyRed2HumanAI
                 _hasDeathScreenEffectBridge = _deathScreenEffectActiveRef != null;
                 if (_hasDeathScreenEffectBridge)
                 {
+                    try
+                    {
+                        PropertyInfo enabledProp = effectType.GetProperty("Enabled", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+                        MethodInfo enabledGetter = enabledProp?.GetGetMethod(true);
+                        if (enabledGetter != null)
+                            _deathScreenEffectEnabledFn = (Func<bool>)Delegate.CreateDelegate(typeof(Func<bool>), enabledGetter);
+                    }
+                    catch { _deathScreenEffectEnabledFn = null; }
+
                     try
                     {
                         MethodInfo hideMethod = effectType.GetMethod("Hide", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static, null, Type.EmptyTypes, null);
@@ -1411,6 +1524,26 @@ namespace EasyRed2HumanAI
         public static bool IsYielded(CompatYieldFlags flag)
         {
             return (_activeYieldMask & flag) != 0u;
+        }
+
+        /// <summary>
+        /// Zero-alloc read of whether Lights-Out Death Effect is installed and currently toggled ON.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool HasEnabledLightsOutMod()
+        {
+            if (!_hasDeathScreenEffectBridge || !IsAutoCompatEnabled)
+                return false;
+            if (_deathScreenEffectEnabledFn == null)
+                return true;
+            try
+            {
+                return _deathScreenEffectEnabledFn();
+            }
+            catch
+            {
+                return true;
+            }
         }
 
         /// <summary>

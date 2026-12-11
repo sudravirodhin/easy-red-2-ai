@@ -496,11 +496,18 @@ if ($modCompatRaw -notmatch 'Soldier_Kill_BodySettlePool' -or
     throw "Regression: ModCompat.cs must hook BloodWorks Soldier_Kill_BodySettlePool, SprayPatches.SetTemplate, and WoundClipBundle!"
 }
 if ($pluginRaw -notmatch 'SafePatch\(typeof\(VeteranAndTacticsPatches\.PlayerController_SetPlayer_LightsOutGuard_Patch\)\)' -or
-    $pluginRaw -notmatch 'SafePatch\(typeof\(VeteranAndTacticsPatches\.RespawnPanel_EnableRespawnPanel_Patch\)\)' -or
-    $pluginRaw -notmatch 'SafePatch\(typeof\(VeteranAndTacticsPatches\.PlayerGUI_StartSquadSelection_Patch\)\)' -or
+    $pluginRaw -match 'RespawnPanel_EnableRespawnPanel_Patch' -or
+    $pluginRaw -match 'PlayerGUI_StartSquadSelection_Patch' -or
     $pluginRaw -notmatch 'EnsureDeathScreenEffectBridgeArmed\(_harmony, Log\)' -or
-    $modCompatRaw -notmatch 'DeathScreenSetPlayerGuardPrefix') {
-    throw "Regression: #47 Lights-Out Death SetPlayer(null) guard patches and EnsureDeathScreenEffectBridgeArmed must be wired in Plugin.cs and ModCompat.cs!"
+    $modCompatRaw -notmatch 'DeathScreenSetPlayerGuardPrefix' -or
+    $modCompatRaw -notmatch 'HasEnabledLightsOutMod') {
+    throw "Regression: v1.1.13 Lights-Out Death SetPlayer(null) guard & HasEnabledLightsOutMod must be wired in Plugin.cs/ModCompat.cs (with premature StartSquadSelection/EnableRespawnPanel Hide hooks removed)!"
+}
+$caRaw = Get-Content (Join-Path $workspace "src\EasyRed2AI\Modules\MacroAndVehicles\CombinedArmsAndTurrets.cs") -Raw
+if ($caRaw -notmatch 'Squad_UnitCanChangeCover_Patch[\s\S]*?GrenadeReflex[\s\S]*?__result\s*=\s*false;' -or
+    $stRaw -notmatch 'HasActiveLiveGrenadesFast\(\)' -or
+    $stRaw -notmatch 'SkippedForGrenadeEvade') {
+    throw "Regression: v1.1.13 exclusive grenade escape lockout (__result = false in Squad_UnitCanChangeCover_Patch and SequentialUpdate_Patch.Prefix lockout) is missing!"
 }
 if ($cfgHudRaw -notmatch '\[MethodImpl\(MethodImplOptions\.NoInlining\)\][\s\S]{0,120}UnityInput\.Current' -or
     $tnRaw -notmatch 'Squad_GiveRadioRequest_Patch[\s\S]*?Postfix\([^\)]*bool\s+__runOriginal[\s\S]*?!__runOriginal' -or
@@ -634,7 +641,7 @@ namespace UnityEngine
         public static int RoundToInt(float v) => (int)MathF.Round(v);
     }
 
-    public enum KeyCode { None = 0, F = 102, F5 = 286, F6 = 287, F7 = 288, F8 = 289, F9 = 290, F10 = 291, Escape = 27 }
+    public enum KeyCode { None = 0, F = 102, M = 109, F5 = 286, F6 = 287, F7 = 288, F8 = 289, F9 = 290, F10 = 291, Escape = 27 }
     public enum QueryTriggerInteraction { UseGlobal = 0, Ignore = 1, Collide = 2 }
 
     public class Collider

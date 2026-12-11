@@ -2386,6 +2386,7 @@ namespace EasyRed2HumanAI
                          coverHandles.MoveOverride.Kind == AiCore.BotMoveOverrideKind.VehicleEvade) &&
                         now < coverHandles.MoveOverride.ExpireTime)
                     {
+                        __result = false;
                         return;
                     }
 

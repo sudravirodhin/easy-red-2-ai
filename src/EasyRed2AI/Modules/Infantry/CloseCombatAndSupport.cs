@@ -4093,6 +4093,29 @@ namespace EasyRed2HumanAI
             }
         }
 
+        internal static bool HasActiveLiveGrenadesFast()
+            => _activeLiveGrenades.Count > 0;
+
+        internal static void ClearCombatTargetingForGrenadeEscape(SoldierAI ai, Soldier soldier, AiCore.SoldierFastHandles h)
+        {
+            if (ai != null)
+            {
+                ai.visibleTarget = null;
+                ai.allowFireAtEnemy = false;
+                ai.targetInWeaponRange = false;
+                ai.aimingEnemy = false;
+                ai.moveLookingTarget = false;
+                ai.shotFiresEnd = 0f;
+            }
+            if (soldier != null)
+            {
+                soldier.CurrentVisibleTarget = null;
+                soldier.SetGunTriggerPressed(false);
+            }
+            if (h != null)
+                h.Combat.RotateFireFrame.Frame = -1;
+        }
+
         internal static bool TryHandleLiveGrenadeReflex(
             SoldierAI ai,
             Soldier soldier,
@@ -4264,6 +4287,7 @@ namespace EasyRed2HumanAI
 
             if (IsEligibleToKickGrenade(ref g, ai, soldier, h, personality, vet01, myFaction, myPos, dist, bestFuseRem, now, out Vector3 kickDir))
             {
+                ClearCombatTargetingForGrenadeEscape(ai, soldier, h);
                 h.HasQueuedThrow = false;
                 h.QueuedThrowItem = null;
                 SoldierOrderArbiter.TryAcquire(ref h.OrderLease, SoldierOrderPriority.GrenadeEvade, "grenade_kick", now, 1.8f);
@@ -4320,6 +4344,7 @@ namespace EasyRed2HumanAI
             }
 
             // Cancel any pending offensive grenade throw & cowering Suppress state cleanly!
+            ClearCombatTargetingForGrenadeEscape(ai, soldier, h);
             h.HasQueuedThrow = false;
             h.QueuedThrowItem = null;
             SoldierOrderArbiter.TryAcquire(ref h.OrderLease, SoldierOrderPriority.GrenadeEvade, "grenade_evade", now, 2.5f);
@@ -4342,6 +4367,40 @@ namespace EasyRed2HumanAI
             }
             h.Goap.Plan.LockUnitCoverChange = false;
 
+            bool hasActiveGrenOverride = h.MoveOverride.Kind == AiCore.BotMoveOverrideKind.GrenadeReflex && now < h.MoveOverride.ExpireTime;
+            bool sameEvadedGrenade = h.Combat.LastEvadedGrenadePtr == g.Ptr;
+            bool canMoveNow = AiCore.CanBotMoveAutonomously(soldier);
+            if (hasActiveGrenOverride && sameEvadedGrenade)
+            {
+                float destDistFromGren = Vector3.Distance(h.MoveOverride.Dest, g.Pos);
+                float botToDest = Vector3.Distance(myPos, h.MoveOverride.Dest);
+                if (Logic.GrenadeAvoidancePolicy.ShouldRetainCommittedEscapeDestination(
+                        true,
+                        true,
+                        destDistFromGren,
+                        g.BlastRadius,
+                        g.IsPhosphorus,
+                        bestFuseRem,
+                        botToDest))
+                {
+                    Vector3 lockedEsc = h.MoveOverride.Dest;
+                    float refreshedExpire = Mathf.Max(h.MoveOverride.ExpireTime, Mathf.Min(g.ExpectedExplodeTime + 0.5f, now + 3.2f));
+                    AiCore.SetBotMoveOverride(h, AiCore.BotMoveOverrideKind.GrenadeReflex, lockedEsc, refreshedExpire);
+                    if (canMoveNow && botToDest > 1.25f)
+                    {
+                        SetBotPose(ai, soldier, SoldierPose.Idle, true);
+                        if ((ai.MoveDestination - lockedEsc).sqrMagnitude > 1.2f * 1.2f ||
+                            (!ai.HasPath && !ai.HasPathRequest && ai.moveDirectlyToward_end <= now))
+                        {
+                            if (ai.moveDirectlyToward_end > now)
+                                ai.moveDirectlyToward_end = 0f;
+                            AiCore.SetBotMoveDestinationAndRefreshPath(ai, lockedEsc, 0.25f);
+                        }
+                    }
+                    return true;
+                }
+            }
+
             if (h.Combat.LastEvadedGrenadePtr != g.Ptr)
             {
                 h.Combat.LastEvadedGrenadePtr = g.Ptr;
@@ -4359,7 +4418,6 @@ namespace EasyRed2HumanAI
                 Mathf.Max(g.BlastRadius, g.IsPhosphorus ? 11.0f : 6.0f) + 3.5f - dist,
                 4.5f,
                 10.5f);
-            bool canMoveNow = AiCore.CanBotMoveAutonomously(soldier);
             Vector3 escPos = Vector3.zero;
             bool foundEsc = canMoveNow && bestFuseRem > 0.65f &&
                             TryFindGrenadeEscapePosition(myPos, g.Pos, awayDir, escapeDist, isOnBridge, myRoot, out escPos, out _);
@@ -4396,11 +4454,6 @@ namespace EasyRed2HumanAI
                 AiCore.BotMoveOverrideKind.GrenadeReflex,
                 escPos,
                 Mathf.Min(g.ExpectedExplodeTime + 0.5f, now + 3.2f));
-
-            float rampElapsed = now - (g.ActivatedTime + bestReactDelay);
-            float cowerScale = Logic.GrenadeAvoidancePolicy.EvaluateCowerCancelSpeedScale(rampElapsed);
-            if (cowerScale < 0.99f && AiCore.FastDeltaTime > 0f)
-                ai.MoveFPSOptimized(cowerScale, AiCore.FastDeltaTime);
 
             if ((ai.MoveDestination - escPos).sqrMagnitude > 1.2f * 1.2f ||
                 (!ai.HasPath && !ai.HasPathRequest && ai.moveDirectlyToward_end <= now))
