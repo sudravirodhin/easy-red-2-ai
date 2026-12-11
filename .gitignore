@@ -3,6 +3,7 @@ AGENTS.md
 CLAUDE.md
 NOTES.md
 GEMINI.md
+.cache/
 .gemini/
 .claude/
 .cursor/
@@ -21,6 +22,7 @@ docs/*
 !docs/images/
 tools/*
 !tools/verify_patches/
+!tools/refresh_cache.mjs
 tools/verify_patches/*.dll
 tools/verify_patches/*.exe
 tools/verify_patches/*.pdb

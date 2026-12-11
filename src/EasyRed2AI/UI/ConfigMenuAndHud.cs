@@ -1601,7 +1601,7 @@ namespace EasyRed2HumanAI
                         if (GUI.Button(new Rect(panelX + panelW - 140f, bannerY + 1f, 118f, 20f), "Reset Overrides"))
                         {
                             ModCompat.ResetSessionOverrides();
-                            ShowToast("Restored all Auto-Yield compatibility states for this session.");
+                            ShowToast("Restored & cleared persisted Auto-Yield compatibility overrides.");
                         }
                     }
 
@@ -1639,6 +1639,7 @@ namespace EasyRed2HumanAI
                             VisionConfig.EnableBuddyResupply,
                             VisionConfig.EnableEmergentWearableScavenge,
                             VisionConfig.EnableBuddyCasualtyDragging,
+                            VisionConfig.EnableFieldCasualtyStabilization,
                             VisionConfig.EnableShellShockSurrender,
                             VisionConfig.EnableComradeLiberation,
                             VisionConfig.EnableSpecialMunitionsAndSappers);
@@ -1646,6 +1647,7 @@ namespace EasyRed2HumanAI
                         DrawToggleButton(colLeftX, ref yL, colW, rowH, "Buddy Resupply (Medic Bandage & Ammo Share)", VisionConfig.EnableBuddyResupply);
                         DrawToggleButton(colLeftX, ref yL, colW, rowH, "Field Radio Inheritance & Helmet Gifting", VisionConfig.EnableEmergentWearableScavenge);
                         DrawToggleButton(colLeftX, ref yL, colW, rowH, "Buddy Casualty Dragging to Cover / Medic", VisionConfig.EnableBuddyCasualtyDragging);
+                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Field Casualty Stabilization (Bandage Bleed-Out)", VisionConfig.EnableFieldCasualtyStabilization);
                         DrawToggleButton(colLeftX, ref yL, colW, rowH, "Shell-Shocked & Skittish Surrender", VisionConfig.EnableShellShockSurrender);
                         DrawToggleButton(colLeftX, ref yL, colW, rowH, "Surrendered Comrade Liberation", VisionConfig.EnableComradeLiberation);
                         DrawToggleButton(colLeftX, ref yL, colW, rowH, "Special Munitions & Sappers (Mines, Satchels, Tripods)", VisionConfig.EnableSpecialMunitionsAndSappers);
@@ -1699,7 +1701,7 @@ namespace EasyRed2HumanAI
                         DrawToggleButton(colRightX, ref yR, colW, rowH, "Live Grenade Kick-Back & Evasion Reflexes", VisionConfig.EnableLiveGrenadeReflexes);
                         DrawToggleButton(colRightX, ref yR, colW, rowH, "Wall & Fence Vaulting", VisionConfig.EnableWallVaulting);
                         DrawToggleButton(colRightX, ref yR, colW, rowH, "Anti-Stacking Personal Spacing", VisionConfig.EnableAntiStacking);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Smart APC / Transport Dismount Under Fire", VisionConfig.EnableSmartApcDismount);
+                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Smart APC Dismount & Crew Seat Swap", VisionConfig.EnableSmartApcDismount);
                         float artyCd = VisionConfig.AiArtilleryFactionCooldownSeconds != null ? VisionConfig.AiArtilleryFactionCooldownSeconds.Value : 75f;
                         string artyCdText = artyCd <= 0.5f
                             ? "[SET] AI Artillery Faction Cooldown: Off (Vanilla) [Click to Cycle]"
@@ -1764,6 +1766,7 @@ namespace EasyRed2HumanAI
                         DrawSectionHeaderWithBundle(colRightX, ref yR, colW, "Vanilla Vehicle, Plane & MP Sync Fixes",
                             VisionConfig.EnableSmartVehicleAmmoSelection,
                             VisionConfig.EnableSmartTankCrewRepair,
+                            VisionConfig.EnableFullVehicleTakeover,
                             VisionConfig.EnableTankRockUnstickAssist,
                             VisionConfig.EnableUrgentVehicleCruiseSpeed,
                             VisionConfig.EnableVehicleRoadAndClearPathing,
@@ -1775,6 +1778,7 @@ namespace EasyRed2HumanAI
                             VisionConfig.EnableDynamicSoldierVoicePitch);
                         DrawToggleButton(colRightX, ref yR, colW, rowH, "Smart Vehicle & Plane Ammo (HE vs AP)", VisionConfig.EnableSmartVehicleAmmoSelection);
                         DrawToggleButton(colRightX, ref yR, colW, rowH, "Sheltered Tank Crew Repair & Remount Fix", VisionConfig.EnableSmartTankCrewRepair);
+                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Full-Vehicle Human Takeover (Displace AI Seat)", VisionConfig.EnableFullVehicleTakeover);
                         DrawToggleButton(colRightX, ref yR, colW, rowH, "Tank Rock / Obstacle Unstick Assist", VisionConfig.EnableTankRockUnstickAssist);
                         DrawToggleButton(colRightX, ref yR, colW, rowH, "Urgent AI Vehicle Straightaway Cruise Speed", VisionConfig.EnableUrgentVehicleCruiseSpeed);
                         DrawToggleButton(colRightX, ref yR, colW, rowH, "Vehicle & Tank Road / Clear-Route Pathing", VisionConfig.EnableVehicleRoadAndClearPathing);
@@ -1955,6 +1959,16 @@ namespace EasyRed2HumanAI
                         DrawToggleButton(colRightX, ref yR, colW, rowH, "Master Mod Toggle (F8)", VisionConfig.EnableMod);
                         DrawToggleButton(colRightX, ref yR, colW, rowH, "Short-Press Orders Key to Spot", VisionConfig.EnableQuickTapSpot);
                         DrawToggleButton(colRightX, ref yR, colW, rowH, "Death Screen Kill Attribution + Age", VisionConfig.EnableDeathScreenAttribution);
+                        float deathCap = VisionConfig.DeathScreenMaxSeconds != null ? VisionConfig.DeathScreenMaxSeconds.Value : 3.0f;
+                        string deathCapText = deathCap <= 0.05f
+                            ? "[SET] Death Screen Max Wait: Off (Vanilla) [Click to Cycle]"
+                            : $"[SET] Death Screen Max Wait: {deathCap:F1}s [Click to Cycle]";
+                        DrawCycleButton(colRightX, ref yR, colW, rowH, deathCapText, new Color(0.55f, 0.88f, 1.0f, 1.0f), () =>
+                        {
+                            if (VisionConfig.DeathScreenMaxSeconds == null) return;
+                            float cur = VisionConfig.DeathScreenMaxSeconds.Value;
+                            VisionConfig.DeathScreenMaxSeconds.Value = cur <= 0.05f ? 2.0f : (cur < 2.5f ? 3.0f : (cur < 4.5f ? 5.0f : (cur < 7.5f ? 8.0f : 0f)));
+                        });
                         DrawToggleButton(colRightX, ref yR, colW, rowH, "Dogtag Collection Archive (F7)", VisionConfig.EnableDogTagArchive);
                         DrawToggleButton(colRightX, ref yR, colW, rowH, "Objective Bar Faction + Side Names", VisionConfig.EnableObjectiveBarFactionNames);
                         DrawToggleButton(colRightX, ref yR, colW, rowH, "Spectator Tactical HUD + Overhead Net (F Cycles)", VisionConfig.EnableSpectatorHudRetention);
@@ -3451,6 +3465,7 @@ namespace EasyRed2HumanAI
                 EmergentRuntimeBridge.ResetOnSceneRestart();
                 VeteranAndTacticsPatches.ResetBattleAtmosphereBroadcastState();
                 VeteranAndTacticsPatches.PruneExpiredDamageAttributions(Time.time, forceClear: true);
+                BattleStateRegistry.InvokeAllSceneResets();
             }
 
             AiCore.EnsureWorldSnapshot();

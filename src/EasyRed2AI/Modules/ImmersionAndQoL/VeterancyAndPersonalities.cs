@@ -1003,38 +1003,15 @@ namespace EasyRed2HumanAI
 
             internal static bool InstallNativeDetour()
             {
-                if (_nativeDetour != null && _origRefreshTargets != null)
-                    return true;
-                try
-                {
-                    if (!OperatingSystem.IsWindows() || IntPtr.Size != 8)
-                        return false;
-
-                    RuntimeHelpers.RunClassConstructor(typeof(TurretAI).TypeHandle);
-                    FieldInfo fi = typeof(TurretAI).GetField(
-                        "NativeMethodInfoPtr_RefreshTargets_Public_Boolean_Soldier_0",
-                        BindingFlags.NonPublic | BindingFlags.Static);
-                    IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
-                    if (methodInfoPtr == IntPtr.Zero)
-                    {
-                        IntPtr cls = Il2CppClassPointerStore<TurretAI>.NativeClassPtr;
-                        if (cls != IntPtr.Zero)
-                            methodInfoPtr = IL2CPP.GetIl2CppMethod(cls, false, "RefreshTargets", "System.Boolean", "Soldier");
-                    }
-                    if (methodInfoPtr == IntPtr.Zero)
-                        return false;
-                    IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
-                    if (!AiCore.IsNativeDetourSafeToInstall(fnPtr))
-                        return false;
-
-                    _nativeDetourDelegate = NativeRefreshTargetsDetour;
-                    _nativeDetour = INativeDetour.CreateAndApply(fnPtr, _nativeDetourDelegate, out _origRefreshTargets);
-                    return _nativeDetour != null && _origRefreshTargets != null;
-                }
-                catch
-                {
-                    return false;
-                }
+                return NativeDetourHelper.TryInstall<TurretAI, NativeRefreshTargetsDelegate>(
+                    "NativeMethodInfoPtr_RefreshTargets_Public_Boolean_Soldier_0",
+                    "RefreshTargets",
+                    "System.Boolean",
+                    NativeRefreshTargetsDetour,
+                    ref _nativeDetour,
+                    ref _nativeDetourDelegate,
+                    ref _origRefreshTargets,
+                    "Soldier");
             }
 
             private static byte NativeRefreshTargetsDetour(IntPtr selfPtr, IntPtr gunnerPtr, IntPtr methodInfo)
@@ -1348,38 +1325,15 @@ namespace EasyRed2HumanAI
 
             internal static bool InstallNativeDetour()
             {
-                if (_nativeDetour != null && _origAutoPilot != null)
-                    return true;
-                try
-                {
-                    if (!OperatingSystem.IsWindows() || IntPtr.Size != 8)
-                        return false;
-
-                    RuntimeHelpers.RunClassConstructor(typeof(TurretAI).TypeHandle);
-                    FieldInfo fi = typeof(TurretAI).GetField(
-                        "NativeMethodInfoPtr_AutoPilot_Public_Void_Soldier_0",
-                        BindingFlags.NonPublic | BindingFlags.Static);
-                    IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
-                    if (methodInfoPtr == IntPtr.Zero)
-                    {
-                        IntPtr cls = Il2CppClassPointerStore<TurretAI>.NativeClassPtr;
-                        if (cls != IntPtr.Zero)
-                            methodInfoPtr = IL2CPP.GetIl2CppMethod(cls, false, "AutoPilot", "System.Void", "Soldier");
-                    }
-                    if (methodInfoPtr == IntPtr.Zero)
-                        return false;
-                    IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
-                    if (!AiCore.IsNativeDetourSafeToInstall(fnPtr))
-                        return false;
-
-                    _nativeDetourDelegate = NativeAutoPilotDetour;
-                    _nativeDetour = INativeDetour.CreateAndApply(fnPtr, _nativeDetourDelegate, out _origAutoPilot);
-                    return _nativeDetour != null && _origAutoPilot != null;
-                }
-                catch
-                {
-                    return false;
-                }
+                return NativeDetourHelper.TryInstall<TurretAI, NativeAutoPilotDelegate>(
+                    "NativeMethodInfoPtr_AutoPilot_Public_Void_Soldier_0",
+                    "AutoPilot",
+                    "System.Void",
+                    NativeAutoPilotDetour,
+                    ref _nativeDetour,
+                    ref _nativeDetourDelegate,
+                    ref _origAutoPilot,
+                    "Soldier");
             }
 
             private static void NativeAutoPilotDetour(IntPtr selfPtr, IntPtr gunnerPtr, IntPtr methodInfo)
@@ -1441,6 +1395,42 @@ namespace EasyRed2HumanAI
         [HarmonyPatch(typeof(Soldier), nameof(Soldier.Throw))]
         public static class Soldier_Throw_Patch
         {
+            [ThreadStatic]
+            internal static bool BypassPreTurnGate;
+
+            internal static bool ExecuteQueuedThrowNow(Soldier soldier, AiCore.SoldierFastHandles h)
+            {
+                if (soldier == null || soldier.Pointer == IntPtr.Zero || h == null || !h.HasQueuedThrow)
+                    return false;
+
+                VirtualItem qItem = h.QueuedThrowItem;
+                h.HasQueuedThrow = false;
+                h.QueuedThrowItem = null;
+                h.QueuedThrowDeadline = 0f;
+
+                if (qItem == null || !soldier.IsAlive || soldier.IsInjured || soldier.HasSurrended() || soldier.IsOnVehicle())
+                    return false;
+
+                SoldierAI ai = h.Ai ?? soldier.aiController;
+                Spottable tgt = ai != null ? ai.visibleTarget : null;
+                if (tgt == null || tgt.Pointer == IntPtr.Zero)
+                    return false;
+
+                if (!AiCore.TryConsumeBotRpcBudget(0.35f))
+                    return false;
+
+                BypassPreTurnGate = true;
+                try
+                {
+                    soldier.Throw(qItem, tgt);
+                    return true;
+                }
+                finally
+                {
+                    BypassPreTurnGate = false;
+                }
+            }
+
             public static bool Prefix(Soldier __instance, VirtualItem __0, ref Spottable __1, out float __state)
             {
                 __state = (!ReferenceEquals(__instance, null) && __instance.Pointer != IntPtr.Zero)
@@ -1598,8 +1588,33 @@ namespace EasyRed2HumanAI
                     {
                         fragDir.Normalize();
                         h.Combat.PendingThrowFaceDir = fragDir;
+
+                        // WS 14: Pre-turn gate so AI squares its feet toward the throw direction instead of throwing backward/sideways
+                        float yawErrDeg = AiCore.HorizontalAngleToDirection(__instance, fragDir);
+                        bool bodyAnimBusy = __instance.stopBodyAnim_end > nowThrow;
+                        if (!BypassPreTurnGate &&
+                            (yawErrDeg > 40.0f || bodyAnimBusy) &&
+                            SoldierOrderArbiter.GetActivePriority(in h.OrderLease, nowThrow) < SoldierOrderPriority.GrenadeEvade)
+                        {
+                            h.QueuedThrowItem = __0;
+                            h.QueuedThrowTarget = lethalTargetPos;
+                            h.QueuedThrowDeadline = nowThrow + 0.65f;
+                            h.HasQueuedThrow = true;
+                            h.Combat.PendingThrowFaceUntil = nowThrow + 0.85f;
+                            if (AiCore.IsUnityAlive(h.Ai) && h.Ai.IsMoving())
+                                h.Ai.Stop(false);
+                            __instance.StopMove(__instance.m_pose, Time.deltaTime > 0f ? Time.deltaTime : 0.02f);
+                            AiCore.RotateBodyWithoutRaisingGun(__instance, fragDir, Time.deltaTime > 0f ? Time.deltaTime : 0.02f, 420f, unwindTorsoTwist: true);
+                            return false;
+                        }
+
+                        h.HasQueuedThrow = false;
+                        h.QueuedThrowItem = null;
                         h.Combat.PendingThrowFaceUntil = nowThrow + 1.85f;
-                        AiCore.RotateBodyWithoutRaisingGun(__instance, fragDir, Mathf.Min(Time.deltaTime * 2.5f, 0.06f));
+                        if (AiCore.IsUnityAlive(h.Ai) && h.Ai.IsMoving())
+                            h.Ai.Stop(false);
+                        __instance.StopMove(__instance.m_pose, Time.deltaTime > 0f ? Time.deltaTime : 0.02f);
+                        AiCore.RotateBodyWithoutRaisingGun(__instance, fragDir, Mathf.Min(Time.deltaTime * 2.5f, 0.06f), 420f, unwindTorsoTwist: true);
                     }
                 }
                 catch { }
@@ -1765,38 +1780,14 @@ namespace EasyRed2HumanAI
 
             internal static bool InstallNativeDetour()
             {
-                if (_nativeDetour != null && _origPlaneUpdate != null)
-                    return true;
-                try
-                {
-                    if (!OperatingSystem.IsWindows() || IntPtr.Size != 8)
-                        return false;
-
-                    RuntimeHelpers.RunClassConstructor(typeof(AIPlane).TypeHandle);
-                    FieldInfo fi = typeof(AIPlane).GetField(
-                        "NativeMethodInfoPtr_Update_Private_Void_0",
-                        BindingFlags.NonPublic | BindingFlags.Static);
-                    IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
-                    if (methodInfoPtr == IntPtr.Zero)
-                    {
-                        IntPtr cls = Il2CppClassPointerStore<AIPlane>.NativeClassPtr;
-                        if (cls != IntPtr.Zero)
-                            methodInfoPtr = IL2CPP.GetIl2CppMethod(cls, false, "Update", "System.Void");
-                    }
-                    if (methodInfoPtr == IntPtr.Zero)
-                        return false;
-                    IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
-                    if (!AiCore.IsNativeDetourSafeToInstall(fnPtr))
-                        return false;
-
-                    _nativeDetourDelegate = NativePlaneUpdateDetour;
-                    _nativeDetour = INativeDetour.CreateAndApply(fnPtr, _nativeDetourDelegate, out _origPlaneUpdate);
-                    return _nativeDetour != null && _origPlaneUpdate != null;
-                }
-                catch
-                {
-                    return false;
-                }
+                return NativeDetourHelper.TryInstall<AIPlane, NativePlaneUpdateDelegate>(
+                    "NativeMethodInfoPtr_Update_Private_Void_0",
+                    "Update",
+                    "System.Void",
+                    NativePlaneUpdateDetour,
+                    ref _nativeDetour,
+                    ref _nativeDetourDelegate,
+                    ref _origPlaneUpdate);
             }
 
             private static void NativePlaneUpdateDetour(IntPtr selfPtr, IntPtr methodInfo)

@@ -164,8 +164,11 @@ namespace EasyRed2HumanAI
                 CompatYieldFlags.TacticalReloadAndBipodCancel |
                 CompatYieldFlags.QuickTapSpot |
                 CompatYieldFlags.VehicleRoadAndClearPathing |
-                CompatYieldFlags.UrgentVehicleCruiseSpeed,
-                "F9 (Reload Config)"),
+                CompatYieldFlags.UrgentVehicleCruiseSpeed |
+                CompatYieldFlags.SmartApcDismount |
+                CompatYieldFlags.CombinedArmsPrioritySupport |
+                CompatYieldFlags.MacroObjectiveDirector,
+                "F9 (Restart Mission)"),
             new ModRule(
                 "com.stixsworldhd.easyred2.ungodlyai",
                 "UngodlyAI",
@@ -232,7 +235,7 @@ namespace EasyRed2HumanAI
                 CompatYieldFlags.AiArtilleryFactionCooldown,
                 null,
                 "Artillery Cooldown"),
-            new ModRule(null, "Grenade Avoidance", CompatModTier.GameplayCompanion, CompatYieldFlags.LiveGrenadeReflexes, null, "ER2 Grenade Avoidance"),
+            new ModRule("er2.grenade_avoidance", "Grenade Avoidance", CompatModTier.GameplayCompanion, CompatYieldFlags.LiveGrenadeReflexes, null, "ER2 Grenade Avoidance"),
             new ModRule(null, "AI Tank Ignore", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "AI Tank Ignore"),
             new ModRule(null, "ER2 Survivability", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Survivability"),
             new ModRule(null, "ER2 AI Food", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 AI Food"),
@@ -453,6 +456,7 @@ namespace EasyRed2HumanAI
             if (immersiveHudPlugin != null)
                 TryBindImmersiveHudBridge(immersiveHudPlugin, log);
 
+            LoadPersistedYieldOverrides();
             RefreshActiveMask();
             _nativeDetoursYieldedAtStartup = IsYielded(CompatYieldFlags.NativeDetours);
 
@@ -1613,15 +1617,70 @@ namespace EasyRed2HumanAI
                 nowOverridden = true;
             }
 
+            SavePersistedYieldOverrides();
             RefreshActiveMask();
             return true;
         }
 
+        private static void LoadPersistedYieldOverrides()
+        {
+            _sessionOverrideMask = CompatYieldFlags.None;
+            string raw = VisionConfig.CompatYieldOverrides != null ? VisionConfig.CompatYieldOverrides.Value : null;
+            if (string.IsNullOrWhiteSpace(raw))
+                return;
+
+            CompatYieldFlags parsed = CompatYieldFlags.None;
+            string[] tokens = raw.Split(new[] { ',', ';', '|' }, StringSplitOptions.RemoveEmptyEntries);
+            for (int i = 0; i < tokens.Length; i++)
+            {
+                string tok = tokens[i].Trim();
+                if (string.IsNullOrEmpty(tok))
+                    continue;
+                if (Enum.TryParse(tok, ignoreCase: true, out CompatYieldFlags flagVal) &&
+                    flagVal != CompatYieldFlags.None &&
+                    flagVal != CompatYieldFlags.NativeDetours)
+                {
+                    parsed |= flagVal;
+                }
+            }
+
+            _sessionOverrideMask = parsed & _detectedYieldMask & ~CompatYieldFlags.NativeDetours;
+        }
+
+        private static void SavePersistedYieldOverrides()
+        {
+            if (VisionConfig.CompatYieldOverrides == null)
+                return;
+
+            CompatYieldFlags persistable = _sessionOverrideMask & ~CompatYieldFlags.NativeDetours;
+            if (persistable == CompatYieldFlags.None)
+            {
+                if (!string.IsNullOrEmpty(VisionConfig.CompatYieldOverrides.Value))
+                    VisionConfig.CompatYieldOverrides.Value = string.Empty;
+                return;
+            }
+
+            var sb = new StringBuilder(64);
+            for (int bit = 1; bit < BitCount; bit++)
+            {
+                CompatYieldFlags flagVal = (CompatYieldFlags)(1u << bit);
+                if ((persistable & flagVal) == 0u)
+                    continue;
+                if (sb.Length > 0)
+                    sb.Append(',');
+                sb.Append(flagVal.ToString());
+            }
+            VisionConfig.CompatYieldOverrides.Value = sb.ToString();
+        }
+
         public static void ResetSessionOverrides()
         {
-            if (_sessionOverrideMask == CompatYieldFlags.None)
+            bool hadPersisted = VisionConfig.CompatYieldOverrides != null &&
+                                !string.IsNullOrEmpty(VisionConfig.CompatYieldOverrides.Value);
+            if (_sessionOverrideMask == CompatYieldFlags.None && !hadPersisted)
                 return;
             _sessionOverrideMask = CompatYieldFlags.None;
+            SavePersistedYieldOverrides();
             RefreshActiveMask();
         }
     }

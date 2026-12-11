@@ -352,7 +352,13 @@ if (Test-Path (Join-Path $workspace "tools\bepinex\extracted")) {
 Write-Host "  -> Built $buildDir\EasyRed2HumanAI.dll" -ForegroundColor Green
 
 if ($Test) {
-    Write-Host "[Test 1/4] Running Emergent 3-Tier Decision Engine Suite..." -ForegroundColor Cyan
+    Write-Host "[Test 1/5] Running Pure Logic Core Contract Suite..." -ForegroundColor Cyan
+    & (Join-Path $workspace "tools\verify_patches\VerifyLogicCore.ps1")
+    if ($LASTEXITCODE -ne 0) {
+        throw "VerifyLogicCore.ps1 failed!"
+    }
+
+    Write-Host "[Test 2/5] Running Emergent 3-Tier Decision Engine Suite..." -ForegroundColor Cyan
     $emergentScript = Join-Path $workspace "tools\verify_patches\VerifyEmergentEngine.ps1"
     if ($VerboseTests) {
         & $emergentScript
@@ -374,19 +380,19 @@ if ($Test) {
         }
     }
 
-    Write-Host "[Test 2/4] Running Acoustic Ring, Ground Probe & CQB Physics Suite..." -ForegroundColor Cyan
+    Write-Host "[Test 3/5] Running Acoustic Ring, Ground Probe & CQB Physics Suite..." -ForegroundColor Cyan
     & (Join-Path $workspace "tools\verify_patches\VerifyPhysicsAndAcoustics.ps1")
     if ($LASTEXITCODE -ne 0) {
         throw "VerifyPhysicsAndAcoustics.ps1 failed!"
     }
 
-    Write-Host "[Test 3/4] Running Deterministic Battle Loss & Emergence Model..." -ForegroundColor Cyan
+    Write-Host "[Test 4/5] Running Deterministic Battle Loss & Emergence Model..." -ForegroundColor Cyan
     & (Join-Path $workspace "tools\verify_patches\Run-BattleLossModel.ps1") -GameDir $resolvedGameDir
     if ($LASTEXITCODE -ne 0) {
         throw "Run-BattleLossModel.ps1 failed!"
     }
 
-    Write-Host "[Test 4/4] Running Deterministic Emergent/GOAP Path & Contract Audit..." -ForegroundColor Cyan
+    Write-Host "[Test 5/5] Running Deterministic Emergent/GOAP Path & Contract Audit..." -ForegroundColor Cyan
     & (Join-Path $workspace "tools\verify_patches\Run-EmergentPathAudit.ps1") -NoTrace -Gate
     if ($LASTEXITCODE -ne 0) {
         throw "Run-EmergentPathAudit.ps1 -NoTrace -Gate failed!"

@@ -27,6 +27,7 @@ $reloadFile = Join-Path $workspace "src\EasyRed2AI\Modules\ImmersionAndQoL\Playe
 $dsFile     = Join-Path $workspace "src\EasyRed2AI\Modules\ImmersionAndQoL\DeathScreenAndAttribution.cs"
 $mpFile     = Join-Path $workspace "src\EasyRed2AI\UI\MapPickerMenu.cs"
 $pluginFile = Join-Path $workspace "src\EasyRed2AI\Plugin.cs"
+$logicFiles = Get-ChildItem -Path (Join-Path $workspace "src\EasyRed2AI\Logic") -Filter "*.cs" -Recurse | Select-Object -ExpandProperty FullName
 $buildDir = Join-Path $workspace "build"
 New-Item -ItemType Directory -Force -Path $buildDir | Out-Null
 
@@ -1017,6 +1018,7 @@ public enum SoldierPose : byte { Idle = 0, Crouch = 1, Prone = 2 }
 
 namespace EasyRed2HumanAI
 {
+    using EasyRed2HumanAI.Logic;
     using UnityEngine;
 
     public class ConfigBool { public bool Value = true; }
@@ -2483,6 +2485,17 @@ $mcDeathScreenGuardPart
                             $"11B Solid wall ahead of AT emplacement failed to block at dist={empD}m!");
                     }
 
+                    // Non-explosive tripod MG behind 1.05m sandbag parapet (muzzle clears parapet) vs full 2.5m wall clip
+                    Physics.SceneWalls.Clear();
+                    Physics.SceneWalls.Add(new Physics.WallBox { MinX = -2f, MaxX = 2f, MinY = 0f, MaxY = 1.05f, MinZ = 0.25f, MaxZ = 0.65f, IsVehicle = false });
+                    Assert(!VeteranAndTacticsPatches.TestIsTurretDirectFireBlockedByWall(
+                            new Vector3(0f, 0.1f, 0f), new Vector3(0f, 1.25f, 0.8f), fwd, false, false, false, true, 40f, empRoot),
+                        "11B Tripod MG with muzzle clearing sandbag parapet should NOT be wall-blocked!");
+                    Physics.SceneWalls.Add(new Physics.WallBox { MinX = -2f, MaxX = 2f, MinY = 0f, MaxY = 2.5f, MinZ = 0.35f, MaxZ = 0.55f, IsVehicle = false });
+                    Assert(VeteranAndTacticsPatches.TestIsTurretDirectFireBlockedByWall(
+                            new Vector3(0f, 0.1f, 0f), new Vector3(0f, 1.25f, 0.8f), fwd, false, false, false, true, 40f, empRoot),
+                        "11B Tripod MG clipped inside full 2.5m masonry wall MUST be blocked!");
+
                     // Indirect mortar behind courtyard wall -> must fire
                     Physics.SceneWalls.Clear();
                     Physics.SceneWalls.Add(new Physics.WallBox { MinX = -5f, MaxX = 5f, MinY = 0f, MaxY = 2.5f, MinZ = 2.5f, MaxZ = 3.0f, IsVehicle = false });
@@ -2522,6 +2535,21 @@ $mcDeathScreenGuardPart
                            !VeteranAndTacticsPatches.TestIsFriendlySoldierInTurretFireDanger(
                             allySafeFlank, gunner.Pointer, sameVeh.Pointer, new Vector3(0f, 1.2f, 0f), fwd, 120f, 6f, false, false, true, new Vector3(0f, 1.2f, 80f), 0f),
                         "11C Downrange corridor check failed for 30m in-lane vs 10m lateral!");
+
+                    // Non-explosive tripod MG: player & AI standing beside sandbag must not silence gun; player stepping in lane blocks
+                    var tripodSidePlayer = new Soldier { Pointer = new IntPtr(8011), IsHumanPlayer = true, CenterPos = new Vector3(1.3f, 1.2f, 1.0f) };
+                    tripodSidePlayer.transform.position = new Vector3(1.3f, 0.3f, 1.0f);
+                    var tripodSideAi = new Soldier { Pointer = new IntPtr(8012), CenterPos = new Vector3(1.0f, 1.2f, 1.2f) };
+                    tripodSideAi.transform.position = new Vector3(1.0f, 0.3f, 1.2f);
+                    var tripodInLanePlayer = new Soldier { Pointer = new IntPtr(8013), IsHumanPlayer = true, CenterPos = new Vector3(0.6f, 1.2f, 4.0f) };
+                    tripodInLanePlayer.transform.position = new Vector3(0.6f, 0.3f, 4.0f);
+                    Assert(!VeteranAndTacticsPatches.TestIsFriendlySoldierInTurretFireDanger(
+                            tripodSidePlayer, gunner.Pointer, empRoot.Pointer, new Vector3(0f, 1.2f, 0f), fwd, 120f, 5f, false, false, true, new Vector3(0f, 1.2f, 80f), 0f) &&
+                           !VeteranAndTacticsPatches.TestIsFriendlySoldierInTurretFireDanger(
+                            tripodSideAi, gunner.Pointer, empRoot.Pointer, new Vector3(0f, 1.2f, 0f), fwd, 120f, 5f, false, false, true, new Vector3(0f, 1.2f, 80f), 0f) &&
+                           VeteranAndTacticsPatches.TestIsFriendlySoldierInTurretFireDanger(
+                            tripodInLanePlayer, gunner.Pointer, empRoot.Pointer, new Vector3(0f, 1.2f, 0f), fwd, 120f, 5f, false, false, true, new Vector3(0f, 1.2f, 80f), 0f),
+                        "11C Non-explosive tripod MG side-wall tolerance / in-lane FF gate failed!");
 
                     var blastAiClose = new Soldier { Pointer = new IntPtr(8006), CenterPos = new Vector3(12f, 1f, 80f) };
                     blastAiClose.transform.position = new Vector3(12f, 0f, 80f);
@@ -4475,14 +4503,17 @@ $bepRoot = if (Test-Path (Join-Path $workspace "tools\bepinex\extracted\dotnet")
 $dotnetDir = Join-Path $bepRoot "dotnet"
 
 try {
-    & dotnet $csc /nologo /target:exe /optimize+ /nostdlib `
-        "/r:$dotnetDir\System.Private.CoreLib.dll" `
-        "/r:$dotnetDir\System.Runtime.dll" `
-        "/r:$dotnetDir\System.Console.dll" `
-        "/r:$dotnetDir\System.Collections.dll" `
-        "/r:$dotnetDir\netstandard.dll" `
-        "/out:$tmpDll" `
+    $cscArgs = @(
+        $csc, "/nologo", "/target:exe", "/optimize+", "/nostdlib",
+        "/r:$dotnetDir\System.Private.CoreLib.dll",
+        "/r:$dotnetDir\System.Runtime.dll",
+        "/r:$dotnetDir\System.Console.dll",
+        "/r:$dotnetDir\System.Collections.dll",
+        "/r:$dotnetDir\netstandard.dll",
+        "/out:$tmpDll",
         $tmpCs
+    ) + $logicFiles
+    & dotnet $cscArgs
     if ($LASTEXITCODE -ne 0) { throw "Failed to compile VerifyPhysicsAndAcoustics_Gen.cs" }
 
     & dotnet exec --runtimeconfig $cscRuntimeConfig $tmpDll

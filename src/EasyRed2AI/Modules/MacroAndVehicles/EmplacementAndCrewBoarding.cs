@@ -132,8 +132,13 @@ namespace EasyRed2HumanAI
                                 bestRearSq.SendUnitsToVehicle(veh);
                                 AiCore.VehicleFastHandles rqVehH = AiCore.GetOrCreateVehicleHandles(veh);
                                 float nowTime = UnityEngine.Time.time;
-                                if (rqVehH != null && rqVehH.BoardingWaitUntil < nowTime + 10.0f)
-                                    rqVehH.BoardingWaitUntil = nowTime + 10.0f;
+                                float waitCap = nowTime + 4.5f;
+                                if (rqVehH != null)
+                                {
+                                    if (rqVehH.BoardingWaitUntil < waitCap)
+                                        rqVehH.BoardingWaitUntil = waitCap;
+                                    VehicleMotionArbiter.TryAcquire(ref rqVehH.MotionLease, VehicleMotionPriority.BoardingWait, nowTime, 4.5f);
+                                }
                                 StaticGunsStaffedCount++;
                                 TrySayTacticalVoice(bestRearSq.Leader, bestRearSq, VoiceManager.VoiceClip.illTakeHisSeat, 0.15f);
                             }
@@ -1712,7 +1717,7 @@ namespace EasyRed2HumanAI
             if (seat == null)
                 return 99;
 
-            if (seat.isDriver)
+            if (AiCore.IsVehicleDriverSeat(veh, seat))
                 return 0;
 
             if ((mainTurretSeat != null && seat.Pointer == mainTurretSeat.Pointer) ||
@@ -1802,6 +1807,72 @@ namespace EasyRed2HumanAI
             return true;
         }
 
+        [ThreadStatic]
+        private static bool _inAiSwitchSeatCall;
+
+        [HarmonyPatch(typeof(Soldier), nameof(Soldier.SwitchSeat))]
+        public static class Soldier_SwitchSeat_Patch
+        {
+            public static void Prefix(Soldier __instance, Seats __0)
+            {
+                try
+                {
+                    if (!VisionConfig.EnableMod.Value ||
+                        VehicleSeatArbiter.IsInAutoSeatPromotion ||
+                        _inAiSwitchSeatCall ||
+                        __instance == null ||
+                        __instance.Pointer == IntPtr.Zero ||
+                        __0 == null ||
+                        __0.Pointer == IntPtr.Zero ||
+                        !__instance.IsAI() ||
+                        AiCore.IsAnyHumanPlayerSoldier(__instance))
+                    {
+                        return;
+                    }
+
+                    Vehicle curVeh = __instance.GetCurrentVehicle();
+                    if (curVeh == null || curVeh.Pointer == IntPtr.Zero)
+                        return;
+
+                    Squad sq = __instance.joinedSquad;
+                    bool humanControlledContext = AiCore.IsAnyHumanPlayerInsideVehicle(curVeh) ||
+                                                  (sq != null && sq.Pointer != IntPtr.Zero && AiCore.HasAnyHumanPlayerInSquad(sq));
+                    if (!humanControlledContext)
+                        return;
+
+                    int seatIdx = __0.GetSeatIndexInVehicle();
+                    if (seatIdx >= 0)
+                        VehicleSeatArbiter.MarkPlayerSeatOrder(__instance, curVeh, seatIdx, Time.time, 90.0f);
+                }
+                catch { }
+            }
+        }
+
+        internal static void RecordMechanicCasualtyIfRepairing(Soldier soldier)
+        {
+            if (soldier == null || soldier.Pointer == IntPtr.Zero || !soldier.IsAI())
+                return;
+
+            try
+            {
+                if (!soldier.HasDestinationAssigned || soldier.targetDestination == null)
+                    return;
+
+                VehicleRepairTask rTask = soldier.targetDestination.TryCast<VehicleRepairTask>();
+                Vehicle v = rTask != null ? rTask.vehToRepair : null;
+                if (v == null || v.Pointer == IntPtr.Zero)
+                    return;
+
+                AiCore.VehicleFastHandles vh = AiCore.GetOrCreateVehicleHandles(v);
+                if (vh != null)
+                    vh.LastMechanicCasualtyTime = Time.time;
+
+                if (AiCore.TryGetSoldierHandles(soldier.Pointer, out AiCore.SoldierFastHandles sh))
+                    SoldierOrderArbiter.Release(ref sh.OrderLease, SoldierOrderPriority.VehicleRepairOrReboard);
+            }
+            catch { }
+        }
+
         private static bool TryPromoteVehicleCrewSeats(Vehicle veh)
         {
             if (veh == null ||
@@ -1821,11 +1892,13 @@ namespace EasyRed2HumanAI
             int count = seats.Length;
             Seats mainSeat = veh.MainTurretSeat;
             Turret mainTurret = veh.GetMainTurret(false);
+            float now = Time.time;
 
             Seats bestEmptySeat = null;
             int bestEmptyRank = int.MaxValue;
             Soldier worstAi = null;
             int worstAiRank = -1;
+            int worstAiDismountValue = int.MaxValue;
 
             for (int i = 0; i < count; i++)
             {
@@ -1835,12 +1908,12 @@ namespace EasyRed2HumanAI
 
                 int rank = GetVehicleSeatPriorityRank(veh, s, mainSeat, mainTurret);
                 Soldier u = s.hasUnitSet ? s.unitSet : null;
-                bool isFree = !s.hasUnitSet ||
-                              u == null ||
-                              u.Pointer == IntPtr.Zero ||
-                              (!u.IsAlive && !u.IsInjured && !AiCore.IsAnyHumanPlayerSoldier(u));
+                bool isDeadOrEmpty = !s.hasUnitSet ||
+                                     u == null ||
+                                     u.Pointer == IntPtr.Zero ||
+                                     (!AiCore.IsAnyHumanPlayerSoldier(u) && (!u.IsAlive || u.IsDead));
 
-                if (isFree)
+                if (isDeadOrEmpty)
                 {
                     if (rank < bestEmptyRank)
                     {
@@ -1854,19 +1927,31 @@ namespace EasyRed2HumanAI
                          u.IsAI() &&
                          !AiCore.IsAnyHumanPlayerSoldier(u) &&
                          AiCore.IsLocallyOwnedBot(u) &&
+                         !VehicleSeatArbiter.IsSeatLockedByPlayer(u, veh, now) &&
                          u.CanSwicthSeat())
                 {
-                    if (rank >= worstAiRank)
+                    int dismountVal = ScoreTransportOccupantValue(u);
+                    if (rank > worstAiRank || (rank == worstAiRank && dismountVal < worstAiDismountValue))
                     {
                         worstAiRank = rank;
                         worstAi = u;
+                        worstAiDismountValue = dismountVal;
                     }
                 }
             }
 
             if (bestEmptySeat != null && worstAi != null && bestEmptyRank < worstAiRank)
             {
-                worstAi.SwitchSeat(bestEmptySeat);
+                try
+                {
+                    VehicleSeatArbiter.BeginAutoSeatPromotion();
+                    worstAi.SwitchSeat(bestEmptySeat);
+                }
+                finally
+                {
+                    VehicleSeatArbiter.EndAutoSeatPromotion();
+                }
+
                 if (VisionConfig.DebugLogging.Value)
                 {
                     AiCore.LogDebug(
@@ -1965,8 +2050,12 @@ namespace EasyRed2HumanAI
                     }
 
                     AiCore.VehicleFastHandles vehH = AiCore.GetOrCreateVehicleHandles(__0);
-                    if (vehH != null && vehH.BoardingWaitUntil < now + 10.0f)
-                        vehH.BoardingWaitUntil = now + 10.0f;
+                    if (vehH != null)
+                    {
+                        if (vehH.BoardingWaitUntil < now + 4.5f)
+                            vehH.BoardingWaitUntil = now + 4.5f;
+                        VehicleMotionArbiter.TryAcquire(ref vehH.MotionLease, VehicleMotionPriority.BoardingWait, now, 4.5f);
+                    }
 
                     TrySendCoopVehicleOrderToHost(__instance, __0, 0, false);
                 }
@@ -2025,10 +2114,20 @@ namespace EasyRed2HumanAI
             if (sq == null || sq.Pointer == IntPtr.Zero || sq.units == null)
                 return null;
 
+            float now = Time.time;
+            AiCore.VehicleFastHandles targetVh = (targetVeh != null && targetVeh.Pointer != IntPtr.Zero)
+                ? AiCore.GetOrCreateVehicleHandles(targetVeh)
+                : null;
+            bool isHumanSq = AiCore.HasAnyHumanPlayerInSquad(sq);
+            if (!isHumanSq && targetVh != null && targetVh.LastMechanicCasualtyTime > 0f && now < targetVh.LastMechanicCasualtyTime + 15.0f)
+                return null;
+
             Soldier bestMech = null;
             float bestScore = float.MaxValue;
             IntPtr vehPtr = targetVeh != null ? targetVeh.Pointer : IntPtr.Zero;
             Vector3 vehPos = (targetVeh != null && targetVeh.transform != null) ? targetVeh.transform.position : Vector3.zero;
+            Seats mainSeat = targetVeh != null ? targetVeh.MainTurretSeat : null;
+            Turret mainTurret = targetVeh != null ? targetVeh.GetMainTurret(false) : null;
             var units = sq.units;
             int uCount = units.Count;
 
@@ -2047,13 +2146,30 @@ namespace EasyRed2HumanAI
                     continue;
                 }
 
-                if (!u.hasTools && u.GetRepairTools() == null)
+                // Live toolbox verification (avoid stale u.hasTools after kit depletion)
+                if (u.GetRepairTools() == null)
+                {
+                    if (u.hasTools)
+                        u.DetectAndUpdateRole();
                     continue;
+                }
 
                 Vehicle curV = u.IsOnVehicle() ? u.GetCurrentVehicle() : null;
                 bool insideTarget = curV != null && vehPtr != IntPtr.Zero && curV.Pointer == vehPtr;
                 float distSq = u.transform != null ? (u.transform.position - vehPos).sqrMagnitude : 9999f;
-                float score = insideTarget ? -1000f : distSq;
+
+                // Lowest seat priority leaves the tank FIRST (Passengers/Commanders/MG), Driver LAST!
+                float seatPenalty = 0f;
+                if (insideTarget)
+                {
+                    Seats curSeat = u.currentVehicleSeat;
+                    int seatRank = curSeat != null ? GetVehicleSeatPriorityRank(curV, curSeat, mainSeat, mainTurret) : 4;
+                    seatPenalty = (4 - seatRank) * 200.0f;
+                    if (seatRank == 0)
+                        seatPenalty += 500.0f;
+                }
+
+                float score = (insideTarget ? -2000f + seatPenalty : distSq);
                 if (score < bestScore)
                 {
                     bestScore = score;
@@ -2061,6 +2177,36 @@ namespace EasyRed2HumanAI
                 }
             }
             return bestMech;
+        }
+
+        [HarmonyPatch(typeof(Soldier), nameof(Soldier.RepairVehicle))]
+        [CompatDomain(CompatYieldFlags.SmartTankCrewRepair)]
+        public static class Soldier_RepairVehicle_Patch
+        {
+            public static void Postfix(Soldier __instance)
+            {
+                try
+                {
+                    if (!VisionConfig.EnableMod.Value ||
+                        !ModCompat.IsEnabled(VisionConfig.EnableSmartTankCrewRepair, CompatYieldFlags.SmartTankCrewRepair) ||
+                        __instance == null ||
+                        __instance.Pointer == IntPtr.Zero ||
+                        !__instance.IsAlive)
+                    {
+                        return;
+                    }
+
+                    // Immediately refresh cached toolbox/role state when tool uses finish
+                    __instance.DetectAndUpdateRole();
+                    if (__instance.IsAI() &&
+                        AiCore.IsLocallyOwnedBot(__instance) &&
+                        AiCore.TryGetSoldierHandles(__instance.Pointer, out AiCore.SoldierFastHandles sh))
+                    {
+                        SoldierOrderArbiter.Release(ref sh.OrderLease, SoldierOrderPriority.VehicleRepairOrReboard);
+                    }
+                }
+                catch { }
+            }
         }
 
         [HarmonyPatch(typeof(InvokeOrder), nameof(InvokeOrder.OrderRepairVehicle))]
@@ -2212,7 +2358,15 @@ namespace EasyRed2HumanAI
                         _assignedEmplacementUntil.Remove(bestMech.Pointer);
                         _assignedEmplacementVehicle.Remove(bestMech.Pointer);
                         var repairTask = new VehicleRepairTask(__0, true);
-                        bestMech.CoverPosition(repairTask.Cast<AiDestination>());
+                        AiCore.SoldierFastHandles mh = AiCore.GetOrCreateSoldierHandles(bestMech);
+                        SoldierOrderArbiter.TryIssueCoverOrder(
+                            bestMech,
+                            mh,
+                            repairTask.Cast<AiDestination>(),
+                            SoldierOrderPriority.VehicleRepairOrReboard,
+                            "tank_repair",
+                            Time.time,
+                            25.0f);
                         mechPtr = bestMech.Pointer;
                         BotActionTrace.RecordEvent(bestMech, BotTraceEventKind.VehicleBailout, "player_tank_crew_repair");
                         if (VisionConfig.DebugLogging.Value)
@@ -2256,7 +2410,7 @@ namespace EasyRed2HumanAI
         // =====================================================================
         // Co-op Inventory Role Sync Fix & Client -> Host Vehicle Squad Orders
         // =====================================================================
-        internal const byte CoopVehicleOrderPhotonEventCode = 196;
+        internal const byte CoopVehicleOrderPhotonEventCode = CoopProtocol.CoopVehicleOrderEventCode;
 
         [ThreadStatic]
         private static bool _inLocalOpenOrdersMenu;
@@ -2302,19 +2456,32 @@ namespace EasyRed2HumanAI
         }
 
         [HarmonyPatch(typeof(Squad), nameof(Squad.GetMechanic))]
+        [CompatDomain(CompatYieldFlags.SmartTankCrewRepair)]
         public static class Squad_GetMechanic_Patch
         {
             public static void Postfix(Squad __instance, ref Soldier __result)
             {
                 try
                 {
+                    if (!VisionConfig.EnableMod.Value ||
+                        !ModCompat.IsEnabled(VisionConfig.EnableSmartTankCrewRepair, CompatYieldFlags.SmartTankCrewRepair) ||
+                        __instance == null ||
+                        __instance.Pointer == IntPtr.Zero)
+                    {
+                        return;
+                    }
+
+                    // Validate live toolbox so empty-kit crewmen are not selected again
+                    if (__result != null && __result.Pointer != IntPtr.Zero && __result.IsAI() && __result.GetRepairTools() == null)
+                    {
+                        __result.DetectAndUpdateRole();
+                        __result = null;
+                    }
+
                     if (!_inLocalOpenOrdersMenu ||
                         __result != null ||
-                        !VisionConfig.EnableMod.Value ||
                         !Photon.Pun.PhotonNetwork.InRoom ||
                         Photon.Pun.PhotonNetwork.IsMasterClient ||
-                        __instance == null ||
-                        __instance.Pointer == IntPtr.Zero ||
                         !__instance.IsPlayerInSquad())
                     {
                         return;
@@ -2332,7 +2499,7 @@ namespace EasyRed2HumanAI
                         if (u == null || u.Pointer == IntPtr.Zero || !u.IsAlive || u.IsInjured || u.HasSurrended() || u.IsPlayer())
                             continue;
 
-                        if (u.hasTools)
+                        if (u.GetRepairTools() != null)
                         {
                             __result = u;
                             return;
@@ -2494,7 +2661,15 @@ namespace EasyRed2HumanAI
                             _assignedEmplacementUntil.Remove(bestMech.Pointer);
                             _assignedEmplacementVehicle.Remove(bestMech.Pointer);
                             var repairTask = new VehicleRepairTask(__0, true);
-                            bestMech.CoverPosition(repairTask.Cast<AiDestination>());
+                            AiCore.SoldierFastHandles mh = AiCore.GetOrCreateSoldierHandles(bestMech);
+                            SoldierOrderArbiter.TryIssueCoverOrder(
+                                bestMech,
+                                mh,
+                                repairTask.Cast<AiDestination>(),
+                                SoldierOrderPriority.VehicleRepairOrReboard,
+                                "tank_repair",
+                                Time.time,
+                                25.0f);
                             BotActionTrace.RecordEvent(bestMech, BotTraceEventKind.VehicleBailout, "order_repair_fallback");
                         }
                     }
@@ -2990,8 +3165,12 @@ namespace EasyRed2HumanAI
 
             _squadOrderedToVehicle[sqPtr] = vehPtr;
             AiCore.VehicleFastHandles vehH = AiCore.GetOrCreateVehicleHandles(veh);
-            if (vehH != null && vehH.BoardingWaitUntil < now + 15.0f)
-                vehH.BoardingWaitUntil = now + 15.0f;
+            if (vehH != null)
+            {
+                if (vehH.BoardingWaitUntil < now + 4.5f)
+                    vehH.BoardingWaitUntil = now + 4.5f;
+                VehicleMotionArbiter.TryAcquire(ref vehH.MotionLease, VehicleMotionPriority.BoardingWait, now, 4.5f);
+            }
 
             int voiceIdx = 0;
             for (int i = 0; i < uCount && freeSeats > 0; i++)
@@ -3270,12 +3449,20 @@ namespace EasyRed2HumanAI
                         return false;
                     }
 
-                    // Prevent non-squad AI foot soldiers from climbing uninvited into a human player's movable vehicle!
-                    if (isMovable && AiCore.IsAnyHumanPlayerInsideVehicle(__instance) && !isExplicitBoardOrder)
+                    // Prevent unrelated AI foot soldiers from climbing uninvited into a human player's movable vehicle,
+                    // while still allowing the vehicle's own AI crew / explicit escort squads to re-board open seats!
+                    if (isMovable && AiCore.IsAnyHumanPlayerInsideVehicle(__instance) && !isExplicitBoardOrder && !isVehicleCrew)
                     {
-                        ClearEmplacementAssignment(__0.Pointer, markUnreachable: true, 60.0f);
-                        __0.CoverPosition(null);
-                        return false;
+                        bool displacedEscort = vh != null &&
+                                               AiCore.TryGetSoldierHandles(__0.Pointer, out AiCore.SoldierFastHandles dsh) &&
+                                               dsh.DisplacedFromVehiclePtr == __instance.Pointer &&
+                                               now < dsh.DisplacedByHumanUntil;
+                        if (!displacedEscort)
+                        {
+                            ClearEmplacementAssignment(__0.Pointer, markUnreachable: true, 60.0f);
+                            __0.CoverPosition(null);
+                            return false;
+                        }
                     }
 
                     if (isVehicleCrew && isMovable)
@@ -3369,6 +3556,7 @@ namespace EasyRed2HumanAI
             public static bool Prefix(bool __0, Vehicle __1, out bool __state)
             {
                 __state = false;
+                _inAiSwitchSeatCall = true;
                 try
                 {
                     if (!VisionConfig.EnableMod.Value || __1 == null || __1.Pointer == IntPtr.Zero)
@@ -3376,13 +3564,18 @@ namespace EasyRed2HumanAI
 
                     float now = Time.time;
                     bool humanInside = AiCore.IsAnyHumanPlayerInsideVehicle(__1);
-                    if (!humanInside && AiCore.IsVehicleReservedByNearbyActiveHuman(__1, now))
+                    if (!humanInside &&
+                        __1.peopleInside <= 1 &&
+                        AiCore.IsVehicleReservedByNearbyActiveHuman(__1, now))
+                    {
                         return false;
+                    }
 
                     if (humanInside)
                     {
-                        TryPromoteVehicleCrewSeats(__1);
-                        return false;
+                        if (TryPromoteVehicleCrewSeats(__1))
+                            return false;
+                        return !__0 ? false : true;
                     }
 
                     if (!AiCore.IsLocallyOwnedVehicle(__1))
@@ -3392,16 +3585,20 @@ namespace EasyRed2HumanAI
                     if (vh != null && vh.IsWheeledOrTank && __1.peopleInside == 1 && !__1.IsTransportVehicle())
                     {
                         Seats mainSeat = __1.MainTurretSeat;
-                        if (mainSeat != null && mainSeat.hasUnitSet && !mainSeat.isDriver)
+                        if (mainSeat != null && mainSeat.hasUnitSet && !AiCore.IsVehicleDriverSeat(__1, mainSeat))
                         {
                             Turret mt = mainSeat.connectedTurret;
                             bool hasAmmo = mt != null && HasAnyEmplacementTurretAmmo(__1, mt);
-                            if (__1.CurrentVisibleTarget != null && __1.CurrentVisibleTarget.Pointer != IntPtr.Zero)
+                            if (__1.CurrentVisibleTarget != null &&
+                                __1.CurrentVisibleTarget.Pointer != IntPtr.Zero &&
+                                now >= vh.LoneGunnerHoldUntil - 6.0f &&
+                                vh.NextLoneDriverEvalTime <= now)
                             {
-                                vh.LoneGunnerHoldUntil = now + 10.0f;
+                                vh.LoneGunnerHoldUntil = now + 8.0f;
+                                vh.NextLoneDriverEvalTime = now + 14.0f;
                             }
 
-                            if (hasAmmo && now < vh.LoneGunnerHoldUntil)
+                            if (hasAmmo && now < vh.LoneGunnerHoldUntil && (!__0 || __1.CurrentVisibleTarget != null))
                             {
                                 AIVehicle aiVeh = AiCore.GetOrCacheAIVehicle(__1, vh);
                                 if (aiVeh != null && aiVeh.resumeDriveTime < now + 0.6f)
@@ -3423,8 +3620,12 @@ namespace EasyRed2HumanAI
                         __1.TryCast<MovableVehicle>() != null &&
                         __1.TryCast<AutoTransportVehicle>() == null)
                     {
-                        TryPromoteVehicleCrewSeats(__1);
-                        return false;
+                        if (TryPromoteVehicleCrewSeats(__1))
+                            return false;
+
+                        // If driver is missing and custom promotion didn't swap (e.g., equal rank or injured driver edge case),
+                        // let vanilla SwitchSeatAi fill the vacant driver seat cleanly!
+                        return __0 && !__1.HasDriver();
                     }
                 }
                 catch { }
@@ -3433,6 +3634,7 @@ namespace EasyRed2HumanAI
 
             public static Exception Finalizer(Vehicle __1, bool __state, Exception __exception)
             {
+                _inAiSwitchSeatCall = false;
                 if (__state)
                 {
                     VisionPatches.AllowLoneDriverSeatSwitchFovBypass = false;
@@ -3443,10 +3645,10 @@ namespace EasyRed2HumanAI
                     try
                     {
                         Seats mainSeat = __1.MainTurretSeat;
-                        if (mainSeat != null && mainSeat.hasUnitSet && !mainSeat.isDriver)
+                        if (mainSeat != null && mainSeat.hasUnitSet && !AiCore.IsVehicleDriverSeat(__1, mainSeat))
                         {
                             AiCore.VehicleFastHandles vh = AiCore.GetOrCreateVehicleHandles(__1);
-                            float holdUntil = Time.time + 10.0f;
+                            float holdUntil = Time.time + 8.0f;
                             if (vh != null && vh.LoneGunnerHoldUntil < holdUntil)
                                 vh.LoneGunnerHoldUntil = holdUntil;
                         }
@@ -3510,9 +3712,10 @@ namespace EasyRed2HumanAI
         [ThreadStatic]
         private static Soldier _emplacementTakeoverInteractor;
 
-        private static bool CanHumanTakeOverStaticEmplacementSeat(Vehicle veh, Soldier humanSoldier, out int takeSeatIdx)
+        private static bool CanHumanTakeOverAiVehicleSeat(Vehicle veh, Soldier humanSoldier, out int takeSeatIdx, out bool isFullGroundTakeover)
         {
             takeSeatIdx = -1;
+            isFullGroundTakeover = false;
             if (!VisionConfig.EnableMod.Value ||
                 veh == null ||
                 veh.Pointer == IntPtr.Zero ||
@@ -3531,7 +3734,16 @@ namespace EasyRed2HumanAI
             AiCore.VehicleFastHandles vh = AiCore.GetOrCreateVehicleHandles(veh);
             bool isStatic = vh != null ? vh.IsStaticEmplacement : veh.TryCast<MovableVehicle>() == null;
             if (!isStatic)
-                return false;
+            {
+                if (!VisionConfig.EnableFullVehicleTakeover.Value)
+                    return false;
+
+                Rigidbody rb = AiCore.GetCachedVehicleRb(vh);
+                // Only permit full-vehicle boarding displacement at <= 12 km/h (3.34 m/s)
+                if (AiCore.IsUnityAlive(rb) && rb.velocity.sqrMagnitude > 3.35f * 3.35f)
+                    return false;
+                isFullGroundTakeover = true;
+            }
 
             string vehFac = veh.GetVehicleFaction();
             string solFac = AiCore.GetCachedFaction(humanSoldier);
@@ -3542,38 +3754,92 @@ namespace EasyRed2HumanAI
             if (seats == null || seats.Length == 0)
                 return false;
 
-            Seats mainSeat = veh.MainTurretSeat;
-            if (mainSeat != null &&
-                mainSeat.hasUnitSet &&
-                mainSeat.unitSet != null &&
-                mainSeat.unitSet.IsAI() &&
-                !AiCore.IsAnyHumanPlayerSoldier(mainSeat.unitSet))
+            if (!isFullGroundTakeover)
             {
-                for (int i = 0; i < seats.Length; i++)
+                Seats mainSeat = veh.MainTurretSeat;
+                if (mainSeat != null &&
+                    mainSeat.hasUnitSet &&
+                    mainSeat.unitSet != null &&
+                    mainSeat.unitSet.IsAI() &&
+                    !AiCore.IsAnyHumanPlayerSoldier(mainSeat.unitSet))
                 {
-                    if (seats[i] != null && seats[i].Pointer == mainSeat.Pointer)
+                    for (int i = 0; i < seats.Length; i++)
                     {
-                        takeSeatIdx = i;
-                        return true;
+                        if (seats[i] != null && seats[i].Pointer == mainSeat.Pointer)
+                        {
+                            takeSeatIdx = i;
+                            return true;
+                        }
                     }
                 }
             }
 
+            // For movable ground vehicles, displace the lowest-priority AI seat first (Passenger > Commander > Secondary > Driver > Main Gunner)
+            Seats mainTurretSeat = veh.MainTurretSeat;
+            Turret mainTurret = veh.GetMainTurret(false);
+            int bestDisplaceRank = -1;
+            int bestSeat = -1;
             for (int i = 0; i < seats.Length; i++)
             {
                 Seats s = seats[i];
-                if (s != null &&
-                    s.hasUnitSet &&
-                    s.unitSet != null &&
-                    s.unitSet.IsAI() &&
-                    !AiCore.IsAnyHumanPlayerSoldier(s.unitSet))
+                if (s == null ||
+                    !s.hasUnitSet ||
+                    s.unitSet == null ||
+                    !s.unitSet.IsAI() ||
+                    AiCore.IsAnyHumanPlayerSoldier(s.unitSet))
+                {
+                    continue;
+                }
+
+                if (!isFullGroundTakeover)
                 {
                     takeSeatIdx = i;
                     return true;
                 }
+
+                int seatRank = GetVehicleSeatPriorityRank(veh, s, mainTurretSeat, mainTurret);
+                // Prefer displacing non-gunner over main gunner
+                int displaceScore = seatRank == 1 ? 0 : (seatRank == 0 ? 1 : seatRank);
+                if (displaceScore > bestDisplaceRank)
+                {
+                    bestDisplaceRank = displaceScore;
+                    bestSeat = i;
+                }
             }
 
-            return false;
+            takeSeatIdx = bestSeat;
+            return takeSeatIdx >= 0;
+        }
+
+        private static bool ExecuteHumanTakeoverGetOnVehicle(Vehicle veh, Soldier humanSoldier)
+        {
+            if (!CanHumanTakeOverAiVehicleSeat(veh, humanSoldier, out int takeSeatIdx, out bool isFullGroundTakeover))
+                return false;
+
+            if (isFullGroundTakeover && veh.seats != null && takeSeatIdx >= 0 && takeSeatIdx < veh.seats.Length)
+            {
+                Seats targetSeat = veh.seats[takeSeatIdx];
+                Soldier displaced = targetSeat != null ? targetSeat.unitSet : null;
+                if (displaced != null && displaced.Pointer != IntPtr.Zero && displaced.IsAI() && !AiCore.IsAnyHumanPlayerSoldier(displaced))
+                {
+                    if (displaced.dontLeaveVehicle)
+                        displaced.dontLeaveVehicle = false;
+                    VehicleSeatArbiter.ClearPlayerSeatOrder(displaced);
+                    ClearEmplacementAssignment(displaced.Pointer, markUnreachable: false);
+                    if (displaced.IsOnVehicle())
+                        veh.GetOffVehicle(displaced);
+
+                    if (AiCore.TryGetSoldierHandles(displaced.Pointer, out AiCore.SoldierFastHandles dh))
+                    {
+                        dh.DisplacedByHumanUntil = Time.time + 45.0f;
+                        dh.DisplacedFromVehiclePtr = veh.Pointer;
+                    }
+                    BotActionTrace.RecordEvent(displaced, BotTraceEventKind.EmplacementBail, "player_full_vehicle_takeover");
+                }
+            }
+
+            veh.GetOnVehicle(takeSeatIdx, humanSoldier);
+            return true;
         }
 
         [HarmonyPatch(typeof(VehicleDamagablePart), nameof(VehicleDamagablePart.GetInteractions))]
@@ -3619,7 +3885,7 @@ namespace EasyRed2HumanAI
 
                 try
                 {
-                    if (CanHumanTakeOverStaticEmplacementSeat(__instance, _emplacementTakeoverInteractor, out _))
+                    if (CanHumanTakeOverAiVehicleSeat(__instance, _emplacementTakeoverInteractor, out _, out _))
                     {
                         __result = true;
                     }
@@ -3652,11 +3918,8 @@ namespace EasyRed2HumanAI
 
                 try
                 {
-                    if (CanHumanTakeOverStaticEmplacementSeat(__instance, __0, out int takeSeatIdx))
-                    {
-                        __instance.GetOnVehicle(takeSeatIdx, __0);
+                    if (ExecuteHumanTakeoverGetOnVehicle(__instance, __0))
                         __result = true;
-                    }
                 }
                 catch { }
             }
@@ -3677,6 +3940,41 @@ namespace EasyRed2HumanAI
                 }
                 catch { }
                 return true;
+            }
+
+            public static void Postfix(VehicleWithWheels __instance, Soldier __0, ref bool __result)
+            {
+                if (__result || !VisionConfig.EnableMod.Value || __instance == null || __0 == null || __0.IsAI())
+                    return;
+
+                try
+                {
+                    if (ExecuteHumanTakeoverGetOnVehicle(__instance, __0))
+                        __result = true;
+                }
+                catch { }
+            }
+        }
+
+        [HarmonyPatch(typeof(VehicleWithWheels), nameof(VehicleWithWheels.DropInfantry))]
+        [CompatDomain(CompatYieldFlags.SmartApcDismount)]
+        public static class VehicleWithWheels_DropInfantry_Patch
+        {
+            public static void Prefix(VehicleWithWheels __instance)
+            {
+                try
+                {
+                    if (!VisionConfig.EnableMod.Value ||
+                        !ModCompat.IsEnabled(VisionConfig.EnableSmartApcDismount, CompatYieldFlags.SmartApcDismount) ||
+                        __instance == null ||
+                        __instance.Pointer == IntPtr.Zero)
+                    {
+                        return;
+                    }
+
+                    TrySwapTransportCrewSeats(__instance);
+                }
+                catch { }
             }
         }
 
@@ -3824,7 +4122,7 @@ namespace EasyRed2HumanAI
                 try
                 {
                     if (__instance != null && __instance.Pointer != IntPtr.Zero &&
-                        __1 != null && !string.IsNullOrEmpty(__1.faction) && __1.faction != "Civilian")
+                        __1 != null && !AiCore.IsNeutralFaction(__1.faction))
                     {
                         AiCore.VehicleFastHandles fvh = AiCore.GetOrCreateVehicleHandles(__instance);
                         if (fvh != null)
@@ -3832,6 +4130,14 @@ namespace EasyRed2HumanAI
                         RegisterVehicleCrewSquad(__instance, __1);
                         if (AiCore.IsAnyHumanPlayerSoldier(__1))
                             ReleaseAiClaimsOnPlayerTakeoverVehicle(__instance, __1);
+                        else if (fvh != null &&
+                                 __instance.IsTransportVehicle() &&
+                                 ModCompat.IsEnabled(VisionConfig.EnableSmartApcDismount, CompatYieldFlags.SmartApcDismount))
+                        {
+                            fvh.TransportCrewSwapDone = TrySwapTransportCrewSeats(__instance);
+                            if (!fvh.TransportCrewSwapDone)
+                                fvh.TransportSwapRetryUntil = Time.time + 3.0f;
+                        }
                     }
 
                     if (__0 == 0 && __instance != null && __instance.IsAirVehicle() && __1 != null && __1.IsAlive)

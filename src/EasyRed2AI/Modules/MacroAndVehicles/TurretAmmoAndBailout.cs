@@ -256,7 +256,7 @@ namespace EasyRed2HumanAI
                 Soldier u = s != null ? s.unitSet : null;
                 if (u != null && u.Pointer != IntPtr.Zero)
                 {
-                    if (!string.IsNullOrEmpty(u.faction) && u.faction != "Civilian" && pvh != null)
+                    if (!AiCore.IsNeutralFaction(u.faction) && pvh != null)
                         pvh.LastKnownFaction = u.faction;
                     RegisterVehicleCrewSquad(vp, u);
                 }
@@ -303,14 +303,14 @@ namespace EasyRed2HumanAI
                 return false;
             }
 
-            if (string.IsNullOrEmpty(faction) || faction == "Civilian")
+            if (AiCore.IsNeutralFaction(faction))
             {
                 var units = crewSq.units;
                 int uCount = units != null ? units.Count : 0;
                 for (int i = 0; i < uCount; i++)
                 {
                     Soldier u = units[i];
-                    if (u != null && u.Pointer != IntPtr.Zero && !string.IsNullOrEmpty(u.faction) && u.faction != "Civilian")
+                    if (u != null && u.Pointer != IntPtr.Zero && !AiCore.IsNeutralFaction(u.faction))
                     {
                         faction = u.faction;
                         break;
@@ -318,7 +318,7 @@ namespace EasyRed2HumanAI
                 }
             }
 
-            if (string.IsNullOrEmpty(faction) || faction == "Civilian")
+            if (AiCore.IsNeutralFaction(faction))
                 return false;
 
             if (!AiCore.TryComputeCrewRetreatDestination(faction, originPos, out Vector3 retreatPos, allowWaterSurface))
@@ -513,7 +513,7 @@ namespace EasyRed2HumanAI
                 if (u == null || u.Pointer == IntPtr.Zero || !u.IsAlive || u.transform == null)
                     continue;
 
-                if (string.IsNullOrEmpty(faction) && !string.IsNullOrEmpty(u.faction) && u.faction != "Civilian")
+                if (string.IsNullOrEmpty(faction) && !AiCore.IsNeutralFaction(u.faction))
                     faction = u.faction;
 
                 bool isLocalPlayer = u.IsPlayer();
@@ -1123,13 +1123,12 @@ namespace EasyRed2HumanAI
             bool hasUsableWeapon,
             bool canDrive)
         {
-            if (hullBurningOrDoomed)
-                return true;
-
-            if (!crewHasRepairTool)
-                return !(canDrive && (!hasWeaponSystem || hasUsableWeapon));
-
-            return true;
+            return Logic.ArmorFacingAndBailoutPolicy.ShouldAllowEmptyToolboxVehicleAbandon(
+                hullBurningOrDoomed,
+                crewHasRepairTool,
+                hasWeaponSystem,
+                hasUsableWeapon,
+                canDrive);
         }
 
         [HarmonyPatch(typeof(AIVehicle), nameof(AIVehicle.RetreatCrew))]
@@ -1177,8 +1176,16 @@ namespace EasyRed2HumanAI
                             }
                         }
 
-                        if (!ShouldAllowEmptyToolboxVehicleAbandon(hullDoomed, crewHasTool, hasWeaponSys, hasUsableAmmo, canDrive))
+                        if (!Logic.ArmorFacingAndBailoutPolicy.ShouldAbandonImmobilizedVehicle(
+                                hullBurningOrDoomed: hullDoomed,
+                                crewHasRepairTool: crewHasTool,
+                                hasWeaponSystem: hasWeaponSys,
+                                hasUsableAmmo: hasUsableAmmo,
+                                canDrive: canDrive,
+                                weaponOperational: hasWeaponSys))
+                        {
                             return false;
+                        }
                     }
                     if (VisionConfig.EnableEmergentDecisionEngine != null &&
                         VisionConfig.EnableEmergentDecisionEngine.Value &&

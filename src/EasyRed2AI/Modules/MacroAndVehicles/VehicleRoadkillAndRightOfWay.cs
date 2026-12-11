@@ -826,14 +826,17 @@ namespace EasyRed2HumanAI
                     }
                 }
 
-                if (waitForBoarders)
+                if (waitForBoarders &&
+                    !VehicleMotionArbiter.IsBlockedByHigherPriority(in bvh.MotionLease, VehicleMotionPriority.BoardingWait, now))
                 {
+                    VehicleMotionArbiter.TryAcquire(ref bvh.MotionLease, VehicleMotionPriority.BoardingWait, now, 0.40f);
                     float pauseUntil = now + 0.35f;
                     if (aiVeh.resumeDriveTime < pauseUntil)
                         aiVeh.resumeDriveTime = pauseUntil;
                     return bvh;
                 }
                 bvh.BoardingWaitUntil = 0f;
+                VehicleMotionArbiter.Release(ref bvh.MotionLease, VehicleMotionPriority.BoardingWait);
             }
 
             if (!isReversing && (vehPath == null || vehPath.NodesCount <= 0 || aiVeh.stopToShoot))
@@ -868,6 +871,15 @@ namespace EasyRed2HumanAI
 
             if (ModCompat.IsEnabled(VisionConfig.EnableSmartApcDismount, CompatYieldFlags.SmartApcDismount))
             {
+                if (!vehH.TransportCrewSwapDone &&
+                    now < vehH.TransportSwapRetryUntil &&
+                    veh.IsTransportVehicle() &&
+                    TrySwapTransportCrewSeats(veh))
+                {
+                    vehH.TransportCrewSwapDone = true;
+                    vehH.TransportSwapRetryUntil = 0f;
+                }
+
                 if (now >= vehH.NextApcCheckTime)
                 {
                     vehH.NextApcCheckTime = now + 0.75f;
@@ -904,38 +916,14 @@ namespace EasyRed2HumanAI
 
             internal static bool InstallNativeDetour()
             {
-                if (_nativeDetour != null && _origMovableRoutine != null)
-                    return true;
-                try
-                {
-                    if (!OperatingSystem.IsWindows() || IntPtr.Size != 8)
-                        return false;
-
-                    RuntimeHelpers.RunClassConstructor(typeof(AIVehicle).TypeHandle);
-                    FieldInfo fi = typeof(AIVehicle).GetField(
-                        "NativeMethodInfoPtr_MovableVehicleRoutine_Private_Void_0",
-                        BindingFlags.NonPublic | BindingFlags.Static);
-                    IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
-                    if (methodInfoPtr == IntPtr.Zero)
-                    {
-                        IntPtr cls = Il2CppClassPointerStore<AIVehicle>.NativeClassPtr;
-                        if (cls != IntPtr.Zero)
-                            methodInfoPtr = IL2CPP.GetIl2CppMethod(cls, false, "MovableVehicleRoutine", "System.Void");
-                    }
-                    if (methodInfoPtr == IntPtr.Zero)
-                        return false;
-                    IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
-                    if (!AiCore.IsNativeDetourSafeToInstall(fnPtr))
-                        return false;
-
-                    _nativeDetourDelegate = NativeMovableRoutineDetour;
-                    _nativeDetour = INativeDetour.CreateAndApply(fnPtr, _nativeDetourDelegate, out _origMovableRoutine);
-                    return _nativeDetour != null && _origMovableRoutine != null;
-                }
-                catch
-                {
-                    return false;
-                }
+                return NativeDetourHelper.TryInstall<AIVehicle, NativeMovableRoutineDelegate>(
+                    "NativeMethodInfoPtr_MovableVehicleRoutine_Private_Void_0",
+                    "MovableVehicleRoutine",
+                    "System.Void",
+                    NativeMovableRoutineDetour,
+                    ref _nativeDetour,
+                    ref _nativeDetourDelegate,
+                    ref _origMovableRoutine);
             }
 
             private static void NativeMovableRoutineDetour(IntPtr selfPtr, IntPtr methodInfo)
@@ -1088,38 +1076,15 @@ namespace EasyRed2HumanAI
 
             internal static bool InstallNativeDetour()
             {
-                if (_nativeDetour != null && _origOnTriggerEnter != null)
-                    return true;
-                try
-                {
-                    if (!OperatingSystem.IsWindows() || IntPtr.Size != 8)
-                        return false;
-
-                    RuntimeHelpers.RunClassConstructor(typeof(VehicleWithWheels).TypeHandle);
-                    FieldInfo fi = typeof(VehicleWithWheels).GetField(
-                        "NativeMethodInfoPtr_OnTriggerEnter_Private_Void_Collider_0",
-                        BindingFlags.NonPublic | BindingFlags.Static);
-                    IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
-                    if (methodInfoPtr == IntPtr.Zero)
-                    {
-                        IntPtr cls = Il2CppClassPointerStore<VehicleWithWheels>.NativeClassPtr;
-                        if (cls != IntPtr.Zero)
-                            methodInfoPtr = IL2CPP.GetIl2CppMethod(cls, false, "OnTriggerEnter", "System.Void", "UnityEngine.Collider");
-                    }
-                    if (methodInfoPtr == IntPtr.Zero)
-                        return false;
-                    IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
-                    if (!AiCore.IsNativeDetourSafeToInstall(fnPtr))
-                        return false;
-
-                    _nativeDetourDelegate = NativeOnTriggerEnterDetour;
-                    _nativeDetour = INativeDetour.CreateAndApply(fnPtr, _nativeDetourDelegate, out _origOnTriggerEnter);
-                    return _nativeDetour != null && _origOnTriggerEnter != null;
-                }
-                catch
-                {
-                    return false;
-                }
+                return NativeDetourHelper.TryInstall<VehicleWithWheels, NativeOnTriggerEnterDelegate>(
+                    "NativeMethodInfoPtr_OnTriggerEnter_Private_Void_Collider_0",
+                    "OnTriggerEnter",
+                    "System.Void",
+                    NativeOnTriggerEnterDetour,
+                    ref _nativeDetour,
+                    ref _nativeDetourDelegate,
+                    ref _origOnTriggerEnter,
+                    "UnityEngine.Collider");
             }
 
             private static void NativeOnTriggerEnterDetour(IntPtr selfPtr, IntPtr colPtr, IntPtr methodInfo)
@@ -1176,6 +1141,7 @@ namespace EasyRed2HumanAI
         // VehicleWithWheels.OnVehicleSuppressed (0x18087cae0) is a unique 54-byte method,
         // and tracked/halftrack APCs are covered via aiVeh.SomeoneIsSuppressed() above.
         [HarmonyPatch(typeof(VehicleWithWheels), nameof(VehicleWithWheels.OnVehicleSuppressed))]
+        [CompatDomain(CompatYieldFlags.SmartApcDismount)]
         public static class Vehicle_OnVehicleSuppressed_Patch
         {
             public static void Postfix(VehicleWithWheels __instance)

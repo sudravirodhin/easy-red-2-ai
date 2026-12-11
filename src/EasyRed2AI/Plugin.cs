@@ -53,7 +53,7 @@ namespace EasyRed2HumanAI
     {
         public const string PluginGuid = "com.antigravity.easyred2.humanai";
         public const string PluginName = "Easy Red 2 - Battle Hardened";
-        public const string PluginVersion = "1.1.11";
+        public const string PluginVersion = "1.1.12";
         public const string DisplayVersion = PluginVersion;
 
         internal static Plugin Instance;
@@ -126,6 +126,7 @@ namespace EasyRed2HumanAI
             Log = base.Log;
 
             VisionConfig.Init(Config);
+            VeteranAndTacticsPatches.RegisterCloseCombatSceneResets();
             _harmony = new Harmony(PluginGuid);
             bool legacyBepInEx6 = IsLegacyBepInEx6Runtime();
             if (legacyBepInEx6)
@@ -181,6 +182,7 @@ namespace EasyRed2HumanAI
             SafePatch(typeof(VeteranAndTacticsPatches.Bullet_BulletDamage_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.DeathPanel_ShowDeath_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.DeathPanel_IsSkipping_Patch));
+            SafePatch(typeof(VeteranAndTacticsPatches.DeathPanel_RespawnAfterMoveNext_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Soldier_ExtractDogTag_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.BodyPart_HitPart_Patch));
             if (!legacyBepInEx6)
@@ -210,8 +212,13 @@ namespace EasyRed2HumanAI
             SafePatch(typeof(VeteranAndTacticsPatches.Vehicle_IsCoverOccupied_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Vehicle_OnCoverReached_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.AIVehicle_SwitchSeatAi_Patch));
+            SafePatch(typeof(VeteranAndTacticsPatches.Soldier_SwitchSeat_Patch));
+            SafePatch(typeof(VeteranAndTacticsPatches.Soldier_RepairVehicle_Patch));
+            SafePatch(typeof(VeteranAndTacticsPatches.VehicleWithWheels_DropInfantry_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.PlayerController_SwitchSeat_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.VehicleDamagablePart_GetInteractions_Patch));
+            SafePatch(typeof(VeteranAndTacticsPatches.BodyPart_GetInteractions_Patch));
+            SafePatch(typeof(VeteranAndTacticsPatches.Interaction_Call_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Vehicle_HasSpace_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Vehicle_GetOnVehicleBestPos_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.VehicleWithWheels_GetOnVehicleBestPos_Patch));

@@ -687,6 +687,12 @@ namespace EasyRed2HumanAI
             if (isStaffingEmplacement)
                 return;
 
+            if (SoldierOrderArbiter.IsBlockedByHigherPriority(in h.OrderLease, SoldierOrderPriority.EmergentTactical, now) ||
+                (soldier.HasDestinationAssigned && soldier.targetDestination != null && soldier.targetDestination.TryCast<VehicleRepairTask>() != null))
+            {
+                return;
+            }
+
             Squad sq = AiCore.GetCachedSquad(h, now);
             bool hasSq = !ReferenceEquals(sq, null) && sq.Pointer != IntPtr.Zero;
             IntPtr mySqPtr = hasSq ? sq.Pointer : IntPtr.Zero;

@@ -2119,38 +2119,15 @@ namespace EasyRed2HumanAI
 
             internal static bool InstallNativeDetour()
             {
-                if (_nativeDetour != null && _origMovementRoutine != null)
-                    return true;
-                try
-                {
-                    if (!OperatingSystem.IsWindows() || IntPtr.Size != 8)
-                        return false;
-
-                    RuntimeHelpers.RunClassConstructor(typeof(SoldierAI).TypeHandle);
-                    FieldInfo fi = typeof(SoldierAI).GetField(
-                        "NativeMethodInfoPtr_MovementRoutine_Private_Void_Single_0",
-                        BindingFlags.NonPublic | BindingFlags.Static);
-                    IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
-                    if (methodInfoPtr == IntPtr.Zero)
-                    {
-                        IntPtr cls = Il2CppClassPointerStore<SoldierAI>.NativeClassPtr;
-                        if (cls != IntPtr.Zero)
-                            methodInfoPtr = IL2CPP.GetIl2CppMethod(cls, false, "MovementRoutine", "System.Void", "System.Single");
-                    }
-                    if (methodInfoPtr == IntPtr.Zero)
-                        return false;
-                    IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
-                    if (!AiCore.IsNativeDetourSafeToInstall(fnPtr))
-                        return false;
-
-                    _nativeDetourDelegate = NativeMovementRoutineDetour;
-                    _nativeDetour = INativeDetour.CreateAndApply(fnPtr, _nativeDetourDelegate, out _origMovementRoutine);
-                    return _nativeDetour != null && _origMovementRoutine != null;
-                }
-                catch
-                {
-                    return false;
-                }
+                return NativeDetourHelper.TryInstall<SoldierAI, NativeMovementRoutineDelegate>(
+                    "NativeMethodInfoPtr_MovementRoutine_Private_Void_Single_0",
+                    "MovementRoutine",
+                    "System.Void",
+                    NativeMovementRoutineDetour,
+                    ref _nativeDetour,
+                    ref _nativeDetourDelegate,
+                    ref _origMovementRoutine,
+                    "System.Single");
             }
 
             private static void NativeMovementRoutineDetour(IntPtr selfPtr, float deltaTime, IntPtr methodInfo)
@@ -2250,6 +2227,52 @@ namespace EasyRed2HumanAI
 
                     __state.Handles = h;
                     Soldier soldier = h.Ref;
+                    float throwNow = AiCore.FastTime;
+                    if (!AiCore.IsSoldierInVehicleOrTransition(soldier) &&
+                        !AiCore.HasSurrendedFast(soldier) &&
+                        !AiCore.IsCarriedFast(soldier))
+                    {
+                        if (SoldierOrderArbiter.GetActivePriority(in h.OrderLease, throwNow) >= SoldierOrderPriority.GrenadeEvade)
+                        {
+                            h.HasQueuedThrow = false;
+                            h.QueuedThrowItem = null;
+                        }
+                        else if (h.HasQueuedThrow)
+                        {
+                            if (throwNow > h.QueuedThrowDeadline || !soldier.IsAlive || soldier.IsInjured)
+                            {
+                                h.HasQueuedThrow = false;
+                                h.QueuedThrowItem = null;
+                            }
+                            else
+                            {
+                                __state.PieHandled = true;
+                                if (__instance.IsMoving())
+                                    __instance.Stop(false);
+                                soldier.StopMove(soldier.m_pose, __0);
+                                AiCore.RotateBodyWithoutRaisingGun(soldier, h.Combat.PendingThrowFaceDir, __0, 420f, unwindTorsoTwist: true);
+
+                                if (soldier.stopBodyAnim_end <= throwNow &&
+                                    AiCore.HorizontalAngleToDirection(soldier, h.Combat.PendingThrowFaceDir) <= 28.0f)
+                                {
+                                    Soldier_Throw_Patch.ExecuteQueuedThrowNow(soldier, h);
+                                }
+                                return false;
+                            }
+                        }
+                        else if (throwNow < h.Combat.PendingThrowFaceUntil &&
+                                 AiCore.IsInHandsAnimationFast(soldier, throwNow) &&
+                                 AiCore.VecSqrMag(in h.Combat.PendingThrowFaceDir) > 0.01f)
+                        {
+                            __state.PieHandled = true;
+                            if (__instance.IsMoving())
+                                __instance.Stop(false);
+                            soldier.StopMove(soldier.m_pose, __0);
+                            AiCore.RotateBodyWithoutRaisingGun(soldier, h.Combat.PendingThrowFaceDir, __0, 420f, unwindTorsoTwist: true);
+                            return false;
+                        }
+                    }
+
                     int frameCount = AiCore.FastFrameCount;
                     if (h.Vision.LastMovementRoutineRenderFrame == frameCount && frameCount > 0)
                     {
@@ -2642,7 +2665,7 @@ namespace EasyRed2HumanAI
                 try
                 {
                     AiCore.SoldierFastHandles h = __state.Handles;
-                    if (h == null || __state.PieHandled || __state.SkipPostfix)
+                    if (h == null || __state.SkipPostfix)
                         return;
 
                     SoldierAI __instance = h.Ai;
@@ -2660,13 +2683,16 @@ namespace EasyRed2HumanAI
                         !AiCore.HasSurrendedFast(soldier) &&
                         !AiCore.IsCarriedFast(soldier))
                     {
-                        AiCore.RotateBodyWithoutRaisingGun(soldier, h.Combat.PendingThrowFaceDir, __0 * 1.65f);
+                        AiCore.RotateBodyWithoutRaisingGun(soldier, h.Combat.PendingThrowFaceDir, __0, 420f, unwindTorsoTwist: true);
                         if (AiCore.IsInHandsAnimationFast(soldier, now))
                         {
                             h.Vision.IsTurningToWatchSector = false;
                             return;
                         }
                     }
+
+                    if (__state.PieHandled)
+                        return;
 
                     bool isMovingNow = AiCore.IsMovingFast(h, __instance, now);
                     if (isMovingNow)

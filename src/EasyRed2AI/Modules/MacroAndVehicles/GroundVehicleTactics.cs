@@ -1140,6 +1140,7 @@ namespace EasyRed2HumanAI
         // Sheltered Tank & Vehicle Crew Repair Patches (VehicleRepairTask)
         // =====================================================================
         [HarmonyPatch(typeof(VehicleRepairTask), nameof(VehicleRepairTask.GetCoverPosition))]
+        [CompatDomain(CompatYieldFlags.SmartTankCrewRepair)]
         public static class VehicleRepairTask_GetCoverPosition_Patch
         {
             public static void Postfix(VehicleRepairTask __instance, ref Vector3 __result)
@@ -1167,6 +1168,7 @@ namespace EasyRed2HumanAI
         }
 
         [HarmonyPatch(typeof(VehicleRepairTask), nameof(VehicleRepairTask.IsReached))]
+        [CompatDomain(CompatYieldFlags.SmartTankCrewRepair)]
         public static class VehicleRepairTask_IsReached_Patch
         {
             public static void Postfix(VehicleRepairTask __instance, Vector3 __0, ref bool __result)
@@ -1202,10 +1204,20 @@ namespace EasyRed2HumanAI
                     Vector3 vehPos = veh.transform.position;
 
                     // Even if vanilla IsReached returned false (e.g. long tank hull where shelterPos is 3.2m from center),
-                    // consider the repair task reached as soon as the crewman is within 2.35m of shelterPos!
+                    // consider the repair task reached as soon as the crewman is within 2.35m of shelterPos or 2.6m of the hull OBB!
                     Vector3 toShelter = __0 - shelterPos;
                     toShelter.y = 0f;
                     if (toShelter.sqrMagnitude <= 2.35f * 2.35f && Mathf.Abs(__0.y - vehPos.y) <= 3.2f)
+                    {
+                        __result = true;
+                        return;
+                    }
+
+                    Vector4 hullObb = GetCachedVehicleLocalHullObb(veh);
+                    Vector3 localPos = veh.transform.InverseTransformPoint(__0);
+                    float dx = Mathf.Max(0f, Mathf.Abs(localPos.x - hullObb.z) - hullObb.x);
+                    float dz = Mathf.Max(0f, Mathf.Abs(localPos.z - hullObb.w) - hullObb.y);
+                    if ((dx * dx + dz * dz) <= 2.60f * 2.60f && Mathf.Abs(__0.y - vehPos.y) <= 3.2f)
                     {
                         __result = true;
                         return;
@@ -1398,7 +1410,46 @@ namespace EasyRed2HumanAI
             }
         }
 
+        private static bool TryReboardVehicleAfterRepair(Vehicle veh, Soldier soldier)
+        {
+            if (veh == null || veh.Pointer == IntPtr.Zero || soldier == null || soldier.Pointer == IntPtr.Zero ||
+                !soldier.IsAlive || soldier.IsInjured || soldier.IsOnVehicle() ||
+                veh.IsDisabled() || veh.IsLocked() || !veh.HasSpace())
+            {
+                return false;
+            }
+
+            float now = Time.time;
+            AiCore.VehicleFastHandles vehH = AiCore.GetOrCreateVehicleHandles(veh);
+            if (vehH != null && vehH.CrewRetreatedFrom)
+                return false;
+
+            AiCore.SoldierFastHandles sh = AiCore.GetOrCreateSoldierHandles(soldier);
+            if (sh != null)
+            {
+                if (vehH != null)
+                {
+                    if (vehH.BoardingWaitUntil < now + 4.5f)
+                        vehH.BoardingWaitUntil = now + 4.5f;
+                    VehicleMotionArbiter.TryAcquire(ref vehH.MotionLease, VehicleMotionPriority.BoardingWait, now, 4.5f);
+                }
+
+                return SoldierOrderArbiter.TryIssueCoverOrder(
+                    soldier,
+                    sh,
+                    veh.Cast<AiDestination>(),
+                    SoldierOrderPriority.VehicleRepairOrReboard,
+                    "tank_reboard",
+                    now,
+                    12.0f);
+            }
+
+            soldier.CoverPosition(veh.Cast<AiDestination>());
+            return true;
+        }
+
         [HarmonyPatch(typeof(VehicleRepairTask), nameof(VehicleRepairTask.OnCoverReached))]
+        [CompatDomain(CompatYieldFlags.SmartTankCrewRepair)]
         public static class VehicleRepairTask_OnCoverReached_Patch
         {
             public static bool Prefix(VehicleRepairTask __instance, Soldier __0)
@@ -1413,26 +1464,49 @@ namespace EasyRed2HumanAI
                         return true;
                     }
 
-                    if (!__instance.VehicleStillneedsRepair || !__0.IsAI() || !AiCore.IsLocallyOwnedBot(__0))
+                    if (!__0.IsAI() || !AiCore.IsLocallyOwnedBot(__0))
                         return true;
+
+                    Vehicle targetVeh = __instance.vehToRepair;
+                    if (!__instance.VehicleStillneedsRepair || __0.GetRepairTools() == null)
+                    {
+                        if (__0.GetRepairTools() == null && __0.hasTools)
+                            __0.DetectAndUpdateRole();
+
+                        if (TryReboardVehicleAfterRepair(targetVeh, __0))
+                            return false;
+
+                        return true;
+                    }
 
                     if (VisionConfig.EnableEmergentDecisionEngine != null &&
                         VisionConfig.EnableEmergentDecisionEngine.Value &&
                         (__0.joinedSquad == null || !AiCore.HasAnyHumanPlayerInSquad(__0.joinedSquad)) &&
-                        __instance.vehToRepair != null &&
-                        EmergentRuntimeBridge.TryEvaluateEmergentVehicleCrew(__instance.vehToRepair, out _, out _))
+                        targetVeh != null &&
+                        EmergentRuntimeBridge.TryEvaluateEmergentVehicleCrew(targetVeh, out _, out _))
                     {
-                        var vhRep = AiCore.GetOrCreateVehicleHandles(__instance.vehToRepair);
+                        var vhRep = AiCore.GetOrCreateVehicleHandles(targetVeh);
                         if (vhRep != null &&
                             vhRep.Emergent.HasDecision &&
                             vhRep.Emergent.CurrentDecision.UnsafePrereqRejected)
                         {
+                            TryReboardVehicleAfterRepair(targetVeh, __0);
                             return false;
                         }
                     }
 
                     // Ensure the crewman automatically remounts his tank/vehicle once repair finishes!
                     __instance.getOnVehicleAfter = true;
+
+                    if (AiCore.TryGetSoldierHandles(__0.Pointer, out AiCore.SoldierFastHandles rsh))
+                    {
+                        SoldierOrderArbiter.TryAcquire(
+                            ref rsh.OrderLease,
+                            SoldierOrderPriority.VehicleRepairOrReboard,
+                            "tank_repair_active",
+                            Time.time,
+                            18.0f);
+                    }
 
                     if (__0.aiController != null)
                     {
@@ -1444,6 +1518,7 @@ namespace EasyRed2HumanAI
                             __0.aiController.distFromTarget > 0.1f &&
                             __0.aiController.distFromTarget < 6.0f)
                         {
+                            TryReboardVehicleAfterRepair(targetVeh, __0);
                             return false;
                         }
                     }
@@ -2132,20 +2207,15 @@ namespace EasyRed2HumanAI
             bool hasThreatDir,
             out int desiredMaxYAngle)
         {
-            if (isTrackedTank &&
-                !isIndirectArty &&
-                !isReversing &&
-                !isUnstucking &&
-                !isSeekingRepair &&
-                isStoppedOrEngaging &&
-                hasThreatDir)
-            {
-                desiredMaxYAngle = 24;
-                return true;
-            }
-
-            desiredMaxYAngle = 90;
-            return false;
+            return Logic.ArmorFacingAndBailoutPolicy.EvaluateTrackedTankHullFacing(
+                isTrackedTank,
+                isIndirectArty,
+                isReversing,
+                isUnstucking,
+                isSeekingRepair,
+                isStoppedOrEngaging,
+                hasThreatDir,
+                out desiredMaxYAngle);
         }
 
         internal static bool ComputeBroadsideFlankHeading(
@@ -2237,6 +2307,7 @@ namespace EasyRed2HumanAI
                     aiVeh.faceDirMaxYAngle = vh.SavedVanillaFaceMaxYAngle > 0 ? vh.SavedVanillaFaceMaxYAngle : 90;
                     vh.ArmorFacingActive = false;
                 }
+                VehicleMotionArbiter.Release(ref vh.MotionLease, VehicleMotionPriority.ArmorFacingPivot);
                 return;
             }
 
@@ -2249,19 +2320,23 @@ namespace EasyRed2HumanAI
 
             bool isIndirectArty = IsIndirectArtilleryVehicle(veh, vh, null);
             bool isSeekingRepair = AiCore.IsUnityAlive(vh.SeekingRepairStation);
-            bool isStoppedOrEngaging = (vehPath == null || vehPath.NodesCount <= 0) ||
-                                       aiVeh.stopToShoot ||
-                                       aiVeh.hasEnemyTank ||
-                                       vh.ObjectiveStandoffActive;
+
+            Turret mainTurret = null;
+            try { mainTurret = veh.GetMainTurret(false); } catch { }
+            AiCore.TurretFastTraits mainTraits = AiCore.IsUnityAlive(mainTurret)
+                ? AiCore.GetCachedTurretTraits(mainTurret)
+                : default;
+            bool isCasemate = isTrackedTank && !mainTraits.CanShoot360 && mainTraits.YawBondDeg <= 45.0f;
+
+            float scanInterval = isCasemate ? 0.12f : 0.45f;
+            bool hasHeavyThreatNow = aiVeh.hasEnemyTank || vh.UnderFireIsHeavy;
 
             if (now >= vh.NextArmorFacingScanTime)
             {
-                vh.NextArmorFacingScanTime = now + 0.45f;
+                vh.NextArmorFacingScanTime = now + scanInterval;
                 Vector3 threatPos = AiCore.VecZero;
                 bool hasThreatPos = false;
 
-                Turret mainTurret = null;
-                try { mainTurret = veh.GetMainTurret(false); } catch { }
                 Spottable visTgt = null;
                 if (AiCore.IsUnityAlive(mainTurret) && mainTurret.autoPilot != null)
                     visTgt = mainTurret.autoPilot.CurrentVisibleTarget;
@@ -2279,12 +2354,26 @@ namespace EasyRed2HumanAI
                     threatPos = visCenter;
                     hasThreatPos = true;
                 }
-                else if (now < vh.UnderFireUntil && AiCore.VecSqrMag(in vh.UnderFireFromPos) > 1.0f)
+                else if (isCasemate && AiCore.IsUnityAlive(mainTurret) && mainTurret.autoPilot != null)
+                {
+                    try
+                    {
+                        var areaOpt = mainTurret.autoPilot.AreaToTarget();
+                        if (areaOpt.HasValue)
+                        {
+                            threatPos = areaOpt.Value;
+                            hasThreatPos = true;
+                        }
+                    }
+                    catch { }
+                }
+
+                if (!hasThreatPos && now < vh.UnderFireUntil && AiCore.VecSqrMag(in vh.UnderFireFromPos) > 1.0f)
                 {
                     threatPos = vh.UnderFireFromPos;
                     hasThreatPos = true;
                 }
-                else if (vh.ObjectiveStandoffActive)
+                else if (!hasThreatPos && vh.ObjectiveStandoffActive)
                 {
                     Squad sq = aiVeh.squadInside;
                     if (!ReferenceEquals(sq, null) && sq.Pointer != IntPtr.Zero && !ReferenceEquals(sq.currentTask, null) && sq.currentTask.Pointer != IntPtr.Zero)
@@ -2313,6 +2402,8 @@ namespace EasyRed2HumanAI
                         else
                         {
                             vh.ArmorFacingDir = unitDir;
+                            vh.LastHullThreatDir = unitDir;
+                            vh.LastHullThreatBearingTime = now + Logic.ArmorFacingAndBailoutPolicy.DefaultThreatBearingHoldSeconds;
                         }
                     }
                     else
@@ -2320,11 +2411,53 @@ namespace EasyRed2HumanAI
                         vh.ArmorFacingDir = AiCore.VecZero;
                     }
                 }
+                else if (!isBroadsideWheeled &&
+                         now < vh.LastHullThreatBearingTime &&
+                         AiCore.VecSqrMag(in vh.LastHullThreatDir) > 0.01f)
+                {
+                    // 5s bearing hold avoids side-armor oscillation between brief line-of-sight blinks
+                    vh.ArmorFacingDir = vh.LastHullThreatDir;
+                }
                 else
                 {
                     vh.ArmorFacingDir = AiCore.VecZero;
                 }
             }
+
+            bool hasThreatDir = AiCore.VecSqrMag(in vh.ArmorFacingDir) > 0.01f;
+            float hullYawErrorDeg = 0f;
+            if (hasThreatDir)
+            {
+                Vector3 hullFwd = AiCore.GetCachedVehicleForward(vh, AiCore.FastFrameCount);
+                hullYawErrorDeg = AiCore.VecHorizAngle(in hullFwd, in vh.ArmorFacingDir);
+            }
+
+            bool pauseAdvanceForArmor = hasThreatDir &&
+                                        !isReversing &&
+                                        !aiVeh.placingInUnstuck &&
+                                        !isSeekingRepair &&
+                                        !VehicleMotionArbiter.IsBlockedByHigherPriority(in vh.MotionLease, VehicleMotionPriority.ArmorFacingPivot, now) &&
+                                        Logic.ArmorFacingAndBailoutPolicy.ShouldPauseAdvanceToFaceArmorThreat(
+                                            isTrackedTank && !isCasemate,
+                                            isCasemate,
+                                            hasHeavyThreatNow || isCasemate,
+                                            hullYawErrorDeg,
+                                            now,
+                                            vh.HullAdvanceCooldownUntil);
+
+            if (pauseAdvanceForArmor)
+            {
+                if (now >= vh.HullAdvanceCooldownUntil && hullYawErrorDeg > Logic.ArmorFacingAndBailoutPolicy.ExposedFlankPauseAngleDegrees)
+                    vh.HullAdvanceCooldownUntil = now + Logic.ArmorFacingAndBailoutPolicy.DefaultAdvanceResumeCooldownSeconds;
+                if (aiVeh.resumeDriveTime < now + 0.35f)
+                    aiVeh.resumeDriveTime = now + 0.35f;
+            }
+
+            bool isStoppedOrEngaging = (vehPath == null || vehPath.NodesCount <= 0) ||
+                                       aiVeh.stopToShoot ||
+                                       aiVeh.hasEnemyTank ||
+                                       vh.ObjectiveStandoffActive ||
+                                       pauseAdvanceForArmor;
 
             bool apply = isTrackedTank
                 ? EvaluateTrackedTankHullFacing(
@@ -2334,7 +2467,7 @@ namespace EasyRed2HumanAI
                     isUnstucking: aiVeh.placingInUnstuck,
                     isSeekingRepair: isSeekingRepair,
                     isStoppedOrEngaging: isStoppedOrEngaging,
-                    hasThreatDir: AiCore.VecSqrMag(in vh.ArmorFacingDir) > 0.01f,
+                    hasThreatDir: hasThreatDir,
                     out int desiredMaxYAngle)
                 : EvaluateBroadsideFlankHullFacing(
                     hasForwardDeadZone: true,
@@ -2343,8 +2476,39 @@ namespace EasyRed2HumanAI
                     isUnstucking: aiVeh.placingInUnstuck,
                     isSeekingRepair: isSeekingRepair,
                     isStoppedOrEngaging: isStoppedOrEngaging,
-                    hasGroundThreatDir: AiCore.VecSqrMag(in vh.ArmorFacingDir) > 0.01f,
+                    hasGroundThreatDir: hasThreatDir,
                     out desiredMaxYAngle);
+
+            if (apply && isCasemate)
+            {
+                desiredMaxYAngle = Logic.ArmorFacingAndBailoutPolicy.EvaluateCasemateYawLimit(mainTraits.YawBondDeg);
+                if (Logic.ArmorFacingAndBailoutPolicy.ShouldHoldCasemateHeadingInDeadband(hullYawErrorDeg))
+                {
+                    VehicleMotionArbiter.ResetPivotWatchdog(ref vh.MotionLease);
+                    apply = false;
+                }
+            }
+
+            if (apply)
+            {
+                bool needsPivot = hullYawErrorDeg > Math.Max(4.0f, desiredMaxYAngle);
+                if (needsPivot)
+                {
+                    bool watchdogOk = VehicleMotionArbiter.BeginOrCheckPivotWatchdog(ref vh.MotionLease, now) &&
+                                      VehicleMotionArbiter.TryAcquire(ref vh.MotionLease, VehicleMotionPriority.ArmorFacingPivot, now, 0.55f);
+                    if (!watchdogOk)
+                        apply = false;
+                }
+                else
+                {
+                    VehicleMotionArbiter.ResetPivotWatchdog(ref vh.MotionLease);
+                }
+            }
+            else
+            {
+                VehicleMotionArbiter.ResetPivotWatchdog(ref vh.MotionLease);
+                VehicleMotionArbiter.Release(ref vh.MotionLease, VehicleMotionPriority.ArmorFacingPivot);
+            }
 
             if (apply)
             {
@@ -2884,19 +3048,61 @@ namespace EasyRed2HumanAI
             return true;
         }
 
-        private static void TrySwapPriorityRolesBeforeTransportUnload(Vehicle veh, Squad sqInside, Seats[] seats)
+        internal static int ScoreTransportOccupantValue(Soldier s)
         {
-            if (veh == null || seats == null || seats.Length == 0)
-                return;
+            if (s == null || s.Pointer == IntPtr.Zero)
+                return 0;
+
+            bool isSl = s.IsSquadLeader();
+            bool isRad = s.IsRadioman();
+            bool isMed = s.hasSyringe;
+            bool isAt = s.isAtUnit;
+            bool isFlame = false;
+            try
+            {
+                GenericGun held = s.GetHeldGun(0);
+                if (held != null && held.Pointer != IntPtr.Zero && held.isFlamethrower)
+                    isFlame = true;
+            }
+            catch { }
+
+            bool isMg = s.hasMg;
+            bool isSap = s.isSapper || s.hasTools;
+            bool isMrk = s.isMarksMan;
+            bool isAmmo = s.hasAmmoBox;
+            int rank = (int)s.rank;
+
+            return Logic.VehicleCrewSeatPolicy.EvaluateTransportDismountPriorityScore(
+                isSl, isRad, isMed, isAt, isFlame, isMg, isSap, isMrk, isAmmo, rank);
+        }
+
+        internal static bool TrySwapTransportCrewSeats(Vehicle veh, Seats[] seats = null)
+        {
+            if (veh == null || veh.Pointer == IntPtr.Zero || veh.IsDisabled() || !veh.IsTransportVehicle())
+                return false;
+
+            if (seats == null)
+                seats = veh.seats;
+            if (seats == null || seats.Length < 2)
+                return false;
+
+            if (AiCore.IsAnyHumanPlayerInsideVehicle(veh))
+                return false;
+
+            Squad sqInside = veh.GetSquadInside();
             if (sqInside != null && AiCore.HasAnyHumanPlayerInSquad(sqInside))
-                return;
+                return false;
+
             if (Photon.Pun.PhotonNetwork.InRoom && !AiCore.TryConsumeBotRpcBudget(0.35f))
-                return;
+                return false;
+
+            float now = Time.time;
+            bool anySwappedOrClean = true;
 
             for (int i = 0; i < seats.Length; i++)
             {
                 Seats roleSeat = seats[i];
-                if (roleSeat == null || (!roleSeat.isDriver && !roleSeat.hasTurret))
+                if (roleSeat == null || (!AiCore.IsDriverSeatIndex(veh, i) && !roleSeat.hasTurret))
                     continue;
 
                 Soldier occupant = roleSeat.unitSet;
@@ -2908,39 +3114,66 @@ namespace EasyRed2HumanAI
                     continue;
                 }
 
-                bool isPriorityRole = occupant.IsSquadLeader() || occupant.IsRadioman();
-                if (!isPriorityRole)
+                bool occLocked = VehicleSeatArbiter.IsSeatLockedByPlayer(occupant, veh, now);
+                int occPriority = ScoreTransportOccupantValue(occupant);
+                // Only swap out roles more valuable than a baseline rifleman (rank-clamped <= 20)
+                if (occPriority <= 20 || occLocked)
                     continue;
 
-                Seats swapPassengerSeat = null;
+                if (!occupant.CanSwicthSeat())
+                {
+                    anySwappedOrClean = false;
+                    continue;
+                }
+
+                Seats bestPassengerSeat = null;
+                int bestPassengerPriority = int.MaxValue;
                 for (int pIdx = 0; pIdx < seats.Length; pIdx++)
                 {
                     Seats pSeat = seats[pIdx];
-                    if (pSeat == null || pSeat.isDriver || pSeat.hasTurret)
+                    if (pSeat == null || AiCore.IsDriverSeatIndex(veh, pIdx) || pSeat.hasTurret)
                         continue;
 
                     Soldier pass = pSeat.unitSet;
-                    bool eligiblePass = pass != null &&
-                                        pass.IsAlive &&
-                                        AiCore.IsLocallyOwnedBot(pass) &&
-                                        !AiCore.IsAnyHumanPlayerSoldier(pass) &&
-                                        !pass.IsSquadLeader() &&
-                                        !pass.IsRadioman() &&
-                                        !pass.hasSyringe &&
-                                        !pass.dontLeaveVehicle &&
-                                        (pass.Params == null || !pass.Params.neverLeaveVehicle);
-                    if (ShouldSwapPriorityRoleBeforeTransportUnload(true, eligiblePass))
+                    if (pass == null || !pass.IsAlive || !AiCore.IsLocallyOwnedBot(pass) || !pass.CanSwicthSeat())
+                        continue;
+
+                    bool passLocked = VehicleSeatArbiter.IsSeatLockedByPlayer(pass, veh, now);
+                    bool canLeave = !pass.dontLeaveVehicle && (pass.Params == null || !pass.Params.neverLeaveVehicle);
+                    int passPriority = ScoreTransportOccupantValue(pass);
+
+                    if (Logic.VehicleCrewSeatPolicy.ShouldSwapTransportCrewSeat(occPriority, passPriority, occLocked, passLocked, canLeave) &&
+                        passPriority < bestPassengerPriority)
                     {
-                        swapPassengerSeat = pSeat;
-                        break;
+                        bestPassengerPriority = passPriority;
+                        bestPassengerSeat = pSeat;
                     }
                 }
 
-                if (swapPassengerSeat != null)
+                if (bestPassengerSeat != null)
                 {
-                    try { occupant.SwitchSeat(swapPassengerSeat); } catch { }
+                    try
+                    {
+                        VehicleSeatArbiter.BeginAutoSeatPromotion();
+                        occupant.SwitchSeat(bestPassengerSeat);
+                    }
+                    catch
+                    {
+                        anySwappedOrClean = false;
+                    }
+                    finally
+                    {
+                        VehicleSeatArbiter.EndAutoSeatPromotion();
+                    }
                 }
             }
+
+            return anySwappedOrClean;
+        }
+
+        private static void TrySwapPriorityRolesBeforeTransportUnload(Vehicle veh, Squad sqInside, Seats[] seats)
+        {
+            TrySwapTransportCrewSeats(veh, seats);
         }
 
         private static void TryDismountTransportUnderThreat(Vehicle veh, AIVehicle aiVeh, bool forcedBySuppression)
@@ -2976,7 +3209,7 @@ namespace EasyRed2HumanAI
             for (int i = 0; i < seats.Length; i++)
             {
                 Seats s = seats[i];
-                if (ReferenceEquals(s, null) || s.Pointer == IntPtr.Zero || s.isDriver || s.hasTurret)
+                if (ReferenceEquals(s, null) || s.Pointer == IntPtr.Zero || AiCore.IsDriverSeatIndex(veh, i) || s.hasTurret)
                     continue;
 
                 Soldier passenger = s.unitSet;
@@ -3127,11 +3360,12 @@ namespace EasyRed2HumanAI
 
                 if (isUnarmedTransport)
                 {
+                    TrySwapTransportCrewSeats(veh, seats);
                     veh.EjectAll(false, true);
                 }
                 else
                 {
-                    TrySwapPriorityRolesBeforeTransportUnload(veh, sqInsidePre, seats);
+                    TrySwapTransportCrewSeats(veh, seats);
                     veh.DropInfantry(false);
                 }
                 Squad sqInside = veh.GetSquadInside();
@@ -3268,38 +3502,14 @@ namespace EasyRed2HumanAI
 
             internal static bool InstallNativeDetour()
             {
-                if (_nativeDetour != null && _origFixedUpdate != null)
-                    return true;
-                try
-                {
-                    if (!OperatingSystem.IsWindows() || IntPtr.Size != 8)
-                        return false;
-
-                    RuntimeHelpers.RunClassConstructor(typeof(VehicleTank).TypeHandle);
-                    FieldInfo fi = typeof(VehicleTank).GetField(
-                        "NativeMethodInfoPtr_FixedUpdate_Protected_Void_0",
-                        BindingFlags.NonPublic | BindingFlags.Static);
-                    IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
-                    if (methodInfoPtr == IntPtr.Zero)
-                    {
-                        IntPtr cls = Il2CppClassPointerStore<VehicleTank>.NativeClassPtr;
-                        if (cls != IntPtr.Zero)
-                            methodInfoPtr = IL2CPP.GetIl2CppMethod(cls, false, "FixedUpdate", "System.Void");
-                    }
-                    if (methodInfoPtr == IntPtr.Zero)
-                        return false;
-                    IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
-                    if (!AiCore.IsNativeDetourSafeToInstall(fnPtr))
-                        return false;
-
-                    _nativeDetourDelegate = NativeFixedUpdateDetour;
-                    _nativeDetour = INativeDetour.CreateAndApply(fnPtr, _nativeDetourDelegate, out _origFixedUpdate);
-                    return _nativeDetour != null && _origFixedUpdate != null;
-                }
-                catch
-                {
-                    return false;
-                }
+                return NativeDetourHelper.TryInstall<VehicleTank, NativeFixedUpdateDelegate>(
+                    "NativeMethodInfoPtr_FixedUpdate_Protected_Void_0",
+                    "FixedUpdate",
+                    "System.Void",
+                    NativeFixedUpdateDetour,
+                    ref _nativeDetour,
+                    ref _nativeDetourDelegate,
+                    ref _origFixedUpdate);
             }
 
             private static void NativeFixedUpdateDetour(IntPtr selfPtr, IntPtr methodInfo)
@@ -3380,38 +3590,14 @@ namespace EasyRed2HumanAI
 
             internal static bool InstallNativeDetour()
             {
-                if (_nativeDetour != null && _origMoveWheeled != null)
-                    return true;
-                try
-                {
-                    if (!OperatingSystem.IsWindows() || IntPtr.Size != 8)
-                        return false;
-
-                    RuntimeHelpers.RunClassConstructor(typeof(AIVehicle).TypeHandle);
-                    FieldInfo fi = typeof(AIVehicle).GetField(
-                        "NativeMethodInfoPtr_MoveTowardCurrentNodeWheeledVehicle_Private_Void_0",
-                        BindingFlags.NonPublic | BindingFlags.Static);
-                    IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
-                    if (methodInfoPtr == IntPtr.Zero)
-                    {
-                        IntPtr cls = Il2CppClassPointerStore<AIVehicle>.NativeClassPtr;
-                        if (cls != IntPtr.Zero)
-                            methodInfoPtr = IL2CPP.GetIl2CppMethod(cls, false, "MoveTowardCurrentNodeWheeledVehicle", "System.Void");
-                    }
-                    if (methodInfoPtr == IntPtr.Zero)
-                        return false;
-                    IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
-                    if (!AiCore.IsNativeDetourSafeToInstall(fnPtr))
-                        return false;
-
-                    _nativeDetourDelegate = NativeMoveWheeledDetour;
-                    _nativeDetour = INativeDetour.CreateAndApply(fnPtr, _nativeDetourDelegate, out _origMoveWheeled);
-                    return _nativeDetour != null && _origMoveWheeled != null;
-                }
-                catch
-                {
-                    return false;
-                }
+                return NativeDetourHelper.TryInstall<AIVehicle, NativeMoveWheeledDelegate>(
+                    "NativeMethodInfoPtr_MoveTowardCurrentNodeWheeledVehicle_Private_Void_0",
+                    "MoveTowardCurrentNodeWheeledVehicle",
+                    "System.Void",
+                    NativeMoveWheeledDetour,
+                    ref _nativeDetour,
+                    ref _nativeDetourDelegate,
+                    ref _origMoveWheeled);
             }
 
             private static void NativeMoveWheeledDetour(IntPtr selfPtr, IntPtr methodInfo)
@@ -3456,38 +3642,14 @@ namespace EasyRed2HumanAI
 
             internal static bool InstallNativeDetour()
             {
-                if (_nativeDetour != null && _origMoveTank != null)
-                    return true;
-                try
-                {
-                    if (!OperatingSystem.IsWindows() || IntPtr.Size != 8)
-                        return false;
-
-                    RuntimeHelpers.RunClassConstructor(typeof(AIVehicle).TypeHandle);
-                    FieldInfo fi = typeof(AIVehicle).GetField(
-                        "NativeMethodInfoPtr_MoveTowardCurrentNodeTank_Private_Void_0",
-                        BindingFlags.NonPublic | BindingFlags.Static);
-                    IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
-                    if (methodInfoPtr == IntPtr.Zero)
-                    {
-                        IntPtr cls = Il2CppClassPointerStore<AIVehicle>.NativeClassPtr;
-                        if (cls != IntPtr.Zero)
-                            methodInfoPtr = IL2CPP.GetIl2CppMethod(cls, false, "MoveTowardCurrentNodeTank", "System.Void");
-                    }
-                    if (methodInfoPtr == IntPtr.Zero)
-                        return false;
-                    IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
-                    if (!AiCore.IsNativeDetourSafeToInstall(fnPtr))
-                        return false;
-
-                    _nativeDetourDelegate = NativeMoveTankDetour;
-                    _nativeDetour = INativeDetour.CreateAndApply(fnPtr, _nativeDetourDelegate, out _origMoveTank);
-                    return _nativeDetour != null && _origMoveTank != null;
-                }
-                catch
-                {
-                    return false;
-                }
+                return NativeDetourHelper.TryInstall<AIVehicle, NativeMoveTankDelegate>(
+                    "NativeMethodInfoPtr_MoveTowardCurrentNodeTank_Private_Void_0",
+                    "MoveTowardCurrentNodeTank",
+                    "System.Void",
+                    NativeMoveTankDetour,
+                    ref _nativeDetour,
+                    ref _nativeDetourDelegate,
+                    ref _origMoveTank);
             }
 
             private static void NativeMoveTankDetour(IntPtr selfPtr, IntPtr methodInfo)
@@ -4319,6 +4481,10 @@ namespace EasyRed2HumanAI
             _vehicleCellClearanceActive[cellKey] = cls;
         }
 
+        private static int _vehCellProbeFrame = -1;
+        private static int _vehCellProbesThisFrame;
+        private const int MaxVehCellProbesPerFrame = 28;
+
         private static byte GetOrClassifyVehicleCell(long cellKey, Vector3 worldPos, bool storeInCache = true)
         {
             if (_vehicleCellClearanceActive.TryGetValue(cellKey, out byte cached))
@@ -4331,6 +4497,18 @@ namespace EasyRed2HumanAI
                 return cached;
             }
 
+            // Cap uncached Physics.CheckBox A* probes per rendered frame to eliminate match-start stutter
+            int curFrame = AiCore.FastFrameCount;
+            if (curFrame != _vehCellProbeFrame)
+            {
+                _vehCellProbeFrame = curFrame;
+                _vehCellProbesThisFrame = 0;
+            }
+
+            if (_vehCellProbesThisFrame >= MaxVehCellProbesPerFrame)
+                return VehicleCellClearOpen;
+
+            _vehCellProbesThisFrame++;
             byte cls = ProbeVehicleCellClearance(worldPos);
             if (storeInCache)
                 StoreVehicleCellClearance(cellKey, cls);
@@ -4401,38 +4579,18 @@ namespace EasyRed2HumanAI
 
             internal static bool InstallNativeDetour()
             {
-                if (_nativeDetour != null && _origEnqueue != null)
-                    return true;
-                try
-                {
-                    if (!OperatingSystem.IsWindows() || IntPtr.Size != 8 || !EnsureAfFieldOffsetsResolved())
-                        return false;
-
-                    RuntimeHelpers.RunClassConstructor(typeof(global::A.f).TypeHandle);
-                    FieldInfo fi = typeof(global::A.f).GetField(
-                        "NativeMethodInfoPtr_A_Private_Void_G_Single_0",
-                        BindingFlags.NonPublic | BindingFlags.Static);
-                    IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
-                    if (methodInfoPtr == IntPtr.Zero)
-                    {
-                        IntPtr cls = Il2CppClassPointerStore<global::A.f>.NativeClassPtr;
-                        if (cls != IntPtr.Zero)
-                            methodInfoPtr = IL2CPP.GetIl2CppMethod(cls, false, "A", "System.Void", "A.G", "System.Single");
-                    }
-                    if (methodInfoPtr == IntPtr.Zero)
-                        return false;
-                    IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
-                    if (!AiCore.IsNativeDetourSafeToInstall(fnPtr))
-                        return false;
-
-                    _nativeDetourDelegate = NativeEnqueueOpenNodeDetour;
-                    _nativeDetour = INativeDetour.CreateAndApply(fnPtr, _nativeDetourDelegate, out _origEnqueue);
-                    return _nativeDetour != null && _origEnqueue != null;
-                }
-                catch
-                {
+                if (!EnsureAfFieldOffsetsResolved())
                     return false;
-                }
+
+                return NativeDetourHelper.TryInstall<global::A.f, NativeEnqueueOpenNodeDelegate>(
+                    "NativeMethodInfoPtr_A_Private_Void_G_Single_0",
+                    "A",
+                    "System.Void",
+                    NativeEnqueueOpenNodeDetour,
+                    ref _nativeDetour,
+                    ref _nativeDetourDelegate,
+                    ref _origEnqueue,
+                    "A.G", "System.Single");
             }
 
             private static void NativeEnqueueOpenNodeDetour(IntPtr selfPtr, IntPtr nodePtr, float costMult, IntPtr methodInfo)
@@ -4550,38 +4708,18 @@ namespace EasyRed2HumanAI
 
             internal static bool InstallNativeDetour()
             {
-                if (_nativeDetour != null && _origCanSkip != null)
-                    return true;
-                try
-                {
-                    if (!OperatingSystem.IsWindows() || IntPtr.Size != 8 || !EnsureAfFieldOffsetsResolved())
-                        return false;
-
-                    RuntimeHelpers.RunClassConstructor(typeof(global::A.f).TypeHandle);
-                    FieldInfo fi = typeof(global::A.f).GetField(
-                        "NativeMethodInfoPtr_A_Private_Boolean_G_G_Byte_0",
-                        BindingFlags.NonPublic | BindingFlags.Static);
-                    IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
-                    if (methodInfoPtr == IntPtr.Zero)
-                    {
-                        IntPtr cls = Il2CppClassPointerStore<global::A.f>.NativeClassPtr;
-                        if (cls != IntPtr.Zero)
-                            methodInfoPtr = IL2CPP.GetIl2CppMethod(cls, false, "A", "System.Boolean", "A.G", "A.G", "System.Byte");
-                    }
-                    if (methodInfoPtr == IntPtr.Zero)
-                        return false;
-                    IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
-                    if (!AiCore.IsNativeDetourSafeToInstall(fnPtr))
-                        return false;
-
-                    _nativeDetourDelegate = NativeCanSkipStringPullDetour;
-                    _nativeDetour = INativeDetour.CreateAndApply(fnPtr, _nativeDetourDelegate, out _origCanSkip);
-                    return _nativeDetour != null && _origCanSkip != null;
-                }
-                catch
-                {
+                if (!EnsureAfFieldOffsetsResolved())
                     return false;
-                }
+
+                return NativeDetourHelper.TryInstall<global::A.f, NativeCanSkipStringPullDelegate>(
+                    "NativeMethodInfoPtr_A_Private_Boolean_G_G_Byte_0",
+                    "A",
+                    "System.Boolean",
+                    NativeCanSkipStringPullDetour,
+                    ref _nativeDetour,
+                    ref _nativeDetourDelegate,
+                    ref _origCanSkip,
+                    "A.G", "A.G", "System.Byte");
             }
 
             private static byte NativeCanSkipStringPullDetour(IntPtr selfPtr, IntPtr nodeAPtr, IntPtr nodeBPtr, byte flags, IntPtr methodInfo)

@@ -406,7 +406,7 @@ namespace EasyRed2HumanAI
             if (sqCount <= 0)
                 return false;
 
-            float safeRadius = hasBombsToDeliver ? 26.0f : 15.0f;
+            float safeRadius = hasBombsToDeliver ? 24.0f : 12.0f;
             float safeRadiusSq = safeRadius * safeRadius;
             float maxVertDelta = hasBombsToDeliver ? 28.0f : 20.0f;
             var squads = AiCore.WorldSquads;
@@ -431,6 +431,28 @@ namespace EasyRed2HumanAI
             }
 
             return false;
+        }
+
+        private static bool HasAirToGroundStreetLos(
+            Vector3 planePos,
+            Vector3 candPos,
+            Vector3 dirToCand,
+            float dist,
+            Transform planeRoot,
+            bool ignoreVehicles,
+            bool allowUrbanStreetFallback)
+        {
+            if (!AiCore.RaycastEnvironment(planePos, dirToCand, dist - 4.0f, planeRoot, out _, ignoreVehicles: ignoreVehicles))
+                return true;
+
+            if (!allowUrbanStreetFallback || AiCore.HasLowCeilingOverhead(candPos, 4.5f))
+                return false;
+
+            Vector3 streetPos = candPos + Vector3.up * 3.5f;
+            Vector3 toStreet = streetPos - planePos;
+            float streetDist = toStreet.magnitude;
+            return streetDist > 6.0f &&
+                !AiCore.RaycastEnvironment(planePos, toStreet / streetDist, streetDist - 4.0f, planeRoot, out _, ignoreVehicles: ignoreVehicles);
         }
 
         private static bool HasAircraftAntiArmorCannons(AIPlane plane, out float bestPenMm)
@@ -570,12 +592,15 @@ namespace EasyRed2HumanAI
             Transform planeRoot = plane.transform.root;
             IntPtr selfVehPtr = plane.veh.Pointer;
 
-            const float effectiveMaxDist = 950.0f;
+            bool combinedArmsEnabled = ModCompat.IsEnabled(
+                VisionConfig.EnableCombinedArmsPrioritySupport,
+                CompatYieldFlags.CombinedArmsPrioritySupport);
             // In flyingAroundArea (state 7), vanilla banks -90 degrees tangentially inside 200m of flyTargetPosition
             // (0x180577001), keeping targets inside the orbit 75-115 degrees off the nose! Because DoAttackTarget
-            // immediately transitions to preparingDive (300m climb-out standoff), allow 135-deg roll-in acquisition.
+            // immediately transitions to preparingDive (climb-out standoff), allow wide roll-in acquisition.
             bool isOrbitingArea = plane.planeState == AIPlane.PlaneAIState.flyingAroundArea;
-            float effectiveMaxAngle = isOrbitingArea ? 135.0f : 62.0f;
+            float effectiveMaxDist = (combinedArmsEnabled && isOrbitingArea) ? 1150.0f : 950.0f;
+            float effectiveMaxAngle = isOrbitingArea ? (combinedArmsEnabled ? 180.0f : 135.0f) : 62.0f;
 
             Spottable groundBase = (currentResult != null && AiCore.IsValidAliveSpottable(currentResult) && !currentResult.IsAirVehicle())
                 ? currentResult
@@ -689,9 +714,33 @@ namespace EasyRed2HumanAI
                     if (candScore <= bestScore)
                         continue;
 
-                    // Verify unobstructed air-to-ground line of sight
-                    if (AiCore.RaycastEnvironment(planePos, dirToCand, dist - 4.0f, planeRoot, out _, ignoreVehicles: isVehCand))
-                        continue;
+                    // Verify unobstructed air-to-ground line of sight (with urban street-canyon fallback + secondary squadmate check)
+                    if (!HasAirToGroundStreetLos(planePos, candPos, dirToCand, dist, planeRoot, ignoreVehicles: isVehCand, allowUrbanStreetFallback: combinedArmsEnabled))
+                    {
+                        bool recoveredSecondary = false;
+                        if (!isVehCand && combinedArmsEnabled && AiCore.IsValidAliveSpottable(cluster.SecondarySoldier))
+                        {
+                            Spottable sec = cluster.SecondarySoldier;
+                            Vector3 secPos = sec.GetCenterOfUnit();
+                            Vector3 toSec = secPos - planePos;
+                            float secDist = toSec.magnitude;
+                            if (secDist >= 95.0f &&
+                                secDist <= allowedDist &&
+                                !IsAircraftTargetDangerCloseToFriendlySquad(myFaction, secPos, hasLiveBombsNow))
+                            {
+                                Vector3 dirToSec = toSec / secDist;
+                                if (Vector3.Angle(planeFwd, dirToSec) <= effectiveMaxAngle &&
+                                    HasAirToGroundStreetLos(planePos, secPos, dirToSec, secDist, planeRoot, ignoreVehicles: false, allowUrbanStreetFallback: true))
+                                {
+                                    cand = sec;
+                                    recoveredSecondary = true;
+                                }
+                            }
+                        }
+
+                        if (!recoveredSecondary)
+                            continue;
+                    }
 
                     bestScore = candScore;
                     bestCandidate = cand;
@@ -770,7 +819,7 @@ namespace EasyRed2HumanAI
                     if (candScore <= bestScore)
                         continue;
 
-                    if (AiCore.RaycastEnvironment(planePos, dirToCand, dist - 4.0f, planeRoot, out _, ignoreVehicles: isVeh))
+                    if (!HasAirToGroundStreetLos(planePos, candPos, dirToCand, dist, planeRoot, ignoreVehicles: isVeh, allowUrbanStreetFallback: combinedArmsEnabled))
                         continue;
 
                     bestScore = candScore;
@@ -1358,6 +1407,71 @@ namespace EasyRed2HumanAI
                 planeVh.LastObservedDamage = curPlaneDmg;
             }
 
+            bool combinedArmsEnabled = ModCompat.IsEnabled(
+                VisionConfig.EnableCombinedArmsPrioritySupport,
+                CompatYieldFlags.CombinedArmsPrioritySupport);
+
+            // WS 13: Fix preparingDive followTarget alternation & scale biplane dive standoff/ceiling
+            if (combinedArmsEnabled && curState == AIPlane.PlaneAIState.preparingDive)
+            {
+                plane.followTarget = true;
+                Spottable prepTgt = atkTgtPtr != IntPtr.Zero ? plane.targetToAttack : null;
+                if (!ReferenceEquals(prepTgt, null) && prepTgt.Pointer != IntPtr.Zero && !prepTgt.IsAirVehicle())
+                {
+                    bool hasLiveBombsPrep = plane.HasBombsToDeliver();
+                    Vector3 tgtPos = prepTgt.GetPosition();
+                    if (!st.HasObservedState || st.LastPlaneState != AIPlane.PlaneAIState.preparingDive || st.DivePrepStartTime <= 0f)
+                    {
+                        st.DivePrepStartTime = now;
+                        float scaledDist = Logic.AircraftAttackPolicy.ComputeScaledDiveAlignDistance(vp.maxKmhSpeed, hasLiveBombsPrep);
+                        Vector3 flyPos = plane.flyTargetPosition;
+                        Vector3 fromTgt = flyPos - tgtPos;
+                        float fromTgtMag = fromTgt.magnitude;
+                        if (fromTgtMag > scaledDist + 20.0f && fromTgtMag > 1.0f)
+                            flyPos = tgtPos + (fromTgt / fromTgtMag) * scaledDist;
+
+                        float terrY = ResourcesManager.GetTerrainAltitude(flyPos, 0f);
+                        float maxCeilY = Logic.AircraftAttackPolicy.ComputeScaledDiveCeiling(vp.maxKmhSpeed, terrY, hasLiveBombsPrep);
+                        float minFloorY = AiCore.Max(tgtPos.y, terrY) + (hasLiveBombsPrep ? 135.0f : 95.0f);
+                        if (flyPos.y > maxCeilY)
+                            flyPos.y = AiCore.Max(maxCeilY, minFloorY);
+                        plane.flyTargetPosition = flyPos;
+                    }
+                    else
+                    {
+                        float prepDur = now - st.DivePrepStartTime;
+                        Vector3 flatToTgt = AiCore.Vec3(tgtPos.x - pos.x, 0f, tgtPos.z - pos.z);
+                        float horizDist = flatToTgt.magnitude;
+                        bool alignedInWideCone = horizDist >= 220.0f &&
+                            horizDist <= 950.0f &&
+                            (pos.y - tgtPos.y) >= 75.0f &&
+                            Vector3.Angle(flatFwd, flatToTgt / horizDist) <= 55.0f;
+                        if (Logic.AircraftAttackPolicy.ShouldAbortStuckDivePrep(prepDur, alignedInWideCone, out bool forceCommitDive))
+                        {
+                            plane.targetToAttack = null;
+                            atkTgtPtr = IntPtr.Zero;
+                            plane.SetFlyAroundConquerArea();
+                            curState = plane.planeState;
+                            st.DivePrepStartTime = 0f;
+                        }
+                        else if (forceCommitDive)
+                        {
+                            plane.planeState = AIPlane.PlaneAIState.doingDive;
+                            curState = AIPlane.PlaneAIState.doingDive;
+                            st.DivePrepStartTime = 0f;
+                        }
+                    }
+                }
+                else
+                {
+                    st.DivePrepStartTime = 0f;
+                }
+            }
+            else if (curState != AIPlane.PlaneAIState.preparingDive)
+            {
+                st.DivePrepStartTime = 0f;
+            }
+
             // Throttled (~8 Hz) danger-close wave-off & ground-proximity pull-up guard during dive/bombing runs
             if ((curState == AIPlane.PlaneAIState.doingDive ||
                  curState == AIPlane.PlaneAIState.preparingDive ||
@@ -1388,7 +1502,10 @@ namespace EasyRed2HumanAI
                         {
                             plane.targetToAttack = null;
                             atkTgtPtr = IntPtr.Zero;
-                            plane.ExitDive();
+                            if (combinedArmsEnabled && curState != AIPlane.PlaneAIState.doingDive)
+                                plane.SetFlyAroundConquerArea();
+                            else
+                                plane.ExitDive();
                             curState = plane.planeState;
                             FriendlyFirePrevented++;
                         }
@@ -1412,7 +1529,20 @@ namespace EasyRed2HumanAI
                         maxGroundY = waterY;
 
                     plane.GetDiveData(out _, out float nativeLimitHeight);
-                    float rayDist = AiCore.Clamp(speed * 1.35f, 65.0f, 135.0f);
+                    float rayMin = 65.0f;
+                    float rayMax = 135.0f;
+                    float minSafeAlt;
+                    if (combinedArmsEnabled)
+                    {
+                        float safeFloor = Logic.AircraftAttackPolicy.ComputePullUpSafetyFloor(
+                            sinkRate, nativeLimitHeight, hasLiveBombs, out rayMin, out rayMax);
+                        minSafeAlt = maxGroundY + safeFloor;
+                    }
+                    else
+                    {
+                        minSafeAlt = maxGroundY + AiCore.Max(nativeLimitHeight, 52.0f + sinkRate * 1.15f);
+                    }
+                    float rayDist = AiCore.Clamp(speed * 1.35f, rayMin, rayMax);
                     bool rayHitObstacle = AiCore.IsDirectionBlockedByEnvironment(
                         pos,
                         velDir,
@@ -1420,7 +1550,6 @@ namespace EasyRed2HumanAI
                         planeRoot,
                         ignoreVehicles: true);
 
-                    float minSafeAlt = maxGroundY + AiCore.Max(nativeLimitHeight, 52.0f + sinkRate * 1.15f);
                     if (pos.y <= minSafeAlt || rayHitObstacle)
                     {
                         Spottable atkTgt = atkTgtPtr != IntPtr.Zero ? plane.targetToAttack : null;
@@ -1896,38 +2025,14 @@ namespace EasyRed2HumanAI
 
             internal static bool InstallNativeDetour()
             {
-                if (_nativeDetour != null && _origPlaneFixedUpdate != null)
-                    return true;
-                try
-                {
-                    if (!OperatingSystem.IsWindows() || IntPtr.Size != 8)
-                        return false;
-
-                    RuntimeHelpers.RunClassConstructor(typeof(VehiclePlane).TypeHandle);
-                    FieldInfo fi = typeof(VehiclePlane).GetField(
-                        "NativeMethodInfoPtr_FixedUpdate_Protected_Void_0",
-                        BindingFlags.NonPublic | BindingFlags.Static);
-                    IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
-                    if (methodInfoPtr == IntPtr.Zero)
-                    {
-                        IntPtr cls = Il2CppClassPointerStore<VehiclePlane>.NativeClassPtr;
-                        if (cls != IntPtr.Zero)
-                            methodInfoPtr = IL2CPP.GetIl2CppMethod(cls, false, "FixedUpdate", "System.Void");
-                    }
-                    if (methodInfoPtr == IntPtr.Zero)
-                        return false;
-                    IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
-                    if (!AiCore.IsNativeDetourSafeToInstall(fnPtr))
-                        return false;
-
-                    _nativeDetourDelegate = NativePlaneFixedUpdateDetour;
-                    _nativeDetour = INativeDetour.CreateAndApply(fnPtr, _nativeDetourDelegate, out _origPlaneFixedUpdate);
-                    return _nativeDetour != null && _origPlaneFixedUpdate != null;
-                }
-                catch
-                {
-                    return false;
-                }
+                return NativeDetourHelper.TryInstall<VehiclePlane, NativePlaneFixedUpdateDelegate>(
+                    "NativeMethodInfoPtr_FixedUpdate_Protected_Void_0",
+                    "FixedUpdate",
+                    "System.Void",
+                    NativePlaneFixedUpdateDetour,
+                    ref _nativeDetour,
+                    ref _nativeDetourDelegate,
+                    ref _origPlaneFixedUpdate);
             }
 
             private static void NativePlaneFixedUpdateDetour(IntPtr selfPtr, IntPtr methodInfo)

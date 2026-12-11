@@ -1554,14 +1554,19 @@ namespace EasyRed2HumanAI
             BotScavengeCache scavCache = shGoap != null ? shGoap.Goap.Scavenge : default;
             bool urgentPrimary = scavCache.IsUrgentPrimaryPickup ||
                                  (scavCache.IsRoleWeaponUpgrade && !HasRealPrimaryWithAmmo(soldier));
+            bool urgentSquadMg = scavCache.IsRoleWeaponUpgrade &&
+                                 scavCache.IsSquadMgInheritance &&
+                                 (scavCache.TargetPosition - myPos).sqrMagnitude <= 10.0f * 10.0f;
             bool urgentAt = scavCache.IsAtWeaponPickup;
             bool urgentBleed = soldier.isBleeding && scavCache.NeedBandage;
             bool closeFootEnemy = ai.HasEnemyAndCanFireAtHim &&
                                   ai.distFromTarget <= 16.0f &&
                                   (ai.visibleTarget == null || !ai.visibleTarget.IsWheeledVehicleOrTank());
-            bool combatInterrupt = (urgentPrimary || urgentAt || urgentBleed)
-                ? (suppression >= 22.0f || (urgentAt ? closeFootEnemy : (ai.HasEnemyAndCanFireAtHim && ai.distFromTarget <= 16.0f)))
-                : (suppression >= 5.0f || ai.HasEnemyAndCanFireAtHim);
+            bool combatInterrupt = urgentSquadMg
+                ? (suppression >= 18.0f || (ai.HasEnemyAndCanFireAtHim && ai.distFromTarget <= 16.0f))
+                : ((urgentPrimary || urgentAt || urgentBleed)
+                    ? (suppression >= 22.0f || (urgentAt ? closeFootEnemy : (ai.HasEnemyAndCanFireAtHim && ai.distFromTarget <= 16.0f)))
+                    : (suppression >= 5.0f || ai.HasEnemyAndCanFireAtHim));
             if (combatInterrupt)
             {
                 if (shGoap != null)
@@ -3490,7 +3495,7 @@ namespace EasyRed2HumanAI
                     for (int s = 0; s < sCount; s++)
                     {
                         Seats seat = veh.seats[s];
-                        if (seat != null && seat.unitSet == null && (seat.isDriver || seat.hasTurret))
+                        if (seat != null && seat.unitSet == null && (AiCore.IsDriverSeatIndex(veh, s) || seat.hasTurret))
                         {
                             hasFreeCombatSeat = true;
                             break;

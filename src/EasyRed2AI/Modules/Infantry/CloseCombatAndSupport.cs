@@ -1875,6 +1875,7 @@ namespace EasyRed2HumanAI
                         // clear Animator "Surrended", and force Injured/LayerWeight(1, 0f) even when downed in a vehicle seat.
                         __instance.suppressionValue = 0;
                         MarkPlayerAttributionIncapacitated(__instance);
+                        VeteranAndTacticsPatches.RecordMechanicCasualtyIfRepairing(__instance);
                         VeteranAndTacticsPatches.NotifyFriendlyHitOrCasualty(__instance, Vector3.zero, false, isFatalOrDown: true);
                         VeteranAndTacticsPatches.NotifySquadLeaderLost(__instance, Time.time);
                         if (__instance.m_Animator != null)
@@ -3327,7 +3328,7 @@ namespace EasyRed2HumanAI
         // =====================================================================
         // Live Grenade Kick-Back & Evasion Reflexes (Single-Kicker Auction + Co-op Sync)
         // =====================================================================
-        internal const byte GrenadeKickPhotonEventCode = 198;
+        internal const byte GrenadeKickPhotonEventCode = CoopProtocol.GrenadeKickEventCode;
 
         internal struct LiveGrenadeEntry
         {
@@ -3342,6 +3343,7 @@ namespace EasyRed2HumanAI
             public float SpeedSq;
             public bool IsKickable;
             public bool CanDamageLocal;
+            public bool IsPhosphorus;
             public bool WasKicked;
             public float NextKickAllowedTime;
             public IntPtr AssignedKickerPtr;
@@ -3357,7 +3359,13 @@ namespace EasyRed2HumanAI
             _nextLiveGrenadeRefreshTime = 0f;
         }
 
+        internal static void RegisterCloseCombatSceneResets()
+        {
+            BattleStateRegistry.RegisterSceneReset("LiveGrenades", ClearActiveLiveGrenades);
+        }
+
         [HarmonyPatch(typeof(ItemGrenade), nameof(ItemGrenade.ActivateGrenade))]
+        [CompatDomain(CompatYieldFlags.LiveGrenadeReflexes)]
         public static class ItemGrenade_ActivateGrenade_Patch
         {
             public static void Postfix(ItemGrenade __instance, Soldier __0, bool __1)
@@ -3433,6 +3441,7 @@ namespace EasyRed2HumanAI
                     float fuseSeconds = Mathf.Clamp(rawFuse > 0.1f ? rawFuse : 4.0f, 0.8f, 12.0f);
                     float blastRadius = Mathf.Clamp(__instance.explosionRadius > 1.0f ? __instance.explosionRadius : 7.5f, 5.5f, 11.5f);
 
+                    bool isPhosphorus = __instance.grenadeType == GrenadeType.phosporusGrenade;
                     IntPtr ptr = __instance.Pointer;
                     for (int i = 0; i < _activeLiveGrenades.Count; i++)
                     {
@@ -3448,6 +3457,7 @@ namespace EasyRed2HumanAI
                             existing.BlastRadius = blastRadius;
                             existing.IsKickable = fuse == FuseType.TimeFuse;
                             existing.CanDamageLocal = __1;
+                            existing.IsPhosphorus = isPhosphorus;
                             existing.WasKicked = false;
                             existing.NextKickAllowedTime = 0f;
                             existing.AssignedKickerPtr = IntPtr.Zero;
@@ -3473,6 +3483,7 @@ namespace EasyRed2HumanAI
                         SpeedSq = 0f,
                         IsKickable = fuse == FuseType.TimeFuse,
                         CanDamageLocal = __1,
+                        IsPhosphorus = isPhosphorus,
                         WasKicked = false,
                         NextKickAllowedTime = 0f,
                         AssignedKickerPtr = IntPtr.Zero,
@@ -3537,10 +3548,7 @@ namespace EasyRed2HumanAI
 
         internal static float EvaluateGrenadeReflexReactionDelay(float vet01, float distMeters)
         {
-            float delay = Mathf.Lerp(0.38f, 0.16f, Mathf.Clamp01(vet01));
-            if (distMeters <= 2.5f)
-                delay *= 0.5f;
-            return delay;
+            return Logic.GrenadeAvoidancePolicy.EvaluateGrenadeReflexReactionDelay(vet01, distMeters);
         }
 
         private static void WakeThreatenedBotsForLiveGrenades(float now)
@@ -3568,7 +3576,9 @@ namespace EasyRed2HumanAI
                 if (g.SpeedSq > 36.0f && (now - g.ActivatedTime) < 0.25f)
                     continue;
 
-                float maxThreat = g.BlastRadius + 2.8f;
+                float maxThreat = Mathf.Max(
+                    g.IsPhosphorus ? 14.0f : 9.5f,
+                    g.BlastRadius * Logic.GrenadeAvoidancePolicy.FragmentsRadiusMult + 2.0f);
                 float maxThreatSq = maxThreat * maxThreat;
 
                 for (int sIdx = 0; sIdx < solCount; sIdx++)
@@ -4125,11 +4135,17 @@ namespace EasyRed2HumanAI
             }
 
             Vector3 myPos = h.Tr.position;
+            Vector3 myFwd = h.Tr.forward;
+            Transform myRoot = h.RootTr != null ? h.RootTr : h.Tr.root;
             string myFaction = AiCore.GetCachedFaction(h, now);
+            var soldiers = AiCore.WorldSoldiers;
+            int solCount = AiCore.WorldSoldierCount;
 
             int bestIdx = -1;
             float bestDistSq = float.MaxValue;
             float bestFuseRem = 0f;
+            float bestReactDelay = 0.25f;
+            bool bestHasBlastLos = true;
 
             for (int i = 0; i < _activeLiveGrenades.Count; i++)
             {
@@ -4151,7 +4167,9 @@ namespace EasyRed2HumanAI
                 float dx = entry.Pos.x - myPos.x;
                 float dz = entry.Pos.z - myPos.z;
                 float dSq = dx * dx + dz * dz;
-                float maxThreat = entry.BlastRadius + 2.5f;
+                float maxThreat = Mathf.Max(
+                    entry.IsPhosphorus ? 14.0f : 9.5f,
+                    entry.BlastRadius * Logic.GrenadeAvoidancePolicy.FragmentsRadiusMult + 1.5f);
                 if (dSq > maxThreat * maxThreat)
                     continue;
 
@@ -4167,17 +4185,71 @@ namespace EasyRed2HumanAI
                     continue;
                 }
 
+                // Non-omniscient grenade perception gate: forward FOV+LOS, audible close clink (<=9.5m), or warned ally nearby (<=13m)
+                bool inFovWithLos = false;
+                Vector3 grenProbePos = entry.Pos + Vector3.up * 0.25f;
+                if (distNow <= 0.6f)
+                {
+                    inFovWithLos = true;
+                }
+                else
+                {
+                    float invD = 1f / distNow;
+                    float fwdDot = (dx * myFwd.x + dz * myFwd.z) * invD;
+                    if (fwdDot >= 0.15f)
+                    {
+                        Vector3 eyePos = myPos + Vector3.up * 1.40f;
+                        inFovWithLos = !AiCore.LinecastEnvironment(eyePos, grenProbePos, myRoot, out _, ignoreVehicles: true);
+                    }
+                }
+
+                bool landedRecently = (now - entry.ActivatedTime) >= 0.45f && entry.SpeedSq <= 6.25f;
+                float nearestWarnedAllyDist = -1f;
+                if (!inFovWithLos && !(landedRecently && distNow <= Logic.GrenadeAvoidancePolicy.AudibleClinkRadiusMeters))
+                {
+                    float bestWarnSq = Logic.GrenadeAvoidancePolicy.AlliedCalloutRadiusMeters * Logic.GrenadeAvoidancePolicy.AlliedCalloutRadiusMeters;
+                    for (int sIdx = 0; sIdx < solCount; sIdx++)
+                    {
+                        ref AiCore.SoldierSnapshot fs = ref soldiers[sIdx];
+                        if (fs.Ptr == h.Ptr || fs.IsInjured || !AiCore.AreSameSideFactions(myFaction, fs.Faction))
+                            continue;
+                        if (fs.Handles == null || fs.Handles.Combat.LastEvadedGrenadePtr != entry.Ptr)
+                            continue;
+                        float adSq = AiCore.VecDistSq(in myPos, in fs.Pos);
+                        if (adSq <= bestWarnSq)
+                        {
+                            bestWarnSq = adSq;
+                            nearestWarnedAllyDist = Mathf.Sqrt(adSq);
+                        }
+                    }
+                }
+
+                if (!Logic.GrenadeAvoidancePolicy.EvaluateGrenadePerceivedAlert(inFovWithLos, distNow, landedRecently, nearestWarnedAllyDist))
+                    continue;
+
+                // 3-height solid-cover blast-LOS check so bots behind walls/trenches hold firm safely
+                bool hasBlastLos = inFovWithLos ||
+                    !AiCore.LinecastEnvironment(myPos + Vector3.up * 0.25f, grenProbePos, myRoot, out _, ignoreVehicles: true) ||
+                    !AiCore.LinecastEnvironment(myPos + Vector3.up * 0.85f, grenProbePos, myRoot, out _, ignoreVehicles: true) ||
+                    !AiCore.LinecastEnvironment(myPos + Vector3.up * 1.45f, grenProbePos, myRoot, out _, ignoreVehicles: true);
+
+                if (!hasBlastLos && distNow > Mathf.Max(2.2f, entry.BlastRadius * 0.40f))
+                    continue;
+
                 if (dSq < bestDistSq)
                 {
                     bestDistSq = dSq;
                     bestIdx = i;
                     bestFuseRem = fuseRem;
+                    bestReactDelay = reactDelay;
+                    bestHasBlastLos = hasBlastLos;
                 }
             }
 
             if (bestIdx < 0)
             {
                 AiCore.ClearBotMoveOverride(h, AiCore.BotMoveOverrideKind.GrenadeReflex);
+                SoldierOrderArbiter.Release(ref h.OrderLease, SoldierOrderPriority.GrenadeEvade);
                 if (h.Stance.PostGrenadeCoverReselectUntil > 0f && now < h.Stance.PostGrenadeCoverReselectUntil)
                 {
                     h.Stance.PostGrenadeCoverReselectUntil = 0f;
@@ -4192,6 +4264,10 @@ namespace EasyRed2HumanAI
 
             if (IsEligibleToKickGrenade(ref g, ai, soldier, h, personality, vet01, myFaction, myPos, dist, bestFuseRem, now, out Vector3 kickDir))
             {
+                h.HasQueuedThrow = false;
+                h.QueuedThrowItem = null;
+                SoldierOrderArbiter.TryAcquire(ref h.OrderLease, SoldierOrderPriority.GrenadeEvade, "grenade_kick", now, 1.8f);
+
                 g.AssignedKickerPtr = h.Ptr;
                 g.AssignedKickerUntil = now + 1.6f;
                 _activeLiveGrenades[bestIdx] = g;
@@ -4223,6 +4299,7 @@ namespace EasyRed2HumanAI
                     GrenadesKickedCount++;
                     BotActionTrace.RecordEvent(soldier, BotTraceEventKind.GrenadeKick, "kicked", dist, bestFuseRem);
                     AiCore.ClearBotMoveOverride(h, AiCore.BotMoveOverrideKind.GrenadeReflex);
+                    SoldierOrderArbiter.Release(ref h.OrderLease, SoldierOrderPriority.GrenadeEvade);
                     h.Combat.LastEvadedGrenadePtr = g.Ptr;
                     h.Combat.GrenadeReflexCooldownUntil = now + 0.65f;
                     SetBotPose(ai, soldier, SoldierPose.Crouch, true);
@@ -4241,6 +4318,15 @@ namespace EasyRed2HumanAI
                 g.AssignedKickerUntil = 0f;
                 _activeLiveGrenades[bestIdx] = g;
             }
+
+            // Cancel any pending offensive grenade throw & cowering Suppress state cleanly!
+            h.HasQueuedThrow = false;
+            h.QueuedThrowItem = null;
+            SoldierOrderArbiter.TryAcquire(ref h.OrderLease, SoldierOrderPriority.GrenadeEvade, "grenade_evade", now, 2.5f);
+            if (soldier.m_Animator != null)
+                soldier.m_Animator.SetBool("Suppress", false);
+            if (soldier.suppress_time_end > now)
+                soldier.suppress_time_end = 0f;
 
             TrySayTacticalVoice(soldier, soldier.joinedSquad, VoiceManager.VoiceClip.granade, 0.55f);
             h.Stance.LocalCoverProtectedUntil = 0f;
@@ -4268,7 +4354,34 @@ namespace EasyRed2HumanAI
                     bestFuseRem);
             }
 
-            if (bestFuseRem <= 0.75f || !AiCore.CanBotMoveAutonomously(soldier))
+            Vector3 awayDir = AiCore.HorizontalDirectionOrFallback(g.Pos, myPos, myFwd);
+            float escapeDist = Mathf.Clamp(
+                Mathf.Max(g.BlastRadius, g.IsPhosphorus ? 11.0f : 6.0f) + 3.5f - dist,
+                4.5f,
+                10.5f);
+            bool canMoveNow = AiCore.CanBotMoveAutonomously(soldier);
+            Vector3 escPos = Vector3.zero;
+            bool foundEsc = canMoveNow && bestFuseRem > 0.65f &&
+                            TryFindGrenadeEscapePosition(myPos, g.Pos, awayDir, escapeDist, isOnBridge, myRoot, out escPos, out _);
+
+            Logic.GrenadeAvoidanceAction action = Logic.GrenadeAvoidancePolicy.EvaluateGrenadeAvoidanceAction(
+                dist,
+                g.BlastRadius,
+                bestFuseRem,
+                bestHasBlastLos,
+                canKick: false,
+                hasCoverWithinRange: false,
+                canFleeSafe: foundEsc,
+                isPhosphorus: g.IsPhosphorus);
+
+            if (action == Logic.GrenadeAvoidanceAction.None)
+            {
+                AiCore.ClearBotMoveOverride(h, AiCore.BotMoveOverrideKind.GrenadeReflex);
+                SoldierOrderArbiter.Release(ref h.OrderLease, SoldierOrderPriority.GrenadeEvade);
+                return false;
+            }
+
+            if (action == Logic.GrenadeAvoidanceAction.DiveProne || !foundEsc)
             {
                 AiCore.ClearBotMoveOverride(h, AiCore.BotMoveOverrideKind.GrenadeReflex);
                 if (ai.IsMoving())
@@ -4277,37 +4390,451 @@ namespace EasyRed2HumanAI
                 return true;
             }
 
-            Vector3 awayDir = AiCore.HorizontalDirectionOrFallback(g.Pos, myPos, h.Tr.forward);
-            float escapeDist = Mathf.Clamp(g.BlastRadius + 3.5f - dist, 4.5f, 10.5f);
-            if (TryFindGrenadeEscapePosition(myPos, g.Pos, awayDir, escapeDist, isOnBridge, h.RootTr != null ? h.RootTr : h.Tr.root, out Vector3 escPos, out Vector3 escDir))
-            {
-                SetBotPose(ai, soldier, SoldierPose.Idle, true);
-                AiCore.SetBotMoveOverride(
-                    h,
-                    AiCore.BotMoveOverrideKind.GrenadeReflex,
-                    escPos,
-                    Mathf.Min(g.ExpectedExplodeTime + 0.5f, now + 3.2f));
+            SetBotPose(ai, soldier, SoldierPose.Idle, true);
+            AiCore.SetBotMoveOverride(
+                h,
+                AiCore.BotMoveOverrideKind.GrenadeReflex,
+                escPos,
+                Mathf.Min(g.ExpectedExplodeTime + 0.5f, now + 3.2f));
 
-                if ((ai.MoveDestination - escPos).sqrMagnitude > 1.2f * 1.2f ||
-                    (!ai.HasPath && !ai.HasPathRequest && ai.moveDirectlyToward_end <= now))
+            float rampElapsed = now - (g.ActivatedTime + bestReactDelay);
+            float cowerScale = Logic.GrenadeAvoidancePolicy.EvaluateCowerCancelSpeedScale(rampElapsed);
+            if (cowerScale < 0.99f && AiCore.FastDeltaTime > 0f)
+                ai.MoveFPSOptimized(cowerScale, AiCore.FastDeltaTime);
+
+            if ((ai.MoveDestination - escPos).sqrMagnitude > 1.2f * 1.2f ||
+                (!ai.HasPath && !ai.HasPathRequest && ai.moveDirectlyToward_end <= now))
+            {
+                if (ai.moveDirectlyToward_end > now)
+                    ai.moveDirectlyToward_end = 0f;
+                AiCore.SetBotMoveDestinationAndRefreshPath(ai, escPos, 0.25f);
+                if ((escPos - myPos).sqrMagnitude <= 3.2f * 3.2f &&
+                    AiCore.TryValidateAndSnapDirectMicroStep(myPos, escPos, out Vector3 microEsc, out _, 3.2f, 0.75f))
                 {
-                    if (ai.moveDirectlyToward_end > now)
-                        ai.moveDirectlyToward_end = 0f;
-                    AiCore.SetBotMoveDestinationAndRefreshPath(ai, escPos, 0.25f);
-                    if ((escPos - myPos).sqrMagnitude <= 3.2f * 3.2f &&
-                        AiCore.TryValidateAndSnapDirectMicroStep(myPos, escPos, out Vector3 microEsc, out _, 3.2f, 0.75f))
+                    ai.MoveDirectlyToward(microEsc, 0.40f);
+                }
+            }
+
+            return true;
+        }
+
+        // =====================================================================
+        // Field Casualty Stabilization (Player Interaction, AI Buddy Aid & Co-op Sync)
+        // =====================================================================
+        internal const string FieldStabilizationInteractionText = "Stabilize Bleeding (+45s)";
+
+        private static bool TryGetBandageStack(Soldier s, out VirtualBandages bandages)
+        {
+            bandages = null;
+            if (s == null || s.Pointer == IntPtr.Zero || s.inventory == null)
+                return false;
+            try
+            {
+                bandages = s.inventory.FindItemOfType<VirtualBandages>()?.TryCast<VirtualBandages>();
+                return bandages != null && bandages.Pointer != IntPtr.Zero && bandages.GetStackCount() > 0;
+            }
+            catch
+            {
+                bandages = null;
+                return false;
+            }
+        }
+
+        private static bool TryConsumeOneBandage(Soldier sourceSoldier)
+        {
+            if (!TryGetBandageStack(sourceSoldier, out VirtualBandages stack))
+                return false;
+
+            try
+            {
+                int curCount = stack.GetStackCount();
+                if (curCount > 1)
+                {
+                    stack.SetStackCount(curCount - 1);
+                }
+                else
+                {
+                    Inventory inv = sourceSoldier.inventory != null ? sourceSoldier.inventory.inventory : null;
+                    if (inv == null)
+                        return false;
+                    inv.RemoveVirtualItem(stack.Cast<VirtualItem>());
+                }
+
+                sourceSoldier.DetectAndUpdateRole();
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static void SendFieldStabilizationPhotonEvent(Soldier casualty, float newDeathTime)
+        {
+            try
+            {
+                SyncSoldier syn = casualty != null ? casualty.soldierSyncher : null;
+                int casViewId = syn != null ? syn.ViewID : 0;
+                if (casViewId <= 0)
+                    return;
+
+                var payload = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStringArray(new string[]
+                {
+                    casViewId.ToString(CultureInfo.InvariantCulture),
+                    newDeathTime.ToString("R", CultureInfo.InvariantCulture)
+                });
+
+                var opts = new Photon.Realtime.RaiseEventOptions
+                {
+                    Receivers = Photon.Realtime.ReceiverGroup.Others
+                };
+
+                Photon.Pun.PhotonNetwork.RaiseEvent(
+                    CoopProtocol.FieldStabilizationEventCode,
+                    payload.Cast<Il2CppSystem.Object>(),
+                    opts,
+                    ExitGames.Client.Photon.SendOptions.SendReliable);
+            }
+            catch { }
+        }
+
+        internal static void HandleRemoteFieldStabilizationPhotonEvent(ExitGames.Client.Photon.EventData ev)
+        {
+            try
+            {
+                if (ev == null || ev.CustomData == null)
+                    return;
+
+                var arr = ev.CustomData.TryCast<Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStringArray>();
+                if (arr == null || arr.Length < 2)
+                    return;
+
+                if (!int.TryParse(arr[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int casViewId) || casViewId <= 0)
+                    return;
+
+                float.TryParse(arr[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float syncedDeadline);
+
+                AiCore.EnsureWorldSnapshot();
+                int solCount = AiCore.WorldSoldierCount;
+                var soldiers = AiCore.WorldSoldiers;
+                for (int i = 0; i < solCount; i++)
+                {
+                    Soldier s = soldiers[i].Ref;
+                    if (s == null || s.Pointer == IntPtr.Zero)
+                        continue;
+
+                    SyncSoldier syn = s.soldierSyncher;
+                    if (syn != null && syn.ViewID == casViewId)
                     {
-                        ai.MoveDirectlyToward(microEsc, 0.40f);
+                        float now = Time.time;
+                        float targetDeadline = syncedDeadline > now
+                            ? syncedDeadline
+                            : Logic.FieldStabilizationPolicy.ComputeExtendedBleedOutDeadline(s.injureDeathTime, now);
+                        s.injureDeathTime = Mathf.Max(s.injureDeathTime, targetDeadline);
+                        AiCore.SoldierFastHandles sh = AiCore.GetOrCreateSoldierHandles(s);
+                        if (sh != null)
+                            sh.FieldStabilizedOnce = true;
+                        break;
+                    }
+                }
+            }
+            catch { }
+        }
+
+        internal static bool TryApplyFieldCasualtyStabilization(Soldier helper, Soldier casualty, bool isAiHelper)
+        {
+            if (!VisionConfig.EnableMod.Value || !VisionConfig.EnableFieldCasualtyStabilization.Value)
+                return false;
+
+            if (helper == null || helper.Pointer == IntPtr.Zero ||
+                casualty == null || casualty.Pointer == IntPtr.Zero ||
+                helper.Pointer == casualty.Pointer)
+            {
+                return false;
+            }
+
+            AiCore.SoldierFastHandles casH = AiCore.GetOrCreateSoldierHandles(casualty);
+            if (casH == null || helper.transform == null || casualty.transform == null)
+                return false;
+
+            float dist = Vector3.Distance(helper.transform.position, casualty.transform.position);
+            string hFac = AiCore.GetCachedFaction(helper);
+            string cFac = AiCore.GetCachedFaction(casualty);
+            bool sameSide = AiCore.AreSameSideFactions(hFac, cFac);
+
+            if (!Logic.FieldStabilizationPolicy.CanStabilizeCasualty(
+                    !casualty.IsDead,
+                    casualty.IsInjured,
+                    casH.FieldStabilizedOnce,
+                    sameSide,
+                    helper.IsAlive && !helper.IsDead,
+                    helper.IsInjured,
+                    dist))
+            {
+                return false;
+            }
+
+            bool casHas = TryGetBandageStack(casualty, out _);
+            bool helperHas = TryGetBandageStack(helper, out _);
+            Logic.BandageSourceKind src = Logic.FieldStabilizationPolicy.SelectBandageSource(casHas, helperHas);
+            if (src == Logic.BandageSourceKind.None)
+                return false;
+
+            Soldier donor = src == Logic.BandageSourceKind.CasualtyInventory ? casualty : helper;
+            if (!TryConsumeOneBandage(donor))
+            {
+                Soldier fallbackDonor = donor.Pointer == casualty.Pointer ? helper : casualty;
+                if (!TryConsumeOneBandage(fallbackDonor))
+                    return false;
+            }
+
+            float now = Time.time;
+            float newDeadline = Logic.FieldStabilizationPolicy.ComputeExtendedBleedOutDeadline(casualty.injureDeathTime, now);
+            casualty.injureDeathTime = newDeadline;
+            casH.FieldStabilizedOnce = true;
+
+            if (isAiHelper)
+                helper.Say(VoiceManager.VoiceClip.keepYourHeadDown, 0f, -1, null);
+
+            if (AiCore.IsInMultiplayerRoom())
+                SendFieldStabilizationPhotonEvent(casualty, newDeadline);
+
+            return true;
+        }
+
+        [HarmonyPatch(typeof(BodyPart), nameof(BodyPart.GetInteractions))]
+        public static class BodyPart_GetInteractions_Patch
+        {
+            public static void Postfix(BodyPart __instance, InventoryManager __0, ref Il2CppSystem.Collections.Generic.List<Interaction> __result)
+            {
+                try
+                {
+                    if (!VisionConfig.EnableMod.Value ||
+                        !VisionConfig.EnableFieldCasualtyStabilization.Value ||
+                        __instance == null ||
+                        __instance.Pointer == IntPtr.Zero ||
+                        __0 == null ||
+                        __0.Pointer == IntPtr.Zero ||
+                        __result == null)
+                    {
+                        return;
+                    }
+
+                    Creature cr = __instance.GetUnit();
+                    Soldier casualty = cr != null ? cr.TryCast<Soldier>() : null;
+                    if (casualty == null || casualty.Pointer == IntPtr.Zero || casualty.IsDead || !casualty.IsInjured)
+                        return;
+
+                    Soldier helper = __0.GetComponent<Soldier>();
+                    if (helper == null || helper.Pointer == IntPtr.Zero || helper.Pointer == casualty.Pointer ||
+                        helper.IsAI() || !helper.IsAlive || helper.IsInjured)
+                    {
+                        return;
+                    }
+
+                    AiCore.SoldierFastHandles casH = AiCore.GetOrCreateSoldierHandles(casualty);
+                    if (casH == null || casH.FieldStabilizedOnce || helper.transform == null || casualty.transform == null)
+                        return;
+
+                    float dist = Vector3.Distance(helper.transform.position, casualty.transform.position);
+                    bool sameSide = AiCore.AreSameSideFactions(AiCore.GetCachedFaction(helper), AiCore.GetCachedFaction(casualty));
+                    if (!Logic.FieldStabilizationPolicy.CanStabilizeCasualty(
+                            true, true, false, sameSide, true, false, dist))
+                    {
+                        return;
+                    }
+
+                    if (!TryGetBandageStack(casualty, out _) && !TryGetBandageStack(helper, out _))
+                        return;
+
+                    var stabInter = new Interaction();
+                    stabInter.classType = casualty;
+                    stabInter.text = FieldStabilizationInteractionText;
+                    stabInter.SetDescription("Apply bandage to slow bleeding (+45s)");
+                    stabInter.SetAsHoldAction();
+                    __result.Add(stabInter);
+                }
+                catch { }
+            }
+        }
+
+        [HarmonyPatch(typeof(Interaction), nameof(Interaction.Call))]
+        public static class Interaction_Call_Patch
+        {
+            public static bool Prefix(Interaction __instance)
+            {
+                try
+                {
+                    if (!VisionConfig.EnableMod.Value ||
+                        !VisionConfig.EnableFieldCasualtyStabilization.Value ||
+                        __instance == null ||
+                        __instance.Pointer == IntPtr.Zero ||
+                        !string.Equals(__instance.text, FieldStabilizationInteractionText, StringComparison.Ordinal) ||
+                        __instance.classType == null)
+                    {
+                        return true;
+                    }
+
+                    Soldier casualty = __instance.classType.TryCast<Soldier>();
+                    Soldier helper = Soldier.CurrentControlledSoldierOrNull();
+                    if (casualty != null && helper != null)
+                        TryApplyFieldCasualtyStabilization(helper, casualty, isAiHelper: false);
+                    return false;
+                }
+                catch { }
+                return true;
+            }
+        }
+
+        internal static bool TryTickAiBuddyFieldStabilization(
+            SoldierAI ai,
+            Soldier soldier,
+            AiCore.SoldierFastHandles h,
+            float suppression,
+            float now)
+        {
+            if (!VisionConfig.EnableMod.Value ||
+                !VisionConfig.EnableFieldCasualtyStabilization.Value ||
+                !ModCompat.IsEnabled(VisionConfig.EnableBuddyCasualtyDragging, CompatYieldFlags.BuddyCasualtyDragging))
+            {
+                return false;
+            }
+
+            if (ai == null || soldier == null || h == null || !AiCore.IsUnityAlive(h.Tr) ||
+                !AiCore.IsLocallyOwnedBot(h) || soldier.IsMedic() || soldier.IsSquadLeader() || soldier.IsRadioman() ||
+                soldier.isBleeding || soldier.IsInjured || soldier.IsOnVehicle() || soldier.IsCarryingBody() ||
+                suppression >= 22.0f ||
+                (ai.HasEnemyAndCanFireAtHim && ai.distFromTarget > 0.1f && ai.distFromTarget <= 16.0f))
+            {
+                if (h != null && h.StabilizeTargetPtr != IntPtr.Zero)
+                {
+                    h.StabilizeTargetPtr = IntPtr.Zero;
+                    h.StabilizeStartTime = 0f;
+                    SoldierOrderArbiter.Release(ref h.OrderLease, SoldierOrderPriority.CasualtyStabilizeOrDrag);
+                }
+                return false;
+            }
+
+            if (SoldierOrderArbiter.IsBlockedByHigherPriority(in h.OrderLease, SoldierOrderPriority.CasualtyStabilizeOrDrag, now))
+                return false;
+
+            Vector3 myPos = h.Tr.position;
+            string myFac = AiCore.GetCachedFaction(h, now);
+
+            if (h.StabilizeTargetPtr != IntPtr.Zero)
+            {
+                if (AiCore.TryGetSoldierHandles(h.StabilizeTargetPtr, out AiCore.SoldierFastHandles casH) &&
+                    casH != null && casH.Ref != null && !casH.Ref.IsDead && casH.Ref.IsInjured &&
+                    !casH.FieldStabilizedOnce && !casH.Ref.IsOnVehicle() && AiCore.IsUnityAlive(casH.Tr))
+                {
+                    Vector3 casPos = casH.Tr.position;
+                    float dist = Vector3.Distance(myPos, casPos);
+                    if (dist <= 3.1f)
+                    {
+                        if (h.StabilizeStartTime <= 0f)
+                            h.StabilizeStartTime = now;
+
+                        if (ai.IsMoving())
+                            ai.Stop(false);
+                        SetBotPose(ai, soldier, SoldierPose.Crouch, true);
+                        AiCore.RotateBodyWithoutRaisingGun(soldier, casPos - myPos, Time.deltaTime > 0f ? Time.deltaTime : 0.02f, 360f);
+
+                        if (now - h.StabilizeStartTime >= Logic.FieldStabilizationPolicy.DefaultStabilizeDurationSeconds)
+                        {
+                            TryApplyFieldCasualtyStabilization(soldier, casH.Ref, isAiHelper: true);
+                            h.StabilizeTargetPtr = IntPtr.Zero;
+                            h.StabilizeStartTime = 0f;
+                            SoldierOrderArbiter.Release(ref h.OrderLease, SoldierOrderPriority.CasualtyStabilizeOrDrag);
+                        }
+                        return true;
+                    }
+                    else if (dist <= 16.0f)
+                    {
+                        h.StabilizeStartTime = 0f;
+                        AiCore.MoveBotTowardPosition(ai, soldier, casPos, 1.4f, 1.8f);
+                        return true;
                     }
                 }
 
-                return true;
+                h.StabilizeTargetPtr = IntPtr.Zero;
+                h.StabilizeStartTime = 0f;
+                SoldierOrderArbiter.Release(ref h.OrderLease, SoldierOrderPriority.CasualtyStabilizeOrDrag);
+                return false;
             }
 
-            AiCore.ClearBotMoveOverride(h, AiCore.BotMoveOverrideKind.GrenadeReflex);
-            if (ai.IsMoving())
-                ai.Stop(false);
-            SetBotPose(ai, soldier, isOnBridge ? SoldierPose.Crouch : SoldierPose.Prone, true);
+            if (now < h.Goap.CasualtyDrag.NextScanTime)
+                return false;
+
+            h.Goap.CasualtyDrag.NextScanTime = now + 1.25f;
+            bool helperHasBandage = TryGetBandageStack(soldier, out _);
+
+            AiCore.EnsureWorldSnapshot(0.35f);
+            int injCount = AiCore.WorldInjuredSoldierCount;
+            var injured = AiCore.WorldInjuredSoldiers;
+            int solCount = AiCore.WorldSoldierCount;
+            var soldiers = AiCore.WorldSoldiers;
+
+            Soldier bestCas = null;
+            float bestDistSq = 14.0f * 14.0f;
+            IntPtr mySqPtr = soldier.joinedSquad != null ? soldier.joinedSquad.Pointer : IntPtr.Zero;
+
+            for (int i = 0; i < injCount; i++)
+            {
+                ref var candSnap = ref injured[i];
+                Soldier cand = candSnap.Ref;
+                if (candSnap.Ptr == IntPtr.Zero || candSnap.Ptr == h.Ptr || cand == null ||
+                    cand.IsDead || !cand.IsInjured || cand.IsOnVehicle() || cand.IsCarried())
+                {
+                    continue;
+                }
+
+                if (!AiCore.AreSameSideFactions(myFac, candSnap.Faction))
+                    continue;
+
+                IntPtr candSqPtr = cand.joinedSquad != null ? cand.joinedSquad.Pointer : IntPtr.Zero;
+                if (mySqPtr != IntPtr.Zero && candSqPtr != mySqPtr)
+                    continue;
+
+                AiCore.SoldierFastHandles candH = AiCore.GetOrCreateSoldierHandles(cand);
+                if (candH == null || candH.FieldStabilizedOnce)
+                    continue;
+
+                if (!helperHasBandage && !TryGetBandageStack(cand, out _))
+                    continue;
+
+                float dSq = (candSnap.Pos - myPos).sqrMagnitude;
+                if (dSq >= bestDistSq || Mathf.Abs(candSnap.Pos.y - myPos.y) > 2.5f)
+                    continue;
+
+                bool medicClose = false;
+                for (int m = 0; m < solCount; m++)
+                {
+                    ref var ms = ref soldiers[m];
+                    if (ms.IsInjured || ms.IsOnVehicle || !(ms.IsMedic || (ms.IsPlayer && ms.Ref != null && ms.Ref.hasSyringe)))
+                        continue;
+                    if (AiCore.AreSameSideFactions(myFac, ms.Faction) && (ms.Pos - candSnap.Pos).sqrMagnitude <= 7.0f * 7.0f)
+                    {
+                        medicClose = true;
+                        break;
+                    }
+                }
+                if (medicClose)
+                    continue;
+
+                bestDistSq = dSq;
+                bestCas = cand;
+            }
+
+            if (bestCas == null)
+                return false;
+
+            if (!SoldierOrderArbiter.TryAcquire(ref h.OrderLease, SoldierOrderPriority.CasualtyStabilizeOrDrag, "buddy_stabilize", now, 12.0f))
+                return false;
+
+            h.StabilizeTargetPtr = bestCas.Pointer;
+            h.StabilizeStartTime = 0f;
+            if (bestCas.transform != null)
+                AiCore.MoveBotTowardPosition(ai, soldier, bestCas.transform.position, 1.4f, 1.8f);
             return true;
         }
     }

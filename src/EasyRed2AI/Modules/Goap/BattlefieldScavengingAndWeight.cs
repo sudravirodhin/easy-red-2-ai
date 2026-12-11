@@ -28,6 +28,7 @@ namespace EasyRed2HumanAI
             public bool IsDroppableAmmoBox;
             public bool IsAtWeaponPickup;
             public bool IsRoleWeaponUpgrade;
+            public bool IsSquadMgInheritance;
             public bool IsUrgentPrimaryPickup;
             public bool IsBuddyBandageRefill;
             public bool IsBuddyAmmoBorrow;
@@ -2356,6 +2357,7 @@ namespace EasyRed2HumanAI
                                         TargetFloorItem = item,
                                         TargetPosition = itemPos,
                                         IsRoleWeaponUpgrade = true,
+                                        IsSquadMgInheritance = wantSquadMg && gunIsMg,
                                         IsUrgentPrimaryPickup = false
                                     };
                                 }
@@ -2836,6 +2838,7 @@ namespace EasyRed2HumanAI
                             VirtualItem matchedAtWep = null;
                             VirtualItem matchedUpgWep = null;
                             bool matchedUpgSameSide = sameSideCorpse;
+                            bool matchedUpgIsMg = false;
                             float matchedUpgScoreSq = float.MaxValue;
                             for (int k = 0; k < itemLim; k++)
                             {
@@ -2868,6 +2871,7 @@ namespace EasyRed2HumanAI
                                     {
                                         matchedUpgWep = candVi;
                                         matchedUpgSameSide = candSameSide;
+                                        matchedUpgIsMg = arch.IsMg;
                                         matchedUpgScoreSq = candScoreSq;
                                     }
                                 }
@@ -2928,6 +2932,7 @@ namespace EasyRed2HumanAI
                                         TargetInventoryPrimaryWeapon = matchedUpgWep,
                                         TargetPosition = invPos,
                                         IsRoleWeaponUpgrade = true,
+                                        IsSquadMgInheritance = wantSquadMg && matchedUpgIsMg,
                                         IsUrgentPrimaryPickup = false
                                     };
                                     continue;

@@ -1336,38 +1336,15 @@ namespace EasyRed2HumanAI
 
             internal static bool InstallNativeDetour()
             {
-                if (_nativeDetour != null && _origCamoDistance != null)
-                    return true;
-                try
-                {
-                    if (!OperatingSystem.IsWindows() || IntPtr.Size != 8)
-                        return false;
-
-                    RuntimeHelpers.RunClassConstructor(typeof(Soldier).TypeHandle);
-                    FieldInfo fi = typeof(Soldier).GetField(
-                        "NativeMethodInfoPtr_CamoDistanceAwareEnemies_Public_Single_Boolean_0",
-                        BindingFlags.NonPublic | BindingFlags.Static);
-                    IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
-                    if (methodInfoPtr == IntPtr.Zero)
-                    {
-                        IntPtr cls = Il2CppClassPointerStore<Soldier>.NativeClassPtr;
-                        if (cls != IntPtr.Zero)
-                            methodInfoPtr = IL2CPP.GetIl2CppMethod(cls, false, "CamoDistanceAwareEnemies", "System.Single", "System.Boolean");
-                    }
-                    if (methodInfoPtr == IntPtr.Zero)
-                        return false;
-                    IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
-                    if (!AiCore.IsNativeDetourSafeToInstall(fnPtr))
-                        return false;
-
-                    _nativeDetourDelegate = NativeCamoDistanceDetour;
-                    _nativeDetour = INativeDetour.CreateAndApply(fnPtr, _nativeDetourDelegate, out _origCamoDistance);
-                    return _nativeDetour != null && _origCamoDistance != null;
-                }
-                catch
-                {
-                    return false;
-                }
+                return NativeDetourHelper.TryInstall<Soldier, NativeCamoDistanceAwareEnemiesDelegate>(
+                    "NativeMethodInfoPtr_CamoDistanceAwareEnemies_Public_Single_Boolean_0",
+                    "CamoDistanceAwareEnemies",
+                    "System.Single",
+                    NativeCamoDistanceDetour,
+                    ref _nativeDetour,
+                    ref _nativeDetourDelegate,
+                    ref _origCamoDistance,
+                    "System.Boolean");
             }
 
             private static float NativeCamoDistanceDetour(IntPtr selfPtr, byte aware, IntPtr methodInfo)
@@ -1479,33 +1456,15 @@ namespace EasyRed2HumanAI
 
             internal static bool InstallNativeDetour()
             {
-                if (_nativeDetour != null && _origCanSee != null)
-                    return true;
-                try
-                {
-                    RuntimeHelpers.RunClassConstructor(typeof(Creature).TypeHandle);
-                    FieldInfo fi = typeof(Creature).GetField("NativeMethodInfoPtr_CanSee_Public_Boolean_Spottable_0", BindingFlags.NonPublic | BindingFlags.Static);
-                    IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
-                    if (methodInfoPtr == IntPtr.Zero)
-                    {
-                        IntPtr cls = Il2CppClassPointerStore<Creature>.NativeClassPtr;
-                        if (cls != IntPtr.Zero)
-                            methodInfoPtr = IL2CPP.GetIl2CppMethod(cls, false, "CanSee", "System.Boolean", "Spottable");
-                    }
-                    if (methodInfoPtr == IntPtr.Zero)
-                        return false;
-                    IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
-                    if (!AiCore.IsNativeDetourSafeToInstall(fnPtr))
-                        return false;
-
-                    _nativeDetourDelegate = NativeCanSeeDetour;
-                    _nativeDetour = INativeDetour.CreateAndApply(fnPtr, _nativeDetourDelegate, out _origCanSee);
-                    return _nativeDetour != null && _origCanSee != null;
-                }
-                catch
-                {
-                    return false;
-                }
+                return NativeDetourHelper.TryInstall<Creature, NativeCanSeeDelegate>(
+                    "NativeMethodInfoPtr_CanSee_Public_Boolean_Spottable_0",
+                    "CanSee",
+                    "System.Boolean",
+                    NativeCanSeeDetour,
+                    ref _nativeDetour,
+                    ref _nativeDetourDelegate,
+                    ref _origCanSee,
+                    "Spottable");
             }
 
             private static byte NativeCanSeeDetour(IntPtr selfPtr, IntPtr targetPtr, IntPtr methodInfo)
@@ -1935,33 +1894,15 @@ namespace EasyRed2HumanAI
 
             internal static bool InstallNativeDetour()
             {
-                if (_nativeDetour != null && _origCanSee != null)
-                    return true;
-                try
-                {
-                    RuntimeHelpers.RunClassConstructor(typeof(TurretAI).TypeHandle);
-                    FieldInfo fi = typeof(TurretAI).GetField("NativeMethodInfoPtr_CanSee_Public_Boolean_Spottable_0", BindingFlags.NonPublic | BindingFlags.Static);
-                    IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
-                    if (methodInfoPtr == IntPtr.Zero)
-                    {
-                        IntPtr cls = Il2CppClassPointerStore<TurretAI>.NativeClassPtr;
-                        if (cls != IntPtr.Zero)
-                            methodInfoPtr = IL2CPP.GetIl2CppMethod(cls, false, "CanSee", "System.Boolean", "Spottable");
-                    }
-                    if (methodInfoPtr == IntPtr.Zero)
-                        return false;
-                    IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
-                    if (!AiCore.IsNativeDetourSafeToInstall(fnPtr))
-                        return false;
-
-                    _nativeDetourDelegate = NativeTurretCanSeeDetour;
-                    _nativeDetour = INativeDetour.CreateAndApply(fnPtr, _nativeDetourDelegate, out _origCanSee);
-                    return _nativeDetour != null && _origCanSee != null;
-                }
-                catch
-                {
-                    return false;
-                }
+                return NativeDetourHelper.TryInstall<TurretAI, NativeTurretCanSeeDelegate>(
+                    "NativeMethodInfoPtr_CanSee_Public_Boolean_Spottable_0",
+                    "CanSee",
+                    "System.Boolean",
+                    NativeTurretCanSeeDetour,
+                    ref _nativeDetour,
+                    ref _nativeDetourDelegate,
+                    ref _origCanSee,
+                    "Spottable");
             }
 
             private static byte NativeTurretCanSeeDetour(IntPtr selfPtr, IntPtr targetPtr, IntPtr methodInfo)
@@ -2215,12 +2156,26 @@ namespace EasyRed2HumanAI
                                 else
                                     allowedTurretHalfFov = AiCore.Lerp(88.0f, 58.0f, AiCore.Clamp01((dist - 125.0f) / 220.0f));
                             }
+                            else if (traits.IsExposedCrewSeat)
+                            {
+                                if (dist <= 10.0f)
+                                    allowedTurretHalfFov = 180.0f;
+                                else if (dist <= 45.0f)
+                                    allowedTurretHalfFov = AiCore.Lerp(82.0f, 68.0f, (dist - 10.0f) / 35.0f);
+                                else
+                                    allowedTurretHalfFov = AiCore.Lerp(68.0f, 52.0f, AiCore.Clamp01((dist - 45.0f) / 150.0f));
+
+                                if (!traits.CanShoot360 && traits.YawBondDeg > 0.1f)
+                                {
+                                    float mountFloor = AiCore.Min(traits.YawBondDeg, 75.0f);
+                                    if (mountFloor > allowedTurretHalfFov)
+                                        allowedTurretHalfFov = mountFloor;
+                                }
+                            }
                             else
                             {
-                                if (traits.IsExposedCrewSeat && dist <= 8.5f)
-                                    allowedTurretHalfFov = 180.0f;
-                                else if (dist <= 35.0f)
-                                    allowedTurretHalfFov = AiCore.Lerp(traits.IsExposedCrewSeat ? 68.0f : 52.0f, 48.0f, AiCore.Clamp01((dist - 8.5f) / 26.5f));
+                                if (dist <= 35.0f)
+                                    allowedTurretHalfFov = AiCore.Lerp(52.0f, 48.0f, AiCore.Clamp01((dist - 8.5f) / 26.5f));
                                 else
                                     allowedTurretHalfFov = AiCore.Lerp(48.0f, 30.0f, AiCore.Clamp01((dist - 35.0f) / 150.0f));
                             }
@@ -2347,38 +2302,14 @@ namespace EasyRed2HumanAI
 
             internal static bool InstallNativeDetour()
             {
-                if (_nativeDetour != null && _origGetBestAirEnemy != null)
-                    return true;
-                try
-                {
-                    if (!OperatingSystem.IsWindows() || IntPtr.Size != 8)
-                        return false;
-
-                    RuntimeHelpers.RunClassConstructor(typeof(AIPlane).TypeHandle);
-                    FieldInfo fi = typeof(AIPlane).GetField(
-                        "NativeMethodInfoPtr_GetBestAircraftVisibleEnemy_Public_Spottable_0",
-                        BindingFlags.NonPublic | BindingFlags.Static);
-                    IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
-                    if (methodInfoPtr == IntPtr.Zero)
-                    {
-                        IntPtr cls = Il2CppClassPointerStore<AIPlane>.NativeClassPtr;
-                        if (cls != IntPtr.Zero)
-                            methodInfoPtr = IL2CPP.GetIl2CppMethod(cls, false, "GetBestAircraftVisibleEnemy", "Spottable");
-                    }
-                    if (methodInfoPtr == IntPtr.Zero)
-                        return false;
-                    IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
-                    if (!AiCore.IsNativeDetourSafeToInstall(fnPtr))
-                        return false;
-
-                    _nativeDetourDelegate = NativeGetBestAirEnemyDetour;
-                    _nativeDetour = INativeDetour.CreateAndApply(fnPtr, _nativeDetourDelegate, out _origGetBestAirEnemy);
-                    return _nativeDetour != null && _origGetBestAirEnemy != null;
-                }
-                catch
-                {
-                    return false;
-                }
+                return NativeDetourHelper.TryInstall<AIPlane, NativeGetBestAirEnemyDelegate>(
+                    "NativeMethodInfoPtr_GetBestAircraftVisibleEnemy_Public_Spottable_0",
+                    "GetBestAircraftVisibleEnemy",
+                    "Spottable",
+                    NativeGetBestAirEnemyDetour,
+                    ref _nativeDetour,
+                    ref _nativeDetourDelegate,
+                    ref _origGetBestAirEnemy);
             }
 
             private static IntPtr NativeGetBestAirEnemyDetour(IntPtr selfPtr, IntPtr methodInfo)

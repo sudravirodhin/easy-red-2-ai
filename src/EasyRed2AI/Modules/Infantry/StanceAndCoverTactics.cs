@@ -3886,6 +3886,11 @@ namespace EasyRed2HumanAI
                         return;
                     }
 
+                    if (TryTickAiBuddyFieldStabilization(__instance, soldier, h, suppression, now))
+                    {
+                        return;
+                    }
+
                     GetEffectivePeekParameters(soldier, vet01, out float maxPeekSupp, out float duckBackSupp, out float peekCooldown);
 
                     IntPtr curVisPtr = AiCore.GetRawVisibleTargetPtr(__instance);
@@ -6034,15 +6039,15 @@ namespace EasyRed2HumanAI
                             BlockFire = true,
                             IsMoving = throwMoving
                         };
-                        if (!throwMoving)
-                        {
-                            Vector3 myThrowPos = AiCore.GetCachedPosition(h, curFrame);
-                            Vector3 faceDir = (now < h.Combat.PendingThrowFaceUntil && AiCore.VecSqrMag(in h.Combat.PendingThrowFaceDir) > 0.01f)
-                                ? h.Combat.PendingThrowFaceDir
-                                : AiCore.VecSub(in __0, in myThrowPos);
-                            if (AiCore.HorizontalAngleToDirection(soldier, faceDir) > 8.0f)
-                                AiCore.RotateBodyWithoutRaisingGun(soldier, faceDir, __1);
-                        }
+                        if (__instance.IsMoving())
+                            __instance.Stop(false);
+                        soldier.StopMove(soldier.m_pose, __1);
+                        Vector3 myThrowPos = AiCore.GetCachedPosition(h, curFrame);
+                        Vector3 faceDir = (now < h.Combat.PendingThrowFaceUntil && AiCore.VecSqrMag(in h.Combat.PendingThrowFaceDir) > 0.01f)
+                            ? h.Combat.PendingThrowFaceDir
+                            : AiCore.VecSub(in __0, in myThrowPos);
+                        if (AiCore.HorizontalAngleToDirection(soldier, faceDir) > 8.0f)
+                            AiCore.RotateBodyWithoutRaisingGun(soldier, faceDir, __1, 420f, unwindTorsoTwist: true);
                         __state.BlockFire = true;
                         return false;
                     }
@@ -7190,39 +7195,15 @@ namespace EasyRed2HumanAI
 
             internal static bool InstallNativeDetour()
             {
-                if (_nativeDetour != null && _origIsCoverAvailable != null)
-                    return true;
-                try
-                {
-                    // Windows x64 ABI passes 12-byte Vector3 by reference (`in Vector3` in rdx).
-                    if (!OperatingSystem.IsWindows() || IntPtr.Size != 8)
-                        return false;
-
-                    RuntimeHelpers.RunClassConstructor(typeof(CombatCover).TypeHandle);
-                    FieldInfo fi = typeof(CombatCover).GetField(
-                        "NativeMethodInfoPtr_IsCoverAvailable_Public_Virtual_Final_New_Boolean_Vector3_String_0",
-                        BindingFlags.NonPublic | BindingFlags.Static);
-                    IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
-                    if (methodInfoPtr == IntPtr.Zero)
-                    {
-                        IntPtr cls = Il2CppClassPointerStore<CombatCover>.NativeClassPtr;
-                        if (cls != IntPtr.Zero)
-                            methodInfoPtr = IL2CPP.GetIl2CppMethod(cls, false, "IsCoverAvailable", "System.Boolean", "UnityEngine.Vector3", "System.String");
-                    }
-                    if (methodInfoPtr == IntPtr.Zero)
-                        return false;
-                    IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
-                    if (!AiCore.IsNativeDetourSafeToInstall(fnPtr))
-                        return false;
-
-                    _nativeDetourDelegate = NativeIsCoverAvailableDetour;
-                    _nativeDetour = INativeDetour.CreateAndApply(fnPtr, _nativeDetourDelegate, out _origIsCoverAvailable);
-                    return _nativeDetour != null && _origIsCoverAvailable != null;
-                }
-                catch
-                {
-                    return false;
-                }
+                return NativeDetourHelper.TryInstall<CombatCover, NativeIsCoverAvailableDelegate>(
+                    "NativeMethodInfoPtr_IsCoverAvailable_Public_Virtual_Final_New_Boolean_Vector3_String_0",
+                    "IsCoverAvailable",
+                    "System.Boolean",
+                    NativeIsCoverAvailableDetour,
+                    ref _nativeDetour,
+                    ref _nativeDetourDelegate,
+                    ref _origIsCoverAvailable,
+                    "UnityEngine.Vector3", "System.String");
             }
 
             private static byte NativeIsCoverAvailableDetour(
@@ -7626,38 +7607,14 @@ namespace EasyRed2HumanAI
 
             internal static bool InstallNativeDetour()
             {
-                if (_nativeDetour != null && _origGetCoveredPos != null)
-                    return true;
-                try
-                {
-                    if (!OperatingSystem.IsWindows() || IntPtr.Size != 8)
-                        return false;
-
-                    RuntimeHelpers.RunClassConstructor(typeof(Squad).TypeHandle);
-                    FieldInfo fi = typeof(Squad).GetField(
-                        "NativeMethodInfoPtr_GetCoveredPositionInArea_Public_AiDestination_0",
-                        BindingFlags.NonPublic | BindingFlags.Static);
-                    IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
-                    if (methodInfoPtr == IntPtr.Zero)
-                    {
-                        IntPtr cls = Il2CppClassPointerStore<Squad>.NativeClassPtr;
-                        if (cls != IntPtr.Zero)
-                            methodInfoPtr = IL2CPP.GetIl2CppMethod(cls, false, "GetCoveredPositionInArea", "AiDestination");
-                    }
-                    if (methodInfoPtr == IntPtr.Zero)
-                        return false;
-                    IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
-                    if (!AiCore.IsNativeDetourSafeToInstall(fnPtr))
-                        return false;
-
-                    _nativeDetourDelegate = NativeGetCoveredPositionDetour;
-                    _nativeDetour = INativeDetour.CreateAndApply(fnPtr, _nativeDetourDelegate, out _origGetCoveredPos);
-                    return _nativeDetour != null && _origGetCoveredPos != null;
-                }
-                catch
-                {
-                    return false;
-                }
+                return NativeDetourHelper.TryInstall<Squad, NativeGetCoveredPositionDelegate>(
+                    "NativeMethodInfoPtr_GetCoveredPositionInArea_Public_AiDestination_0",
+                    "GetCoveredPositionInArea",
+                    "AiDestination",
+                    NativeGetCoveredPositionDetour,
+                    ref _nativeDetour,
+                    ref _nativeDetourDelegate,
+                    ref _origGetCoveredPos);
             }
 
             private static IntPtr NativeGetCoveredPositionDetour(IntPtr selfPtr, IntPtr methodInfo)

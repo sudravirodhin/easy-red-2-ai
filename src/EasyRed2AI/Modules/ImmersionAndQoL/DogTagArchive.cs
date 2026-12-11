@@ -468,6 +468,9 @@ namespace EasyRed2HumanAI
             else if (m.IndexOf("France1940", StringComparison.OrdinalIgnoreCase) >= 0 ||
                      m.IndexOf("Stonne", StringComparison.OrdinalIgnoreCase) >= 0)
                 year = 1940;
+            else if (m.IndexOf("Nomonhan", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                     m.IndexOf("Khalkhin", StringComparison.OrdinalIgnoreCase) >= 0)
+                year = 1939;
             else if (m.IndexOf("Shanghai", StringComparison.OrdinalIgnoreCase) >= 0 ||
                      m.IndexOf("Nanking", StringComparison.OrdinalIgnoreCase) >= 0)
                 year = 1937;

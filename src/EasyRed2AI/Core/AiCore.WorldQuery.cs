@@ -3854,7 +3854,7 @@ namespace EasyRed2HumanAI
                                 hasHuman = true;
                                 break;
                             }
-                            if (driverOrOccupant == null || seat.isDriver)
+                            if (driverOrOccupant == null || IsDriverSeatIndex(v, sIdx))
                                 driverOrOccupant = occ;
                         }
                     }

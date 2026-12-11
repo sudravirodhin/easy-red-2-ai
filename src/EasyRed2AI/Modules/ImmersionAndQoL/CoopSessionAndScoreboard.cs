@@ -2727,6 +2727,7 @@ namespace EasyRed2HumanAI
                 {
                     if (__instance != null && __instance.Pointer != IntPtr.Zero)
                     {
+                        VeteranAndTacticsPatches.RecordMechanicCasualtyIfRepairing(__instance);
                         AiCore.InvalidateSoldierOwnershipCache(__instance, markDead: true);
                         if (__instance.IsCarryingBody())
                             __instance.CarryBody(null);

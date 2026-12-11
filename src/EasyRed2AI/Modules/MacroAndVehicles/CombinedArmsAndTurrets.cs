@@ -178,6 +178,7 @@ namespace EasyRed2HumanAI
             public bool HasObservedState;
             public float LastAdjustedNextUpdateCheck;
             public float NextDiveGroundCheckTime;
+            public float DivePrepStartTime;
         }
 
         private struct IgnoredFriendlyVehicleCollisionEntry
@@ -1903,9 +1904,14 @@ namespace EasyRed2HumanAI
             if (isAirVehicle || isIndirect)
                 return false;
 
-            // 0. Direct-fire barrel/muzzle clip check: ignore own hull/gun-shield and vehicle hulls, catch solid walls/berms
-            if ((firePos - pivotPos).sqrMagnitude > 0.04f &&
-                AiCore.LinecastEnvironment(pivotPos, firePos, ignoreRoot, out _, ignoreVehicles: true))
+            // 0. Direct-fire barrel/muzzle clip check: ignore own hull/gun-shield and vehicle hulls, catch solid walls/berms.
+            //    For non-explosive small-arms tripods/MGs whose transform pivot sits low behind sandbags/parapets while the
+            //    muzzle clears the top, cast along the elevated barrel line instead of diagonally up from tripod feet.
+            Vector3 barrelStart = pivotPos;
+            if (!isExplosive && (firePos.y - pivotPos.y) > 0.25f)
+                barrelStart = new Vector3(pivotPos.x, firePos.y - 0.10f, pivotPos.z);
+            if ((firePos - barrelStart).sqrMagnitude > 0.04f &&
+                AiCore.LinecastEnvironment(barrelStart, firePos, ignoreRoot, out _, ignoreVehicles: true))
             {
                 return true;
             }
@@ -2213,8 +2219,10 @@ namespace EasyRed2HumanAI
 
             float dist = AiCore.Sqrt(distSq);
 
-            // B. Point-Blank Muzzle Danger Zone (friendly standing right in front of the barrel)
-            if (dist <= 3.5f && AiCore.VecAngle(in fireDir, in toFriend) <= 45.0f)
+            // B. Point-Blank Muzzle Danger Zone (explosive muzzle blast wedge vs tight small-arms barrel lane)
+            float closeMuzzleDist = isExplosive ? 3.5f : 2.8f;
+            float closeMuzzleHalfAngle = isExplosive ? 45.0f : 18.0f;
+            if (dist <= closeMuzzleDist && AiCore.VecAngle(in fireDir, in toFriend) <= closeMuzzleHalfAngle)
                 return true;
 
             // C. Direct Line-of-Fire Corridor & Cone
@@ -2228,8 +2236,9 @@ namespace EasyRed2HumanAI
                     float perpFeet = AiCore.VecDist(in rayPt, in feetPos);
                     float minPerp = AiCore.Min(perpChest, perpFeet);
 
-                    // Also account for horizontal (XZ) sweep when vertical separation is within 2.4m
-                    if (AiCore.Abs(rayPt.y - chestPos.y) <= 2.4f)
+                    // Also account for horizontal (XZ) sweep when vertical separation is within blast/small-arms tolerance
+                    float vertSweepLimit = isExplosive ? 2.4f : 1.15f;
+                    if (AiCore.Abs(rayPt.y - chestPos.y) <= vertSweepLimit)
                     {
                         float flatDx = rayPt.x - chestPos.x;
                         float flatDz = rayPt.z - chestPos.z;
@@ -2237,11 +2246,11 @@ namespace EasyRed2HumanAI
                     }
 
                     float corridorRadius = isPlayer
-                        ? (isExplosive ? 3.6f : 2.6f)
-                        : (isExplosive ? 2.8f : 1.85f);
+                        ? (isExplosive ? 3.6f : 1.15f)
+                        : (isExplosive ? 2.8f : 0.90f);
                     float coneDeg = isPlayer
-                        ? AiCore.Max(baseConeDeg, 8.5f)
-                        : AiCore.Max(baseConeDeg, 6.0f);
+                        ? AiCore.Max(baseConeDeg, isExplosive ? 8.5f : 6.5f)
+                        : AiCore.Max(baseConeDeg, isExplosive ? 6.0f : 5.0f);
 
                     if (minPerp <= corridorRadius || AiCore.VecAngle(in fireDir, in toFriend) <= coneDeg)
                         return true;

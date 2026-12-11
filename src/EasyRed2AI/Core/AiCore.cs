@@ -9,6 +9,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using Corvostudio.Weapons;
+using EasyRed2HumanAI.Logic;
 using HarmonyLib;
 using Il2CppInterop.Runtime;
 using Photon.Pun;
@@ -769,6 +770,22 @@ namespace EasyRed2HumanAI
             public Vector3 CachedPos;
             public Vector3 CachedFwd;
 
+            // Promoted v1.1.12 contracts & per-unit state (zero extra static dicts)
+            internal SoldierOrderLease OrderLease;
+            public int LockedSeatIndex = -1;
+            public IntPtr LockedSeatVehiclePtr;
+            public float LockedSeatUntil;
+            public float LastAntiClipRecoveryTime;
+            public bool FieldStabilizedOnce;
+            public float StabilizeStartTime;
+            public IntPtr StabilizeTargetPtr;
+            public VirtualItem QueuedThrowItem;
+            public Vector3 QueuedThrowTarget;
+            public float QueuedThrowDeadline;
+            public bool HasQueuedThrow;
+            public float DisplacedByHumanUntil;
+            public IntPtr DisplacedFromVehiclePtr;
+
             internal BotMoveOverrideState MoveOverride;
             internal SoldierVeterancyState Veterancy;
             internal SoldierVisionState Vision;
@@ -1229,6 +1246,15 @@ namespace EasyRed2HumanAI
             public bool ForwardTurretDeadZoneChecked;
             public bool HasForwardTurretDeadZone;
             public float NextCrewFactionCheckTime;
+
+            // Promoted v1.1.12 contracts & vehicle state (zero extra static dicts)
+            internal VehicleMotionLease MotionLease;
+            public float LastMechanicCasualtyTime;
+            public float LastHullThreatBearingTime;
+            public Vector3 LastHullThreatDir;
+            public float HullAdvanceCooldownUntil;
+            public float TransportSwapRetryUntil;
+            public bool TransportCrewSwapDone;
             internal EmergentEngine.VehicleEmergentState Emergent;
         }
 
@@ -1298,6 +1324,15 @@ namespace EasyRed2HumanAI
             return bd != null &&
                    bd.invadersTickets > 0 &&
                    !bd.IsInvaderFaction(faction);
+        }
+
+        /// <summary>
+        /// Returns true when <paramref name="faction"/> is null/empty or the non-combatant <c>Civilian</c> sentinel.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool IsNeutralFaction(string faction)
+        {
+            return string.IsNullOrEmpty(faction) || string.Equals(faction, "Civilian", StringComparison.OrdinalIgnoreCase);
         }
 
         public static bool AreSameSideFactions(string fA, string fB)
@@ -5257,6 +5292,62 @@ namespace EasyRed2HumanAI
             return false;
         }
 
+        private static bool IsMovableNonAutoVehicle(Vehicle veh)
+        {
+            return veh.TryCast<MovableVehicle>() != null &&
+                   veh.TryCast<AutoTransportVehicle>() == null;
+        }
+
+        /// <summary>
+        /// Evaluates whether <paramref name="seatIndex"/> on <paramref name="veh"/> is the driver seat,
+        /// handling prefabs whose <c>seats[0].isDriver</c> flag is unset.
+        /// </summary>
+        public static bool IsDriverSeatIndex(Vehicle veh, int seatIndex)
+        {
+            if (ReferenceEquals(veh, null) || veh == null || veh.Pointer == IntPtr.Zero)
+                return false;
+
+            var seats = veh.seats;
+            if (seats == null || seatIndex < 0 || seatIndex >= seats.Length)
+                return false;
+
+            Seats s = seats[seatIndex];
+            if (s == null || s.Pointer == IntPtr.Zero)
+                return false;
+
+            if (s.isDriver)
+                return true;
+
+            bool isMovableNonAuto = seatIndex == 0 && IsMovableNonAutoVehicle(veh);
+            return VehicleCrewSeatPolicy.EvaluateDriverSeatContract(false, seatIndex, isMovableNonAuto);
+        }
+
+        /// <summary>
+        /// Evaluates whether <paramref name="seat"/> on <paramref name="veh"/> is the driver seat,
+        /// falling back to <c>seats[0]</c> for movable non-auto vehicles when <c>isDriver</c> is unset.
+        /// </summary>
+        public static bool IsVehicleDriverSeat(Vehicle veh, Seats seat)
+        {
+            if (ReferenceEquals(seat, null) || seat == null || seat.Pointer == IntPtr.Zero)
+                return false;
+
+            if (seat.isDriver)
+                return true;
+
+            if (ReferenceEquals(veh, null) || veh == null || veh.Pointer == IntPtr.Zero)
+                return false;
+
+            var seats = veh.seats;
+            if (seats == null || seats.Length == 0)
+                return false;
+
+            Seats s0 = seats[0];
+            if (s0 == null || s0.Pointer != seat.Pointer)
+                return false;
+
+            return VehicleCrewSeatPolicy.EvaluateDriverSeatContract(false, 0, IsMovableNonAutoVehicle(veh));
+        }
+
         /// <summary>
         /// Co-op-safe check for whether ANY alive human player (local Host/Client or remote Photon client)
         /// is currently occupying a driver seat of <paramref name="veh"/>.
@@ -5281,7 +5372,7 @@ namespace EasyRed2HumanAI
                     for (int i = 0; i < len; i++)
                     {
                         Seats s = seats[i];
-                        if (s != null && s.isDriver && s.hasUnitSet && IsAnyHumanPlayerSoldier(s.unitSet))
+                        if (s != null && IsDriverSeatIndex(veh, i) && s.hasUnitSet && IsAnyHumanPlayerSoldier(s.unitSet))
                             return true;
                     }
                 }
@@ -6775,9 +6866,10 @@ namespace EasyRed2HumanAI
 
                 bool isDesert = map == Gamemap.TunisiaNorth ||
                                 map == Gamemap.TunisiaSouth ||
-                                map == Gamemap.Nomonhan ||
                                 map == Gamemap.Balaton ||
-                                map == Gamemap.Aberdeen;
+                                mapLower.Contains("nomonhan") ||
+                                mapLower.Contains("khalkhin") ||
+                                mapLower.Contains("aberdeen");
 
                 bool isUrban = map == Gamemap.Stalingrad ||
                                map == Gamemap.Shanghai ||
@@ -7766,7 +7858,7 @@ namespace EasyRed2HumanAI
                                 continue;
 
                             // Exposed open-top / pintle gunner / unbuttoned passenger or dedicated periscope observer seat (non-driver, non-main-gunner)
-                            if (s.showUnitSet || (!s.isDriver && !s.hasTurret && s.HasPeriscope()))
+                            if (s.showUnitSet || (!IsDriverSeatIndex(veh, i) && !s.hasTurret && s.HasPeriscope()))
                             {
                                 hasAliveCommanderOrExposedSpotter = true;
                                 break;
@@ -7873,7 +7965,7 @@ namespace EasyRed2HumanAI
         /// <c>RotateToward</c> (<c>0x18076060C</c>) from forcing <c>pointGunEndTime = Time.time + 1.5f</c>
         /// or twisting <c>lookRotation.leftRight</c> when the soldier is not actively aiming at an enemy.
         /// </summary>
-        public static void RotateBodyWithoutRaisingGun(Soldier soldier, Vector3 flatDir, float deltaTime, float maxDegPerSec = 260f)
+        public static void RotateBodyWithoutRaisingGun(Soldier soldier, Vector3 flatDir, float deltaTime, float maxDegPerSec = 260f, bool unwindTorsoTwist = false)
         {
             SoldierFastHandles h = GetOrCreateSoldierHandles(soldier);
             if (h == null || ReferenceEquals(h.Ref, null) || !IsUnityNativePtrAlive(h.Ptr) || deltaTime <= 0f)
@@ -7900,7 +7992,7 @@ namespace EasyRed2HumanAI
                                     IsUnityNativePtrAlive(h.AiPtr) &&
                                     HasEnemyAndCanFireAtHimFast(ai);
 
-            if (isActivelyAiming)
+            if (isActivelyAiming && !unwindTorsoTwist)
             {
                 s.RotateToward(normDir, clampedDt);
                 return;
@@ -7919,13 +8011,18 @@ namespace EasyRed2HumanAI
 
             s.RotateToward(normDir, clampedDt);
 
-            s.pointGunEndTime = s.isTowardWallTps
-                ? Min(prevPointGunEnd, now)
-                : prevPointGunEnd;
+            if (!isActivelyAiming)
+            {
+                s.pointGunEndTime = s.isTowardWallTps
+                    ? Min(prevPointGunEnd, now)
+                    : prevPointGunEnd;
+            }
 
             if (lookRot != null)
             {
-                lookRot.leftRight = prevLeftRight;
+                lookRot.leftRight = unwindTorsoTwist
+                    ? Mathf.MoveTowards(prevLeftRight, 0f, maxDegPerSec * deltaTime)
+                    : prevLeftRight;
                 lookRot.upDown = prevUpDown;
             }
         }

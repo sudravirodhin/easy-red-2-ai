@@ -21,6 +21,7 @@ namespace EasyRed2HumanAI
         public static ConfigEntry<bool> EnableAdaptiveAiTickScaling;
         public static ConfigEntry<bool> EnableNativeDetours;
         public static ConfigEntry<bool> EnableAutoModCompatibility;
+        public static ConfigEntry<string> CompatYieldOverrides;
         public static ConfigEntry<float> UiScaleMultiplier;
         public static ConfigEntry<KeyCode> MapPickerHotkey;
         public static ConfigEntry<KeyCode> ConfigMenuHotkey;
@@ -92,6 +93,7 @@ namespace EasyRed2HumanAI
         public static ConfigEntry<bool> EnableProactiveEmplacementStaffing;
         public static ConfigEntry<bool> EnableSmartApcDismount;
         public static ConfigEntry<bool> EnableFriendlyVehicleRightOfWay;
+        public static ConfigEntry<bool> EnableFullVehicleTakeover;
         public static ConfigEntry<bool> PreventSmallArmsFireAtTanks;
         public static ConfigEntry<bool> EnablePointBlankMelee;
         public static ConfigEntry<bool> EnableStrategicDoorDiscipline;
@@ -113,6 +115,7 @@ namespace EasyRed2HumanAI
         public static ConfigEntry<bool> EnableBuddyResupply;
         public static ConfigEntry<bool> EnableEmergentWearableScavenge;
         public static ConfigEntry<bool> EnableBuddyCasualtyDragging;
+        public static ConfigEntry<bool> EnableFieldCasualtyStabilization;
         public static ConfigEntry<bool> EnableTacticalRetreatsAndRegroup;
         public static ConfigEntry<bool> EnableSpecialMunitionsAndSappers;
         public static ConfigEntry<bool> EnableEmergentDecisionEngine;
@@ -153,6 +156,7 @@ namespace EasyRed2HumanAI
         public static ConfigEntry<bool> EnableCoopVanillaHqRadioChat;
         public static ConfigEntry<int> OrderNotificationMode;
         public static ConfigEntry<bool> EnableVanillaPvpMode;
+        public static ConfigEntry<float> DeathScreenMaxSeconds;
         private static bool[] _prePvpSnapshot;
 
         public static void Init(ConfigFile config)
@@ -258,6 +262,12 @@ namespace EasyRed2HumanAI
                 "EnableAutoModCompatibility",
                 true,
                 "Auto-Compatibility (Recommended): Automatically detects installed companion & overhaul BepInEx mods at startup, yields overlapping functional subsystems cleanly without touching your saved .cfg preferences, and falls back to HarmonyX only on specific detour targets touched by another mod.");
+
+            CompatYieldOverrides = config.Bind(
+                "0. General",
+                "CompatYieldOverrides",
+                "",
+                "Auto-Compatibility: Comma-separated CompatYieldFlags names overridden back ON by user choice in F6 (persisted across restarts; NativeDetours always remains startup-locked).");
 
             UiScaleMultiplier = config.Bind(
                 "0. General",
@@ -618,6 +628,26 @@ namespace EasyRed2HumanAI
                 "EnableFriendlyVehicleRightOfWay",
                 true,
                 "Friendly Infantry Right-of-Way & Anti-Roadkill: AI tanks and wheeled vehicles yield/brake when friendly soldiers (player or AI) or mechanics are in their driving/reversing corridor, nudge friendly AI infantry to step aside off the tracks/road, and prevent friendly vehicles from roadkilling same-faction soldiers on contact.");
+
+            EnableFullVehicleTakeover = config.Bind(
+                "6. Tactical Self-Preservation & Muzzle Discipline",
+                "EnableFullVehicleTakeover",
+                true,
+                "Full-Vehicle Human Takeover: allows players to enter fully crewed slow/halted (<= 12 km/h) friendly ground vehicles by cleanly displacing the lowest-priority AI seat occupant into a 45s follow/escort role.");
+
+            EnableFieldCasualtyStabilization = config.Bind(
+                "6. Tactical Self-Preservation & Muzzle Discipline",
+                "EnableFieldCasualtyStabilization",
+                true,
+                "Field Casualty Stabilization: allows players and nearby AI squadmates to stabilize a downed friendly's bleeding once (+45s bleed-out grace) using a bandage (casualty's own first-aid packet first, then helper's) until a medic reaches them.");
+
+            DeathScreenMaxSeconds = config.Bind(
+                "8. Ballistics & Immersion",
+                "DeathScreenMaxSeconds",
+                3.0f,
+                new ConfigDescription(
+                    "Player QoL: Caps how long the vanilla death screen lingers before squad respawn (0.0 = Vanilla uncapped, default 3.0s; respects Lights-Out Death mod when installed).",
+                    new AcceptableValueRange<float>(0.0f, 15.0f)));
 
             PreventSmallArmsFireAtTanks = config.Bind(
                 "6. Tactical Self-Preservation & Muzzle Discipline",

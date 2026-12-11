@@ -1,7 +1,11 @@
 tools/er2_cache/
+tools/er2_cache_stable/
+tools/er2_cache_beta/
 tools/bepinex/
 tools/roslyn/
 tools/bench/bench_instance/
+tools/gen_interop/*.dll
+tools/bench/EasyRed2BenchRunner.dll
 backups/
 build/
 releases/
@@ -9,3 +13,13 @@ scratch/
 docs/marketing/renders/
 NOTES.md
 CHANGELOG.md
+*.log
+*.dmp
+*.zip
+*.rar
+*.bin
+tools/__pycache__/
+docs/ai-disassembly-reference.md
+docs/stance-and-bipod-disasm.txt
+docs/images/
+docs/marketing/raw/

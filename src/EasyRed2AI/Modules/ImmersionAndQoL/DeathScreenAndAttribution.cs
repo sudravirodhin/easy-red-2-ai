@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using HarmonyLib;
 using Il2CppInterop.Runtime;
+using Il2CppInterop.Runtime.InteropTypes;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -25,7 +26,7 @@ namespace EasyRed2HumanAI
             public bool IsFallbackGuess;
         }
 
-        private const byte DeathAttributionPhotonEventCode = 197;
+        private const byte DeathAttributionPhotonEventCode = CoopProtocol.DeathAttributionEventCode;
         private static readonly Dictionary<IntPtr, DamageAttribution> _lastDamageByVictim = new Dictionary<IntPtr, DamageAttribution>(32);
         private static readonly Dictionary<int, DamageAttribution> _pendingRemoteDeathByViewId = new Dictionary<int, DamageAttribution>(16);
         private static readonly Dictionary<IntPtr, float> _lastRemoteAttrSendTimeByPtr = new Dictionary<IntPtr, float>(16);
@@ -1214,6 +1215,12 @@ namespace EasyRed2HumanAI
                     if (__0.Code == CoopVehicleOrderPhotonEventCode)
                     {
                         HandleCoopVehicleOrderPhotonEvent(__0);
+                        return;
+                    }
+
+                    if (__0.Code == CoopProtocol.FieldStabilizationEventCode)
+                    {
+                        HandleRemoteFieldStabilizationPhotonEvent(__0);
                         return;
                     }
 
@@ -2783,6 +2790,54 @@ namespace EasyRed2HumanAI
             }
         }
 
+        [HarmonyPatch]
+        public static class DeathPanel_RespawnAfterMoveNext_Patch
+        {
+            private static Type _stateType;
+            private static PropertyInfo _propState;
+            private static PropertyInfo _propSec;
+
+            [HarmonyTargetMethod]
+            public static MethodBase TargetMethod()
+            {
+                MethodInfo m = AiCore.ResolveCoroutineMoveNext(typeof(DeathPanel), "_RespawnAfter_d__", out _stateType);
+                if (m == null || _stateType == null)
+                    return null;
+                _propState = _stateType.GetProperty("__1__state", BindingFlags.Public | BindingFlags.Instance);
+                _propSec = _stateType.GetProperty("sec", BindingFlags.Public | BindingFlags.Instance);
+                return (_propState != null && _propSec != null) ? m : null;
+            }
+
+            public static void Prefix(Il2CppObjectBase __instance)
+            {
+                try
+                {
+                    if (!VisionConfig.EnableMod.Value ||
+                        VisionConfig.DeathScreenMaxSeconds == null ||
+                        __instance == null ||
+                        __instance.Pointer == IntPtr.Zero ||
+                        _propState == null ||
+                        _propSec == null)
+                    {
+                        return;
+                    }
+
+                    float maxSec = VisionConfig.DeathScreenMaxSeconds.Value;
+                    if (maxSec <= 0.05f || ModCompat.IsDeathScreenEffectActive())
+                        return;
+
+                    int curState = (int)_propState.GetValue(__instance);
+                    if (curState != 0)
+                        return;
+
+                    float curSec = (float)_propSec.GetValue(__instance);
+                    if (curSec > maxSec)
+                        _propSec.SetValue(__instance, maxSec);
+                }
+                catch { }
+            }
+        }
+
         private static void ActivateInstantDeathPanel(DeathPanel dp, IntPtr victimPtr)
         {
             if (dp == null)
@@ -2923,7 +2978,7 @@ namespace EasyRed2HumanAI
                 lightsOutActive = ModCompat.IsDeathScreenEffectActive();
             }
 
-            if (respawnOpen)
+            if (respawnOpen || selectingSquad)
             {
                 ActiveDeathAttributionExpireTime = 0f;
                 FinishInstantDeathPanel(dp);
@@ -2965,7 +3020,10 @@ namespace EasyRed2HumanAI
                 _deathPanelSawLightsOut = false;
             }
 
-            if (elapsed < 8.5f)
+            float maxHoldSec = (VisionConfig.DeathScreenMaxSeconds != null && VisionConfig.DeathScreenMaxSeconds.Value > 0.05f)
+                ? Mathf.Min(8.5f, VisionConfig.DeathScreenMaxSeconds.Value + 1.5f)
+                : 8.5f;
+            if (elapsed < maxHoldSec)
             {
                 // Hold readable obituary smoothly until RespawnPanel actually opens and unlocks the cursor.
                 _deathPanelHoldUntilUnscaledTime = Mathf.Max(_deathPanelHoldUntilUnscaledTime, now + 0.5f);

@@ -46,38 +46,14 @@ namespace EasyRed2HumanAI
 
             internal static bool InstallNativeDetour()
             {
-                if (_nativeDetour != null && _origGetIsMoveTime != null)
-                    return true;
-                try
-                {
-                    if (!OperatingSystem.IsWindows() || IntPtr.Size != 8)
-                        return false;
-
-                    RuntimeHelpers.RunClassConstructor(typeof(SoldierAI).TypeHandle);
-                    FieldInfo fi = typeof(SoldierAI).GetField(
-                        "NativeMethodInfoPtr_get_IsMoveTime_Private_get_Boolean_0",
-                        BindingFlags.NonPublic | BindingFlags.Static);
-                    IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
-                    if (methodInfoPtr == IntPtr.Zero)
-                    {
-                        IntPtr cls = Il2CppClassPointerStore<SoldierAI>.NativeClassPtr;
-                        if (cls != IntPtr.Zero)
-                            methodInfoPtr = IL2CPP.GetIl2CppMethod(cls, false, "get_IsMoveTime", "System.Boolean");
-                    }
-                    if (methodInfoPtr == IntPtr.Zero)
-                        return false;
-                    IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
-                    if (!AiCore.IsNativeDetourSafeToInstall(fnPtr))
-                        return false;
-
-                    _nativeDetourDelegate = NativeGetIsMoveTimeDetour;
-                    _nativeDetour = INativeDetour.CreateAndApply(fnPtr, _nativeDetourDelegate, out _origGetIsMoveTime);
-                    return _nativeDetour != null && _origGetIsMoveTime != null;
-                }
-                catch
-                {
-                    return false;
-                }
+                return NativeDetourHelper.TryInstall<SoldierAI, NativeGetIsMoveTimeDelegate>(
+                    "NativeMethodInfoPtr_get_IsMoveTime_Private_get_Boolean_0",
+                    "get_IsMoveTime",
+                    "System.Boolean",
+                    NativeGetIsMoveTimeDetour,
+                    ref _nativeDetour,
+                    ref _nativeDetourDelegate,
+                    ref _origGetIsMoveTime);
             }
 
             private static byte NativeGetIsMoveTimeDetour(IntPtr selfPtr, IntPtr methodInfo)
@@ -956,38 +932,14 @@ namespace EasyRed2HumanAI
 
             internal static bool InstallNativeDetour()
             {
-                if (_nativeDetour != null && _origUpdateMoveDirection != null)
-                    return true;
-                try
-                {
-                    if (!OperatingSystem.IsWindows() || IntPtr.Size != 8)
-                        return false;
-
-                    RuntimeHelpers.RunClassConstructor(typeof(SoldierAI).TypeHandle);
-                    FieldInfo fi = typeof(SoldierAI).GetField(
-                        "NativeMethodInfoPtr_UpdateMoveDirection_Private_Void_0",
-                        BindingFlags.NonPublic | BindingFlags.Static);
-                    IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
-                    if (methodInfoPtr == IntPtr.Zero)
-                    {
-                        IntPtr cls = Il2CppClassPointerStore<SoldierAI>.NativeClassPtr;
-                        if (cls != IntPtr.Zero)
-                            methodInfoPtr = IL2CPP.GetIl2CppMethod(cls, false, "UpdateMoveDirection", "System.Void");
-                    }
-                    if (methodInfoPtr == IntPtr.Zero)
-                        return false;
-                    IntPtr fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
-                    if (!AiCore.IsNativeDetourSafeToInstall(fnPtr))
-                        return false;
-
-                    _nativeDetourDelegate = NativeUpdateMoveDirectionDetour;
-                    _nativeDetour = INativeDetour.CreateAndApply(fnPtr, _nativeDetourDelegate, out _origUpdateMoveDirection);
-                    return _nativeDetour != null && _origUpdateMoveDirection != null;
-                }
-                catch
-                {
-                    return false;
-                }
+                return NativeDetourHelper.TryInstall<SoldierAI, NativeUpdateMoveDirectionDelegate>(
+                    "NativeMethodInfoPtr_UpdateMoveDirection_Private_Void_0",
+                    "UpdateMoveDirection",
+                    "System.Void",
+                    NativeUpdateMoveDirectionDetour,
+                    ref _nativeDetour,
+                    ref _nativeDetourDelegate,
+                    ref _origUpdateMoveDirection);
             }
 
             private static void NativeUpdateMoveDirectionDetour(IntPtr selfPtr, IntPtr methodInfo)
@@ -1889,13 +1841,10 @@ namespace EasyRed2HumanAI
 
         internal static bool ShouldRejectAntiClipVerticalPop(Vector3 prevPos, Vector3 newPos)
         {
-            float dy = newPos.y - prevPos.y;
-            if (dy > 0.38f || dy < -0.55f)
-                return true;
-
-            float dx = newPos.x - prevPos.x;
-            float dz = newPos.z - prevPos.z;
-            return (dx * dx + dz * dz) > (0.28f * 0.28f);
+            return Logic.AntiClipPolicy.ShouldRejectAntiClipPop(
+                newPos.x - prevPos.x,
+                newPos.y - prevPos.y,
+                newPos.z - prevPos.z);
         }
 
         private static bool TryAntiClipValidatedSidestep(
@@ -1904,8 +1853,15 @@ namespace EasyRed2HumanAI
             float maxFlatDist,
             float maxStepDeltaY,
             float probeStepDist,
-            float moveDuration)
+            float moveDuration,
+            Vector3 awayBiasDir = default)
         {
+            bool hasBias = awayBiasDir.sqrMagnitude > 0.01f;
+            Vector3 biasNorm = hasBias ? new Vector3(awayBiasDir.x, 0f, awayBiasDir.z).normalized : Vector3.zero;
+            bool hasBest = false;
+            float bestScore = float.MinValue;
+            Vector3 bestStep = Vector3.zero;
+
             for (int i = 0; i < AntiClipProbeDirs.Length; i++)
             {
                 Vector3 d = AntiClipProbeDirs[i];
@@ -1917,9 +1873,27 @@ namespace EasyRed2HumanAI
                         maxFlatDist: maxFlatDist,
                         maxStepDeltaY: maxStepDeltaY))
                 {
-                    ai.MoveDirectlyToward(safeStep, moveDuration);
-                    return true;
+                    if (!hasBias)
+                    {
+                        ai.MoveDirectlyToward(safeStep, moveDuration);
+                        return true;
+                    }
+
+                    float dot = d.x * biasNorm.x + d.z * biasNorm.z;
+                    float score = Logic.AntiClipPolicy.ScoreAntiClipProbeDirection(dot, probeStepDist);
+                    if (score > bestScore)
+                    {
+                        bestScore = score;
+                        bestStep = safeStep;
+                        hasBest = true;
+                    }
                 }
+            }
+
+            if (hasBest)
+            {
+                ai.MoveDirectlyToward(bestStep, moveDuration);
+                return true;
             }
             return false;
         }
@@ -2006,11 +1980,17 @@ namespace EasyRed2HumanAI
                         if (__state.PrevMoveDest.sqrMagnitude > 0.01f)
                             __instance.MoveDestination = __state.PrevMoveDest;
 
-                        if (TryAntiClipValidatedSidestep(__instance, myPos, 1.8f, 0.55f, 1.6f, 0.75f))
-                            return;
+                        float nowClip = AiCore.FastTime;
+                        if (Logic.AntiClipPolicy.ShouldAllowAntiClipRecovery(nowClip, h.LastAntiClipRecoveryTime, s.IsOnCover()))
+                        {
+                            h.LastAntiClipRecoveryTime = nowClip;
+                            Vector3 biasDir = h.Tr.forward;
+                            if (TryAntiClipValidatedSidestep(__instance, myPos, 1.8f, 0.55f, 1.6f, 0.75f, -biasDir))
+                                return;
 
-                        AiCore.ResetBotPathLockout(__instance);
-                        __instance.UpdatePath();
+                            AiCore.ResetBotPathLockout(__instance);
+                            __instance.UpdatePath();
+                        }
                         return;
                     }
 
@@ -2020,13 +2000,17 @@ namespace EasyRed2HumanAI
                         Vector3 curPos = h.Tr.position;
                         if (ShouldRejectAntiClipVerticalPop(__state.PrevPos, curPos))
                         {
+                            Vector3 awayHint = __state.PrevPos - curPos;
+                            awayHint.y = 0f;
                             h.Tr.position = __state.PrevPos;
                             s.currentVelocity = AiCore.VecZero;
 
                             float now = AiCore.FastTime;
-                            if (!s.IsOnCover() && (AiCore.IsMovingFast(h, __instance, now) || AiCore.HasPathFast(__instance)))
+                            if (Logic.AntiClipPolicy.ShouldAllowAntiClipRecovery(now, h.LastAntiClipRecoveryTime, s.IsOnCover()) &&
+                                (AiCore.IsMovingFast(h, __instance, now) || AiCore.HasPathFast(__instance)))
                             {
-                                if (!TryAntiClipValidatedSidestep(__instance, __state.PrevPos, 1.35f, 0.38f, 1.25f, 0.55f))
+                                h.LastAntiClipRecoveryTime = now;
+                                if (!TryAntiClipValidatedSidestep(__instance, __state.PrevPos, 1.35f, 0.38f, 1.25f, 0.55f, awayHint))
                                 {
                                     AiCore.ResetBotPathLockout(__instance);
                                     __instance.UpdatePath();

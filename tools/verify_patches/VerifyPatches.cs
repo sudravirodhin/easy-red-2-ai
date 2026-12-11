@@ -441,6 +441,8 @@ internal static class VerifyPatches
                 return 1;
             if (VerifyStaticCodeSafety(workspaceDir) > 0)
                 return 1;
+            if (VerifyArchitecturalContracts(modAsm, workspaceDir, modDll) > 0)
+                return 1;
 
             try
             {
@@ -1576,6 +1578,591 @@ internal static class VerifyPatches
 
         Console.WriteLine($"  -> Verified {dictCount} static IntPtr dictionaries & {setCount} sets (0 leaks), {checkedBotRpcCalls} Co-op bot-RPC call sites (0 unthrottled) & 0 IL2CPP footguns");
         return 0;
+    }
+
+    private static string StripCSharpCommentsAndStrings(string line, ref bool inBlockComment, ref bool inVerbatimString)
+    {
+        var sb = new System.Text.StringBuilder(line.Length);
+        bool inStr = false;
+        bool inChar = false;
+        bool escape = false;
+        int n = line.Length;
+
+        for (int i = 0; i < n; i++)
+        {
+            char c = line[i];
+            char next = i + 1 < n ? line[i + 1] : '\0';
+
+            if (inBlockComment)
+            {
+                if (c == '*' && next == '/')
+                {
+                    inBlockComment = false;
+                    i++;
+                }
+                continue;
+            }
+
+            if (inVerbatimString)
+            {
+                if (c == '"' && next == '"')
+                {
+                    i++;
+                    continue;
+                }
+                if (c == '"')
+                {
+                    inVerbatimString = false;
+                    sb.Append('"');
+                }
+                else
+                {
+                    sb.Append(' ');
+                }
+                continue;
+            }
+
+            if (inStr)
+            {
+                if (escape)
+                {
+                    escape = false;
+                }
+                else if (c == '\\')
+                {
+                    escape = true;
+                }
+                else if (c == '"')
+                {
+                    inStr = false;
+                    sb.Append('"');
+                    continue;
+                }
+                sb.Append(' ');
+                continue;
+            }
+
+            if (inChar)
+            {
+                if (escape)
+                {
+                    escape = false;
+                }
+                else if (c == '\\')
+                {
+                    escape = true;
+                }
+                else if (c == '\'')
+                {
+                    inChar = false;
+                    sb.Append('\'');
+                    continue;
+                }
+                sb.Append(' ');
+                continue;
+            }
+
+            if (c == '/' && next == '/')
+                break;
+
+            if (c == '/' && next == '*')
+            {
+                inBlockComment = true;
+                i++;
+                continue;
+            }
+
+            if (c == '@' && next == '"')
+            {
+                inVerbatimString = true;
+                sb.Append('"');
+                i++;
+                continue;
+            }
+
+            if (c == '"')
+            {
+                inStr = true;
+                sb.Append('"');
+                continue;
+            }
+
+            if (c == '\'')
+            {
+                inChar = true;
+                sb.Append('\'');
+                continue;
+            }
+
+            sb.Append(c);
+        }
+
+        return sb.ToString();
+    }
+
+    private static int CountNewlinesBefore(string s, int index)
+    {
+        int line = 1;
+        int lim = Math.Min(index, s.Length);
+        for (int i = 0; i < lim; i++)
+        {
+            if (s[i] == '\n')
+                line++;
+        }
+        return line;
+    }
+
+    private static string ExtractClassBodyFromStripped(string codeNoStrings, string className)
+    {
+        int searchPos = 0;
+        while (searchPos < codeNoStrings.Length)
+        {
+            int cIdx = codeNoStrings.IndexOf("class", searchPos, StringComparison.Ordinal);
+            if (cIdx < 0)
+                return null;
+
+            bool leftOk = cIdx == 0 || !IsIdentChar(codeNoStrings[cIdx - 1]);
+            int afterClass = cIdx + "class".Length;
+            bool rightWs = afterClass < codeNoStrings.Length && char.IsWhiteSpace(codeNoStrings[afterClass]);
+            if (leftOk && rightWs)
+            {
+                int p = afterClass;
+                while (p < codeNoStrings.Length && char.IsWhiteSpace(codeNoStrings[p]))
+                    p++;
+
+                if (p + className.Length <= codeNoStrings.Length &&
+                    string.CompareOrdinal(codeNoStrings, p, className, 0, className.Length) == 0)
+                {
+                    int afterName = p + className.Length;
+                    if (afterName >= codeNoStrings.Length || !IsIdentChar(codeNoStrings[afterName]))
+                    {
+                        int bracePos = afterName;
+                        while (bracePos < codeNoStrings.Length && codeNoStrings[bracePos] != '{' && codeNoStrings[bracePos] != ';')
+                            bracePos++;
+
+                        if (bracePos < codeNoStrings.Length && codeNoStrings[bracePos] == '{')
+                        {
+                            int depth = 1;
+                            int scan = bracePos + 1;
+                            while (scan < codeNoStrings.Length && depth > 0)
+                            {
+                                char ch = codeNoStrings[scan];
+                                if (ch == '{') depth++;
+                                else if (ch == '}') depth--;
+                                scan++;
+                            }
+                            if (depth == 0)
+                                return codeNoStrings.Substring(bracePos, scan - bracePos);
+                        }
+                    }
+                }
+            }
+
+            searchPos = cIdx + 1;
+        }
+        return null;
+    }
+
+    private static int VerifyArchitecturalContracts(Assembly modAsm, string workspaceDir, string modDll)
+    {
+        string srcRoot = Path.Combine(workspaceDir, @"src\EasyRed2AI");
+        if (!Directory.Exists(srcRoot))
+            return 0;
+
+        string[] files = Directory.GetFiles(srcRoot, "*.cs", SearchOption.AllDirectories)
+            .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+        int errors = 0;
+        int logicFileCount = 0;
+        int driverLeakCount = 0;
+        string[] bannedLogicTokens = { "UnityEngine", "Il2Cpp", "HarmonyLib", "BepInEx", "Photon" };
+        var fileCodeNoStrings = new List<(string RelPath, string FullCode)>(files.Length);
+
+        foreach (string filePath in files)
+        {
+            string relPath = Path.GetRelativePath(workspaceDir, filePath).Replace('\\', '/');
+            string[] lines = File.ReadAllLines(filePath);
+            bool inBlockCommentForLogic = false;
+            bool inBlockComment = false;
+            bool inVerbatimString = false;
+            var fullCodeSb = new System.Text.StringBuilder(lines.Length * 40);
+
+            bool isLogicFile = relPath.StartsWith("src/EasyRed2AI/Logic/", StringComparison.OrdinalIgnoreCase);
+            bool isAiCoreFile = relPath.Equals("src/EasyRed2AI/Core/AiCore.cs", StringComparison.OrdinalIgnoreCase);
+            bool checkDriverContract = !isAiCoreFile;
+            if (isLogicFile)
+                logicFileCount++;
+
+            for (int li = 0; li < lines.Length; li++)
+            {
+                if (isLogicFile)
+                {
+                    string logicCode = StripCSharpCommentsPreservingStrings(lines[li], ref inBlockCommentForLogic);
+                    if (!string.IsNullOrWhiteSpace(logicCode))
+                    {
+                        foreach (string banned in bannedLogicTokens)
+                        {
+                            if (logicCode.Contains(banned, StringComparison.Ordinal))
+                            {
+                                Console.Error.WriteLine($"  [LOGIC CORE ERROR] {relPath}:{li + 1} references engine/modding token '{banned}'; Logic/ must remain pure C#.");
+                                errors++;
+                            }
+                        }
+                    }
+                }
+
+                string codeNoStr = StripCSharpCommentsAndStrings(lines[li], ref inBlockComment, ref inVerbatimString);
+                fullCodeSb.Append(codeNoStr).Append('\n');
+
+                if (checkDriverContract && !string.IsNullOrWhiteSpace(codeNoStr))
+                {
+                    int idx = 0;
+                    while ((idx = codeNoStr.IndexOf(".isDriver", idx, StringComparison.Ordinal)) >= 0)
+                    {
+                        int after = idx + ".isDriver".Length;
+                        if (after >= codeNoStr.Length || !IsIdentChar(codeNoStr[after]))
+                        {
+                            Console.Error.WriteLine($"  [DRIVER SEAT CONTRACT ERROR] {relPath}:{li + 1} reads raw '.isDriver' outside AiCore; use AiCore.IsDriverSeatIndex / AiCore.IsVehicleDriverSeat.");
+                            driverLeakCount++;
+                            errors++;
+                            break;
+                        }
+                        idx = after;
+                    }
+
+                    // 2b. Faction comparison contract outside AiCore.cs
+                    int fIdx = 0;
+                    while ((fIdx = codeNoStr.IndexOf(".faction", fIdx, StringComparison.Ordinal)) >= 0)
+                    {
+                        int after = fIdx + ".faction".Length;
+                        if (after >= codeNoStr.Length || !IsIdentChar(codeNoStr[after]))
+                        {
+                            int p = after;
+                            while (p < codeNoStr.Length && char.IsWhiteSpace(codeNoStr[p])) p++;
+                            if (p + 1 < codeNoStr.Length &&
+                                ((codeNoStr[p] == '=' && codeNoStr[p + 1] == '=') ||
+                                 (codeNoStr[p] == '!' && codeNoStr[p + 1] == '=')))
+                            {
+                                Console.Error.WriteLine($"  [FACTION CONTRACT ERROR] {relPath}:{li + 1} compares raw '.faction' outside AiCore; use AiCore.AreSameSideFactions / AiCore.IsNeutralFaction.");
+                                errors++;
+                                break;
+                            }
+                        }
+                        fIdx = after;
+                    }
+                }
+            }
+
+            fileCodeNoStrings.Add((relPath, fullCodeSb.ToString()));
+        }
+
+        // 3. CoopProtocol single-registry & uniqueness + anti-hardcode scan
+        int coopCodeCount = 0;
+        Type coopProtocolType = modAsm.GetType("EasyRed2HumanAI.CoopProtocol");
+        if (coopProtocolType == null)
+        {
+            Console.Error.WriteLine("  [COOP PROTOCOL ERROR] Missing EasyRed2HumanAI.CoopProtocol type.");
+            errors++;
+        }
+        else
+        {
+            var seenCodes = new Dictionary<byte, string>();
+            foreach (FieldInfo f in coopProtocolType.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static))
+            {
+                if (!f.IsLiteral || f.FieldType != typeof(byte))
+                    continue;
+
+                byte codeVal = (byte)f.GetRawConstantValue();
+                coopCodeCount++;
+                if (codeVal < 1 || codeVal > 199)
+                {
+                    Console.Error.WriteLine($"  [COOP PROTOCOL ERROR] CoopProtocol.{f.Name} = {codeVal} is outside Photon PUN custom event range [1, 199].");
+                    errors++;
+                }
+                if (seenCodes.TryGetValue(codeVal, out string existingName))
+                {
+                    Console.Error.WriteLine($"  [COOP PROTOCOL ERROR] CoopProtocol duplicate event code {codeVal} on '{f.Name}' and '{existingName}'.");
+                    errors++;
+                }
+                else
+                {
+                    seenCodes[codeVal] = f.Name;
+                }
+            }
+
+            if (coopCodeCount < 3)
+            {
+                Console.Error.WriteLine($"  [COOP PROTOCOL ERROR] Expected at least 3 literal byte event codes in CoopProtocol, found {coopCodeCount}.");
+                errors++;
+            }
+        }
+
+        foreach (var fileEntry in fileCodeNoStrings)
+        {
+            if (fileEntry.RelPath.Equals("src/EasyRed2AI/Core/BattleContracts.cs", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            string s = fileEntry.FullCode;
+            int idx = 0;
+            while ((idx = s.IndexOf("PhotonEventCode", idx, StringComparison.Ordinal)) >= 0)
+            {
+                int p = idx + "PhotonEventCode".Length;
+                while (p < s.Length && char.IsWhiteSpace(s[p])) p++;
+                if (p < s.Length && s[p] == '=' && (p + 1 >= s.Length || s[p + 1] != '='))
+                {
+                    p++;
+                    while (p < s.Length && char.IsWhiteSpace(s[p])) p++;
+                    if (p < s.Length && s[p] >= '0' && s[p] <= '9')
+                    {
+                        int lineNo = CountNewlinesBefore(s, idx);
+                        Console.Error.WriteLine($"  [COOP PROTOCOL ERROR] {fileEntry.RelPath}:{lineNo} hardcodes numeric PhotonEventCode literal; reference CoopProtocol.* instead.");
+                        errors++;
+                    }
+                }
+                idx += "PhotonEventCode".Length;
+            }
+
+            idx = 0;
+            while ((idx = s.IndexOf("RaiseEvent", idx, StringComparison.Ordinal)) >= 0)
+            {
+                bool leftOk = idx == 0 || !IsIdentChar(s[idx - 1]);
+                int p = idx + "RaiseEvent".Length;
+                if (leftOk)
+                {
+                    while (p < s.Length && char.IsWhiteSpace(s[p])) p++;
+                    if (p < s.Length && s[p] == '(')
+                    {
+                        p++;
+                        while (p < s.Length && char.IsWhiteSpace(s[p])) p++;
+                        if (p < s.Length && s[p] >= '0' && s[p] <= '9')
+                        {
+                            int lineNo = CountNewlinesBefore(s, idx);
+                            Console.Error.WriteLine($"  [COOP PROTOCOL ERROR] {fileEntry.RelPath}:{lineNo} passes numeric literal directly to RaiseEvent(...); use CoopProtocol.* constant.");
+                            errors++;
+                        }
+                    }
+                }
+                idx = p > idx ? p : idx + 1;
+            }
+        }
+
+        // 4. [CompatDomain] gate enforcement
+        int compatDomainCount = 0;
+        foreach (Type t in modAsm.GetTypes())
+        {
+            CustomAttributeData compatAttr = null;
+            foreach (CustomAttributeData a in t.GetCustomAttributesData())
+            {
+                if (a.AttributeType.Name == "CompatDomainAttribute")
+                {
+                    compatAttr = a;
+                    break;
+                }
+            }
+            if (compatAttr == null)
+                continue;
+
+            compatDomainCount++;
+            if (compatAttr.ConstructorArguments.Count != 1)
+            {
+                Console.Error.WriteLine($"  [COMPAT CONTRACT ERROR] {t.FullName} has invalid [CompatDomain] constructor arguments.");
+                errors++;
+                continue;
+            }
+
+            CustomAttributeTypedArgument arg = compatAttr.ConstructorArguments[0];
+            string flagName = Enum.GetName(arg.ArgumentType, arg.Value);
+            if (string.IsNullOrEmpty(flagName))
+            {
+                Console.Error.WriteLine($"  [COMPAT CONTRACT ERROR] {t.FullName} [CompatDomain] must specify a single named CompatYieldFlags member.");
+                errors++;
+                continue;
+            }
+
+            string classBody = null;
+            string matchedRelPath = null;
+            foreach (var fileEntry in fileCodeNoStrings)
+            {
+                string body = ExtractClassBodyFromStripped(fileEntry.FullCode, t.Name);
+                if (body != null)
+                {
+                    classBody = body;
+                    matchedRelPath = fileEntry.RelPath;
+                    break;
+                }
+            }
+
+            if (classBody == null)
+            {
+                Console.Error.WriteLine($"  [COMPAT CONTRACT ERROR] Could not locate source class body for [CompatDomain] type '{t.Name}'.");
+                errors++;
+                continue;
+            }
+
+            bool hasFlagRef = classBody.Contains("CompatYieldFlags." + flagName, StringComparison.Ordinal);
+            bool hasCompatCall = classBody.Contains("ModCompat.IsEnabled(", StringComparison.Ordinal) ||
+                                 classBody.Contains("ModCompat.IsYielded(", StringComparison.Ordinal);
+            if (!hasFlagRef || !hasCompatCall)
+            {
+                Console.Error.WriteLine($"  [COMPAT CONTRACT ERROR] {matchedRelPath} ({t.Name}) declares [CompatDomain(CompatYieldFlags.{flagName})] without checking ModCompat.IsEnabled/IsYielded(..., CompatYieldFlags.{flagName}).");
+                errors++;
+            }
+        }
+
+        // 5. Cross-branch Enum Drift Guard (stable_interop vs beta_interop)
+        string stableDllPath = Path.Combine(workspaceDir, @"tools\bepinex\stable_interop\Assembly-CSharp.dll");
+        string betaDllPath = Path.Combine(workspaceDir, @"tools\bepinex\beta_interop\Assembly-CSharp.dll");
+        int checkedEnumCount = 0;
+        if (File.Exists(stableDllPath) && File.Exists(betaDllPath))
+        {
+            var stableEnums = ReadEnumDefinitionsFromAssembly(stableDllPath);
+            var betaEnums = ReadEnumDefinitionsFromAssembly(betaDllPath);
+
+            var referencedAsmCSharpEnums = new HashSet<string>(StringComparer.Ordinal);
+            using (FileStream mFs = File.OpenRead(modDll))
+            using (var mPe = new PEReader(mFs))
+            {
+                MetadataReader mMr = mPe.GetMetadataReader();
+                foreach (TypeReferenceHandle trh in mMr.TypeReferences)
+                {
+                    string fName = ResolveTypeReferenceFullName(mMr, trh, out string asmName);
+                    if (string.Equals(asmName, "Assembly-CSharp", StringComparison.Ordinal) &&
+                        stableEnums.ContainsKey(fName))
+                    {
+                        referencedAsmCSharpEnums.Add(fName);
+                    }
+                }
+            }
+
+            foreach (string enumFullName in referencedAsmCSharpEnums)
+            {
+                checkedEnumCount++;
+                var stMembers = stableEnums[enumFullName];
+                if (!betaEnums.TryGetValue(enumFullName, out var btMembers))
+                    continue;
+
+                string shortEnumName = enumFullName;
+                int plusIdx = shortEnumName.LastIndexOf('+');
+                if (plusIdx >= 0)
+                    shortEnumName = shortEnumName.Substring(plusIdx + 1);
+                int dotIdx = shortEnumName.LastIndexOf('.');
+                if (dotIdx >= 0)
+                    shortEnumName = shortEnumName.Substring(dotIdx + 1);
+
+                foreach (var kv in stMembers)
+                {
+                    bool removed = !btMembers.TryGetValue(kv.Key, out long betaVal);
+                    bool shifted = !removed && betaVal != kv.Value;
+                    if (!removed && !shifted)
+                        continue;
+
+                    string needle = shortEnumName + "." + kv.Key;
+                    foreach (var fileEntry in fileCodeNoStrings)
+                    {
+                        int hitIdx = 0;
+                        while ((hitIdx = fileEntry.FullCode.IndexOf(needle, hitIdx, StringComparison.Ordinal)) >= 0)
+                        {
+                            bool leftOk = hitIdx == 0 || !IsIdentChar(fileEntry.FullCode[hitIdx - 1]);
+                            int after = hitIdx + needle.Length;
+                            bool rightOk = after >= fileEntry.FullCode.Length || !IsIdentChar(fileEntry.FullCode[after]);
+                            if (leftOk && rightOk)
+                            {
+                                int lineNo = CountNewlinesBefore(fileEntry.FullCode, hitIdx);
+                                string detail = removed ? "removed in beta" : $"value shifted stable={kv.Value} -> beta={betaVal}";
+                                Console.Error.WriteLine($"  [ENUM DRIFT ERROR] {fileEntry.RelPath}:{lineNo} references '{needle}' ({detail}); use name-based matching instead.");
+                                errors++;
+                            }
+                            hitIdx = after;
+                        }
+                    }
+                }
+            }
+        }
+
+        if (errors > 0)
+            return errors;
+
+        Console.WriteLine($"  -> Verified architectural contracts: {logicFileCount} pure Logic file(s), {driverLeakCount} raw .isDriver leaks, {coopCodeCount} unique CoopProtocol event code(s), {compatDomainCount} [CompatDomain] patch(es), {checkedEnumCount} cross-branch enum(s)");
+        return 0;
+    }
+
+    private static string ResolveTypeReferenceFullName(MetadataReader reader, TypeReferenceHandle handle, out string asmName)
+    {
+        var parts = new Stack<string>();
+        TypeReference tr = reader.GetTypeReference(handle);
+        parts.Push(reader.GetString(tr.Name));
+        string ns = reader.GetString(tr.Namespace);
+        EntityHandle scope = tr.ResolutionScope;
+
+        while (scope.Kind == HandleKind.TypeReference)
+        {
+            TypeReference parentTr = reader.GetTypeReference((TypeReferenceHandle)scope);
+            parts.Push(reader.GetString(parentTr.Name));
+            ns = reader.GetString(parentTr.Namespace);
+            scope = parentTr.ResolutionScope;
+        }
+
+        asmName = "";
+        if (scope.Kind == HandleKind.AssemblyReference)
+        {
+            AssemblyReference asmRef = reader.GetAssemblyReference((AssemblyReferenceHandle)scope);
+            asmName = reader.GetString(asmRef.Name);
+        }
+
+        string joined = string.Join("+", parts);
+        return string.IsNullOrEmpty(ns) ? joined : ns + "." + joined;
+    }
+
+    private static Dictionary<string, Dictionary<string, long>> ReadEnumDefinitionsFromAssembly(string dllPath)
+    {
+        var result = new Dictionary<string, Dictionary<string, long>>(StringComparer.Ordinal);
+        using FileStream fs = File.OpenRead(dllPath);
+        using var pe = new PEReader(fs);
+        MetadataReader mr = pe.GetMetadataReader();
+
+        foreach (TypeDefinitionHandle tdh in mr.TypeDefinitions)
+        {
+            TypeDefinition td = mr.GetTypeDefinition(tdh);
+            if (td.BaseType.Kind != HandleKind.TypeReference)
+                continue;
+
+            string baseName = ResolveTypeReferenceFullName(mr, (TypeReferenceHandle)td.BaseType, out _);
+            if (!string.Equals(baseName, "System.Enum", StringComparison.Ordinal))
+                continue;
+
+            string fullName = BuildTypeDefFullName(mr, td);
+            var members = new Dictionary<string, long>(StringComparer.Ordinal);
+            foreach (FieldDefinitionHandle fdh in td.GetFields())
+            {
+                FieldDefinition fd = mr.GetFieldDefinition(fdh);
+                if ((fd.Attributes & (FieldAttributes.Static | FieldAttributes.Literal)) != (FieldAttributes.Static | FieldAttributes.Literal))
+                    continue;
+
+                ConstantHandle ch = fd.GetDefaultValue();
+                if (ch.IsNil)
+                    continue;
+
+                Constant c = mr.GetConstant(ch);
+                BlobReader br = mr.GetBlobReader(c.Value);
+                long val = c.TypeCode switch
+                {
+                    ConstantTypeCode.SByte => br.ReadSByte(),
+                    ConstantTypeCode.Byte => br.ReadByte(),
+                    ConstantTypeCode.Int16 => br.ReadInt16(),
+                    ConstantTypeCode.UInt16 => br.ReadUInt16(),
+                    ConstantTypeCode.Int32 => br.ReadInt32(),
+                    ConstantTypeCode.UInt32 => br.ReadUInt32(),
+                    ConstantTypeCode.Int64 => br.ReadInt64(),
+                    ConstantTypeCode.UInt64 => unchecked((long)br.ReadUInt64()),
+                    _ => 0L
+                };
+                members[mr.GetString(fd.Name)] = val;
+            }
+            if (members.Count > 0)
+                result[fullName] = members;
+        }
+        return result;
     }
 
     private sealed class GenericParamMarker
