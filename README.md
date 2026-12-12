@@ -1,4 +1,4 @@
-# Easy Red 2: Battle Hardened (`v1.1.15`)
+# Easy Red 2: Battle Hardened (`v1.2.0`)
 *Tactical AI, human sight and hearing, squad radio teamwork, vehicle tactics, and Host-Only Co-op QoL for Easy Red 2*
 
 > **Compatibility:** Built and tested on **Easy Red 2 Steam Public (Stable)** (`Build 921`), plus **Steam `publicbeta` (`Iwo Jima`)** from the same single DLL.
@@ -32,10 +32,12 @@ There are no aimbots, no 360-degree vision, and no HP bloat. Both teams deal wit
 | Overhead Command Net A/B (`F8 OFF` vs `F8 ON`) | Live `F8` Performance & Mod CPU Proof |
 | :---: | :---: |
 | ![Overhead Command Net A/B](docs/images/ab-beach-comparison.jpg) | ![Live F8 Perf Proof](docs/images/perf-ab-proof.jpg) |
-| **Ground H.A.R.M. Inspector (`AdvanceBound` + Smoke)** | **Command Net + Live `8/8` Cyan A\* Hedgerow Paths** |
+| **Ground H.A.R.M. Inspector (Hard Cover + Smoke)** | **Command Net + Live `8/8` Cyan A\* Hedgerow Paths** |
 | ![Ground H.A.R.M. Inspector](docs/images/ground-harm-inspector.jpg) | ![Command Net A* Paths](docs/images/command-net-astar.jpg) |
 | **`F6` 5-Tab Live Feature Menu** | **`F5` Playlist & Bot-Scale Picker + `F10` Telemetry** |
 | ![F6 Config Menu](docs/images/ui-f6-config-menu.jpg) | ![F5 & F10 QoL Suite](docs/images/ui-f5-f10-qol.jpg) |
+| **Radio-Gated `M`-Map HQ Command Net & Artillery Status** | **Normandy Urban Flank & Pacific Amphibious Armor** |
+| ![M-Map HQ Command Net](docs/images/ui-hq-command-map.jpg) | ![Combined-Arms Action](docs/images/action-tunisia-combat.jpg) |
 
 ---
 
@@ -45,7 +47,7 @@ There are no aimbots, no 360-degree vision, and no HP bloat. Both teams deal wit
 | :--- | :--- |
 | **Game Version** | **Easy Red 2** on Steam `public` (Stable, Build `921`) + Steam `publicbeta` (`Iwo Jima`) from the same DLL |
 | **Mod Loader** | **BepInEx 6 Bleeding Edge (`Unity.IL2CPP-win-x64`, build `#791+` recommended)** (included in the full zip) |
-| **Last Confirmed** | **December 11, 2026** (`2026-12-11`) |
+| **Last Confirmed** | **December 12, 2026** (`2026-12-12`) |
 
 Download from **[GitHub Releases](https://github.com/sudravirodhin/easy-red-2-ai/releases)** or **[Nexus Mods](https://www.nexusmods.com/easyred2/mods/180)**:
 
@@ -54,23 +56,23 @@ Download **[`Launch-BattleHardened.bat`](Launch-BattleHardened.bat)** and run it
 * Automatically locates your Steam *Easy Red 2* folder, checks GitHub for updates (with checksum verification), installs or updates the mod, and launches *Easy Red 2* via Steam.
 * Want to update without launching? Run **[`Update-BattleHardened.bat`](Update-BattleHardened.bat)** instead. No need to drag and replace `EasyRed2HumanAI.dll` manually on each patch.
 
-### Option 2: Quartermaster Mod Manager or Existing BepInEx (`EasyRed2HumanAI-v1.1.15-Plugin-Only.zip`)
-* **Using [Quartermaster - ER2 Mod Manager](https://www.nexusmods.com/easyred2/mods/107):** Let Quartermaster set up BepInEx 6 IL2CPP, download **`EasyRed2HumanAI-v1.1.15-Plugin-Only.zip`**, and import it directly in Quartermaster's Mods tab (*do not* import the `with-BepInEx` zip).
+### Option 2: Quartermaster Mod Manager or Existing BepInEx (`EasyRed2HumanAI-v1.2.0-Plugin-Only.zip`)
+* **Using [Quartermaster - ER2 Mod Manager](https://www.nexusmods.com/easyred2/mods/107):** Let Quartermaster set up BepInEx 6 IL2CPP, download **`EasyRed2HumanAI-v1.2.0-Plugin-Only.zip`**, and import it directly in Quartermaster's Mods tab (*do not* import the `with-BepInEx` zip).
 * **Already have BepInEx 6 BE (`Unity.IL2CPP-win-x64`) installed manually?** Extract the plugin so it lands at:
   ```text
   Easy Red 2\BepInEx\plugins\EasyRed2HumanAI.dll
   ```
 
-### Option 3: Manual Fresh Install (`EasyRed2HumanAI-v1.1.15-with-BepInEx.zip`)
+### Option 3: Manual Fresh Install (`EasyRed2HumanAI-v1.2.0-with-BepInEx.zip`)
 1. Open your **Easy Red 2** folder (next to `Easy Red 2.exe`).
-2. Extract **`EasyRed2HumanAI-v1.1.15-with-BepInEx.zip`** directly into that folder.
+2. Extract **`EasyRed2HumanAI-v1.2.0-with-BepInEx.zip`** directly into that folder.
 3. Launch the game via Steam or `Launch-BattleHardened.bat`.
 
 <details>
 <summary><b>Linux &amp; Steam Deck (Proton) + Experimental macOS Setup</b></summary>
 
 1. In Steam: right-click **Easy Red 2** -> **Properties** -> **Compatibility** -> check **Force the use of a specific Steam Play compatibility tool** -> select **Proton Experimental** or **Proton 9.0+**.
-2. Open **Manage** -> **Browse local files** and extract **`EasyRed2HumanAI-v1.1.15-with-BepInEx.zip`** directly into that folder.
+2. Open **Manage** -> **Browse local files** and extract **`EasyRed2HumanAI-v1.2.0-with-BepInEx.zip`** directly into that folder.
 3. Under **Properties** -> **General** -> **Launch Options**, paste:
    ```bash
    WINEDLLOVERRIDES="winhttp=n,b" %command%
@@ -89,27 +91,27 @@ Download **[`Launch-BattleHardened.bat`](Launch-BattleHardened.bat)** and run it
 
 ### 1. Vision, Hearing & Stealth
 * **Stance Spotting & Night Light Scaling:** Bots spot farther or closer based on your stance (`150m` standing / `80m` crouched / `40m` prone), use narrow long-range sight cones instead of 360-degree eyes, and scale stealth with the **Night Light** difficulty slider.
-* **Human Reaction Times & Shooter-Only Reveals:** Soldiers react after `0.12s-0.65s` delays rather than instant snap-aiming, and firing reveals only the shooter instead of exposing the whole squad.
+* **Human Reaction Times & Shooter-Only Reveals:** Soldiers react after `0.12s-0.65s` delays rather than instant snap-aiming, and firing exposes only the shooter (with directional muzzle-flash spotting through bushes) rather than exposing the whole squad.
 * **Player-Parity Hearing:** Soldiers turn toward close footsteps (`<= 17m` sprint / `<= 9.5m` walk), crouch silently, and track gunfire and tank engines, with hearing reduced by rain and heavy Artillery blasts.
 * **Enemy Uniform Disguise & Gunfire Glances:** Optional **Enemy Uniform Disguise** lets you slip past foes until you attack one (resets after `20s` out of sight beyond `35m`). Non-squad friendlies shoot at enemy clothes on sight until you strip them via `"Take off uniform"`.
 
 ### 2. Infantry, Cover & Survival
-* **Doorway Caution & Real Wall Cover:** Fresh doorway casualties halt follower conga-lines. Bots pick the safe side of walls, hold committed cover slots without stance-bouncing, spread across ground and upper building floors, cycle bolt-action rifles naturally at windows, and turn cleanly before throwing grenades.
-* **Grenade Evasion & Blast Shielding:** Soldiers react to thrown grenades they see, hear clink, or get warned about by buddies, diving prone, kicking close-feet grenades back (`<= 2.0m`), or sprinting out through reachable doorway/corner routes, while trenches and solid walls shield blast damage.
-* **Drag-to-Cover Medics & Field Stabilization:** Medics hold under heavy killzone fire, drag casualties out of light exterior fire behind cover before reviving, and revive under smoke or lulls. Players (`"Stabilize Bleeding (+45s)"`) and nearby AI buddies can also use a casualty's bandage once to slow bleed-out until a medic reaches them.
-* **Ballistic Smoke & Field Care:** Bots throw defensive smoke along threat lines, never treat white phosphorus as cover smoke, and step behind cover before bandaging or using carried medkits.
+* **Hard Cover, Micro-Terrain & Doorway Caution:** Soldiers tell hard walls, metal, and terrain cover apart from thin bushes under incoming fire, tuck into reverse slopes and craters on open maps, route around unbroken walls through side doors, stay ducked longer at suppressed windows, pause follower conga-lines after fresh doorway casualties, and turn cleanly before throwing grenades.
+* **Grenade Evasion, Blind Room Frags & Blast Shielding:** Soldiers react to thrown grenades they see, hear clink, or get warned about by buddies, diving prone, kicking close-feet grenades back (`<= 2.0m`), or sprinting out through reachable doorway/corner routes. Occasionally bots toss a restrained blind frag into a room where they just saw an enemy vanish (`<= 18m`), while trenches and solid walls shield blast damage.
+* **Drag-to-Cover Medics, Field Stabilization & Surrender Tiers:** Medics hold under heavy killzone fire, drag casualties out of light exterior fire behind cover before reviving, finish short hops into cover before reloading or bandaging, and follow historical surrender doctrine tiers across Pacific, Eastern Front, Sino-Japanese, and Western theaters (canceling melee/bursts on visible surrenders). Players (`"Stabilize Bleeding (+45s)"`) and nearby AI buddies can also use a casualty's bandage once to extend bleed-out.
+* **Ballistic Smoke & Strongpoint Bounding:** Squads leapfrog between building strongpoints, throw defensive smoke once per crossing lane along threat lines, step behind cover before bandaging, and never treat white phosphorus as cover smoke.
 * **Ammo-First Scavenging & Weapon Handling:** Low-ammo bots borrow from teammates (`18m`), ammo crates, and corpses before picking up dropped guns (**Full-Auto SMG/AR > MG > Semi-Auto > Bolt-Action**, plus picking up fallen squadmates' MGs). Bayonets mount for charges, close quarters, or empty mags, plus cleaner **Lee-Enfield** reloads and smart reload canceling.
 
 ### 3. Armor, Transports, Air & Emplacements
 * **Vanilla Driving & Flight Kept Intact:** Pure tank driving and plane flight stay 100% vanilla.
-* **Smart Armor Facing & Standoff:** Tracked tanks angle frontal armor toward tank and AT threats when halted (with casemate TD deadbands and `5s` threat holds), rear-AA / cab-obstructed halftracks (like the M15 CGMC) angle `+/-90°` broadsides on ground threats, indirect artillery (`M8 Scott`, `Katyusha`) keeps deep range (`150-255m`), and tanks match infantry screens (`48-92m`) or hold back (`74-122m`) when exposed.
-* **Biplanes, Non-AT Evades & Tripod MGs:** Slower biplanes scale dive alignment and urban CAS sightlines. Non-AT infantry scatter from enemy armor and keep rifles ready for `<= 18m` threats until armor enters AT range. Tripod MGs clear sandbag parapets cleanly with natural open-mount FOV and safe friendly-fire clearance.
+* **Smart Armor Facing, Standoff & Wall Escape:** Tracked tanks angle frontal armor toward tank and AT threats when halted (with casemate TD deadbands and brief corner holds when targets duck behind buildings, aborting cleanly instead of reversing endlessly into walls), rear-AA / cab-obstructed halftracks (like the M15 CGMC) angle `+/-90°` broadsides on ground threats, indirect artillery (`M8 Scott`, `Katyusha`) keeps deep range (`150-255m`), and tanks match infantry screens (`48-92m`) or hold back (`74-122m`) when exposed.
+* **Open-Mount Ducking, Smart AT/MG Choice & Biplanes:** Suppressed open-mount gunners crouch down when the seat allows it, crews pick AT guns when enemy armor threatens and switch to HE or coax on infantry once AP reserves get low (or resume interrupted gun runs when clear), tripod MGs clear sandbag parapets cleanly with safe friendly-fire clearance, and slower biplanes scale dive alignment and urban CAS sightlines.
 * **Repairs, Seat Promotion & Slow-Vehicle Takeover:** Field repairs restore broken tracks and wheels cleanly after a `4.5-6.5s` combat lull, crews promptly reboard, surviving crew promote into vacant driver/gunner seats while honoring player seat orders, and players can take over slow or halted (`<= 12 km/h`) full friendly ground vehicles.
 * **Amphibious Landings & Tank Lanes:** Landing craft wait for shallow/dry shore before unloading and dismount early behind cover on Radio-Net armor warnings (putting junior riflemen on driver/gun seats ahead of Squad Leaders and Radiomen). Infantry step out of rolling friendly tank paths automatically.
 
 ### 4. Squads, Radiomen & HQ Command Net
 * **Radio-Gated `M` Map Command Net:** Open **`M`** in solo or multiplayer to see HQ orders, squad flank arrows, Defensive Lines, and Artillery readiness (`READY` / `BUSY` / `UNAVAILABLE`) when your squad has a working radio or stays within `22m` of a linked radio/vehicle. When cut off alone, your map drops to `"NO SIGNAL"` (zero-radioman missions switch to Runner Net).
-* **Artillery Discipline & Covert Player Ambushes:** AI explosive artillery follows a configurable faction cooldown (`75s` default, `0` disables for external cooldown mods), shorter `~28s` barrages, `45m/55m` danger-close safety, and `+8s` splash-down hold tails. Player-led Hold-Fire ambushes stay covert until spotted or fired upon, and player flank orders finish cleanly onto objectives.
+* **Artillery Discipline, Callouts & Covert Ambushes:** AI explosive artillery follows a configurable faction cooldown (`75s` default, `0` disables for external cooldown mods), shorter `~28s` barrages, `45m/55m` danger-close safety, and `+8s` splash-down hold tails. Vehicle spot callouts deduplicate per target instead of repeating from every soldier, witness reactions make wingmen hesitate at exposed corners when a buddy drops, player-led Hold-Fire ambushes stay covert until spotted or fired upon, and player flank orders finish cleanly onto objectives.
 * **Compact Dispatches, Doctrines & Personalities:** Tactical notices default to a muted top-left **Compact Corner Dispatch** pill (`F6` Tab 5). Battles pull from **9 Historical Battle Atmospheres**, **21 National Doctrines** (including Iwo Jima coastal/inland defense), **30 Role Personalities**, SL bravery auras, and 15-minute uniform-rank veterancy.
 
 ### 5. Immersion, QoL & Companion Mods
@@ -215,5 +217,5 @@ Want the technical specs, Photon Co-op table, companion plugin IDs, automated QA
 **Inspiration & Loader:**  
 Credit to **[AtlasActual (`Easy-Red-2-Realism-Overhaul`)](https://github.com/AtlasActual/Easy-Red-2-Realism-Overhaul)** for inspiring parts of the combined-arms roadmap, and the **[BepInEx Team](https://github.com/BepInEx/BepInEx)** for the IL2CPP loader.
 
-**Community Testers & Contributors (`v1.1.0-v1.1.15`):**  
+**Community Testers & Contributors (`v1.1.0-v1.2.0`):**  
 Thanks to **`sysuah` / `naruto6440752`**, **`Muruyamaliangshu`**, **`BerenOneHand`**, **`Animal Xavier`**, **`YouMoMCallME` / `YouMoMCallMee` / `YOUMOMCALLMEE`**, **`Placeholder`**, **`2ndarium` / `2ndary`** (*AI Rescue System* and tactical map symbol pack), **`vros`**, **`NeptuneTheGreat`**, **`TheCalcMan`**, **`Monsieur`**, **`Ineloquent Reverie`**, **`maggotnum`**, **`Se7enupMustang`**, **`lovlxshed`** (*ACM* continuation, *Lights-Out Death Effect*, and *ER2 Grenade Avoidance*), **`Biarchus Longpretzel Misholder`**, **`MainQuestish`**, **`qin666yy`**, **`BobCranesTripod`**, **`kijin13`**, **`MeguminAura`**, **`Disconnect`**, **`Quentin | Jagdpanzer IV`**, and **`CaptainFrostty`** for the bug reports, diagnostics, and feedback.
