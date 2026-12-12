@@ -796,7 +796,7 @@ namespace EasyRed2HumanAI
 
             EmergentEngine.EmergentInput inp = BuildEmergentSoldierInput(ref ctx);
 
-            // Layer 1: Fast Survival Reflex (every tick â€” bypasses commitment hysteresis!)
+            // Layer 1: Fast Survival Reflex (every tick — bypasses commitment hysteresis!)
             DispatchEmergentSoldierAction(ref ctx, in inp);
         }
 

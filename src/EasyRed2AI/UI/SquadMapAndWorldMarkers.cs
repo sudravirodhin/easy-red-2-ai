@@ -2636,7 +2636,7 @@ namespace EasyRed2HumanAI
                     GUI.color = new Color(0.03f, 0.05f, 0.07f, 0.92f);
                     GUI.Box(rmRect, "");
                     GUI.color = new Color(0.98f, 0.88f, 0.42f, 1.0f);
-                    GUI.Label(new Rect(rmRect.x + 10f, rmRect.y + 5f, rmW - 20f, 20f), "RADIO COORDINATES â€” FRIENDLY ARTILLERY STATUS");
+                    GUI.Label(new Rect(rmRect.x + 10f, rmRect.y + 5f, rmW - 20f, 20f), "RADIO COORDINATES — FRIENDLY ARTILLERY STATUS");
                     GUI.color = rmArtyCol;
                     GUI.Label(new Rect(rmRect.x + 10f, rmRect.y + 25f, rmW - 20f, 20f), rmArtyLine);
                     GUI.color = Color.white;
@@ -2668,7 +2668,7 @@ namespace EasyRed2HumanAI
                     GUI.color = new Color(0.05f, 0.05f, 0.06f, 0.92f);
                     GUI.Box(noSigRect, "");
                     GUI.color = new Color(1.0f, 0.45f, 0.40f, 1.0f);
-                    GUI.Label(new Rect(noSigRect.x + 10f, noSigRect.y + 7f, noSigW - 20f, 22f), "HQ RADIO NET: NO SIGNAL â€” Radioman down / out of range");
+                    GUI.Label(new Rect(noSigRect.x + 10f, noSigRect.y + 7f, noSigW - 20f, 22f), "HQ RADIO NET: NO SIGNAL — Radioman down / out of range");
                     GUI.color = Color.white;
                     return;
                 }
@@ -2727,7 +2727,7 @@ namespace EasyRed2HumanAI
                         signalTag = $"LINKED ({callsign})";
                     string viewTag = isZoomedIn ? "SQUAD VIEW" : "CMD VIEW (Zoom in)";
                     string defTag = snap.HasDefLine ? (snap.DefBreached ? " | BREACH REPLAN" : " | DEF LINE") : string.Empty;
-                    _hqCardCache[0] = $"HQ RADIO NET  â€¢  {signalTag}  â€¢  {GetHqAtmosphereShortName(theater.Atmosphere)}";
+                    _hqCardCache[0] = $"HQ RADIO NET  •  {signalTag}  •  {GetHqAtmosphereShortName(theater.Atmosphere)}";
                     _hqCardCache[1] = $"Tier-3 Directive: {DescribeTier3LeverForRadio((EmergentEngine.Tier3NetLever)snap.ActiveLeverCode)}";
                     _hqCardCache[2] = $"{viewTag} ({snap.SquadCount}) | Push/Anvil/Flank/Garr/Bldg | Hatch=Hazard ?=Sound !=Pin{defTag}";
                     _hqCardCache[3] = artyStatusLine;

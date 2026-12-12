@@ -386,7 +386,7 @@ namespace EasyRed2HumanAI
                     || (bulletData != null && bulletData.caliber >= 12f);
 
                 // Vehicle crewmen still carry their personal sidearm (e.g. Colt 1911) in GetHeldItem()
-                // while operating a turret or vehicle weapon â€” never report the holstered sidearm.
+                // while operating a turret or vehicle weapon — never report the holstered sidearm.
                 if (usingVehicleWeapon)
                 {
                     return FormatVehicleWeaponName(vehName, veh, bulletData);
@@ -1885,7 +1885,7 @@ namespace EasyRed2HumanAI
                         }
                     }
 
-                    // Track pre-hit alive enemy victim for AI Bot Kill Callouts (VoiceClip.enemyDown â€” "I got him!")
+                    // Track pre-hit alive enemy victim for AI Bot Kill Callouts (VoiceClip.enemyDown — "I got him!")
                     if (isDirectBodyOrHelmetHit &&
                         VisionConfig.EnableTacticalVoiceCallouts.Value &&
                         hasVictim &&

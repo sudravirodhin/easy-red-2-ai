@@ -2623,7 +2623,7 @@ namespace EasyRed2HumanAI
             if (isGarrisonHold && task != null && task.Pointer != IntPtr.Zero)
             {
                 // Native Squad.Leader_OrderAttackCurrentTask (0x180806F70) checks BattleData.IsDefenderFaction, which
-                // returns FALSE for the invader-slot team on Dynamic Conquest even on their own held flagsâ€”rolling
+                // returns FALSE for the invader-slot team on Dynamic Conquest even on their own held flags—rolling
                 // 68% AttackFromSide wide arcs and 20-40% SetHoldFireOrder(true)! Issue explicit HoldArea + fire-at-will.
                 if (sq.HoldFire)
                 {
@@ -3229,7 +3229,7 @@ namespace EasyRed2HumanAI
                     RefreshSquadHeaderLabel();
                 }
 
-                AiCore.ShowPlayerOrderOrRadioNotification($"HQ Radio: Copy â€” {state.ShortActionLabel} (squad ordered)");
+                AiCore.ShowPlayerOrderOrRadioNotification($"HQ Radio: Copy — {state.ShortActionLabel} (squad ordered)");
             }
             catch { }
         }
@@ -3259,7 +3259,7 @@ namespace EasyRed2HumanAI
 
             try
             {
-                AiCore.ShowPlayerOrderOrRadioNotification("HQ Radio: Balked HQ order â€” holding current initiative (reassigning net)");
+                AiCore.ShowPlayerOrderOrRadioNotification("HQ Radio: Balked HQ order — holding current initiative (reassigning net)");
             }
             catch { }
         }

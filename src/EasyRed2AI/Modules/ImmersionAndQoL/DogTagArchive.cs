@@ -100,7 +100,7 @@ namespace EasyRed2HumanAI
         private static int _countUnique;
         private static int _youngestAge;
         private static int _oldestAge;
-        private static string _cachedSummaryLine = "No dogtags archived yet â€” open a fallen soldier's inventory to recover their tag.";
+        private static string _cachedSummaryLine = "No dogtags archived yet — open a fallen soldier's inventory to recover their tag.";
 
         // UI state
         private static string _archiveSearchQuery = string.Empty;
@@ -414,7 +414,7 @@ namespace EasyRed2HumanAI
             int total = _dogTagRecords.Count;
             if (total == 0)
             {
-                _cachedSummaryLine = "No dogtags archived yet â€” open a fallen soldier's inventory to recover their tag.";
+                _cachedSummaryLine = "No dogtags archived yet — open a fallen soldier's inventory to recover their tag.";
                 return;
             }
 

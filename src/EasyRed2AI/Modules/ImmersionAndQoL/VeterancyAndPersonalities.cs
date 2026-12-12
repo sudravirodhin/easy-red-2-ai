@@ -1687,7 +1687,7 @@ namespace EasyRed2HumanAI
             if (!AiCore.IsUnityAlive(vp) || !AiCore.IsLocallyOwnedVehicle(vp))
                 return vh;
 
-            // Easter Egg: Imperial Japanese TokkÅtai (Kamikaze) terminal dive when crippled
+            // Easter Egg: Imperial Japanese Tokkōtai (Kamikaze) terminal dive when crippled
             if (vh.IsActiveKamikaze || !vh.KamikazeFactionChecked || !vh.CannotBeKamikaze)
             {
                 TryExecuteJapaneseKamikazeDive(plane, false, vh);
@@ -1900,7 +1900,7 @@ namespace EasyRed2HumanAI
                     // Check whether a friendly AircraftRepairStation actually exists via vanilla's exact lookup.
                     // In vanilla AIPlane.Update (0x18057644C), if NeedRefill() is true when GetNearestRepairStation()
                     // is null, SetGoToRefill() forces SetFlyAroundObjectiveArea() (planeState = 7) and skips
-                    // GetBestAircraftVisibleEnemy() forever â€” locking the plane into a permanent 200m vulture circle!
+                    // GetBestAircraftVisibleEnemy() forever — locking the plane into a permanent 200m vulture circle!
                     bool hasFriendlyStation = __instance.GetNearestRepairStation() != null;
                     if (!hasFriendlyStation)
                     {
@@ -1932,7 +1932,7 @@ namespace EasyRed2HumanAI
                     if (__result)
                         return;
 
-                    // Dive-bomber / fighter-bomber ("Winchester" â€” all bombs/rockets expended):
+                    // Dive-bomber / fighter-bomber ("Winchester" — all bombs/rockets expended):
                     // Vanilla AIPlane.NeedRefill (0x180572D95) skips CountBombs() whenever GetPilotTurret() != null.
                     // However, if the aircraft still has forward pilot gun ammo, let it strafe ground targets for 40s
                     // after bomb release before heading back to the repair ring to rearm bombs!

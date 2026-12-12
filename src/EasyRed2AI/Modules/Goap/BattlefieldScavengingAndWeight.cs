@@ -653,8 +653,8 @@ namespace EasyRed2HumanAI
 
         private static bool IsFloorItemFreeToPickUp(ItemObject item)
         {
-            // CRITICAL: ItemObject.Awake (0x180513F41) adds EVERY ItemObject in the sceneâ€”including equipped
-            // firearms/grenades/syringes in live soldiers' handsâ€”into ItemObject.spawnedItems!
+            // CRITICAL: ItemObject.Awake (0x180513F41) adds EVERY ItemObject in the scene—including equipped
+            // firearms/grenades/syringes in live soldiers' hands—into ItemObject.spawnedItems!
             // Vanilla InventoryManager.GetNearItems (0x1807E2468) checks ItemObject.IsPhysicEnabled() (rb != null).
             // Require IsPhysicEnabled(), CanInteract(), activeInHierarchy, and parent == null so bots NEVER steal
             // an equipped weapon or item out of a live soldier's or player's hands!
@@ -1735,7 +1735,7 @@ namespace EasyRed2HumanAI
 
             // CRITICAL: In Easy Red 2 (Soldier.SetItem @ 0x180765D10, Soldier.SwitchTo @ 0x18076AD20),
             // wearedItems has 3 slots: Slot 0 (hands), Slot 1 (AT/special), and Slot 2 (holster/stowed weapon).
-            // When a Squad Leader or Rifleman switches to their sidearm (Slot 2), Slot 0 and Slot 2 swapâ€”putting
+            // When a Squad Leader or Rifleman switches to their sidearm (Slot 2), Slot 0 and Slot 2 swap—putting
             // the pistol in Slot 0 (GetHeldGun(0)) and stowing their primary rifle/SMG in Slot 2 (GetHeldGun(2))!
             // Always inspect all 3 slots (plus GetHeldItem_inventory(0..2)) so a soldier holding a sidearm
             // NEVER falsely triggers needUrgentPrimary and swaps their pistol for a random bolt-action rifle!

@@ -2819,7 +2819,7 @@ namespace EasyRed2HumanAI
                             GUI.color = new Color(0.55f, 0.59f, 0.65f, 0.78f);
                         }
 
-                        string prefix = selected ? "[SELECTED] " : $"#{j + 1}. ";
+                        string prefix = selected ? ">> " : $"#{j + 1}. ";
                         string badge = isCompleted ? (wonBoth ? "★★ " : "★ ") : (!isUnlocked && _revealMapPickerSpoilers ? "[Locked] " : "");
                         string sideBadge = "";
                         if (!maskedAsUnknown && battleDlcOwned)
@@ -2838,9 +2838,17 @@ namespace EasyRed2HumanAI
                             if (isNowPlaying) statusTag += " [NOW PLAYING]";
                             else if (j == firstNextUpIdx) statusTag += " [NEXT UP]";
                         }
+                        string displayTitle = bEntry.DisplayName ?? "";
+                        if (!maskedAsUnknown && battleDlcOwned)
+                        {
+                            int overheadLen = prefix.Length + badge.Length + sideBadge.Length + statusTag.Length;
+                            int maxTitleLen = 56 - overheadLen;
+                            if (maxTitleLen >= 10 && displayTitle.Length > maxTitleLen)
+                                displayTitle = displayTitle.Substring(0, maxTitleLen - 3).TrimEnd() + "...";
+                        }
                         string labelTitle = !battleDlcOwned
-                            ? $"[DLC: {battleMissingDlc ?? "Required"}] {bEntry.DisplayName}"
-                            : (maskedAsUnknown ? "??? (Locked)" : $"{badge}{sideBadge}{bEntry.DisplayName}{statusTag}");
+                            ? $"[DLC: {battleMissingDlc ?? "Required"}] {displayTitle}"
+                            : (maskedAsUnknown ? "??? (Locked)" : $"{badge}{sideBadge}{displayTitle}{statusTag}");
 
                         if (GUI.Button(new Rect(colBatX, yB, batBtnW, rowH - 2f), $"{prefix}{labelTitle}"))
                         {

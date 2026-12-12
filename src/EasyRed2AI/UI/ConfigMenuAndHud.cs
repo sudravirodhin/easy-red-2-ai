@@ -667,7 +667,7 @@ namespace EasyRed2HumanAI
                     VeteranAndTacticsPatches.RefreshBottomLeftSquadRosterVisuals();
                 string state = VisionConfig.EnableMod.Value
                     ? $"ENABLED (Stand:{VisionConfig.StandingSightRange.Value}m, Crouch:{VisionConfig.CrouchingSightRange.Value}m, Prone:{VisionConfig.ProneSightRange.Value}m)"
-                    : "DISABLED (Vanilla AI â€” Spectator F-View stays active for A/B)";
+                    : "DISABLED (Vanilla AI — Spectator F-View stays active for A/B)";
                 ShowToast($"[Battle Hardened v{Plugin.PluginVersion}] Mod {state}");
                 _lastHotkeyActionFrame = frame;
                 return true;
@@ -1412,9 +1412,9 @@ namespace EasyRed2HumanAI
 
                 string text = isBlown
                     ? (clearCountdown >= 0f
-                        ? $"DISGUISE BLOWN  â€¢  Allies & Enemies Hostile (Reset in {clearCountdown:F0}s)"
-                        : "DISGUISE BLOWN  â€¢  Allies & Enemies Hostile (>35m clear 20s to reset)")
-                    : "ENEMY UNIFORM DISGUISE  â€¢  Enemies ignore you | Non-squad friendlies shoot!";
+                        ? $"DISGUISE BLOWN  •  Allies & Enemies Hostile (Reset in {clearCountdown:F0}s)"
+                        : "DISGUISE BLOWN  •  Allies & Enemies Hostile (>35m clear 20s to reset)")
+                    : "ENEMY UNIFORM DISGUISE  •  Enemies ignore you | Non-squad friendlies shoot!";
 
                 GUIStyle lbl = GUI.skin != null ? GUI.skin.label : null;
                 int oldSize = 0;
@@ -1560,7 +1560,7 @@ namespace EasyRed2HumanAI
                     }
                     GUI.color = new Color(0.96f, 0.94f, 0.86f, 1.0f);
                     GUI.Label(new Rect(panelX + 32f, noteY + 26f, panelW - 60f, 58f),
-                        "Thank you for downloading and playing Easy Red 2: Battle Hardened. Whether you're squadding up in Co-op, storming beaches, or sharing bug reports and historical ideas with us â€” your feedback directly shapes every update. See you on the line!\nâ€” Sudra");
+                        "Thank you for downloading and playing Easy Red 2: Battle Hardened. Whether you're squadding up in Co-op, storming beaches, or sharing bug reports and historical ideas with us — your feedback directly shapes every update. See you on the line!\n— Sudra");
 
                     // Field Guide Pillars
                     float guideY = noteY + noteH + 8f;

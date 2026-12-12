@@ -1798,13 +1798,14 @@ internal static class VerifyPatches
         int staticCollectionCount = 0;
         string[] bannedLogicTokens = { "UnityEngine", "Il2Cpp", "HarmonyLib", "BepInEx", "Photon" };
         string[] bannedCoopPlayerMethods = { ".IsPlayer", ".PlayerIsDriving", ".PlayerIsInside" };
+        string[] bannedMojibakeSeqs = { "\u00e2\u20ac", "\u00c3\u00a2", "\u00c2\u00a0", "\u00c5\u00ab", "\u00c5\u008d", "\u00c2\u00b0", "\u00c2\u00b1", "\u00c3\u2014" };
         var fileCodeNoStrings = new List<(string RelPath, string FullCode)>(files.Length);
         var fileCodeLines = new List<(string RelPath, string[] Lines)>(files.Length);
 
         foreach (string filePath in files)
         {
             string relPath = Path.GetRelativePath(workspaceDir, filePath).Replace('\\', '/');
-            string[] lines = File.ReadAllLines(filePath);
+            string[] lines = File.ReadAllLines(filePath, System.Text.Encoding.UTF8);
             bool inBlockCommentForLogic = false;
             bool inBlockComment = false;
             bool inVerbatimString = false;
@@ -1824,6 +1825,17 @@ internal static class VerifyPatches
 
             for (int li = 0; li < lines.Length; li++)
             {
+                string rawLine = lines[li];
+                for (int mi = 0; mi < bannedMojibakeSeqs.Length; mi++)
+                {
+                    if (rawLine.IndexOf(bannedMojibakeSeqs[mi], StringComparison.Ordinal) >= 0)
+                    {
+                        Console.Error.WriteLine($"  [UTF8 MOJIBAKE CONTRACT ERROR] {relPath}:{li + 1} contains UTF-8/CP1252 mojibake sequence.");
+                        errors++;
+                        break;
+                    }
+                }
+
                 if (isLogicFile)
                 {
                     string logicCode = StripCSharpCommentsPreservingStrings(lines[li], ref inBlockCommentForLogic);

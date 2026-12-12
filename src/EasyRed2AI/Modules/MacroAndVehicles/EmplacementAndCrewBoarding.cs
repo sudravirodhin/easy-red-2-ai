@@ -256,7 +256,7 @@ namespace EasyRed2HumanAI
 
                     // 1B. Empty Map-Parked Operational Combat Vehicles (Armored Cars, Armed Halftracks, Gun-Trucks):
                     //     When no bailed crew is nearby and no human player is within 32m, allow a depleted 2-3 man
-                    //     AI foot remnant squad within <= 55m to crew map-placed LIGHT combat vehicles â€” strictly
+                    //     AI foot remnant squad within <= 55m to crew map-placed LIGHT combat vehicles — strictly
                     //     excluding tanks & aircraft (which require trained crews)!
                     if (!AiCore.RequiresTrainedVehicleCrew(vehH, veh) &&
                         !vehNeedsRepair &&
@@ -540,7 +540,7 @@ namespace EasyRed2HumanAI
                     continue;
                 }
 
-                // Never assign regular foot soldiers to driverless movable vehicles (halftracks, trucks, jeeps, tanks) â€”
+                // Never assign regular foot soldiers to driverless movable vehicles (halftracks, trucks, jeeps, tanks) —
                 // only staff true static guns/emplacements (`isStaticGun`) that have an open turret OR loader/assistant seat!
                 if (!isStaticGun || !TryGetAvailableEmplacementOrTurretSeatIndex(veh, out _, out int openStaticSeats))
                     continue;
@@ -3418,7 +3418,7 @@ namespace EasyRed2HumanAI
 
         /// <summary>
         /// In vanilla, Vehicle.OnCoverReached (0x180860560) calls GetOnVehicleBestPos (0x18085E430 / 0x18087B070),
-        /// which places AI foot soldiers into whichever empty seat is first or physically closest â€” including
+        /// which places AI foot soldiers into whichever empty seat is first or physically closest — including
         /// driver seats and non-turret passenger/loader seats on movable vehicles!
         /// This patch ensures:
         ///   1. Regular AI foot soldiers NEVER climb into tanks, aircraft, driverless movable vehicles,

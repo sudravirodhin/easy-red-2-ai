@@ -652,7 +652,7 @@ namespace EasyRed2HumanAI
         //     at 0x180886665 whenever !target.IsAlive is false (every bleed-out / burning
         //     finish, vehicle explosion crew kill, and roadkill awards 0 kills & 0 score!).
         //  2) Soldier.Kill (0x180751974) gates CustomProperties["deaths"] behind
-        //     gameObject.activeInHierarchy â€” skipping every death inside an enclosed
+        //     gameObject.activeInHierarchy — skipping every death inside an enclosed
         //     tank/armored car/plane (!seat.showUnitSet), as well as abandoning a
         //     mortally downed (isBleeding) soldier via squad-switch or Respawn.
         //  3) ResourcesManager.SetPlayerCustomProperty read-modifies Photon LocalPlayer

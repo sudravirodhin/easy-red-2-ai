@@ -2672,7 +2672,7 @@ namespace EasyRed2HumanAI
             out float netHarm,
             out float netWinUrgency)
         {
-            // Tier 3: Win first, bounded by Force Preservation (Survive) â€” Never sits idle!
+            // Tier 3: Win first, bounded by Force Preservation (Survive) — Never sits idle!
             float attritionScale = prof.AttritionPivotThreshold > 1f ? (7.5f / prof.AttritionPivotThreshold) : 1.0f;
             netHarm = Mathf.Clamp01(
                 inp.LaneHarmHeat * 0.65f * attritionScale +

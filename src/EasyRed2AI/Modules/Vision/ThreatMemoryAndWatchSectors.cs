@@ -1300,7 +1300,7 @@ namespace EasyRed2HumanAI
             if (soldier == null || soldier.Pointer == IntPtr.Zero)
                 return false;
 
-            // Pure O(1) handle lookup â€” NEVER trigger Squad.AllSquads iteration or 18-angle window raycast
+            // Pure O(1) handle lookup — NEVER trigger Squad.AllSquads iteration or 18-angle window raycast
             // sweeps inside Creature.CanSee! ThreatSector is populated by SequentialUpdate & MovementRoutine.
             return AiCore.TryGetSoldierHandles(soldier.Pointer, out AiCore.SoldierFastHandles sh) &&
                    HasActiveThreatSectorContact(sh, Time.time);

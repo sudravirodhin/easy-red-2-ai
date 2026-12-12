@@ -1357,7 +1357,7 @@ namespace EasyRed2HumanAI
                         SetBotPose(__0.aiController, __0, SoldierPose.Crouch);
                         __0.SetGunTriggerPressed(false);
 
-                        // Tank repair is absolute priority for dismounted crewsâ€”only abort for point-blank self-defense (< 6.0m)
+                        // Tank repair is absolute priority for dismounted crews—only abort for point-blank self-defense (< 6.0m)
                         if (__0.aiController.HasEnemyAndCanFireAtHim &&
                             __0.aiController.distFromTarget > 0.1f &&
                             __0.aiController.distFromTarget < 6.0f)
