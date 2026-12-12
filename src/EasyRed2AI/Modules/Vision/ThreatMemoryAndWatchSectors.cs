@@ -2100,6 +2100,39 @@ namespace EasyRed2HumanAI
                 public AiCore.CachedDestKind DestKind;
                 public bool PieHandled;
                 public bool SkipPostfix;
+                public bool RelaxedCarryBodyAnim;
+                public float SavedStopBodyAnimEnd;
+            }
+
+            // Vanilla Soldier.CarryBody sets stopBodyAnim_end = Time.time + 100000f, which makes
+            // SoldierAI.IsMoving() return false even though Soldier.Move exempts IsCarryingBody().
+            private static void TryRelaxCarryBodyAnimForMovementRoutine(ref MovementRoutineState state)
+            {
+                if (state.Handles == null || !AiCore.IsUnityAlive(state.Handles.Ref))
+                    return;
+
+                Soldier s = state.Handles.Ref;
+                float now = AiCore.FastTime;
+                if (AiCore.IsCarryingBodyFast(s) && s.stopBodyAnim_end > now + 60.0f)
+                {
+                    state.SavedStopBodyAnimEnd = s.stopBodyAnim_end;
+                    state.RelaxedCarryBodyAnim = true;
+                    s.stopBodyAnim_end = now - 0.01f;
+                }
+            }
+
+            private static void RestoreCarryBodyAnimAfterMovementRoutine(ref MovementRoutineState state)
+            {
+                if (!state.RelaxedCarryBodyAnim)
+                    return;
+
+                state.RelaxedCarryBodyAnim = false;
+                if (state.Handles != null && AiCore.IsUnityAlive(state.Handles.Ref))
+                {
+                    Soldier s = state.Handles.Ref;
+                    if (AiCore.IsCarryingBodyFast(s) && s.stopBodyAnim_end < state.SavedStopBodyAnimEnd)
+                        s.stopBodyAnim_end = state.SavedStopBodyAnimEnd;
+                }
             }
 
             internal static bool InstallNativeDetour()
@@ -2136,7 +2169,17 @@ namespace EasyRed2HumanAI
 
                     MovementRoutineState state = new MovementRoutineState { ProfStart = profStart };
                     if (EvaluateMovementRoutinePrefix(h, h.Ai, deltaTime, ref state))
-                        _origMovementRoutine?.Invoke(selfPtr, deltaTime, methodInfo);
+                    {
+                        TryRelaxCarryBodyAnimForMovementRoutine(ref state);
+                        try
+                        {
+                            _origMovementRoutine?.Invoke(selfPtr, deltaTime, methodInfo);
+                        }
+                        finally
+                        {
+                            RestoreCarryBodyAnimAfterMovementRoutine(ref state);
+                        }
+                    }
 
                     EvaluateMovementRoutinePostfix(deltaTime, ref state);
                 }
@@ -2180,7 +2223,10 @@ namespace EasyRed2HumanAI
                         return true;
 
                     AiCore.SoldierFastHandles h = AiCore.GetOrCreateSoldierHandlesByAi(__instance);
-                    return EvaluateMovementRoutinePrefix(h, __instance, __0, ref __state);
+                    bool runOrig = EvaluateMovementRoutinePrefix(h, __instance, __0, ref __state);
+                    if (runOrig)
+                        TryRelaxCarryBodyAnimForMovementRoutine(ref __state);
+                    return runOrig;
                 }
                 catch { }
                 return true;
@@ -2660,7 +2706,7 @@ namespace EasyRed2HumanAI
                     }
 
                     bool activeStealthCrouch = ShouldBotStealthCrouch(__instance, soldier, h, now);
-                    if (activeStealthCrouch && remDistSq > 1.65f * 1.65f)
+                    if (activeStealthCrouch && remDistSq > 1.65f * 1.65f && !AiCore.IsCarryingBodyFast(soldier))
                     {
                         __state.PieHandled = true;
                         soldier.SetGunTriggerPressed(false);
@@ -2676,6 +2722,7 @@ namespace EasyRed2HumanAI
                     // while letting vanilla's MoveFPSOptimized settle smoothly inside 1.65m of the final endpoint and
                     // dropping sprint during sharp (>55 deg) turns so bots do not orbit waypoints.
                     if (remDistSq > 1.65f * 1.65f &&
+                        !AiCore.IsCarryingBodyFast(soldier) &&
                         (AiCore.HasEnemyAndCanFireAtHimFast(__instance) || (nodesCount >= 0 && nodesCount < 2)))
                     {
                         __state.PieHandled = true;
@@ -2713,11 +2760,13 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
+                    RestoreCarryBodyAnimAfterMovementRoutine(ref __state);
                     EvaluateMovementRoutinePostfix(__0, ref __state);
                 }
                 catch { }
                 finally
                 {
+                    RestoreCarryBodyAnimAfterMovementRoutine(ref __state);
                     _inMovementRoutine = false;
                     HitchProfiler.End(HitchBucket.MovementRoutine, __state.ProfStart);
                 }

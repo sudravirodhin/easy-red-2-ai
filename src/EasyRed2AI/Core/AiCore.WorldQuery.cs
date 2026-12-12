@@ -3908,6 +3908,28 @@ namespace EasyRed2HumanAI
                     h.SurrenderedSinceTime = 0f;
                     h.UnliberatedWithNearbyAllySince = 0f;
 
+                    // Orphaned-carry safety release for any locally owned foot bot still holding a casualty.
+                    if (!ws.IsPlayer && !ws.IsOnVehicle && IsCarryingBodyFast(u) && IsLocallyOwnedBot(u))
+                    {
+                        if (h.WatchdogStationarySince <= 0f ||
+                            now < h.WatchdogStationarySince ||
+                            (ws.Pos - h.WatchdogAnchorPos).sqrMagnitude > 0.35f * 0.35f)
+                        {
+                            h.WatchdogAnchorPos = ws.Pos;
+                            h.WatchdogStationarySince = now;
+                        }
+
+                        bool dragExpired = h.Goap.CasualtyDrag.DragEndTime > 0f && now >= h.Goap.CasualtyDrag.DragEndTime + 3.0f;
+                        bool carryStalled = h.WatchdogStationarySince > 0f && (now - h.WatchdogStationarySince) > 12.0f;
+                        if (dragExpired || carryStalled)
+                        {
+                            u.CarryBodySynched(null);
+                            h.Goap.CasualtyDrag = new VeteranAndTacticsPatches.CasualtyDragState { NextScanTime = now + 8.0f };
+                            ClearBotMoveOverride(h, BotMoveOverrideKind.CasualtyDrag);
+                            h.WatchdogStationarySince = now;
+                        }
+                    }
+
                     // Detector 3: Idle-in-open zombie bot while actual endpoint is > 20m away
                     bool eligibleZombieAudit = !ws.IsPlayer &&
                                                !ws.IsOnVehicle &&

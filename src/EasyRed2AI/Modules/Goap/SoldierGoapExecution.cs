@@ -3016,7 +3016,7 @@ namespace EasyRed2HumanAI
                     activeDrag.StallAnchorPos = myPos;
                     activeDrag.StallAnchorTime = now;
                 }
-                else if ((now - activeDrag.StallAnchorTime) >= 2.2f)
+                else if ((now - activeDrag.StallAnchorTime) >= 3.0f)
                 {
                     stalled = true;
                 }
@@ -3384,6 +3384,13 @@ namespace EasyRed2HumanAI
                         dragH.Goap.CasualtyDrag = dragState;
                         AiCore.SetBotMoveOverride(dragH, AiCore.BotMoveOverrideKind.CasualtyDrag, dropSpot, dragState.DragEndTime);
                     }
+                    if (soldier.HasDestinationAssigned && soldier.targetDestination != null && soldier.targetDestination.TryCast<MedicHealingDestination>() != null)
+                    {
+                        soldier.targetDestination = null;
+                        AiCore.InvalidateTargetDestinationCache(soldier);
+                    }
+                    SetBotPose(ai, soldier, SoldierPose.Crouch);
+                    AiCore.MoveBotTowardPosition(ai, soldier, dropSpot, 1.4f, 2.6f);
                     CasualtiesDraggedCount++;
                     GoapPlansExecutedCount++;
                     TrySayTacticalVoice(soldier, sq, VoiceManager.VoiceClip.imMoving, 0.25f);

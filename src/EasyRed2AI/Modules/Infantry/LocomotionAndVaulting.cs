@@ -218,7 +218,7 @@ namespace EasyRed2HumanAI
 
                     bool mustFinishMoveNow =
                         (remDistSq <= 10.5f * 10.5f && (!hasCloseEngageableEnemy || isInCoverDiveUnderFire)) ||
-                        (!hasPersonalCoverLock && (isChargingNow || AiCore.IsSquadInChargeTimeFast(sq, now))) ||
+                        (!hasPersonalCoverLock && (isChargingNow || AiCore.IsSquadActivelyChargingFast(sq, now))) ||
                         exemptFromFlankHalt ||
                         (h.Combat.CachedInPointBlankMelee && liveVisDist <= 5.5f) ||
                         (supp >= 18f && !inCoverNow && destKind == AiCore.CachedDestKind.CombatCover && remDistSq <= 9.5f * 9.5f) ||

@@ -1416,7 +1416,9 @@ namespace EasyRed2HumanAI
                     }
                 }
 
-                bool isHealingTeammate = IsActivelyHealingTeammate(soldier, out MedicHealingDestination activeHealDest);
+                bool isCarryingBody = AiCore.IsCarryingBodyFast(soldier);
+                MedicHealingDestination activeHealDest = null;
+                bool isHealingTeammate = !isCarryingBody && IsActivelyHealingTeammate(soldier, out activeHealDest);
                 if (isHealingTeammate && !ReferenceEquals(activeHealDest, null) && activeHealDest.Pointer != IntPtr.Zero)
                 {
                     DriveMedicHealingApproach(__instance, soldier, h, activeHealDest, now);
@@ -1439,7 +1441,7 @@ namespace EasyRed2HumanAI
                     Squad bayonetSq = AiCore.GetCachedSquad(h, now);
                     bool isChargingForBayonet =
                         AiCore.IsChargingFast(h, now) ||
-                        AiCore.IsSquadInChargeTimeFast(bayonetSq, now);
+                        AiCore.IsSquadActivelyChargingFast(bayonetSq, now);
                     bool inMeleeForBayonet =
                         h.Combat.CachedInPointBlankMelee ||
                         (hasTargetForBayonet && dist > 0.01f && dist <= 5.5f);
@@ -1537,6 +1539,10 @@ namespace EasyRed2HumanAI
                         inPointBlankMelee,
                         ctx.IsEvadingArmor,
                         isStaffingEmplacement);
+                }
+                else if (isCarryingBody)
+                {
+                    EmergentHandleCarryTick(__instance, soldier, ptr, now);
                 }
                 else if ((isRepairingVehicle || isHealingTeammate) &&
                          (standingOnVehicleHull || inHullStepOff) &&

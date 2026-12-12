@@ -2808,8 +2808,8 @@ namespace EasyRed2HumanAI
 
             if ((changed || needsGarrisonHold) &&
                 !vehicleMissionBusy &&
-                sq.timed_order_end > now &&
-                !sq.InChargeTime() &&
+                AiCore.HasActiveTimedSquadOrderFast(sq, now) &&
+                !AiCore.IsSquadActivelyChargingFast(sq, now) &&
                 !IsSquadActivelyRetreating(sq.Pointer, now))
             {
                 sq.timed_order_end = 0f;
@@ -2826,7 +2826,7 @@ namespace EasyRed2HumanAI
                 !AiCore.IsAnyHumanPlayerSoldier(sq.Leader) &&
                 AiCore.IsLocallyOwnedBot(sq.Leader) &&
                 !IsSquadActivelyRetreating(sq.Pointer, now) &&
-                !sq.InChargeTime())
+                !AiCore.IsSquadActivelyChargingFast(sq, now))
             {
                 if (frame != _lastMacroImmediateOrderFrame &&
                     !AiCore.IsHeavyWorkFrame() &&
@@ -3169,7 +3169,7 @@ namespace EasyRed2HumanAI
                         _squadBlackboards[playerSq.Pointer] = clrBoard;
                     }
 
-                    if (playerSq.timed_order_end > now && !playerSq.InChargeTime())
+                    if (AiCore.HasActiveTimedSquadOrderFast(playerSq, now) && !AiCore.IsSquadActivelyChargingFast(playerSq, now))
                         playerSq.timed_order_end = 0f;
 
                     if (playerSq.HoldFire)

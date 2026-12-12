@@ -1840,7 +1840,13 @@ namespace EasyRed2HumanAI
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static bool IsSquadInChargeTimeFast(Squad sq, float now)
+        public static bool IsSquadActivelyChargingFast(Squad sq, float now)
+        {
+            return !ReferenceEquals(sq, null) && sq.order == Order.charge && sq.timed_order_end > now;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool HasActiveTimedSquadOrderFast(Squad sq, float now)
         {
             return !ReferenceEquals(sq, null) && sq.timed_order_end > now;
         }

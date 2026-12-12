@@ -666,8 +666,7 @@ namespace EasyRed2HumanAI
             if (!AiCore.IsUnityAlive(ai) ||
                 !AiCore.IsUnityAlive(soldier) ||
                 AiCore.IsSoldierInVehicleOrTransition(soldier) ||
-                soldier.HasSurrended() ||
-                soldier.isInBodyAnimation)
+                soldier.HasSurrended())
             {
                 return;
             }
@@ -677,14 +676,14 @@ namespace EasyRed2HumanAI
                 return;
 
             float now = AiCore.FastTime;
-            if (now < h.Goap.ActiveSyringeHealUntil)
-                return;
-
             if (AiCore.IsCarryingBodyFast(soldier))
             {
                 VeteranAndTacticsPatches.EmergentHandleCarryTick(ai, soldier, h.Ptr, now);
                 return;
             }
+
+            if (soldier.isInBodyAnimation || now < h.Goap.ActiveSyringeHealUntil)
+                return;
 
             if (isStaffingEmplacement)
                 return;

@@ -1064,13 +1064,16 @@ namespace EasyRed2HumanAI
             if (sq == null || leader == null)
                 return;
 
-            if (!sq.InChargeTime())
+            if (!AiCore.IsSquadActivelyChargingFast(sq, now))
             {
                 board.IsAiChargeOrdered = false;
                 return;
             }
 
             if (AiCore.HasAnyHumanPlayerInSquad(sq))
+                return;
+
+            if (AiCore.IsSoldierInVehicleOrTransition(leader))
                 return;
 
             bool chargeDiscipline = ModCompat.IsEnabled(VisionConfig.EnableCoordinatedChargeDiscipline, CompatYieldFlags.TacticalRetreatsAndRegroup);
@@ -3312,7 +3315,7 @@ namespace EasyRed2HumanAI
                                        leader.isBleeding ||
                                        ctx.DistToThreat <= 36.0f ||
                                        ctx.DistToObj <= 36.0f ||
-                                       sq.InChargeTime() ||
+                                       AiCore.IsSquadActivelyChargingFast(sq, now) ||
                                        (board.IsDefendingObjective && board.ObjectiveCaptureProgress >= 0.35f);
 
                     if ((expired || compromised) && (!ctx.SyncOnline || AiCore.TryConsumeBotRpcBudget(0.20f)))
@@ -4774,6 +4777,7 @@ namespace EasyRed2HumanAI
                 }
 
                 if (!__instance.isChargeSquad ||
+                    AiCore.IsSoldierInVehicleOrTransition(__0) ||
                     !AiCore.IsLocallyOwnedBot(__0) ||
                     AiCore.HasAnyHumanPlayerInSquad(__instance))
                 {
@@ -4837,7 +4841,7 @@ namespace EasyRed2HumanAI
                         return true;
 
                     bool aiCovertActive = _squadBlackboards.TryGetValue(__instance.Pointer, out SquadBlackboard b) && b.IsAiCovertHoldFireActive;
-                    if (aiCovertActive || __instance.InChargeTime() || __instance.isChargeSquad || __instance.IsEnemyAwareOfThisSquad)
+                    if (aiCovertActive || AiCore.IsSquadActivelyChargingFast(__instance, Time.time) || __instance.isChargeSquad || __instance.IsEnemyAwareOfThisSquad)
                         return true;
 
                     bool anyCompromised = false;
