@@ -220,6 +220,90 @@ internal static class VerifyLogicCoreProgram
             !GrenadeAvoidancePolicy.ShouldSprintDuringGrenadeEscape(95f, 4.0f) &&
             !GrenadeAvoidancePolicy.ShouldSprintDuringGrenadeEscape(10f, 1.0f));
 
+        // 8. MissionEntitlementPolicy
+        Assert("35. Catalog hides unowned hidden_if_not_owned campaigns while allowing owned or visible campaigns",
+            MissionEntitlementPolicy.ShouldIncludeCampaignInCatalog(true, true) &&
+            MissionEntitlementPolicy.ShouldIncludeCampaignInCatalog(true, false) &&
+            !MissionEntitlementPolicy.ShouldIncludeCampaignInCatalog(false, true) &&
+            MissionEntitlementPolicy.ShouldIncludeCampaignInCatalog(false, false));
+
+        Assert("36. EvaluateDlcRequirementOwned allows DLC.None and fails closed on unowned, branch-unavailable, or query exception",
+            MissionEntitlementPolicy.EvaluateDlcRequirementOwned(0, false, false, true) &&
+            MissionEntitlementPolicy.EvaluateDlcRequirementOwned(2, true, true, false) &&
+            !MissionEntitlementPolicy.EvaluateDlcRequirementOwned(2, false, true, false) &&
+            !MissionEntitlementPolicy.EvaluateDlcRequirementOwned(999, true, false, false) &&
+            !MissionEntitlementPolicy.EvaluateDlcRequirementOwned(2, true, true, true));
+
+        Assert("37. EvaluateBattleEntitlement requires campaign, loaded BattleData, battle/campaign/map DLCs, and zero query exceptions",
+            MissionEntitlementPolicy.EvaluateBattleEntitlement(true, true, true, true, true, false) &&
+            !MissionEntitlementPolicy.EvaluateBattleEntitlement(false, true, true, true, true, false) &&
+            !MissionEntitlementPolicy.EvaluateBattleEntitlement(true, false, true, true, true, false) &&
+            !MissionEntitlementPolicy.EvaluateBattleEntitlement(true, true, false, true, true, false) &&
+            !MissionEntitlementPolicy.EvaluateBattleEntitlement(true, true, true, false, true, false) &&
+            !MissionEntitlementPolicy.EvaluateBattleEntitlement(true, true, true, true, false, false) &&
+            !MissionEntitlementPolicy.EvaluateBattleEntitlement(true, true, true, true, true, true));
+
+        Assert("38. CanSelectOrQueueBattle requires both battle ref and owned DLCs",
+            MissionEntitlementPolicy.CanSelectOrQueueBattle(true, true) &&
+            !MissionEntitlementPolicy.CanSelectOrQueueBattle(false, true) &&
+            !MissionEntitlementPolicy.CanSelectOrQueueBattle(true, false));
+
+        Assert("39. CanLaunchSingleOrCampaignFromHere blocks non-owned missions and non-host clients",
+            MissionEntitlementPolicy.CanLaunchSingleOrCampaignFromHere(true, true, true) &&
+            !MissionEntitlementPolicy.CanLaunchSingleOrCampaignFromHere(true, false, true) &&
+            !MissionEntitlementPolicy.CanLaunchSingleOrCampaignFromHere(false, true, true) &&
+            !MissionEntitlementPolicy.CanLaunchSingleOrCampaignFromHere(true, true, false));
+
+        Assert("40. ShouldSkipBackgroundPreload skips asset preload on unowned DLC campaigns",
+            MissionEntitlementPolicy.ShouldSkipBackgroundPreload(false) &&
+            !MissionEntitlementPolicy.ShouldSkipBackgroundPreload(true));
+
+        Assert("41. FormatDlcDisplayName formats Steam DLC labels consistently",
+            MissionEntitlementPolicy.FormatDlcDisplayName("ShanghaiNanking") == "Shanghai-Nanking" &&
+            MissionEntitlementPolicy.FormatDlcDisplayName("PrivateTestingWIP") == "Private Testing" &&
+            MissionEntitlementPolicy.FormatDlcDisplayName("PrivateTesting") == "Private Testing" &&
+            MissionEntitlementPolicy.FormatDlcDisplayName("Stalingrad") == "Stalingrad" &&
+            MissionEntitlementPolicy.FormatDlcDisplayName("None") == "Required DLC" &&
+            MissionEntitlementPolicy.FormatDlcDisplayName("") == "Required DLC");
+
+        // 9. NativeDetourPolicy
+        Assert("42. ShouldAutoYieldNativeDetoursForTier yields HeavyOverhaul (2) & UnknownThirdParty (3), preserves Clean (0) & Gameplay (1)",
+            !NativeDetourPolicy.ShouldAutoYieldNativeDetoursForTier(0) &&
+            !NativeDetourPolicy.ShouldAutoYieldNativeDetoursForTier(1) &&
+            NativeDetourPolicy.ShouldAutoYieldNativeDetoursForTier(2) &&
+            NativeDetourPolicy.ShouldAutoYieldNativeDetoursForTier(3) &&
+            !NativeDetourPolicy.ShouldAutoYieldNativeDetoursForTier(-1));
+
+        Assert("43. ShouldAllowNativeDetours blocks legacy BepInEx unconditionally and honors config/auto-compat yields",
+            NativeDetourPolicy.ShouldAllowNativeDetours(true, false, false) &&
+            !NativeDetourPolicy.ShouldAllowNativeDetours(false, false, false) &&
+            !NativeDetourPolicy.ShouldAllowNativeDetours(true, true, false) &&
+            !NativeDetourPolicy.ShouldAllowNativeDetours(true, false, true) &&
+            !NativeDetourPolicy.ShouldAllowNativeDetours(true, true, true));
+
+        Assert("44. FormatLoaderVersionLabel strips +commitHash, marks [legacy] when flagged, and handles empty safely",
+            NativeDetourPolicy.FormatLoaderVersionLabel("6.0.0-be.791+b782da4ac54", false) == "6.0.0-be.791" &&
+            NativeDetourPolicy.FormatLoaderVersionLabel("6.0.0-be.755+abc", true) == "6.0.0-be.755 [legacy]" &&
+            NativeDetourPolicy.FormatLoaderVersionLabel("6.0.0-be.755 [legacy]", true) == "6.0.0-be.755 [legacy]" &&
+            NativeDetourPolicy.FormatLoaderVersionLabel(null, false) == "unknown" &&
+            NativeDetourPolicy.FormatLoaderVersionLabel("   ", true) == "unknown [legacy]");
+
+        Assert("45. FormatNativeDetourStatus formats legacy, compat yield reason, and ON/OFF states cleanly",
+            NativeDetourPolicy.FormatNativeDetourStatus(false, true, true, "Legacy BepInEx") == "disabled [Legacy BepInEx]" &&
+            NativeDetourPolicy.FormatNativeDetourStatus(false, true, true, " ") == "disabled [legacy]" &&
+            NativeDetourPolicy.FormatNativeDetourStatus(false, true, false, "ACM") == "auto-yielded [ACM]" &&
+            NativeDetourPolicy.FormatNativeDetourStatus(false, true, false, " ") == "auto-yielded" &&
+            NativeDetourPolicy.FormatNativeDetourStatus(true, false, false, null) == "ON" &&
+            NativeDetourPolicy.FormatNativeDetourStatus(false, false, false, null) == "OFF");
+
+        Assert("46. FormatCompactOwnerList keeps 1-2 owners intact and compacts 3+ owners cleanly",
+            NativeDetourPolicy.FormatCompactOwnerList(null) == string.Empty &&
+            NativeDetourPolicy.FormatCompactOwnerList("   ") == string.Empty &&
+            NativeDetourPolicy.FormatCompactOwnerList("ACM") == "ACM" &&
+            NativeDetourPolicy.FormatCompactOwnerList("ACM + ER-V") == "ACM + ER-V" &&
+            NativeDetourPolicy.FormatCompactOwnerList("ER2 Enhanced AI + ER2 Vehicle Realism + magfix + FSR3") == "ER2 Enhanced AI + ER2 Vehicle Realism (+2 more)" &&
+            NativeDetourPolicy.FormatCompactOwnerList("A + B + C", 1) == "A (+2 more)");
+
         Console.WriteLine($"VerifyLogicCore: {_passed} passed, {_failed} failed");
         return _failed == 0 ? 0 : 1;
     }

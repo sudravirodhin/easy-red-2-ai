@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using BepInEx;
 using BepInEx.Configuration;
+using EasyRed2HumanAI.Logic;
 using HarmonyLib;
 using Il2CppInterop.Runtime.InteropTypes;
 using UnityEngine;
@@ -26,6 +27,8 @@ namespace EasyRed2HumanAI
             public string DefenderTag;
             public bool IsVanilla;
             public bool InitialIsUnlocked;
+            public bool DlcOwned;
+            public string MissingDlcName;
             public bool MetadataResolved;
             public bool UnitCountsResolved;
             public bool FactionsResolved;
@@ -39,8 +42,11 @@ namespace EasyRed2HumanAI
         {
             public string CampaignId;
             public string CampaignName;
+            public DLC NeededDlc;
+            public bool HiddenIfNotOwned;
             public bool IsVanilla;
             public bool IsOwned;
+            public string MissingDlcName;
             public bool TopologySorted;
             public bool AllMetadataResolved;
             public List<PickerBattleEntry> Battles;
@@ -476,11 +482,277 @@ namespace EasyRed2HumanAI
 
         public static partial class BattleManager_OnGUI_Patch
         {
+            private static string FormatDlcName(DLC dlc)
+            {
+                return MissionEntitlementPolicy.FormatDlcDisplayName(dlc.ToString());
+            }
+
+            private static bool CheckDlcOwnedLive(DLC dlc)
+            {
+                int raw = (int)dlc;
+                if (raw == 0)
+                    return true;
+
+                bool own = false;
+                bool branchAvail = false;
+                bool threw = false;
+                try
+                {
+                    own = ResourcesManager.OwnDLC(dlc);
+                    branchAvail = ResourcesManager.IsDLCAvailableInCurrentBranch(dlc);
+                }
+                catch
+                {
+                    threw = true;
+                }
+
+                return MissionEntitlementPolicy.EvaluateDlcRequirementOwned(raw, own, branchAvail, threw);
+            }
+
+            private static bool EvaluateLoadedBattleDlcEntitlement(
+                IBattle ib,
+                BattleData bd,
+                bool parentCampaignOwned,
+                string parentMissingDlcName,
+                bool checkCustomMap,
+                out string missingDlcName)
+            {
+                missingDlcName = !parentCampaignOwned
+                    ? (!string.IsNullOrEmpty(parentMissingDlcName) ? parentMissingDlcName : "Required DLC")
+                    : null;
+
+                if (!parentCampaignOwned)
+                    return false;
+
+                bool battleDataLoaded = ib != null && bd != null;
+                bool battleOwnDlcsResult = false;
+                bool vanillaCampDlcOwned = false;
+                bool mapDlcOwned = false;
+                bool queryThrew = false;
+
+                if (battleDataLoaded)
+                {
+                    try
+                    {
+                        DLC firstMissing = DLC.None;
+
+                        DLC campDlc = VanillaCampaignsList.CampaignDlcOf(ib);
+                        vanillaCampDlcOwned = CheckDlcOwnedLive(campDlc);
+                        if (!vanillaCampDlcOwned)
+                            firstMissing = campDlc;
+
+                        bool ownBd = bd.OwnDLCs(out DLC bdMissing);
+                        if (!ownBd && firstMissing == DLC.None)
+                            firstMissing = bdMissing;
+
+                        bool neededOwned = true;
+                        var neededList = bd.NeededDLCs();
+                        if (neededList != null)
+                        {
+                            int nCount = neededList.Count;
+                            for (int i = 0; i < nCount; i++)
+                            {
+                                DLC req = neededList[i];
+                                if (!CheckDlcOwnedLive(req))
+                                {
+                                    neededOwned = false;
+                                    if (firstMissing == DLC.None)
+                                        firstMissing = req;
+                                    break;
+                                }
+                            }
+                        }
+                        battleOwnDlcsResult = ownBd && neededOwned;
+
+                        mapDlcOwned = true;
+                        MultiMap mm = bd.Map;
+                        if (mm != null)
+                        {
+                            if (mm.UseInGameMap())
+                            {
+                                VanillaMapData vmd = VanillaMapData.Find(mm.map_ingame);
+                                if (vmd != null)
+                                {
+                                    DLC mapReq = vmd.requiredDlc;
+                                    if (!CheckDlcOwnedLive(mapReq))
+                                    {
+                                        mapDlcOwned = false;
+                                        if (firstMissing == DLC.None)
+                                            firstMissing = mapReq;
+                                    }
+                                }
+                            }
+                            else if (checkCustomMap)
+                            {
+                                CustomMapData cmd = mm.GetCustomMapData();
+                                if (cmd != null && !cmd.OwnDLCs())
+                                {
+                                    mapDlcOwned = false;
+                                    if (firstMissing == DLC.None)
+                                        firstMissing = cmd.GetFirstNonOwnedDLC();
+                                }
+                            }
+                        }
+
+                        if (!battleOwnDlcsResult || !vanillaCampDlcOwned || !mapDlcOwned)
+                            missingDlcName = FormatDlcName(firstMissing);
+                    }
+                    catch
+                    {
+                        queryThrew = true;
+                        if (string.IsNullOrEmpty(missingDlcName))
+                            missingDlcName = "Required DLC";
+                    }
+                }
+                else
+                {
+                    missingDlcName = "Required DLC";
+                }
+
+                return MissionEntitlementPolicy.EvaluateBattleEntitlement(
+                    parentCampaignOwned,
+                    battleDataLoaded,
+                    battleOwnDlcsResult,
+                    vanillaCampDlcOwned,
+                    mapDlcOwned,
+                    queryThrew);
+            }
+
+            private static bool VerifyBattleDlcEntitlement(
+                ref PickerBattleEntry entry,
+                bool parentCampaignOwned,
+                string parentMissingDlcName,
+                bool checkCustomMap,
+                out string missingDlcName,
+                List<PickerBattleEntry> parentList = null,
+                int parentIdx = -1)
+            {
+                if (!parentCampaignOwned)
+                {
+                    missingDlcName = !string.IsNullOrEmpty(parentMissingDlcName) ? parentMissingDlcName : "Required DLC";
+                    entry.DlcOwned = false;
+                    entry.MissingDlcName = missingDlcName;
+                    if (parentList != null && parentIdx >= 0 && parentIdx < parentList.Count)
+                        parentList[parentIdx] = entry;
+                    return false;
+                }
+
+                if (entry.BattleRef == null)
+                {
+                    missingDlcName = "Required DLC";
+                    entry.DlcOwned = false;
+                    entry.MissingDlcName = missingDlcName;
+                    if (parentList != null && parentIdx >= 0 && parentIdx < parentList.Count)
+                        parentList[parentIdx] = entry;
+                    return false;
+                }
+
+                IBattle ib = null;
+                BattleData bd = null;
+                bool loadThrew = false;
+                try
+                {
+                    ib = entry.BattleRef.LoadBattle();
+                    if (ib != null)
+                        bd = ib.GetBattleData();
+                }
+                catch
+                {
+                    loadThrew = true;
+                }
+
+                bool owned;
+                if (loadThrew || ib == null || bd == null)
+                {
+                    owned = false;
+                    missingDlcName = "Required DLC";
+                }
+                else
+                {
+                    owned = EvaluateLoadedBattleDlcEntitlement(
+                        ib, bd, parentCampaignOwned, parentMissingDlcName, checkCustomMap, out missingDlcName);
+                }
+
+                entry.DlcOwned = owned;
+                entry.MissingDlcName = owned ? null : (missingDlcName ?? "Required DLC");
+                if (parentList != null && parentIdx >= 0 && parentIdx < parentList.Count)
+                    parentList[parentIdx] = entry;
+                return owned;
+            }
+
+            private static void TryGetParentCampaignEntitlement(
+                in PickerBattleEntry entry,
+                out bool parentOwned,
+                out string parentMissingDlc)
+            {
+                parentOwned = true;
+                parentMissingDlc = null;
+                IntPtr entryPtr = entry.BattleRef != null ? entry.BattleRef.Pointer : IntPtr.Zero;
+
+                for (int c = 0; c < _mapPickerCampaigns.Count; c++)
+                {
+                    PickerCampaignEntry camp = _mapPickerCampaigns[c];
+                    if (camp.Battles == null)
+                        continue;
+
+                    for (int b = 0; b < camp.Battles.Count; b++)
+                    {
+                        PickerBattleEntry cb = camp.Battles[b];
+                        bool match = (entryPtr != IntPtr.Zero && cb.BattleRef != null && cb.BattleRef.Pointer == entryPtr) ||
+                                     (!string.IsNullOrEmpty(entry.UniqueId) &&
+                                      !string.IsNullOrEmpty(cb.UniqueId) &&
+                                      string.Equals(cb.UniqueId, entry.UniqueId, StringComparison.OrdinalIgnoreCase));
+                        if (match)
+                        {
+                            parentOwned = CheckDlcOwnedLive(camp.NeededDlc);
+                            if (!parentOwned)
+                            {
+                                parentMissingDlc = !string.IsNullOrEmpty(camp.MissingDlcName)
+                                    ? camp.MissingDlcName
+                                    : FormatDlcName(camp.NeededDlc);
+                            }
+                            return;
+                        }
+                    }
+                }
+            }
+
+            private static void RefreshCatalogDlcOwnershipIfChanged()
+            {
+                if (!_mapPickerInitialized || _mapPickerCampaigns.Count == 0)
+                    return;
+
+                for (int i = 0; i < _mapPickerCampaigns.Count; i++)
+                {
+                    PickerCampaignEntry camp = _mapPickerCampaigns[i];
+                    bool liveOwned = CheckDlcOwnedLive(camp.NeededDlc);
+                    if (liveOwned != camp.IsOwned)
+                    {
+                        _mapPickerInitialized = false;
+                        return;
+                    }
+                }
+            }
+
             private static void AppendCampaignTreeEntry(CampaignTreeData camp, string prefix, int fallbackIdx)
             {
                 if (camp == null || camp.battles == null || camp.battles.Count == 0)
                     return;
 
+                DLC neededDlc = DLC.None;
+                bool hiddenIfNotOwned = false;
+                try
+                {
+                    neededDlc = camp.needed_dlc;
+                    hiddenIfNotOwned = camp.hidden_if_not_owned;
+                }
+                catch { }
+
+                bool isOwned = CheckDlcOwnedLive(neededDlc);
+                if (!MissionEntitlementPolicy.ShouldIncludeCampaignInCatalog(isOwned, hiddenIfNotOwned))
+                    return;
+
+                string missingDlcName = isOwned ? null : FormatDlcName(neededDlc);
                 string campId = camp.campaing_id ?? "";
                 string campName = camp.GetName();
                 if (string.IsNullOrEmpty(campName))
@@ -489,12 +761,6 @@ namespace EasyRed2HumanAI
                     campName = $"{prefix} {campName}";
 
                 bool isVanillaCamp = string.IsNullOrEmpty(prefix);
-                bool isOwned = true;
-                if (isVanillaCamp)
-                {
-                    try { isOwned = ResourcesManager.OwnDLC(camp.needed_dlc); }
-                    catch { isOwned = true; }
-                }
 
                 List<PickerBattleEntry> bList = new List<PickerBattleEntry>(camp.battles.Count);
                 for (int j = 0; j < camp.battles.Count; j++)
@@ -514,6 +780,8 @@ namespace EasyRed2HumanAI
                         DefenderTag = "DEF",
                         IsVanilla = isVanillaCamp,
                         InitialIsUnlocked = !isVanillaCamp,
+                        DlcOwned = isOwned,
+                        MissingDlcName = missingDlcName,
                         MetadataResolved = false,
                         FactionsResolved = false,
                         BattleRef = bRef
@@ -526,8 +794,11 @@ namespace EasyRed2HumanAI
                     {
                         CampaignId = campId,
                         CampaignName = campName,
+                        NeededDlc = neededDlc,
+                        HiddenIfNotOwned = hiddenIfNotOwned,
                         IsVanilla = isVanillaCamp,
                         IsOwned = isOwned,
+                        MissingDlcName = missingDlcName,
                         TopologySorted = false,
                         AllMetadataResolved = false,
                         Battles = bList
@@ -605,6 +876,8 @@ namespace EasyRed2HumanAI
 
             internal static void EnsureMapPickerCatalog()
             {
+                RefreshCatalogDlcOwnershipIfChanged();
+
                 try
                 {
                     if (!SavableData.IsDataLoaded())
@@ -663,6 +936,18 @@ namespace EasyRed2HumanAI
                 _bgPreloadCampaignIdx = 0;
                 _allCampaignsPreloaded = false;
                 _selectedCampaignIdx = Mathf.Clamp(_selectedCampaignIdx, 0, Mathf.Max(0, _mapPickerCampaigns.Count - 1));
+                if (_mapPickerCampaigns.Count > 0 && !_mapPickerCampaigns[_selectedCampaignIdx].IsOwned)
+                {
+                    for (int i = 0; i < _mapPickerCampaigns.Count; i++)
+                    {
+                        if (_mapPickerCampaigns[i].IsOwned)
+                        {
+                            _selectedCampaignIdx = i;
+                            break;
+                        }
+                    }
+                }
+                _campaignPage = _selectedCampaignIdx / MapPickerRowsPerPage;
                 _selectedBattleIdx = 0;
             }
 
@@ -1153,6 +1438,14 @@ namespace EasyRed2HumanAI
                     return 0;
 
                 PickerCampaignEntry camp = _mapPickerCampaigns[campIdx];
+                if (MissionEntitlementPolicy.ShouldSkipBackgroundPreload(camp.IsOwned))
+                {
+                    camp.AllMetadataResolved = true;
+                    camp.TopologySorted = true;
+                    _mapPickerCampaigns[campIdx] = camp;
+                    return 0;
+                }
+
                 List<PickerBattleEntry> list = camp.Battles;
                 if (list == null || list.Count == 0)
                 {
@@ -1195,6 +1488,11 @@ namespace EasyRed2HumanAI
                                 BattleData bd = ib.GetBattleData();
                                 if (bd != null)
                                 {
+                                    bool battleOwned = EvaluateLoadedBattleDlcEntitlement(
+                                        ib, bd, camp.IsOwned, camp.MissingDlcName, checkCustomMap: false, out string battleMissingDlc);
+                                    entry.DlcOwned = battleOwned;
+                                    entry.MissingDlcName = battleOwned ? null : battleMissingDlc;
+
                                     if (needFullMeta)
                                     {
                                         entry.BattleId = bd.battle_id;
@@ -1215,10 +1513,27 @@ namespace EasyRed2HumanAI
                                     }
                                     PopulateEntryUnitCounts(ref entry, bd);
                                 }
+                                else if (needFullMeta)
+                                {
+                                    entry.DlcOwned = false;
+                                    entry.MissingDlcName = !string.IsNullOrEmpty(camp.MissingDlcName) ? camp.MissingDlcName : "Required DLC";
+                                }
+                            }
+                            else if (needFullMeta)
+                            {
+                                entry.DlcOwned = false;
+                                entry.MissingDlcName = !string.IsNullOrEmpty(camp.MissingDlcName) ? camp.MissingDlcName : "Required DLC";
                             }
                         }
                     }
-                    catch { }
+                    catch
+                    {
+                        if (needFullMeta)
+                        {
+                            entry.DlcOwned = false;
+                            entry.MissingDlcName = !string.IsNullOrEmpty(camp.MissingDlcName) ? camp.MissingDlcName : "Required DLC";
+                        }
+                    }
 
                     if (string.IsNullOrEmpty(entry.SaveDataId))
                         entry.SaveDataId = entry.UniqueId;
@@ -1655,7 +1970,13 @@ namespace EasyRed2HumanAI
                 return -1;
             }
 
-            private static bool TogglePlaylistEntry(PickerBattleEntry entry, string visibleName)
+            private static bool TogglePlaylistEntry(
+                PickerBattleEntry entry,
+                string visibleName,
+                bool parentCampOwned,
+                string parentMissingDlc,
+                List<PickerBattleEntry> parentList = null,
+                int parentIdx = -1)
             {
                 int idx = FindPlaylistIndex(in entry);
                 if (idx >= 0)
@@ -1664,7 +1985,20 @@ namespace EasyRed2HumanAI
                     return false;
                 }
 
-                EnsureBattleUnitCountsResolved(ref entry);
+                if (!VerifyBattleDlcEntitlement(
+                        ref entry,
+                        parentCampOwned,
+                        parentMissingDlc,
+                        checkCustomMap: true,
+                        out string missingDlc,
+                        parentList,
+                        parentIdx))
+                {
+                    ShowToast($"[Battle Hardened] Cannot add to playlist: requires {missingDlc ?? "Required"} DLC (not owned).");
+                    return false;
+                }
+
+                EnsureBattleUnitCountsResolved(ref entry, parentList, parentIdx);
                 _mapPickerPlaylist.Add(new QueuedPickerEntry
                 {
                     Battle = entry,
@@ -1677,10 +2011,12 @@ namespace EasyRed2HumanAI
                 List<PickerBattleEntry> curBattles,
                 int startIdx,
                 GameProgresses prog,
-                in ActivePlayingBattleInfo activeInfo)
+                in ActivePlayingBattleInfo activeInfo,
+                bool parentCampOwned,
+                string parentMissingDlc)
             {
                 var items = new List<QueuedPickerEntry>();
-                if (curBattles == null || startIdx < 0 || startIdx >= curBattles.Count)
+                if (!parentCampOwned || curBattles == null || startIdx < 0 || startIdx >= curBattles.Count)
                     return items;
 
                 for (int i = startIdx; i < curBattles.Count; i++)
@@ -1688,6 +2024,20 @@ namespace EasyRed2HumanAI
                     PickerBattleEntry entry = GetResolvedBattleEntry(curBattles, i);
                     if (entry.BattleRef == null)
                         continue;
+
+                    if (!VerifyBattleDlcEntitlement(
+                            ref entry,
+                            parentCampOwned,
+                            parentMissingDlc,
+                            checkCustomMap: true,
+                            out _,
+                            curBattles,
+                            i))
+                    {
+                        if (i == startIdx)
+                            return new List<QueuedPickerEntry>();
+                        continue;
+                    }
 
                     bool active = IsBattleEntryActive(in entry, in activeInfo);
                     EvaluateBattleUnlockAndStars(entry, curBattles, prog, active, out _, out _, out _, out _, out bool unlocked);
@@ -2369,15 +2719,24 @@ namespace EasyRed2HumanAI
                 for (int i = cStart; i < cEnd; i++)
                 {
                     bool selected = i == _selectedCampaignIdx;
-                    GUI.color = selected
-                        ? new Color(1.0f, 0.86f, 0.32f, 1.0f)
-                        : new Color(0.82f, 0.86f, 0.92f, 0.92f);
+                    PickerCampaignEntry cEntry = _mapPickerCampaigns[i];
+                    if (!cEntry.IsOwned)
+                    {
+                        GUI.color = selected
+                            ? new Color(0.86f, 0.62f, 0.36f, 0.95f)
+                            : new Color(0.62f, 0.56f, 0.52f, 0.80f);
+                    }
+                    else
+                    {
+                        GUI.color = selected
+                            ? new Color(1.0f, 0.86f, 0.32f, 1.0f)
+                            : new Color(0.82f, 0.86f, 0.92f, 0.92f);
+                    }
 
                     string prefix = selected ? ">> " : "   ";
-                    PickerCampaignEntry cEntry = _mapPickerCampaigns[i];
                     int doneCount = 0;
                     bool hasAnySaveId = false;
-                    if (prog != null && cEntry.Battles != null)
+                    if (cEntry.IsOwned && prog != null && cEntry.Battles != null)
                     {
                         for (int k = 0; k < cEntry.Battles.Count; k++)
                         {
@@ -2395,7 +2754,11 @@ namespace EasyRed2HumanAI
                     }
                     int campTotal = cEntry.Battles != null ? cEntry.Battles.Count : 0;
                     string countText;
-                    if (prog != null && hasAnySaveId && campTotal > 0)
+                    if (!cEntry.IsOwned)
+                    {
+                        countText = "[DLC Locked]";
+                    }
+                    else if (prog != null && hasAnySaveId && campTotal > 0)
                     {
                         countText = doneCount >= campTotal
                             ? $"[{doneCount}/{campTotal} \u2605]"
@@ -2469,8 +2832,17 @@ namespace EasyRed2HumanAI
                         bool isNowPlaying = IsBattleEntryActive(in bEntry, in active, allowBattleRefLookup: false);
                         EvaluateBattleUnlockAndStars(bEntry, curBattles, prog, isNowPlaying, out bool isCompleted, out bool wonBoth, out bool wonInv, out bool wonDef, out bool isUnlocked);
 
-                        bool maskedAsUnknown = !isUnlocked && !_revealMapPickerSpoilers;
-                        if (selected)
+                        bool battleDlcOwned = selectedCamp.IsOwned && bEntry.DlcOwned;
+                        string battleMissingDlc = !string.IsNullOrEmpty(bEntry.MissingDlcName) ? bEntry.MissingDlcName : selectedCamp.MissingDlcName;
+                        bool maskedAsUnknown = battleDlcOwned && !isUnlocked && !_revealMapPickerSpoilers;
+
+                        if (!battleDlcOwned)
+                        {
+                            GUI.color = selected
+                                ? new Color(0.86f, 0.62f, 0.36f, 0.96f)
+                                : new Color(0.62f, 0.56f, 0.52f, 0.78f);
+                        }
+                        else if (selected)
                         {
                             GUI.color = maskedAsUnknown
                                 ? new Color(0.78f, 0.72f, 0.52f, 0.96f)
@@ -2504,7 +2876,7 @@ namespace EasyRed2HumanAI
                         string prefix = selected ? "[SELECTED] " : $"#{j + 1}. ";
                         string badge = isCompleted ? (wonBoth ? "★★ " : "★ ") : (!isUnlocked && _revealMapPickerSpoilers ? "[Locked] " : "");
                         string sideBadge = "";
-                        if (!maskedAsUnknown)
+                        if (!maskedAsUnknown && battleDlcOwned)
                         {
                             string invMark = wonInv ? "\u2605" : "\u2606";
                             string defMark = wonDef ? "\u2605" : "\u2606";
@@ -2514,13 +2886,15 @@ namespace EasyRed2HumanAI
                                 sideBadge = $"[{invMark}|{defMark}] ";
                         }
                         string statusTag = "";
-                        if (!maskedAsUnknown)
+                        if (!maskedAsUnknown && battleDlcOwned)
                         {
                             if (bEntry.IsFinale) statusTag += " [FINALE]";
                             if (isNowPlaying) statusTag += " [NOW PLAYING]";
                             else if (j == firstNextUpIdx) statusTag += " [NEXT UP]";
                         }
-                        string labelTitle = maskedAsUnknown ? "??? (Locked)" : $"{badge}{sideBadge}{bEntry.DisplayName}{statusTag}";
+                        string labelTitle = !battleDlcOwned
+                            ? $"[DLC: {battleMissingDlc ?? "Required"}] {bEntry.DisplayName}"
+                            : (maskedAsUnknown ? "??? (Locked)" : $"{badge}{sideBadge}{bEntry.DisplayName}{statusTag}");
 
                         if (GUI.Button(new Rect(colBatX, yB, batBtnW, rowH - 2f), $"{prefix}{labelTitle}"))
                         {
@@ -2529,14 +2903,25 @@ namespace EasyRed2HumanAI
                         }
 
                         int plOrder = FindPlaylistIndex(in bEntry);
-                        GUI.color = plOrder >= 0
-                            ? new Color(0.48f, 0.95f, 0.58f, 1.0f)
-                            : new Color(0.72f, 0.82f, 0.96f, 0.92f);
-                        string plBtnLabel = plOrder >= 0 ? $"#{plOrder + 1}" : "+";
-                        if (GUI.Button(new Rect(addBtnX, yB, addBtnW, rowH - 2f), plBtnLabel) && bEntry.BattleRef != null)
+                        if (!battleDlcOwned && plOrder < 0)
                         {
-                            string plVisibleName = maskedAsUnknown ? $"Mission #{j + 1} (Locked)" : bEntry.DisplayName;
-                            TogglePlaylistEntry(bEntry, plVisibleName);
+                            GUI.color = new Color(0.58f, 0.52f, 0.48f, 0.72f);
+                            if (GUI.Button(new Rect(addBtnX, yB, addBtnW, rowH - 2f), "DLC"))
+                            {
+                                ShowToast($"[Battle Hardened] Requires {battleMissingDlc ?? "Required"} DLC (not owned).");
+                            }
+                        }
+                        else
+                        {
+                            GUI.color = plOrder >= 0
+                                ? new Color(0.48f, 0.95f, 0.58f, 1.0f)
+                                : new Color(0.72f, 0.82f, 0.96f, 0.92f);
+                            string plBtnLabel = plOrder >= 0 ? $"#{plOrder + 1}" : "+";
+                            if (GUI.Button(new Rect(addBtnX, yB, addBtnW, rowH - 2f), plBtnLabel) && bEntry.BattleRef != null)
+                            {
+                                string plVisibleName = maskedAsUnknown ? $"Mission #{j + 1} (Locked)" : bEntry.DisplayName;
+                                TogglePlaylistEntry(bEntry, plVisibleName, selectedCamp.IsOwned, selectedCamp.MissingDlcName, curBattles, j);
+                            }
                         }
 
                         yB += rowH;
@@ -2549,38 +2934,46 @@ namespace EasyRed2HumanAI
                 string chosenVisibleName = null;
                 PickerBattleEntry chosenBattle = default;
                 bool hasChosen = false;
+                bool chosenDlcOwned = false;
+                string chosenMissingDlc = null;
                 if (curBattles != null && _selectedBattleIdx >= 0 && _selectedBattleIdx < curBattles.Count)
                 {
                     chosenBattle = GetResolvedBattleEntry(curBattles, _selectedBattleIdx, allowDiskRead: false);
                     hasChosen = chosenBattle.BattleRef != null;
+                    chosenDlcOwned = hasChosen && selectedCamp.IsOwned && chosenBattle.DlcOwned;
+                    chosenMissingDlc = !string.IsNullOrEmpty(chosenBattle.MissingDlcName) ? chosenBattle.MissingDlcName : selectedCamp.MissingDlcName;
                     bool selNowPlaying = IsBattleEntryActive(in chosenBattle, in active, allowBattleRefLookup: false);
                     EvaluateBattleUnlockAndStars(chosenBattle, curBattles, prog, selNowPlaying, out bool selDone, out bool selBoth, out bool selInvWon, out bool selDefWon, out bool selUnlocked);
-                    bool selMasked = !selUnlocked && !_revealMapPickerSpoilers;
+                    bool selMasked = chosenDlcOwned && !selUnlocked && !_revealMapPickerSpoilers;
                     string selBadge = selDone ? (selBoth ? "★★ " : "★ ") : "";
                     string selStatusTag = "";
-                    if (!selMasked)
+                    if (!selMasked && chosenDlcOwned)
                     {
                         if (chosenBattle.IsFinale) selStatusTag += " [FINALE]";
                         if (selNowPlaying) selStatusTag += " [NOW PLAYING]";
                         else if (_selectedBattleIdx == firstNextUpIdx) selStatusTag += " [NEXT UP]";
                     }
                     string selCompText = "";
-                    if (!selMasked)
+                    if (!selMasked && chosenDlcOwned)
                     {
                         string invT = !string.IsNullOrEmpty(chosenBattle.InvaderTag) ? chosenBattle.InvaderTag : "ATK";
                         string defT = !string.IsNullOrEmpty(chosenBattle.DefenderTag) ? chosenBattle.DefenderTag : "DEF";
                         selCompText = $"  |  {invT}:{(selInvWon ? "\u2605" : "\u2606")} {defT}:{(selDefWon ? "\u2605" : "\u2606")}";
                     }
-                    chosenVisibleName = selMasked ? "??? (Locked)" : chosenBattle.DisplayName;
+                    chosenVisibleName = (!chosenDlcOwned || !selMasked) ? chosenBattle.DisplayName : "??? (Locked)";
                     string campTitle = _mapPickerCampaigns[_selectedCampaignIdx].CampaignName;
                     MatchData activeMd = MatchData.data;
                     int playlistCount = activeMd != null && activeMd.battles != null ? activeMd.battles.Count : 0;
                     int curIdx = activeMd != null ? activeMd.currentBattleId + 1 : 1;
                     string modeLabel = activeMd != null ? activeMd.playType.ToString() : "Single";
-                    selSummary = $"Selected: [{campTitle}]  {selBadge}{chosenVisibleName}{selStatusTag}{selCompText}  |  Queue: {curIdx}/{playlistCount} ({modeLabel})";
+                    selSummary = !chosenDlcOwned
+                        ? $"Selected: [{campTitle}]  {chosenVisibleName}  [LOCKED: Requires {chosenMissingDlc ?? "Required"} DLC (not owned)]  |  Queue: {curIdx}/{playlistCount} ({modeLabel})"
+                        : $"Selected: [{campTitle}]  {selBadge}{chosenVisibleName}{selStatusTag}{selCompText}  |  Queue: {curIdx}/{playlistCount} ({modeLabel})";
                 }
 
-                GUI.color = new Color(0.95f, 0.92f, 0.78f, 1.0f);
+                GUI.color = (hasChosen && !chosenDlcOwned)
+                    ? new Color(1.0f, 0.58f, 0.42f, 1.0f)
+                    : new Color(0.95f, 0.92f, 0.78f, 1.0f);
                 GUI.Label(new Rect(panelX + 20f, summaryY, panelW - 40f, 20f), selSummary);
 
                 // Playlist Preview Strip
@@ -2702,41 +3095,62 @@ namespace EasyRed2HumanAI
                 GUI.color = new Color(0.76f, 0.88f, 0.96f, 0.95f);
                 GUI.Label(new Rect(panelX + 20f, previewY, panelW - 40f, 20f), unitPreviewText);
 
-                int campFromHereCount = (curBattles != null && _selectedBattleIdx >= 0 && _selectedBattleIdx < curBattles.Count)
-                    ? (curBattles.Count - _selectedBattleIdx)
-                    : 0;
-                bool hasCampFromHere = hasChosen && campFromHereCount > 0;
+                int ownedCampFromHereCount = 0;
+                if (selectedCamp.IsOwned && chosenDlcOwned && curBattles != null && _selectedBattleIdx >= 0 && _selectedBattleIdx < curBattles.Count)
+                {
+                    for (int k = _selectedBattleIdx; k < curBattles.Count; k++)
+                    {
+                        if (curBattles[k].DlcOwned)
+                            ownedCampFromHereCount++;
+                    }
+                }
+                bool canLaunchSelected = MissionEntitlementPolicy.CanLaunchSingleOrCampaignFromHere(hasChosen, chosenDlcOwned, canControlMatch);
+                bool canLaunchCampFromHere = canLaunchSelected && ownedCampFromHereCount > 0;
                 bool hasPlaylist = _mapPickerPlaylist.Count > 0;
 
                 // Bottom Row 1: Start / Replace Active Playlist Now
                 float row1Y = panelY + 579f;
-                GUI.color = (hasChosen && canControlMatch)
+                GUI.color = canLaunchSelected
                     ? new Color(0.45f, 0.95f, 0.52f, 1.0f)
                     : new Color(0.55f, 0.55f, 0.55f, 0.70f);
-                if (GUI.Button(new Rect(panelX + 20f, row1Y, 202f, 28f), "Play Selected Now") && hasChosen && canControlMatch)
+                if (GUI.Button(new Rect(panelX + 20f, row1Y, 202f, 28f), "Play Selected Now"))
                 {
-                    var single = new List<QueuedPickerEntry>(1)
+                    if (canLaunchSelected)
                     {
-                        new QueuedPickerEntry
+                        var single = new List<QueuedPickerEntry>(1)
                         {
-                            Battle = chosenBattle,
-                            VisibleName = chosenVisibleName ?? chosenBattle.DisplayName
-                        }
-                    };
-                    ExecuteMapPickerLaunchOrQueue(single, switchNow: true, isCampaignFromHere: false, single[0].VisibleName);
+                            new QueuedPickerEntry
+                            {
+                                Battle = chosenBattle,
+                                VisibleName = chosenVisibleName ?? chosenBattle.DisplayName
+                            }
+                        };
+                        ExecuteMapPickerLaunchOrQueue(single, switchNow: true, isCampaignFromHere: false, single[0].VisibleName);
+                    }
+                    else if (hasChosen && canControlMatch && !chosenDlcOwned)
+                    {
+                        ShowToast($"[Battle Hardened] Cannot play '{chosenVisibleName ?? chosenBattle.DisplayName}': requires {chosenMissingDlc ?? "Required"} DLC (not owned).");
+                    }
                 }
 
-                GUI.color = (hasCampFromHere && canControlMatch)
+                GUI.color = canLaunchCampFromHere
                     ? new Color(0.48f, 0.92f, 0.68f, 1.0f)
                     : new Color(0.55f, 0.55f, 0.55f, 0.70f);
-                if (GUI.Button(new Rect(panelX + 230f, row1Y, 220f, 28f), $"Campaign From Here ({campFromHereCount})") && hasCampFromHere && canControlMatch)
+                if (GUI.Button(new Rect(panelX + 230f, row1Y, 220f, 28f), $"Campaign From Here ({ownedCampFromHereCount})"))
                 {
-                    List<QueuedPickerEntry> campSeq = BuildCampaignFromIndexItems(
-                        curBattles, _selectedBattleIdx, prog, in active);
-                    if (campSeq.Count > 0)
+                    if (canLaunchCampFromHere)
                     {
-                        string campTitle = _mapPickerCampaigns[_selectedCampaignIdx].CampaignName;
-                        ExecuteMapPickerLaunchOrQueue(campSeq, switchNow: true, isCampaignFromHere: true, $"{campTitle}: {campSeq[0].VisibleName} (+{campSeq.Count - 1})");
+                        List<QueuedPickerEntry> campSeq = BuildCampaignFromIndexItems(
+                            curBattles, _selectedBattleIdx, prog, in active, selectedCamp.IsOwned, selectedCamp.MissingDlcName);
+                        if (campSeq.Count > 0)
+                        {
+                            string campTitle = _mapPickerCampaigns[_selectedCampaignIdx].CampaignName;
+                            ExecuteMapPickerLaunchOrQueue(campSeq, switchNow: true, isCampaignFromHere: true, $"{campTitle}: {campSeq[0].VisibleName} (+{campSeq.Count - 1})");
+                        }
+                    }
+                    else if (hasChosen && canControlMatch && !chosenDlcOwned)
+                    {
+                        ShowToast($"[Battle Hardened] Cannot start campaign: requires {chosenMissingDlc ?? "Required"} DLC (not owned).");
                     }
                 }
 
@@ -2758,33 +3172,47 @@ namespace EasyRed2HumanAI
 
                 // Bottom Row 2: Queue After Current Mission
                 float row2Y = panelY + 614f;
-                GUI.color = (hasChosen && canControlMatch)
+                GUI.color = canLaunchSelected
                     ? new Color(0.58f, 0.84f, 1.0f, 1.0f)
                     : new Color(0.55f, 0.55f, 0.55f, 0.70f);
-                if (GUI.Button(new Rect(panelX + 20f, row2Y, 202f, 28f), "Queue Selected After Current") && hasChosen && canControlMatch)
+                if (GUI.Button(new Rect(panelX + 20f, row2Y, 202f, 28f), "Queue Selected After Current"))
                 {
-                    var single = new List<QueuedPickerEntry>(1)
+                    if (canLaunchSelected)
                     {
-                        new QueuedPickerEntry
+                        var single = new List<QueuedPickerEntry>(1)
                         {
-                            Battle = chosenBattle,
-                            VisibleName = chosenVisibleName ?? chosenBattle.DisplayName
-                        }
-                    };
-                    ExecuteMapPickerLaunchOrQueue(single, switchNow: false, isCampaignFromHere: false, single[0].VisibleName);
+                            new QueuedPickerEntry
+                            {
+                                Battle = chosenBattle,
+                                VisibleName = chosenVisibleName ?? chosenBattle.DisplayName
+                            }
+                        };
+                        ExecuteMapPickerLaunchOrQueue(single, switchNow: false, isCampaignFromHere: false, single[0].VisibleName);
+                    }
+                    else if (hasChosen && canControlMatch && !chosenDlcOwned)
+                    {
+                        ShowToast($"[Battle Hardened] Cannot queue '{chosenVisibleName ?? chosenBattle.DisplayName}': requires {chosenMissingDlc ?? "Required"} DLC (not owned).");
+                    }
                 }
 
-                GUI.color = (hasCampFromHere && canControlMatch)
+                GUI.color = canLaunchCampFromHere
                     ? new Color(0.66f, 0.88f, 0.98f, 1.0f)
                     : new Color(0.55f, 0.55f, 0.55f, 0.70f);
-                if (GUI.Button(new Rect(panelX + 230f, row2Y, 220f, 28f), $"Queue Campaign From Here ({campFromHereCount})") && hasCampFromHere && canControlMatch)
+                if (GUI.Button(new Rect(panelX + 230f, row2Y, 220f, 28f), $"Queue Campaign From Here ({ownedCampFromHereCount})"))
                 {
-                    List<QueuedPickerEntry> campSeq = BuildCampaignFromIndexItems(
-                        curBattles, _selectedBattleIdx, prog, in active);
-                    if (campSeq.Count > 0)
+                    if (canLaunchCampFromHere)
                     {
-                        string campTitle = _mapPickerCampaigns[_selectedCampaignIdx].CampaignName;
-                        ExecuteMapPickerLaunchOrQueue(campSeq, switchNow: false, isCampaignFromHere: true, $"{campTitle}: {campSeq.Count} missions");
+                        List<QueuedPickerEntry> campSeq = BuildCampaignFromIndexItems(
+                            curBattles, _selectedBattleIdx, prog, in active, selectedCamp.IsOwned, selectedCamp.MissingDlcName);
+                        if (campSeq.Count > 0)
+                        {
+                            string campTitle = _mapPickerCampaigns[_selectedCampaignIdx].CampaignName;
+                            ExecuteMapPickerLaunchOrQueue(campSeq, switchNow: false, isCampaignFromHere: true, $"{campTitle}: {campSeq.Count} missions");
+                        }
+                    }
+                    else if (hasChosen && canControlMatch && !chosenDlcOwned)
+                    {
+                        ShowToast($"[Battle Hardened] Cannot queue campaign: requires {chosenMissingDlc ?? "Required"} DLC (not owned).");
                     }
                 }
 
@@ -2829,7 +3257,8 @@ namespace EasyRed2HumanAI
                 for (int cIdx = 0; cIdx < _mapPickerCampaigns.Count; cIdx++)
                 {
                     PickerCampaignEntry camp = _mapPickerCampaigns[cIdx];
-                    if (!IsEligibleInstantActionCampaign(camp.IsVanilla, camp.IsOwned, camp.CampaignId, camp.CampaignName) ||
+                    bool campOwnedLive = camp.IsOwned && CheckDlcOwnedLive(camp.NeededDlc);
+                    if (!IsEligibleInstantActionCampaign(camp.IsVanilla, campOwnedLive, camp.CampaignId, camp.CampaignName) ||
                         camp.Battles == null)
                     {
                         continue;
@@ -2838,6 +3267,9 @@ namespace EasyRed2HumanAI
                     for (int bIdx = 0; bIdx < camp.Battles.Count; bIdx++)
                     {
                         PickerBattleEntry b = camp.Battles[bIdx];
+                        if (!b.DlcOwned)
+                            continue;
+
                         bool allowFull = true;
                         if (b.BattleRef != null)
                         {
@@ -2896,9 +3328,14 @@ namespace EasyRed2HumanAI
                 _battlePage = sortedIdx / MapPickerRowsPerPage;
                 _mapPickerUserPickedBattle = true;
 
-                List<QueuedPickerEntry> campSeq = BuildCampaignFromIndexItems(chosenCamp.Battles, sortedIdx, prog, in active);
+                bool chosenCampOwnedLive = chosenCamp.IsOwned && CheckDlcOwnedLive(chosenCamp.NeededDlc);
+                List<QueuedPickerEntry> campSeq = BuildCampaignFromIndexItems(
+                    chosenCamp.Battles, sortedIdx, prog, in active, chosenCampOwnedLive, chosenCamp.MissingDlcName);
                 if (campSeq.Count == 0)
+                {
+                    ShowToast("[Battle Hardened] Selected Instant Action mission requires an unowned DLC.");
                     return;
+                }
 
                 string labelSummary = campSeq.Count > 1
                     ? $"Instant Action - {chosenCamp.CampaignName}: {campSeq[0].VisibleName} (+{campSeq.Count - 1})"
@@ -2937,9 +3374,6 @@ namespace EasyRed2HumanAI
                     }
 
                     MatchBattle curMb = md.CurrentBattle;
-                    if (md.battles == null)
-                        md.ResetSelectedBattles();
-
                     var configured = new List<MatchBattle>(items.Count);
                     for (int i = 0; i < items.Count; i++)
                     {
@@ -2947,11 +3381,34 @@ namespace EasyRed2HumanAI
                         if (item.Battle.BattleRef == null)
                             continue;
                         PickerBattleEntry copyEntry = item.Battle;
+                        TryGetParentCampaignEntitlement(in copyEntry, out bool parentOwned, out string parentMissingDlc);
+                        if (!VerifyBattleDlcEntitlement(
+                                ref copyEntry,
+                                parentOwned,
+                                parentMissingDlc,
+                                checkCustomMap: true,
+                                out string missingDlc))
+                        {
+                            int plIdx = FindPlaylistIndex(in copyEntry);
+                            if (plIdx >= 0)
+                                _mapPickerPlaylist.RemoveAt(plIdx);
+
+                            string visName = !string.IsNullOrEmpty(item.VisibleName)
+                                ? item.VisibleName
+                                : (!string.IsNullOrEmpty(copyEntry.DisplayName) ? copyEntry.DisplayName : copyEntry.UniqueId);
+                            string reqLabel = !string.IsNullOrEmpty(missingDlc) ? missingDlc : "Required";
+                            Plugin.Log?.LogWarning($"[Battle Hardened] Blocked mission load '{visName}' ({copyEntry.UniqueId}): requires {reqLabel} DLC (not owned).");
+                            ShowToast($"[Battle Hardened] Cannot load '{visName}': requires {reqLabel} DLC (not owned).");
+                            return;
+                        }
                         configured.Add(CreateConfiguredMatchBattle(ref copyEntry, curMb, _mapPickerBotScale));
                     }
 
                     if (configured.Count == 0)
                         return;
+
+                    if (md.battles == null)
+                        md.ResetSelectedBattles();
 
                     if (!switchNow)
                     {

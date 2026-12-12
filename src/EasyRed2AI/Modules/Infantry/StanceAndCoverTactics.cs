@@ -472,13 +472,6 @@ namespace EasyRed2HumanAI
                     return true;
             }
 
-            if (AiCore.HasPathFast(ai) && ai.IsMoveTime)
-            {
-                Vector3 pathEnd = GetCachedMoveEndpoint(h, ai, soldier, out int nodesCount);
-                if (nodesCount > 0 && AiCore.VecDistSq(in pathEnd, in myPos) > 1.85f * 1.85f)
-                    return true;
-            }
-
             return false;
         }
 

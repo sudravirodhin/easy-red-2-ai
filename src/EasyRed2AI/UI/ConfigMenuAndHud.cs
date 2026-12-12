@@ -2458,7 +2458,9 @@ namespace EasyRed2HumanAI
                     {
                         if (isStartupOnly)
                         {
-                            ShowToast($"Win64 Native AI Detours auto-disabled for {ownerShort} crash safety. Turn OFF Auto-Mod Compatibility and restart to force NativeDetours.");
+                            ShowToast(ModCompat.LegacyBepInExBlockedNativeDetours
+                                ? "Win64 Native AI Detours disabled on legacy BepInEx (<= be.755) for crash safety. Upgrade to BepInEx 6.0.0-be.791+ to re-enable."
+                                : $"Win64 Native AI Detours auto-disabled for {ownerShort} crash safety. Turn OFF Auto-Mod Compatibility and restart to force NativeDetours.");
                         }
                         else if (ModCompat.ToggleSessionOverride(entry, out string toggledOwner, out bool nowOverridden))
                         {

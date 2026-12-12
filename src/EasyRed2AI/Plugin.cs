@@ -5,6 +5,7 @@ using System.Threading;
 using BepInEx;
 using BepInEx.Logging;
 using BepInEx.Unity.IL2CPP;
+using EasyRed2HumanAI.Logic;
 using HarmonyLib;
 
 [assembly: AssemblyVersion(EasyRed2HumanAI.Plugin.PluginVersion + ".0")]
@@ -38,6 +39,7 @@ namespace EasyRed2HumanAI
     [BepInDependency("er2.deathscreen.effect", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("com.er2.modmanager", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("er2.modmanager", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("er2.highvaluetarget", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("cochonnes.er2.immersivehud", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("cochonnes.er2.dynamicweather", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("cochonnes.er2.immersiveeffects", BepInDependency.DependencyFlags.SoftDependency)]
@@ -46,6 +48,8 @@ namespace EasyRed2HumanAI
     [BepInDependency("cochonnes.er2.enhancedtps", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("cochonnes.er2.rebuild", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("cochonnes.er2.scoretracker", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("cochonnes.er2.enhancedai", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("cochonnes.er2.vehiclerealism", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("local.er2.battlehud", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("local.erv.decaldrop", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("easyred2.artillerycooldown", BepInDependency.DependencyFlags.SoftDependency)]
@@ -53,7 +57,7 @@ namespace EasyRed2HumanAI
     {
         public const string PluginGuid = "com.antigravity.easyred2.humanai";
         public const string PluginName = "Easy Red 2 - Battle Hardened";
-        public const string PluginVersion = "1.1.13";
+        public const string PluginVersion = "1.1.14";
         public const string DisplayVersion = PluginVersion;
 
         internal static Plugin Instance;
@@ -66,6 +70,7 @@ namespace EasyRed2HumanAI
         private int _smartDetourFallbacks;
         private int _skippedYieldedHotHooks;
         private bool _postChainloaderDone;
+        private bool _legacyBepInEx6;
 
         internal bool PostChainloaderDone => _postChainloaderDone;
         internal static string StartupHealthWarning { get; private set; }
@@ -120,6 +125,23 @@ namespace EasyRed2HumanAI
             }
         }
 
+        internal static string GetBepInExVersionLabel(bool isLegacy)
+        {
+            try
+            {
+                Assembly coreAsm = typeof(Paths).Assembly;
+                var infoAttr = coreAsm.GetCustomAttribute<AssemblyInformationalVersionAttribute>();
+                string raw = infoAttr != null && !string.IsNullOrWhiteSpace(infoAttr.InformationalVersion)
+                    ? infoAttr.InformationalVersion
+                    : coreAsm.GetName().Version?.ToString();
+                return NativeDetourPolicy.FormatLoaderVersionLabel(raw, isLegacy);
+            }
+            catch
+            {
+                return NativeDetourPolicy.FormatLoaderVersionLabel(null, isLegacy);
+            }
+        }
+
         public override void Load()
         {
             Instance = this;
@@ -128,10 +150,10 @@ namespace EasyRed2HumanAI
             VisionConfig.Init(Config);
             VeteranAndTacticsPatches.RegisterCloseCombatSceneResets();
             _harmony = new Harmony(PluginGuid);
-            bool legacyBepInEx6 = IsLegacyBepInEx6Runtime();
-            if (legacyBepInEx6)
+            _legacyBepInEx6 = IsLegacyBepInEx6Runtime();
+            if (_legacyBepInEx6)
             {
-                Log.LogWarning("[Compat] Legacy BepInEx 6 runtime detected (missing BepInEx.IInputSystem; <= be.755). Skipping ref-Spottable HarmonyX patches (Soldier.GetBestVisibleEnemy & SoldierAI.MortarTarget) to prevent Il2CppInterop trampoline NullReferenceException crashes — upgrade to BepInEx 6.0.0-be.791+ recommended.");
+                Log.LogWarning("[Compat] Legacy BepInEx 6 runtime detected (missing BepInEx.IInputSystem; <= be.755). Skipping ref-Spottable HarmonyX patches (Soldier.GetBestVisibleEnemy & SoldierAI.MortarTarget) and disabling Win64 NativeDetours (100% HarmonyX mode) to prevent Il2CppInterop trampoline crashes — upgrade to BepInEx 6.0.0-be.791+ recommended.");
             }
 
             // Bundle 1: Vision, Camo, Threat Sectors & Adaptive AI Brain Tick Scheduler
@@ -174,7 +196,7 @@ namespace EasyRed2HumanAI
             SafePatch(typeof(VeteranAndTacticsPatches.AmmoRefillCrate_Start_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Soldier_OnSetPlayer_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Soldier_Throw_Patch));
-            if (!legacyBepInEx6)
+            if (!_legacyBepInEx6)
                 SafePatch(typeof(VeteranAndTacticsPatches.SoldierAI_MortarTarget_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.KneeMortar_Use_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.KneeMortar_Fire_Patch));
@@ -185,7 +207,7 @@ namespace EasyRed2HumanAI
             SafePatch(typeof(VeteranAndTacticsPatches.DeathPanel_RespawnAfterMoveNext_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Soldier_ExtractDogTag_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.BodyPart_HitPart_Patch));
-            if (!legacyBepInEx6)
+            if (!_legacyBepInEx6)
                 SafePatch(typeof(VisionPatches.Soldier_GetBestVisibleEnemy_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.VirtualClothing_GetInventoryInteractions_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Soldier_SetWerable_Patch));
@@ -400,10 +422,12 @@ namespace EasyRed2HumanAI
                 return;
             _postChainloaderDone = true;
 
-            ModCompat.Initialize(Log);
+            ModCompat.Initialize(Log, _legacyBepInEx6);
 
+            bool cfgNativeDetours = VisionConfig.EnableNativeDetours == null || VisionConfig.EnableNativeDetours.Value;
+            bool nativeDetoursYielded = ModCompat.IsYielded(CompatYieldFlags.NativeDetours);
             bool allowNativeDetours =
-                (VisionConfig.EnableNativeDetours == null || VisionConfig.EnableNativeDetours.Value) &&
+                NativeDetourPolicy.ShouldAllowNativeDetours(cfgNativeDetours, nativeDetoursYielded, _legacyBepInEx6) &&
                 ModCompat.IsEnabled(VisionConfig.EnableNativeDetours, CompatYieldFlags.NativeDetours);
             bool enableAstarPathing =
                 ModCompat.IsEnabled(VisionConfig.EnableVehicleRoadAndClearPathing, CompatYieldFlags.VehicleRoadAndClearPathing);
@@ -448,11 +472,14 @@ namespace EasyRed2HumanAI
                 : OperatingSystem.IsMacOS() ? "macOS"
                 : OperatingSystem.IsLinux() ? "Linux"
                 : "OtherOS";
-            string detourStatus = ModCompat.IsYielded(CompatYieldFlags.NativeDetours)
-                ? "auto-yielded"
-                : (allowNativeDetours ? "ON" : "OFF");
+            string bepVer = GetBepInExVersionLabel(_legacyBepInEx6);
+            string detourStatus = NativeDetourPolicy.FormatNativeDetourStatus(
+                allowNativeDetours,
+                nativeDetoursYielded,
+                _legacyBepInEx6,
+                ModCompat.GetNativeDetourYieldReason());
             string offsetsSummary = AiCore.FormatNativeFieldOffsetsSummary();
-            Log.LogInfo($"Platform: {osLabel} ({IntPtr.Size * 8}-bit) | Patches: {_patchesApplied}/{_patchesApplied + _patchesFailed} OK ({_patchesFailed} failed) | NativeDetours: {_nativeDetoursInstalled} (cfg:{detourStatus}, SmartFallbacks:{_smartDetourFallbacks}, DetourFails:{_nativeDetourFailures}, SkippedHotHooks:{_skippedYieldedHotHooks}) | Offsets: {offsetsSummary}");
+            Log.LogInfo($"Platform: {osLabel} ({IntPtr.Size * 8}-bit) | BepInEx: {bepVer} | Patches: {_patchesApplied}/{_patchesApplied + _patchesFailed} OK ({_patchesFailed} failed) | NativeDetours: {_nativeDetoursInstalled} (cfg:{detourStatus}, SmartFallbacks:{_smartDetourFallbacks}, DetourFails:{_nativeDetourFailures}, SkippedHotHooks:{_skippedYieldedHotHooks}) | Offsets: {offsetsSummary}");
 
             if (_patchesFailed > 0 || _nativeDetourFailures > 0 || AiCore.FastOffsetsResolvedCount < AiCore.FastOffsetsExpectedCount)
             {

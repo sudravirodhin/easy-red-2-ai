@@ -7,6 +7,7 @@ using BepInEx;
 using BepInEx.Configuration;
 using BepInEx.Logging;
 using BepInEx.Unity.IL2CPP;
+using EasyRed2HumanAI.Logic;
 using HarmonyLib;
 using UnityEngine;
 
@@ -209,6 +210,7 @@ namespace EasyRed2HumanAI
             new ModRule(DeathScreenEffectGuid, "Lights-Out Death", CompatModTier.CleanCompanion, CompatYieldFlags.None, "F8 (Master Toggle)", sharedHotkeys: new[] { KeyCode.F8 }),
             new ModRule("com.er2.modmanager", "ER2 Mod Manager", CompatModTier.CleanCompanion, CompatYieldFlags.None),
             new ModRule("er2.modmanager", "ER2 Mod Manager", CompatModTier.CleanCompanion, CompatYieldFlags.None),
+            new ModRule("er2.highvaluetarget", "ER2 Veteran HVT", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Veteran HVT"),
 
             // Cochonnes Dynamic ER2 modular suite (Nexus #72)
             new ModRule(ImmersiveHudGuid, "Immersive HUD", CompatModTier.GameplayCompanion, CompatYieldFlags.TacticalReloadAndBipodCancel, "M (Topo/Atlas Map)", sharedHotkeys: new[] { KeyCode.M }),
@@ -219,6 +221,8 @@ namespace EasyRed2HumanAI
             new ModRule("cochonnes.er2.enhancedtps", "Enhanced TPS", CompatModTier.CleanCompanion, CompatYieldFlags.None),
             new ModRule("cochonnes.er2.rebuild", "ER2 Rebuild", CompatModTier.CleanCompanion, CompatYieldFlags.None),
             new ModRule("cochonnes.er2.scoretracker", "Score Tracker", CompatModTier.CleanCompanion, CompatYieldFlags.None),
+            new ModRule("cochonnes.er2.enhancedai", "ER2 Enhanced AI", CompatModTier.HeavyOverhaul, CompatYieldFlags.NativeDetours, null, "ER2 Enhanced AI"),
+            new ModRule("cochonnes.er2.vehiclerealism", "ER2 Vehicle Realism", CompatModTier.HeavyOverhaul, CompatYieldFlags.NativeDetours, null, "ER2 Vehicle Realism"),
 
             // Third-party AI & combat plugins observed in community logs (NamePrefix fallback covers arbitrary author GUIDs)
             new ModRule(
@@ -354,6 +358,8 @@ namespace EasyRed2HumanAI
         private static bool _bwLoggedGorePrefabNorm;
 
         public static bool HasHeavyOverhaul { get; private set; }
+        public static bool HasUnknownThirdPartyMod { get; private set; }
+        public static bool LegacyBepInExBlockedNativeDetours { get; private set; }
         public static bool HasBloodWorksV2 => _impactFxPluginInfo != null || _gorePluginInfo != null;
         public static int BloodWorksV2HooksArmed => _bloodWorksV2HooksArmed;
         public static int DetectedOtherModCount { get; private set; }
@@ -366,7 +372,7 @@ namespace EasyRed2HumanAI
         public static bool IsAutoCompatEnabled => VisionConfig.EnableAutoModCompatibility == null || VisionConfig.EnableAutoModCompatibility.Value;
         public static string BannerText { get; private set; } = string.Empty;
 
-        public static void Initialize(ManualLogSource log)
+        public static void Initialize(ManualLogSource log, bool isLegacyBepInEx6 = false)
         {
             _detectedMods.Clear();
             _sharedHotkeyOwners.Clear();
@@ -377,6 +383,8 @@ namespace EasyRed2HumanAI
             _activeYieldMask = CompatYieldFlags.None;
             _nativeDetoursYieldedAtStartup = false;
             HasHeavyOverhaul = false;
+            HasUnknownThirdPartyMod = false;
+            LegacyBepInExBlockedNativeDetours = isLegacyBepInEx6;
             DetectedOtherModCount = 0;
             DetectedYieldedHookCount = 0;
             ActiveYieldedHookCount = 0;
@@ -426,12 +434,16 @@ namespace EasyRed2HumanAI
                         if (matchedIdx >= 0)
                         {
                             ModRule rule = KnownModRules[matchedIdx];
-                            _detectedMods.Add(new DetectedModInfo(guid, rule.ShortName, ver, rule.Tier, rule.YieldFlags, rule.HotkeyNote, rule.SharedHotkeys));
+                            CompatYieldFlags effectiveRuleFlags = rule.YieldFlags;
+                            if (NativeDetourPolicy.ShouldAutoYieldNativeDetoursForTier((int)rule.Tier))
+                                effectiveRuleFlags |= CompatYieldFlags.NativeDetours;
+
+                            _detectedMods.Add(new DetectedModInfo(guid, rule.ShortName, ver, rule.Tier, effectiveRuleFlags, rule.HotkeyNote, rule.SharedHotkeys));
                             RecordSharedHotkeys(rule.SharedHotkeys, rule.ShortName);
                             if (rule.Tier == CompatModTier.HeavyOverhaul)
                                 HasHeavyOverhaul = true;
-                            RecordBitOwners(rule.YieldFlags, rule.ShortName);
-                            _detectedYieldMask |= rule.YieldFlags;
+                            RecordBitOwners(effectiveRuleFlags, rule.ShortName);
+                            _detectedYieldMask |= effectiveRuleFlags;
 
                             if (!string.IsNullOrEmpty(rule.Guid))
                             {
@@ -449,8 +461,18 @@ namespace EasyRed2HumanAI
                         }
                         else
                         {
+                            HasUnknownThirdPartyMod = true;
                             string pluginName = !string.IsNullOrWhiteSpace(rawPluginName) ? rawPluginName : guid;
-                            _detectedMods.Add(new DetectedModInfo(guid, TrimUnknownName(pluginName), ver, CompatModTier.UnknownThirdParty, CompatYieldFlags.None, null));
+                            string shortUnknown = TrimUnknownName(pluginName);
+                            CompatYieldFlags unknownFlags = NativeDetourPolicy.ShouldAutoYieldNativeDetoursForTier((int)CompatModTier.UnknownThirdParty)
+                                ? CompatYieldFlags.NativeDetours
+                                : CompatYieldFlags.None;
+                            _detectedMods.Add(new DetectedModInfo(guid, shortUnknown, ver, CompatModTier.UnknownThirdParty, unknownFlags, null));
+                            if (unknownFlags != CompatYieldFlags.None)
+                            {
+                                RecordBitOwners(unknownFlags, shortUnknown);
+                                _detectedYieldMask |= unknownFlags;
+                            }
                         }
                     }
                 }
@@ -575,8 +597,23 @@ namespace EasyRed2HumanAI
                 _activeYieldMask = CompatYieldFlags.None;
             }
 
+            if (LegacyBepInExBlockedNativeDetours)
+                _activeYieldMask |= CompatYieldFlags.NativeDetours;
+
             ActiveYieldedHookCount = CountBits(_activeYieldMask);
             RebuildBannerText();
+        }
+
+        public static string GetNativeDetourYieldReason()
+        {
+            if (LegacyBepInExBlockedNativeDetours)
+                return "Legacy BepInEx";
+            if (!IsYielded(CompatYieldFlags.NativeDetours))
+                return null;
+            int bit = BitIndexOf(CompatYieldFlags.NativeDetours);
+            if (bit >= 0 && bit < _bitOwners.Length && !string.IsNullOrEmpty(_bitOwners[bit]))
+                return NativeDetourPolicy.FormatCompactOwnerList(_bitOwners[bit], 2);
+            return "Auto-Compat";
         }
 
         public static void RecordSmartDetourStats(int installedNative, int harmonyFallbacks, int skippedYieldedHotHooks)
@@ -1664,7 +1701,7 @@ namespace EasyRed2HumanAI
             isUserOverridden = false;
             isStartupOnly = false;
 
-            if (!_initialized || entry == null || !IsAutoCompatEnabled)
+            if (!_initialized || entry == null)
                 return false;
             if (!_entryToFlag.TryGetValue(entry, out CompatYieldFlags flag))
                 return false;
@@ -1682,7 +1719,16 @@ namespace EasyRed2HumanAI
             isUserOverridden = false;
             isStartupOnly = false;
 
-            if (!_initialized || flag == CompatYieldFlags.None || !IsAutoCompatEnabled)
+            if (!_initialized || flag == CompatYieldFlags.None)
+                return false;
+            if (flag == CompatYieldFlags.NativeDetours && LegacyBepInExBlockedNativeDetours)
+            {
+                ownerShort = "Legacy BepInEx";
+                isStartupOnly = true;
+                isUserOverridden = false;
+                return true;
+            }
+            if (!IsAutoCompatEnabled)
                 return false;
             if ((_detectedYieldMask & flag) == 0u)
                 return false;
@@ -1691,6 +1737,12 @@ namespace EasyRed2HumanAI
             ownerShort = (bit >= 0 && bit < _bitOwners.Length && !string.IsNullOrEmpty(_bitOwners[bit]))
                 ? _bitOwners[bit]
                 : "Other Mod";
+            if (flag == CompatYieldFlags.NativeDetours && !string.IsNullOrEmpty(ownerShort))
+            {
+                string compacted = NativeDetourPolicy.FormatCompactOwnerList(ownerShort, 2);
+                if (!string.IsNullOrEmpty(compacted))
+                    ownerShort = compacted;
+            }
 
             isStartupOnly = flag == CompatYieldFlags.NativeDetours && _nativeDetoursYieldedAtStartup;
             isUserOverridden = !isStartupOnly && (_sessionOverrideMask & flag) != 0u;
@@ -1735,8 +1787,14 @@ namespace EasyRed2HumanAI
             ownerShort = (bit >= 0 && bit < _bitOwners.Length && !string.IsNullOrEmpty(_bitOwners[bit]))
                 ? _bitOwners[bit]
                 : "Other Mod";
+            if (flag == CompatYieldFlags.NativeDetours && !string.IsNullOrEmpty(ownerShort))
+            {
+                string compacted = NativeDetourPolicy.FormatCompactOwnerList(ownerShort, 2);
+                if (!string.IsNullOrEmpty(compacted))
+                    ownerShort = compacted;
+            }
 
-            if (flag == CompatYieldFlags.NativeDetours && _nativeDetoursYieldedAtStartup)
+            if (flag == CompatYieldFlags.NativeDetours && (LegacyBepInExBlockedNativeDetours || _nativeDetoursYieldedAtStartup))
                 return false;
 
             if ((_sessionOverrideMask & flag) != 0u)

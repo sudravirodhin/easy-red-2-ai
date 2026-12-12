@@ -200,6 +200,7 @@ $visRaw = Get-Content $visFile -Raw
 $aiCoreRaw = Get-Content $aiCoreFile -Raw
 $locRaw    = Get-Content $locFile -Raw
 $cfgHudRaw = Get-Content $cfgHudFile -Raw
+$mpRaw     = Get-Content $mpFile -Raw
 if ($tbRaw -notmatch 'TurretGun_SetGunTriggerPressed_Patch[\s\S]*?IsAirVehicle\(\)') {
     throw "Regression: TurretGun_SetGunTriggerPressed_Patch in TurretAmmoAndBailout.cs must early-skip IsAirVehicle()!"
 }
@@ -262,11 +263,37 @@ if ($cfgHudRaw -notmatch 'Squad_Join_Patch[\s\S]*?CachedSquad[\s\S]*?SyncBotOrde
 if ($goapExecRaw -notmatch 'SyncBotOrdersOnSquadJoin\([\s\S]*?Order\.follow[\s\S]*?GetDestinationInPosition\([\s\S]*?AssignBotCoverOrDestination\(') {
     throw "Regression: SoldierGoapExecution.cs SyncBotOrdersOnSquadJoin must handle Order.follow, GetDestinationInPosition, and AssignBotCoverOrDestination!"
 }
+if ($mpRaw -match 'catch\s*\{\s*isOwned\s*=\s*true') {
+    throw "Regression: MapPickerMenu.cs must NEVER fail open on DLC ownership exceptions (catch { isOwned = true })!"
+}
+if ($mpRaw -notmatch 'hidden_if_not_owned' -or $mpRaw -notmatch 'IsDLCAvailableInCurrentBranch') {
+    throw "Regression: MapPickerMenu.cs must enforce CampaignTreeData.hidden_if_not_owned and ResourcesManager.IsDLCAvailableInCurrentBranch!"
+}
+if ($mpRaw -notmatch 'OwnDLCs\(' -or $mpRaw -notmatch 'CampaignDlcOf\(' -or $mpRaw -notmatch 'VanillaMapData\.Find\(') {
+    throw "Regression: MapPickerMenu.cs must verify BattleData.OwnDLCs, VanillaCampaignsList.CampaignDlcOf, and VanillaMapData.Find DLC requirements!"
+}
+if ($mpRaw -notmatch 'ExecuteMapPickerLaunchOrQueue[\s\S]*?VerifyBattleDlcEntitlement\([\s\S]*?StartBattleLoading\(') {
+    throw "Regression: ExecuteMapPickerLaunchOrQueue in MapPickerMenu.cs must verify VerifyBattleDlcEntitlement before calling StartBattleLoading!"
+}
 
 $cqbPath = Join-Path $workspace "src\EasyRed2AI\Modules\Infantry\CloseCombatAndSupport.cs"
 $cqbText = Get-Content $cqbPath -Raw
 $tnRaw = Get-Content $tnFile -Raw
 $pluginRaw = Get-Content $pluginFile -Raw
+$escapeIntentMatch = [regex]::Match($stRaw, 'internal static bool HasActiveEscapeOrMoveIntent\([\s\S]*?\r?\n        \}')
+if (-not $escapeIntentMatch.Success -or $escapeIntentMatch.Value -match '\bai\.IsMoveTime\b') {
+    throw "Regression: HasActiveEscapeOrMoveIntent in StanceAndCoverTactics.cs must not reintroduce redundant uncached ai.IsMoveTime calls!"
+}
+$mcRaw = Get-Content $mcFile -Raw
+if ($mcRaw -notmatch 'NativeDetourPolicy\.ShouldAutoYieldNativeDetoursForTier\(' -or
+    $mcRaw -notmatch 'LegacyBepInExBlockedNativeDetours' -or
+    $mcRaw -notmatch 'if \(LegacyBepInExBlockedNativeDetours\)\s*\r?\n\s*_activeYieldMask \|= CompatYieldFlags\.NativeDetours;') {
+    throw "Regression: ModCompat.cs must auto-yield NativeDetours via NativeDetourPolicy and force NativeDetours yield on LegacyBepInExBlockedNativeDetours!"
+}
+if ($pluginRaw -notmatch 'ModCompat\.Initialize\(Log,\s*_legacyBepInEx6\)' -or
+    $pluginRaw -notmatch 'BepInEx:\s*\{bepVer\}') {
+    throw "Regression: Plugin.cs must pass _legacyBepInEx6 to ModCompat.Initialize and log BepInEx: {bepVer} on the startup summary line!"
+}
 if ($tnRaw -notmatch 'EvaluateMedicConfidentlySafeForEnemyHeal\(' -or
     $tnRaw -notmatch 'IsMedicConfidentlySafeToHealEnemy\(' -or
     $tnRaw -notmatch 'IsActivelyHealingTeammate[\s\S]*?IsMedicConfidentlySafeToHealEnemy\(' -or
@@ -342,7 +369,8 @@ $modCompatRaw = Get-Content (Join-Path $workspace "src\EasyRed2AI\Core\ModCompat
 foreach ($cochGuid in @(
     'cochonnes.er2.immersivehud', 'cochonnes.er2.dynamicweather', 'cochonnes.er2.immersiveeffects',
     'cochonnes.er2.advancedmedic', 'cochonnes.er2.enhancedactions', 'cochonnes.er2.enhancedtps',
-    'cochonnes.er2.rebuild', 'cochonnes.er2.scoretracker')) {
+    'cochonnes.er2.rebuild', 'cochonnes.er2.scoretracker',
+    'cochonnes.er2.enhancedai', 'cochonnes.er2.vehiclerealism')) {
     if ($modCompatRaw -notmatch [regex]::Escape($cochGuid)) {
         throw "Regression: ModCompat.cs must declare rule for Cochonnes plugin '$cochGuid'!"
     }
@@ -352,7 +380,7 @@ if ($modCompatRaw -notmatch 'IsImmersiveHudMapOpen\(' -or $modCompatRaw -notmatc
 }
 if ($pluginRaw -notmatch 'chainloader\.Finished\s*\+=\s*OnChainloaderFinished' -or
     $pluginRaw -notmatch 'FinalizePostChainloaderSetup\(\)' -or
-    $pluginRaw -notmatch 'internal void FinalizePostChainloaderSetup\(\)[\s\S]*?ModCompat\.Initialize\(Log\)[\s\S]*?ShouldUseSmartNativeDetour' -or
+    $pluginRaw -notmatch 'internal void FinalizePostChainloaderSetup\(\)[\s\S]*?ModCompat\.Initialize\(Log,\s*_legacyBepInEx6\)[\s\S]*?ShouldUseSmartNativeDetour' -or
     $cfgHudRaw -notmatch 'PostChainloaderDone' -or
     $modCompatRaw -notmatch 'internal static int MatchKnownModRuleIndex\(' -or
     $modCompatRaw -notmatch 'LiveGrenadeReflexes[\s\S]{0,60}ER2 Grenade Avoidance') {
@@ -4474,6 +4502,26 @@ $mcDeathScreenGuardPart
                            ModCompatHarness.GetRuleTier(roGuidIdx) == CompatModTier.HeavyOverhaul &&
                            (ModCompatHarness.GetRuleYieldFlags(roGuidIdx) & roExpected) == roExpected,
                         $"11AN ModCompat ca.antoi.er2.tacticalai rule mismatch: roGuid={roGuidIdx}, roName={roNameIdx}, roLegacy={roLegacyIdx}");
+
+                    int enhAiGuidIdx = ModCompatHarness.MatchKnownModRuleIndex("cochonnes.er2.enhancedai", "Any");
+                    int enhAiNameIdx = ModCompatHarness.MatchKnownModRuleIndex("unknown.enhai", "ER2 Enhanced AI 0.3.7");
+                    int vehRealGuidIdx = ModCompatHarness.MatchKnownModRuleIndex("cochonnes.er2.vehiclerealism", "Any");
+                    int vehRealNameIdx = ModCompatHarness.MatchKnownModRuleIndex("unknown.vehreal", "ER2 Vehicle Realism 1.9.11");
+                    int hvtGuidIdx = ModCompatHarness.MatchKnownModRuleIndex("er2.highvaluetarget", "Any");
+                    int hvtNameIdx = ModCompatHarness.MatchKnownModRuleIndex("unknown.hvt", "ER2 Veteran HVT 1.2.3");
+                    Assert(enhAiGuidIdx >= 0 && enhAiGuidIdx == enhAiNameIdx &&
+                           ModCompatHarness.GetRuleShortName(enhAiGuidIdx) == "ER2 Enhanced AI" &&
+                           ModCompatHarness.GetRuleTier(enhAiGuidIdx) == CompatModTier.HeavyOverhaul &&
+                           (ModCompatHarness.GetRuleYieldFlags(enhAiGuidIdx) & CompatYieldFlags.NativeDetours) != 0 &&
+                           vehRealGuidIdx >= 0 && vehRealGuidIdx == vehRealNameIdx &&
+                           ModCompatHarness.GetRuleShortName(vehRealGuidIdx) == "ER2 Vehicle Realism" &&
+                           ModCompatHarness.GetRuleTier(vehRealGuidIdx) == CompatModTier.HeavyOverhaul &&
+                           (ModCompatHarness.GetRuleYieldFlags(vehRealGuidIdx) & CompatYieldFlags.NativeDetours) != 0 &&
+                           hvtGuidIdx >= 0 && hvtGuidIdx == hvtNameIdx &&
+                           ModCompatHarness.GetRuleShortName(hvtGuidIdx) == "ER2 Veteran HVT" &&
+                           ModCompatHarness.GetRuleTier(hvtGuidIdx) == CompatModTier.CleanCompanion &&
+                           ModCompatHarness.GetRuleYieldFlags(hvtGuidIdx) == CompatYieldFlags.None,
+                        $"v1.1.14 ModCompat Cochonnes/HVT mismatch: enhAi=({enhAiGuidIdx},{enhAiNameIdx}), vehReal=({vehRealGuidIdx},{vehRealNameIdx}), hvt=({hvtGuidIdx},{hvtNameIdx})");
                 }
                 finally
                 {
