@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using UnityEngine;
+using EasyRed2HumanAI.Logic;
+
 
 namespace EasyRed2HumanAI
 {
@@ -1334,87 +1336,27 @@ namespace EasyRed2HumanAI
             return false;
         }
 
-        private struct RecentSmokeThrowEntry
-        {
-            public Vector3 Pos;
-            public float ExpireTime;
-            public int SideIdx;
-        }
-
-        private static readonly RecentSmokeThrowEntry[] _recentSmokeThrows = new RecentSmokeThrowEntry[16];
-        private static int _recentSmokeThrowCursor;
-
-        public static void ClearRecentSmokeThrows()
-        {
-            Array.Clear(_recentSmokeThrows, 0, _recentSmokeThrows.Length);
-            _recentSmokeThrowCursor = 0;
-        }
-
-        public static void RecordRecentSmokeThrow(Vector3 landingPos, int sideIdx, float now)
-        {
-            int idx = _recentSmokeThrowCursor;
-            _recentSmokeThrowCursor = (idx + 1) & 15;
-            _recentSmokeThrows[idx] = new RecentSmokeThrowEntry
-            {
-                Pos = landingPos,
-                ExpireTime = now + 22.0f,
-                SideIdx = sideIdx
-            };
-        }
-
         public static bool HasActiveOrPendingSmokeNear(Vector3 myPos, Vector3 landingPos, int sideIdx, float now, float radius = 17.5f)
         {
             if (IsPointInsideSmoke(landingPos) || IsSegmentCrossingSmoke(myPos, landingPos))
                 return true;
 
-            float radiusSq = radius * radius;
-            for (int i = 0; i < _recentSmokeThrows.Length; i++)
-            {
-                ref RecentSmokeThrowEntry e = ref _recentSmokeThrows[i];
-                if (e.ExpireTime <= now)
-                    continue;
-                if (e.SideIdx >= 0 && sideIdx >= 0 && e.SideIdx != sideIdx)
-                    continue;
-
-                float dx = e.Pos.x - landingPos.x;
-                float dz = e.Pos.z - landingPos.z;
-                if (dx * dx + dz * dz <= radiusSq && Abs(e.Pos.y - landingPos.y) <= 5.0f)
-                    return true;
-            }
-            return false;
+            return CoverAndStancePolicy.SmokeThrows.HasPendingSmokeNear(landingPos.x, landingPos.y, landingPos.z, sideIdx, now, radius);
         }
 
-        internal static int CopyActiveSmokeZones(int sideIdx, float now, Vector3[] outPos, int maxCount)
+        public static bool HasActiveOrRecentSmokeNear(
+            Vector3 myPos,
+            Vector3 landingPos,
+            int sideIdx,
+            float now,
+            float radius = 32.0f,
+            float recentWindowSeconds = 14.0f)
         {
-            if (outPos == null || maxCount <= 0)
-                return 0;
+            if (HasActiveOrPendingSmokeNear(myPos, landingPos, sideIdx, now, 17.5f))
+                return true;
 
-            int limit = Math.Min(maxCount, outPos.Length);
-            int count = 0;
-            for (int i = 0; i < _recentSmokeThrows.Length && count < limit; i++)
-            {
-                ref RecentSmokeThrowEntry e = ref _recentSmokeThrows[i];
-                if (e.ExpireTime <= now)
-                    continue;
-                if (e.SideIdx >= 0 && sideIdx >= 0 && e.SideIdx != sideIdx)
-                    continue;
-
-                bool dup = false;
-                for (int k = 0; k < count; k++)
-                {
-                    float dx = outPos[k].x - e.Pos.x;
-                    float dz = outPos[k].z - e.Pos.z;
-                    if (dx * dx + dz * dz <= 26.0f * 26.0f)
-                    {
-                        dup = true;
-                        break;
-                    }
-                }
-
-                if (!dup)
-                    outPos[count++] = new Vector3(e.Pos.x, 0f, e.Pos.z);
-            }
-            return count;
+            return CoverAndStancePolicy.SmokeThrows.HasRecentSmokeWithinWindow(
+                landingPos.x, landingPos.y, landingPos.z, sideIdx, now, radius, recentWindowSeconds);
         }
 
         public static bool IsPointInsideSmoke(Vector3 pos)
@@ -1493,29 +1435,6 @@ namespace EasyRed2HumanAI
             return false;
         }
 
-        public static bool EvaluateBlindSmokeTraversalRisk(
-            bool crossesSmokeAhead,
-            bool alreadyInsideSmoke,
-            bool hasFriendlyEyesBeyondSmoke,
-            bool isEscapingHazardOrRetreating,
-            bool isDesperateOvertimeOrGyokusai,
-            float currentKnownHarm,
-            out float effectiveTraversalHarm)
-        {
-            effectiveTraversalHarm = currentKnownHarm;
-            if (!crossesSmokeAhead || alreadyInsideSmoke || isEscapingHazardOrRetreating)
-                return false;
-
-            if (hasFriendlyEyesBeyondSmoke)
-                return false;
-
-            float blindSmokeFloor = isDesperateOvertimeOrGyokusai ? 0.44f : 0.68f;
-            if (effectiveTraversalHarm < blindSmokeFloor)
-                effectiveTraversalHarm = blindSmokeFloor;
-
-            return !isDesperateOvertimeOrGyokusai;
-        }
-
         public static bool IsBlindSmokePathHighRisk(
             SoldierFastHandles h,
             Vector3 fromPos,
@@ -1541,7 +1460,7 @@ namespace EasyRed2HumanAI
             bool hasFriendlyEyes = !string.IsNullOrEmpty(fac) &&
                                    HasFriendlyEyesBeyondSmoke(fromPos, toPos, fac, h.Ptr);
 
-            return EvaluateBlindSmokeTraversalRisk(
+            return CoverAndStancePolicy.EvaluateBlindSmokeTraversalRisk(
                 crossesSmokeAhead: true,
                 alreadyInsideSmoke: false,
                 hasFriendlyEyesBeyondSmoke: hasFriendlyEyes,
@@ -1799,6 +1718,58 @@ namespace EasyRed2HumanAI
                     else if (IsUnityAlive(col.GetComponentInParent<Vehicle>()))
                         meta.IsVehicle = true;
                 }
+
+                if (IsTerrainCollider(col))
+                {
+                    meta.ImpactMaterialClass = CoverAndStancePolicy.MaterialHard;
+                }
+                else
+                {
+                    bool isHard = meta.IsVehicle;
+                    bool isSoftWood = false;
+                    bool isConcealment = false;
+
+                    if (!isHard)
+                    {
+                        var specType = Il2CppInterop.Runtime.Il2CppType.Of<ImpactSpecifier>();
+                        Component specComp = col.GetComponent(specType) ?? col.GetComponentInParent(specType);
+                        ImpactSpecifier spec = specComp != null ? specComp.TryCast<ImpactSpecifier>() : null;
+                        if (spec != null)
+                        {
+                            ImpactType it = spec.ImpactType;
+                            isHard = (it == ImpactType.cement || it == ImpactType.metal || it == ImpactType.terrain);
+                            isSoftWood = (it == ImpactType.wood);
+                            isConcealment = (it == ImpactType.generic);
+                        }
+                        else
+                        {
+                            string cname = col.name;
+                            if (!string.IsNullOrEmpty(cname))
+                            {
+                                string lower = cname.ToLowerInvariant();
+                                if (lower.Contains("bush") || lower.Contains("foliage") || lower.Contains("hedge") ||
+                                    lower.Contains("shrub") || lower.Contains("fern") || lower.Contains("grass") ||
+                                    lower.Contains("leaf") || lower.Contains("leaves") || lower.Contains("reed") ||
+                                    lower.Contains("palm"))
+                                {
+                                    isConcealment = true;
+                                }
+                                else if (lower.Contains("concrete") || lower.Contains("stone") || lower.Contains("brick") ||
+                                         lower.Contains("rock") || lower.Contains("wall") || lower.Contains("bunker") ||
+                                         lower.Contains("steel") || lower.Contains("iron") || lower.Contains("sandbag"))
+                                {
+                                    isHard = true;
+                                }
+                                else if (lower.Contains("wood") || lower.Contains("plank") || lower.Contains("fence") || lower.Contains("crate"))
+                                {
+                                    isSoftWood = true;
+                                }
+                            }
+                        }
+                    }
+
+                    meta.ImpactMaterialClass = CoverAndStancePolicy.ClassifyImpactMaterial(isHard, isSoftWood, isConcealment);
+                }
             }
             catch { }
 
@@ -1878,6 +1849,13 @@ namespace EasyRed2HumanAI
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool IsVehicleColliderHit(in RaycastHit hit) => GetColliderEnvMetaFromHit(in hit).IsVehicle;
+
+        /// <summary>
+        /// Zero-allocation <see cref="RaycastHit.colliderInstanceID"/> query classifying the hit collider as
+        /// hard cover, soft wood, or foliage/generic concealment for smart cover selection.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static byte GetHitImpactMaterialClass(in RaycastHit hit) => GetColliderEnvMetaFromHit(in hit).ImpactMaterialClass;
 
         /// <summary>
         /// Returns <c>true</c> if a dismounted foot bot's feet are currently resting on top of a <see cref="Vehicle"/> collider.
@@ -2053,7 +2031,7 @@ namespace EasyRed2HumanAI
         /// <summary>
         /// Casts downward onto solid environment geometry from <c>(probePos.x, currentFeetPos.y + liftY, probePos.z)</c>
         /// and validates slope walkability, active water clearance, non-terrain rooftop/drop rejection
-        /// (<c>|Δy| &gt; maxNonTerrainDeltaY</c> while preserving full <c>TerrainCollider</c> hillside climbs and
+        /// (<c>|Î”y| &gt; maxNonTerrainDeltaY</c> while preserving full <c>TerrainCollider</c> hillside climbs and
         /// probing beneath overhead bridge decks / upper-floor slabs when unobstructed at <c>+0.60m</c>),
         /// and standing capsule clearance against solid + <c>InvisibleTrepassableWall</c> collider interiors.
         /// </summary>
@@ -2198,20 +2176,6 @@ namespace EasyRed2HumanAI
             snappedGroundPos = gPt;
             return true;
         }
-
-        public static float GetBarrelHeightForPose(SoldierPose pose)
-        {
-            switch (pose)
-            {
-                case SoldierPose.Prone:
-                    return 0.25f;
-                case SoldierPose.Crouch:
-                    return 0.68f;
-                default:
-                    return 1.24f;
-            }
-        }
-
 
         // =====================================================================
         // Zero-Allocation Human Player Aim-Lane Cache (SP + Co-op Crosshair Yield)
@@ -3254,13 +3218,13 @@ namespace EasyRed2HumanAI
                             }
                             if (isHuman)
                             {
-                                if (u.IsPlayer())
+                                if (IsLocalPlayerSoldier(u))
                                 {
                                     CachedLocalPlayerHandles = uHandles;
                                     CachedLocalPlayerSquadPtr = sq.Pointer;
                                 }
                                 float curYaw = uHandles.Tr.eulerAngles.y;
-                                bool vehActive = isOnVeh && (!u.IsPlayer() || !u.IsAI());
+                                bool vehActive = isOnVeh && (!IsLocalPlayerSoldier(u) || !u.IsAI());
                                 if (uHandles.LastHumanActiveTime <= 0f ||
                                     now < uHandles.LastHumanActiveTime ||
                                     VecDistSq(in uPos, in uHandles.LastHumanActivePos) > 0.75f * 0.75f ||
@@ -3555,76 +3519,6 @@ namespace EasyRed2HumanAI
             HitchProfiler.End(HitchBucket.WorldSnapshot, profSnapStart);
         }
 
-        internal static bool ShouldTriggerCloseProximityWake(
-            Vector3 botPos,
-            Vector3 botFwd,
-            Vector3 enemyPos,
-            SoldierPose enemyPose,
-            bool enemyIsSprinting,
-            float maxFrontalDist = 25.0f,
-            float maxPointBlankDist = 6.0f,
-            float frontalHalfAngleDeg = 85.0f)
-        {
-            if (Abs(enemyPos.y - botPos.y) > 6.5f)
-                return false;
-
-            float dx = enemyPos.x - botPos.x;
-            float dz = enemyPos.z - botPos.z;
-            float distSq = dx * dx + dz * dz;
-            if (distSq > maxFrontalDist * maxFrontalDist)
-                return false;
-
-            if (distSq < 0.04f)
-                return true;
-
-            Vector3 toEnemy = new Vector3(dx, 0f, dz);
-            if (VecHorizAngle(in botFwd, in toEnemy) <= frontalHalfAngleDeg)
-                return true;
-
-            if (distSq <= maxPointBlankDist * maxPointBlankDist)
-                return enemyPose != SoldierPose.Prone && !(enemyPose == SoldierPose.Crouch && !enemyIsSprinting);
-
-            return false;
-        }
-
-        internal static bool ShouldWakeBotForCloseEnemy(
-            bool hasVisibleTarget,
-            float currentTargetDist,
-            float candidateDistSq)
-        {
-            if (!hasVisibleTarget)
-                return true;
-
-            if (candidateDistSq > 18.0f * 18.0f)
-                return false;
-
-            float candDist = Sqrt(candidateDistSq);
-            if (candDist <= 12.0f)
-            {
-                if (currentTargetDist <= 0.1f || currentTargetDist > 16.0f)
-                    return true;
-                return currentTargetDist > candDist + 5.5f;
-            }
-
-            return currentTargetDist > candDist + 10.0f;
-        }
-
-        internal static bool ShouldProcessUrgentWakeFrame(int wakeCount, int connectedPlayers, float dt)
-        {
-            return wakeCount > 0 && ((connectedPlayers < 4 && dt < 0.042f) || (connectedPlayers >= 4 && dt < 0.025f));
-        }
-
-        internal static int ComputeMaxUrgentWakesThisFrame(int wakeCount, int connectedPlayers, float dt)
-        {
-            if (!ShouldProcessUrgentWakeFrame(wakeCount, connectedPlayers, dt))
-                return 0;
-
-            if (connectedPlayers < 4 && dt < 0.014f && wakeCount >= 4)
-                return 2;
-
-            return 1;
-        }
-
         private static void EnqueueCloseProximityUrgentWakes(float now, int frame)
         {
             int count = WorldSoldierCount;
@@ -3682,7 +3576,7 @@ namespace EasyRed2HumanAI
                         float dx = pSnap.Pos.x - botSnap.Pos.x;
                         float dz = pSnap.Pos.z - botSnap.Pos.z;
                         float distSq = dx * dx + dz * dz;
-                        if (distSq > 625.0f || !ShouldWakeBotForCloseEnemy(hasVis, curTargetDist, distSq))
+                        if (distSq > 625.0f || !VisionAcousticsPolicy.ShouldWakeBotForCloseEnemy(hasVis, curTargetDist, distSq))
                             continue;
 
                         if (!hasFwd)
@@ -3692,7 +3586,11 @@ namespace EasyRed2HumanAI
                         }
                         SoldierPose pPose = !ReferenceEquals(pSnap.Ref, null) ? pSnap.Ref.m_pose : SoldierPose.Idle;
                         bool pSprint = !ReferenceEquals(pSnap.Ref, null) && pSnap.Ref.isSprinting;
-                        if (ShouldTriggerCloseProximityWake(botSnap.Pos, botFwd, pSnap.Pos, pPose, pSprint))
+                        if (VisionAcousticsPolicy.ShouldTriggerCloseProximityWake(
+                                botSnap.Pos.x, botSnap.Pos.y, botSnap.Pos.z,
+                                botFwd.x, botFwd.z,
+                                pSnap.Pos.x, pSnap.Pos.y, pSnap.Pos.z,
+                                ToInfantryPose(pPose), pSprint))
                         {
                             EnqueueUrgentUnderFireWake(botH, now + 0.04f);
                             botH.Vision.LastProximityWakeTime = now;
@@ -3758,7 +3656,7 @@ namespace EasyRed2HumanAI
                         continue;
 
                     bool wantSampleHere = needSample && !sampledClosePair && distSq <= 144.0f;
-                    bool wantWakeHere = !wokeBot && canWakeBot && ShouldWakeBotForCloseEnemy(hasVis, curTargetDist, distSq);
+                    bool wantWakeHere = !wokeBot && canWakeBot && VisionAcousticsPolicy.ShouldWakeBotForCloseEnemy(hasVis, curTargetDist, distSq);
                     if (!wantSampleHere && !wantWakeHere)
                         continue;
 
@@ -3769,7 +3667,11 @@ namespace EasyRed2HumanAI
                     }
                     SoldierPose ePose = !ReferenceEquals(eSnap.Ref, null) ? eSnap.Ref.m_pose : SoldierPose.Idle;
                     bool eSprint = !ReferenceEquals(eSnap.Ref, null) && eSnap.Ref.isSprinting;
-                    if (!ShouldTriggerCloseProximityWake(botSnap.Pos, botFwd, eSnap.Pos, ePose, eSprint))
+                    if (!VisionAcousticsPolicy.ShouldTriggerCloseProximityWake(
+                            botSnap.Pos.x, botSnap.Pos.y, botSnap.Pos.z,
+                            botFwd.x, botFwd.z,
+                            eSnap.Pos.x, eSnap.Pos.y, eSnap.Pos.z,
+                            ToInfantryPose(ePose), eSprint))
                         continue;
 
                     if (wantSampleHere)
@@ -3849,7 +3751,7 @@ namespace EasyRed2HumanAI
                             Soldier occ = seat.unitSet;
                             if (occ == null || occ.Pointer == IntPtr.Zero || !occ.IsAlive)
                                 continue;
-                            if (occ.IsPlayer())
+                            if (IsAnyHumanPlayerSoldier(occ))
                             {
                                 hasHuman = true;
                                 break;
@@ -3895,40 +3797,6 @@ namespace EasyRed2HumanAI
             {
                 ReportPatchException("Watchdog.Veh", ex);
             }
-        }
-
-        internal enum ZombieRecoveryAction : byte
-        {
-            None = 0,
-            RepathCurrentDest = 1,
-            ForceStopAndClearStalePath = 2,
-            ClearTargetAndRepathTask = 3
-        }
-
-        internal static ZombieRecoveryAction EvaluateZombieStallRecovery(
-            bool hasPath,
-            bool hasPathRequest,
-            bool pathCalcLocked,
-            byte priorRecoveries,
-            bool hasDestinationAssigned,
-            float stationarySeconds)
-        {
-            if (hasPathRequest)
-                return ZombieRecoveryAction.None;
-
-            if (!hasPath && !pathCalcLocked)
-            {
-                return (priorRecoveries >= 1 && hasDestinationAssigned)
-                    ? ZombieRecoveryAction.ClearTargetAndRepathTask
-                    : ZombieRecoveryAction.RepathCurrentDest;
-            }
-
-            if (stationarySeconds < 16.0f)
-                return ZombieRecoveryAction.None;
-
-            return (priorRecoveries >= 1 && hasDestinationAssigned)
-                ? ZombieRecoveryAction.ClearTargetAndRepathTask
-                : ZombieRecoveryAction.ForceStopAndClearStalePath;
         }
 
         private static void AuditWorldSoldiersForAnomalies(float now)
@@ -4102,7 +3970,7 @@ namespace EasyRed2HumanAI
                                             !u.isInHandsAnimation &&
                                             !u.isInBodyAnimation)
                                         {
-                                            ZombieRecoveryAction action = EvaluateZombieStallRecovery(
+                                            ZombieRecoveryAction action = CombatAndSupportPolicy.EvaluateZombieStallRecovery(
                                                 ai.HasPath,
                                                 ai.HasPathRequest,
                                                 ai.PathCalculationLocked,
@@ -4208,7 +4076,7 @@ namespace EasyRed2HumanAI
             int closePairs = 0;
             float firstDist = 0f;
             bool firstIsStatic = false;
-            float hardSq = CoverHardOverlapRadius * CoverHardOverlapRadius;
+            float hardSq = CoverAndStancePolicy.CoverHardOverlapRadius * CoverAndStancePolicy.CoverHardOverlapRadius;
 
             for (int a = 0; a < covCount; a++)
             {
@@ -4227,9 +4095,9 @@ namespace EasyRed2HumanAI
                     float dz = wa.Pos.z - wb.Pos.z;
                     bool close = false;
                     float dSq = 0f;
-                    if (Abs(dx) < CoverHardOverlapRadius &&
-                        Abs(dz) < CoverHardOverlapRadius &&
-                        Abs(wa.Pos.y - wb.Pos.y) <= CoverReservationVerticalTolerance)
+                    if (Abs(dx) < CoverAndStancePolicy.CoverHardOverlapRadius &&
+                        Abs(dz) < CoverAndStancePolicy.CoverHardOverlapRadius &&
+                        Abs(wa.Pos.y - wb.Pos.y) <= CoverAndStancePolicy.CoverReservationVerticalTolerance)
                     {
                         dSq = dx * dx + dz * dz;
                         close = dSq < hardSq;
@@ -4787,9 +4655,21 @@ namespace EasyRed2HumanAI
             _nextWatchObjectiveSnapshotTime = 0f;
             _watchObjectiveSnapshotCount = 0;
             _nextVehicleAnomalyScanTime = 0f;
-            ClearCoverReservations();
-            ClearRecentSmokeThrows();
+            CoverAndStancePolicy.CoverReservations.Clear();
+            CoverAndStancePolicy.ActiveCoverQuerySoldierPtr = IntPtr.Zero;
+            CoverAndStancePolicy.SmokeThrows.Clear();
             VeteranAndTacticsPatches.ClearActiveLiveGrenades();
+            _sharedPruneBuffer.Clear();
+            _debugLogCooldowns.Clear();
+            _playerModdedCache.Clear();
+            _cachedRemotePlayerPositions.Clear();
+            _nextTargetedPlayerChatTime.Clear();
+            _reusableNotifiedActors.Clear();
+            _reusableFallbackObjectives.Clear();
+            _seenWorldSoldierPtrs.Clear();
+            _enemyGroundVehiclesCache.Clear();
+            _reusableWatchObjectivesList.Clear();
+            _learnedUniformSideMask.Clear();
             ResetMatchTelemetryAndExceptions();
         }
 
@@ -4963,7 +4843,7 @@ namespace EasyRed2HumanAI
             // occupied by another unit; abort pathing instead of sending this bot onto an occupied spot.
             if (wantsNonNullDest && GetRawTargetDestinationPtr(soldier) == IntPtr.Zero)
             {
-                ReleaseCoverReservation(soldier.Pointer);
+                CoverAndStancePolicy.CoverReservations.ReleaseForSoldier(soldier.Pointer);
                 CoverReservationsBlockedCount++;
                 return false;
             }
@@ -5071,319 +4951,7 @@ namespace EasyRed2HumanAI
         // =====================================================================
         // Cover Reservation & Spatial Anti-Stacking Core (Pure C#, Zero Alloc)
         // =====================================================================
-        internal struct CoverReservationEntry
-        {
-            public IntPtr SoldierPtr;
-            public IntPtr CoverPtr;
-            public Vector3 Pos;
-            public string Faction;
-            public float ExpireTime;
-            public bool IsStaticCover;
-        }
-
-        internal const float CoverHardOverlapRadius = 1.15f;
-        internal const float CoverPreferredSpacingRadius = 2.15f;
-        internal const float DefenderSpreadPreferredRadius = 2.65f;
-        internal const float DefenderVerticalFloorSeparation = 2.20f;
-        internal const float CoverHumanPlayerSpacingRadius = 1.05f;
-        internal const float CoverReservationVerticalTolerance = 1.65f;
-        internal const float StaticCoverReservationTtl = 30.0f;
-        internal const float DynamicCoverReservationTtl = 12.0f;
-
-        private static CoverReservationEntry[] _coverReservations = new CoverReservationEntry[128];
-        private static int _coverReservationCount;
-        private static readonly Dictionary<IntPtr, int> _coverReservationSlotByCoverPtr = new Dictionary<IntPtr, int>(128);
-        internal static int ActiveCoverReservationCount => _coverReservationCount;
-        internal static IntPtr ActiveCoverQuerySoldierPtr;
-
-        internal static void ClearCoverReservations()
-        {
-            _coverReservationSlotByCoverPtr.Clear();
-            if (_coverReservationCount > 0)
-                Array.Clear(_coverReservations, 0, _coverReservationCount);
-            _coverReservationCount = 0;
-            ActiveCoverQuerySoldierPtr = IntPtr.Zero;
-        }
-
-        private static void ReleaseCoverReservationAt(int slot)
-        {
-            if (slot < 0 || slot >= _coverReservationCount)
-                return;
-
-            CoverReservationEntry removed = _coverReservations[slot];
-            if (removed.CoverPtr != IntPtr.Zero &&
-                _coverReservationSlotByCoverPtr.TryGetValue(removed.CoverPtr, out int mappedSlot) &&
-                mappedSlot == slot)
-            {
-                _coverReservationSlotByCoverPtr.Remove(removed.CoverPtr);
-            }
-
-            int last = _coverReservationCount - 1;
-            if (slot != last)
-            {
-                CoverReservationEntry moved = _coverReservations[last];
-                _coverReservations[slot] = moved;
-                if (moved.CoverPtr != IntPtr.Zero)
-                    _coverReservationSlotByCoverPtr[moved.CoverPtr] = slot;
-            }
-
-            _coverReservations[last] = default;
-            _coverReservationCount = last;
-        }
-
-        internal static void ReleaseCoverReservation(IntPtr soldierPtr)
-        {
-            if (soldierPtr == IntPtr.Zero)
-                return;
-
-            for (int i = _coverReservationCount - 1; i >= 0; i--)
-            {
-                if (_coverReservations[i].SoldierPtr == soldierPtr)
-                    ReleaseCoverReservationAt(i);
-            }
-        }
-
-        internal static void RegisterCoverReservation(
-            IntPtr soldierPtr,
-            IntPtr coverPtr,
-            Vector3 pos,
-            string faction,
-            bool isStaticCover,
-            float now)
-        {
-            if (soldierPtr == IntPtr.Zero)
-                return;
-
-            if (coverPtr != IntPtr.Zero &&
-                _coverReservationSlotByCoverPtr.TryGetValue(coverPtr, out int prevOwnerSlot))
-            {
-                if (prevOwnerSlot >= 0 && prevOwnerSlot < _coverReservationCount)
-                {
-                    if (_coverReservations[prevOwnerSlot].SoldierPtr != soldierPtr)
-                    {
-                        if (now < _coverReservations[prevOwnerSlot].ExpireTime)
-                            return;
-                        ReleaseCoverReservationAt(prevOwnerSlot);
-                    }
-                }
-                else
-                {
-                    _coverReservationSlotByCoverPtr.Remove(coverPtr);
-                }
-            }
-
-            int slot = -1;
-            for (int i = 0; i < _coverReservationCount; i++)
-            {
-                if (_coverReservations[i].SoldierPtr == soldierPtr)
-                {
-                    slot = i;
-                    break;
-                }
-            }
-
-            if (slot < 0)
-            {
-                if (_coverReservationCount >= _coverReservations.Length)
-                    Array.Resize(ref _coverReservations, _coverReservations.Length * 2);
-                slot = _coverReservationCount++;
-            }
-            else
-            {
-                IntPtr oldCoverPtr = _coverReservations[slot].CoverPtr;
-                if (oldCoverPtr != IntPtr.Zero &&
-                    oldCoverPtr != coverPtr &&
-                    _coverReservationSlotByCoverPtr.TryGetValue(oldCoverPtr, out int oldMapped) &&
-                    oldMapped == slot)
-                {
-                    _coverReservationSlotByCoverPtr.Remove(oldCoverPtr);
-                }
-            }
-
-            _coverReservations[slot] = new CoverReservationEntry
-            {
-                SoldierPtr = soldierPtr,
-                CoverPtr = coverPtr,
-                Pos = pos,
-                Faction = faction,
-                ExpireTime = now + (isStaticCover ? StaticCoverReservationTtl : DynamicCoverReservationTtl),
-                IsStaticCover = isStaticCover
-            };
-
-            if (coverPtr != IntPtr.Zero)
-                _coverReservationSlotByCoverPtr[coverPtr] = slot;
-        }
-
-        internal static bool IsCombatCoverReservedByOther(IntPtr coverPtr, IntPtr excludeSoldierPtr, float now)
-        {
-            if (coverPtr == IntPtr.Zero)
-                return false;
-
-            if (!_coverReservationSlotByCoverPtr.TryGetValue(coverPtr, out int slot))
-                return false;
-
-            if (slot < 0 || slot >= _coverReservationCount)
-                return false;
-
-            ref CoverReservationEntry entry = ref _coverReservations[slot];
-            return entry.SoldierPtr != excludeSoldierPtr && now < entry.ExpireTime;
-        }
-
-        internal static bool IsCoverPositionBlockedByReservationCore(
-            IntPtr coverPtr,
-            Vector3 pos,
-            string faction,
-            IntPtr excludeSoldierPtr,
-            float now,
-            float hardRadius = CoverHardOverlapRadius)
-        {
-            if (IsCombatCoverReservedByOther(coverPtr, excludeSoldierPtr, now))
-                return true;
-
-            if (_coverReservationCount <= 0 || string.IsNullOrEmpty(faction))
-                return false;
-
-            float hardSq = hardRadius * hardRadius;
-            for (int i = 0; i < _coverReservationCount; i++)
-            {
-                ref CoverReservationEntry e = ref _coverReservations[i];
-                if (e.SoldierPtr == excludeSoldierPtr || now >= e.ExpireTime || (coverPtr != IntPtr.Zero && e.CoverPtr == coverPtr))
-                    continue;
-
-                float dx = pos.x - e.Pos.x;
-                if (Abs(dx) >= hardRadius)
-                    continue;
-                float dz = pos.z - e.Pos.z;
-                if (Abs(dz) >= hardRadius)
-                    continue;
-                if (Abs(pos.y - e.Pos.y) > CoverReservationVerticalTolerance)
-                    continue;
-                if (dx * dx + dz * dz >= hardSq)
-                    continue;
-
-                if (AreSameSideFactions(faction, e.Faction))
-                    return true;
-            }
-
-            return false;
-        }
-
-        internal static void EvaluateCoverSpotReservationsCore(
-            IntPtr coverPtr,
-            Vector3 pos,
-            string faction,
-            IntPtr excludeSoldierPtr,
-            float now,
-            out bool exactCoverReserved,
-            out bool hardOverlap,
-            out float nearestFriendlyDistSq,
-            float preferredRadius = CoverPreferredSpacingRadius)
-        {
-            exactCoverReserved = IsCombatCoverReservedByOther(coverPtr, excludeSoldierPtr, now);
-            hardOverlap = exactCoverReserved;
-            nearestFriendlyDistSq = exactCoverReserved ? 0f : float.MaxValue;
-
-            if (_coverReservationCount <= 0 || string.IsNullOrEmpty(faction))
-                return;
-
-            float prefR = preferredRadius > CoverHardOverlapRadius ? preferredRadius : CoverPreferredSpacingRadius;
-            float prefSq = prefR * prefR;
-            float hardSq = CoverHardOverlapRadius * CoverHardOverlapRadius;
-
-            for (int i = 0; i < _coverReservationCount; i++)
-            {
-                ref CoverReservationEntry e = ref _coverReservations[i];
-                if (e.SoldierPtr == excludeSoldierPtr || now >= e.ExpireTime || (coverPtr != IntPtr.Zero && e.CoverPtr == coverPtr))
-                    continue;
-
-                float dx = pos.x - e.Pos.x;
-                if (Abs(dx) >= prefR)
-                    continue;
-                float dz = pos.z - e.Pos.z;
-                if (Abs(dz) >= prefR)
-                    continue;
-                if (Abs(pos.y - e.Pos.y) > CoverReservationVerticalTolerance)
-                    continue;
-
-                float dSq = dx * dx + dz * dz;
-                if (dSq >= prefSq)
-                    continue;
-
-                if (!AreSameSideFactions(faction, e.Faction))
-                    continue;
-
-                if (dSq < hardSq)
-                    hardOverlap = true;
-                if (dSq < nearestFriendlyDistSq)
-                    nearestFriendlyDistSq = dSq;
-            }
-        }
-
-        internal static void EvaluateDefenderCoverSpread3D(
-            float dx,
-            float dz,
-            float dy,
-            bool isDefending,
-            bool isIncumbent,
-            out bool triggersSpreadPenalty,
-            out float scoreMult,
-            out float additivePenalty)
-        {
-            triggersSpreadPenalty = false;
-            scoreMult = 1.0f;
-            additivePenalty = 0f;
-            if (!isDefending || isIncumbent)
-                return;
-            if (Abs(dy) >= DefenderVerticalFloorSeparation)
-                return;
-
-            float xzSq = dx * dx + dz * dz;
-            float spreadSq = DefenderSpreadPreferredRadius * DefenderSpreadPreferredRadius;
-            if (xzSq >= spreadSq)
-                return;
-
-            triggersSpreadPenalty = true;
-            float d = Sqrt(Max(0f, xzSq));
-            float t = Clamp01((DefenderSpreadPreferredRadius - d) / Max(0.25f, DefenderSpreadPreferredRadius - CoverHardOverlapRadius));
-            scoreMult = 1.85f + t * 3.15f;
-            additivePenalty = 24.0f + t * 96.0f;
-        }
-
-        internal static void ComputeCoverCrowdingPenalty(
-            bool hardOverlap,
-            float nearestFriendlyDistSq,
-            out float scoreMult,
-            out float additivePenalty)
-        {
-            float prefSq = CoverPreferredSpacingRadius * CoverPreferredSpacingRadius;
-            if (!hardOverlap && nearestFriendlyDistSq >= prefSq)
-            {
-                scoreMult = 1.0f;
-                additivePenalty = 0f;
-                return;
-            }
-
-            if (hardOverlap)
-            {
-                scoreMult = 16.0f;
-                additivePenalty = 600.0f;
-                return;
-            }
-
-            float d = Sqrt(Max(0f, nearestFriendlyDistSq));
-            float t = Clamp01((CoverPreferredSpacingRadius - d) / (CoverPreferredSpacingRadius - CoverHardOverlapRadius));
-            scoreMult = 2.2f + t * 2.8f;
-            additivePenalty = 25.0f + t * 60.0f;
-        }
-
-        internal static void PruneExpiredCoverReservationsCore(float now)
-        {
-            for (int i = _coverReservationCount - 1; i >= 0; i--)
-            {
-                if (now >= _coverReservations[i].ExpireTime)
-                    ReleaseCoverReservationAt(i);
-            }
-        }
+        private static readonly Func<string, string, bool> _areSameSideFactionsFn = AreSameSideFactions;
 
         // =====================================================================
         // Cover Reservation Unity / IL2CPP Integration Helpers
@@ -5391,15 +4959,15 @@ namespace EasyRed2HumanAI
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static IntPtr BeginCoverQueryForSoldier(IntPtr soldierPtr)
         {
-            IntPtr prev = ActiveCoverQuerySoldierPtr;
-            ActiveCoverQuerySoldierPtr = soldierPtr;
+            IntPtr prev = CoverAndStancePolicy.ActiveCoverQuerySoldierPtr;
+            CoverAndStancePolicy.ActiveCoverQuerySoldierPtr = soldierPtr;
             return prev;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static void EndCoverQueryForSoldier(IntPtr prevSoldierPtr)
         {
-            ActiveCoverQuerySoldierPtr = prevSoldierPtr;
+            CoverAndStancePolicy.ActiveCoverQuerySoldierPtr = prevSoldierPtr;
         }
 
         internal static void EvaluateCoverSpotCrowding(
@@ -5412,14 +4980,17 @@ namespace EasyRed2HumanAI
             out bool exactCoverReserved,
             out bool hardOverlap,
             out float nearestFriendlyDistSq,
-            float preferredRadius = CoverPreferredSpacingRadius)
+            float preferredRadius = CoverAndStancePolicy.CoverPreferredSpacingRadius)
         {
-            EvaluateCoverSpotReservationsCore(
+            CoverAndStancePolicy.CoverReservations.EvaluateSpot(
                 coverPtr,
-                pos,
+                pos.x,
+                pos.y,
+                pos.z,
                 faction,
                 excludeSoldierPtr,
                 now,
+                _areSameSideFactionsFn,
                 out exactCoverReserved,
                 out hardOverlap,
                 out nearestFriendlyDistSq,
@@ -5428,10 +4999,12 @@ namespace EasyRed2HumanAI
             if (!checkLiveSoldiers || string.IsNullOrEmpty(faction) || WorldSoldierCount <= 0)
                 return;
 
-            float prefR = preferredRadius > CoverHardOverlapRadius ? preferredRadius : CoverPreferredSpacingRadius;
+            float prefR = preferredRadius > CoverAndStancePolicy.CoverHardOverlapRadius
+                ? preferredRadius
+                : CoverAndStancePolicy.CoverPreferredSpacingRadius;
             float prefSq = prefR * prefR;
-            float hardSq = CoverHardOverlapRadius * CoverHardOverlapRadius;
-            float humanSq = CoverHumanPlayerSpacingRadius * CoverHumanPlayerSpacingRadius;
+            float hardSq = CoverAndStancePolicy.CoverHardOverlapRadius * CoverAndStancePolicy.CoverHardOverlapRadius;
+            float humanSq = CoverAndStancePolicy.CoverHumanPlayerSpacingRadius * CoverAndStancePolicy.CoverHumanPlayerSpacingRadius;
 
             for (int w = 0; w < WorldSoldierCount; w++)
             {
@@ -5445,7 +5018,7 @@ namespace EasyRed2HumanAI
                 float dz = pos.z - ws.Pos.z;
                 if (Abs(dz) >= prefR)
                     continue;
-                if (Abs(pos.y - ws.Pos.y) > CoverReservationVerticalTolerance)
+                if (Abs(pos.y - ws.Pos.y) > CoverAndStancePolicy.CoverReservationVerticalTolerance)
                     continue;
 
                 float dSq = dx * dx + dz * dz;
@@ -5477,13 +5050,16 @@ namespace EasyRed2HumanAI
             IntPtr excludeSoldierPtr,
             float now)
         {
-            if (IsCoverPositionBlockedByReservationCore(coverPtr, pos, faction, excludeSoldierPtr, now, CoverHardOverlapRadius))
+            if (CoverAndStancePolicy.CoverReservations.IsPositionBlocked(
+                    coverPtr, pos.x, pos.y, pos.z, faction, excludeSoldierPtr, now, _areSameSideFactionsFn, CoverAndStancePolicy.CoverHardOverlapRadius))
+            {
                 return true;
+            }
 
             if (string.IsNullOrEmpty(faction) || WorldSoldierCount <= 0)
                 return false;
 
-            float humanR = CoverHumanPlayerSpacingRadius;
+            float humanR = CoverAndStancePolicy.CoverHumanPlayerSpacingRadius;
             float humanSq = humanR * humanR;
             for (int w = 0; w < WorldSoldierCount; w++)
             {
@@ -5497,7 +5073,7 @@ namespace EasyRed2HumanAI
                 float dz = pos.z - ws.Pos.z;
                 if (Abs(dz) >= humanR)
                     continue;
-                if (Abs(pos.y - ws.Pos.y) > CoverReservationVerticalTolerance)
+                if (Abs(pos.y - ws.Pos.y) > CoverAndStancePolicy.CoverReservationVerticalTolerance)
                     continue;
                 if (dx * dx + dz * dz >= humanSq)
                     continue;
@@ -5519,21 +5095,21 @@ namespace EasyRed2HumanAI
 
             if (!IsUnityNativePtrAlive(sPtr) || !IsAliveFast(soldier) || IsOnVehicleFast(soldier))
             {
-                ReleaseCoverReservation(sPtr);
+                CoverAndStancePolicy.CoverReservations.ReleaseForSoldier(sPtr);
                 return;
             }
 
             IntPtr rawDestPtr = GetRawTargetDestinationPtr(soldier);
             if (rawDestPtr == IntPtr.Zero)
             {
-                ReleaseCoverReservation(sPtr);
+                CoverAndStancePolicy.CoverReservations.ReleaseForSoldier(sPtr);
                 return;
             }
 
             SoldierFastHandles h = GetOrCreateSoldierHandles(soldier);
             if (h == null)
             {
-                ReleaseCoverReservation(sPtr);
+                CoverAndStancePolicy.CoverReservations.ReleaseForSoldier(sPtr);
                 return;
             }
 
@@ -5541,30 +5117,34 @@ namespace EasyRed2HumanAI
             float now = FastTime;
             if (kind == CachedDestKind.CombatCover && !ReferenceEquals(h.CachedCover, null) && IsCombatCoverIntact(h.CachedCover))
             {
-                RegisterCoverReservation(sPtr, rawDestPtr, h.CachedCover.GetCoverPosition(), GetCachedFaction(h, now), isStaticCover: true, now);
+                Vector3 cPos = h.CachedCover.GetCoverPosition();
+                CoverAndStancePolicy.CoverReservations.Register(
+                    sPtr, rawDestPtr, cPos.x, cPos.y, cPos.z, GetCachedFaction(h, now), isStaticCover: true, now);
             }
             else if (kind == CachedDestKind.DestinationWithoutCover && !ReferenceEquals(h.CachedNoCoverDest, null))
             {
-                RegisterCoverReservation(sPtr, IntPtr.Zero, h.CachedNoCoverDest.GetCoverPosition(), GetCachedFaction(h, now), isStaticCover: false, now);
+                Vector3 cPos = h.CachedNoCoverDest.GetCoverPosition();
+                CoverAndStancePolicy.CoverReservations.Register(
+                    sPtr, IntPtr.Zero, cPos.x, cPos.y, cPos.z, GetCachedFaction(h, now), isStaticCover: false, now);
             }
             else
             {
-                ReleaseCoverReservation(sPtr);
+                CoverAndStancePolicy.CoverReservations.ReleaseForSoldier(sPtr);
             }
         }
 
         private static void PruneAndRefreshCoverReservations(float now)
         {
-            if (_coverReservationCount <= 0)
+            if (CoverAndStancePolicy.CoverReservations.Count <= 0)
                 return;
 
             int frame = FastFrameCount;
-            for (int i = _coverReservationCount - 1; i >= 0; i--)
+            for (int i = CoverAndStancePolicy.CoverReservations.Count - 1; i >= 0; i--)
             {
-                ref CoverReservationEntry e = ref _coverReservations[i];
+                CoverReservationEntry e = CoverAndStancePolicy.CoverReservations.GetEntry(i);
                 if (now >= e.ExpireTime || !_seenWorldSoldierPtrs.Contains(e.SoldierPtr))
                 {
-                    ReleaseCoverReservationAt(i);
+                    CoverAndStancePolicy.CoverReservations.ReleaseAt(i);
                     continue;
                 }
 
@@ -5575,7 +5155,7 @@ namespace EasyRed2HumanAI
                     IsOnVehicleFast(oh.Ref) ||
                     IsTrueSurrenderedPrisoner(oh.Ref, oh))
                 {
-                    ReleaseCoverReservationAt(i);
+                    CoverAndStancePolicy.CoverReservations.ReleaseAt(i);
                     continue;
                 }
 
@@ -5584,27 +5164,27 @@ namespace EasyRed2HumanAI
                 {
                     if (curDest != e.CoverPtr)
                     {
-                        ReleaseCoverReservationAt(i);
+                        CoverAndStancePolicy.CoverReservations.ReleaseAt(i);
                         continue;
                     }
-                    _coverReservations[i].ExpireTime = now + StaticCoverReservationTtl;
+                    CoverAndStancePolicy.CoverReservations.RefreshExpireTimeAt(i, now + CoverAndStancePolicy.StaticCoverReservationTtl);
                 }
                 else
                 {
                     if (curDest != IntPtr.Zero && ResolveTargetDestination(oh) == CachedDestKind.CombatCover)
                     {
-                        ReleaseCoverReservationAt(i);
+                        CoverAndStancePolicy.CoverReservations.ReleaseAt(i);
                         continue;
                     }
 
                     if (curDest == IntPtr.Zero)
                     {
                         Vector3 pos = GetCachedPosition(oh, frame);
-                        float dx = pos.x - e.Pos.x;
-                        float dz = pos.z - e.Pos.z;
+                        float dx = pos.x - e.PosX;
+                        float dz = pos.z - e.PosZ;
                         if (dx * dx + dz * dz > 2.5f * 2.5f)
                         {
-                            ReleaseCoverReservationAt(i);
+                            CoverAndStancePolicy.CoverReservations.ReleaseAt(i);
                             continue;
                         }
                     }

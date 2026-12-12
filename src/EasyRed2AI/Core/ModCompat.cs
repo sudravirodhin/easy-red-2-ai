@@ -13,47 +13,6 @@ using UnityEngine;
 
 namespace EasyRed2HumanAI
 {
-    [Flags]
-    public enum CompatYieldFlags : uint
-    {
-        None = 0u,
-        NativeDetours = 1u << 0,
-        BuddyCasualtyDragging = 1u << 1,
-        AntiDogpileMedicTriage = 1u << 2,
-        RealisticVehicleArmor = 1u << 3,
-        FriendlyVehicleRightOfWay = 1u << 4,
-        SmartTankCrewRepair = 1u << 5,
-        LiveGrenadeReflexes = 1u << 6,
-        TacticalReloadAndBipodCancel = 1u << 7,
-        QuickTapSpot = 1u << 8,
-        VehicleRoadAndClearPathing = 1u << 9,
-        UrgentVehicleCruiseSpeed = 1u << 10,
-        CombinedArmsPrioritySupport = 1u << 11,
-        SmartVehicleAmmoSelection = 1u << 12,
-        ProactiveEmplacementStaffing = 1u << 13,
-        AdaptiveAiTickScaling = 1u << 14,
-        MacroObjectiveDirector = 1u << 15,
-        AntiStacking = 1u << 16,
-        TacticalRetreatsAndRegroup = 1u << 17,
-        PlaneAudioSmoothing = 1u << 18,
-        AiArtilleryFactionCooldown = 1u << 19,
-        BoundingOverwatch = 1u << 20,
-        ThinCoverPenetration = 1u << 21,
-        SmartApcDismount = 1u << 22,
-        ParachuteWindDrift = 1u << 23,
-        SpectatorHudRetention = 1u << 24,
-        ProceduralMicroCover = 1u << 25,
-        AutoPeekOverCover = 1u << 26
-    }
-
-    public enum CompatModTier
-    {
-        CleanCompanion,
-        GameplayCompanion,
-        HeavyOverhaul,
-        UnknownThirdParty
-    }
-
     /// <summary>
     /// Detects companion and overhaul BepInEx plugins at startup, automatically yields overlapping
     /// Battle Hardened features without mutating user .cfg entries, and bridges live bot state with AI Rescue System.
@@ -423,8 +382,11 @@ namespace EasyRed2HumanAI
         }
 
         private static readonly string[] _bitOwners = new string[BitCount];
+        [PersistentAcrossScenes("Detected BepInEx plugin registry populated once at startup")]
         private static readonly List<DetectedModInfo> _detectedMods = new List<DetectedModInfo>(16);
+        [PersistentAcrossScenes("Static config-entry to CompatYieldFlags lookup table populated at startup")]
         private static readonly Dictionary<ConfigEntry<bool>, CompatYieldFlags> _entryToFlag = new Dictionary<ConfigEntry<bool>, CompatYieldFlags>(BitCount + 4);
+        [PersistentAcrossScenes("Detected shared hotkey owners across installed plugins")]
         private static readonly Dictionary<KeyCode, string> _sharedHotkeyOwners = new Dictionary<KeyCode, string>(16);
 
         private static CompatYieldFlags _detectedYieldMask;
@@ -479,7 +441,9 @@ namespace EasyRed2HumanAI
         private static FieldInfo _bwPluginHeavyExitSprayField;
         private static FieldInfo _bwPluginPoolPrefabField;
         private static FieldInfo _bwPluginVolGushPrefabsField;
+        [PersistentAcrossScenes("BloodWorks v2 normalized material pointers retained across scenes")]
         private static readonly HashSet<IntPtr> _bwNormalizedMatPtrs = new HashSet<IntPtr>(32);
+        [PersistentAcrossScenes("BloodWorks v2 normalized prefab pointers retained across scenes")]
         private static readonly HashSet<IntPtr> _bwNormalizedPrefabPtrs = new HashSet<IntPtr>(32);
         private static bool _bwLoggedSprayMatNorm;
         private static bool _bwLoggedPoolPrefabNorm;
@@ -631,35 +595,7 @@ namespace EasyRed2HumanAI
 
         private static void RegisterEntryMappings()
         {
-            MapEntry(VisionConfig.EnableNativeDetours, CompatYieldFlags.NativeDetours);
-            MapEntry(VisionConfig.EnableBuddyCasualtyDragging, CompatYieldFlags.BuddyCasualtyDragging);
-            MapEntry(VisionConfig.EnableAntiDogpileMedicTriage, CompatYieldFlags.AntiDogpileMedicTriage);
-            MapEntry(VisionConfig.EnableRealisticVehicleArmorAndTopAttack, CompatYieldFlags.RealisticVehicleArmor);
-            MapEntry(VisionConfig.EnableFriendlyVehicleRightOfWay, CompatYieldFlags.FriendlyVehicleRightOfWay);
-            MapEntry(VisionConfig.EnableSmartTankCrewRepair, CompatYieldFlags.SmartTankCrewRepair);
-            MapEntry(VisionConfig.EnableLiveGrenadeReflexes, CompatYieldFlags.LiveGrenadeReflexes);
-            MapEntry(VisionConfig.EnableTacticalReloadAndBipodCancel, CompatYieldFlags.TacticalReloadAndBipodCancel);
-            MapEntry(VisionConfig.EnableQuickTapSpot, CompatYieldFlags.QuickTapSpot);
-            MapEntry(VisionConfig.EnableVehicleRoadAndClearPathing, CompatYieldFlags.VehicleRoadAndClearPathing);
-            MapEntry(VisionConfig.EnableUrgentVehicleCruiseSpeed, CompatYieldFlags.UrgentVehicleCruiseSpeed);
-            MapEntry(VisionConfig.EnableCombinedArmsPrioritySupport, CompatYieldFlags.CombinedArmsPrioritySupport);
-            MapEntry(VisionConfig.EnableArmorObjectiveStandoff, CompatYieldFlags.CombinedArmsPrioritySupport);
-            MapEntry(VisionConfig.EnableSmartVehicleAmmoSelection, CompatYieldFlags.SmartVehicleAmmoSelection);
-            MapEntry(VisionConfig.EnableProactiveEmplacementStaffing, CompatYieldFlags.ProactiveEmplacementStaffing);
-            MapEntry(VisionConfig.EnableAdaptiveAiTickScaling, CompatYieldFlags.AdaptiveAiTickScaling);
-            MapEntry(VisionConfig.EnableMacroObjectiveDirector, CompatYieldFlags.MacroObjectiveDirector);
-            MapEntry(VisionConfig.EnableCoordinatedCounterattacks, CompatYieldFlags.MacroObjectiveDirector);
-            MapEntry(VisionConfig.EnableAntiStacking, CompatYieldFlags.AntiStacking);
-            MapEntry(VisionConfig.EnableTacticalRetreatsAndRegroup, CompatYieldFlags.TacticalRetreatsAndRegroup);
-            MapEntry(VisionConfig.EnableCoordinatedChargeDiscipline, CompatYieldFlags.TacticalRetreatsAndRegroup);
-            MapEntry(VisionConfig.EnablePlaneAudioSmoothing, CompatYieldFlags.PlaneAudioSmoothing);
-            MapEntry(VisionConfig.EnableBoundingOverwatch, CompatYieldFlags.BoundingOverwatch);
-            MapEntry(VisionConfig.EnableThinCoverBulletPenetration, CompatYieldFlags.ThinCoverPenetration);
-            MapEntry(VisionConfig.EnableSmartApcDismount, CompatYieldFlags.SmartApcDismount);
-            MapEntry(VisionConfig.EnableParachuteWindDrift, CompatYieldFlags.ParachuteWindDrift);
-            MapEntry(VisionConfig.EnableSpectatorHudRetention, CompatYieldFlags.SpectatorHudRetention);
-            MapEntry(VisionConfig.EnableProceduralMicroCover, CompatYieldFlags.ProceduralMicroCover);
-            MapEntry(VisionConfig.EnableAutoPeekOverCover, CompatYieldFlags.AutoPeekOverCover);
+            FeatureRegistry.RegisterModCompatEntries(MapEntry);
         }
 
         private static void MapEntry(ConfigEntry<bool> entry, CompatYieldFlags flag)
@@ -1028,9 +964,6 @@ namespace EasyRed2HumanAI
                 log?.LogWarning($"[ModCompat] Lights-Out Death Effect live bridge skipped: {ex.Message}");
             }
         }
-
-        internal static bool ShouldSuppressLightsOutHideOnSetPlayer(bool hasLivingTargetUnit, bool respawnPanelEnabled, bool isSelectingSquad)
-            => !hasLivingTargetUnit && !respawnPanelEnabled && !isSelectingSquad;
 
         internal static void SetSuppressLightsOutNullSetPlayer(bool suppress)
             => _suppressLightsOutNullSetPlayer = suppress;

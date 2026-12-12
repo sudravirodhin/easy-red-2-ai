@@ -15,20 +15,7 @@ $coreFile     = Join-Path $workspace "tools\verify_patches\EmergentPathAuditorCo
 $buildDir     = Join-Path $workspace "build"
 New-Item -ItemType Directory -Force -Path $buildDir | Out-Null
 
-function Slice-LinesBetween {
-    param([string[]]$Lines, [string]$StartPattern, [string]$EndPattern, [int]$ExtraAfterEnd = 0)
-    $startIdx = -1
-    for ($i = 0; $i -lt $Lines.Length; $i++) {
-        if ($Lines[$i] -match $StartPattern) { $startIdx = $i; break }
-    }
-    if ($startIdx -lt 0) { throw "Start pattern not found: $StartPattern" }
-    $endIdx = -1
-    for ($i = $startIdx; $i -lt $Lines.Length; $i++) {
-        if ($Lines[$i] -match $EndPattern) { $endIdx = $i + $ExtraAfterEnd; break }
-    }
-    if ($endIdx -lt 0) { throw "End pattern not found: $EndPattern" }
-    return ($Lines[$startIdx..$endIdx] -join "`n")
-}
+. (Join-Path $PSScriptRoot 'TestHelpers.ps1')
 
 $resolvedTrace = ""
 if (-not $NoTrace) {
@@ -52,8 +39,8 @@ if (-not $NoTrace) {
 }
 
 $aiLines = Get-Content $aiFile
-$partMissionOv = Slice-LinesBetween $aiLines '^\s*public struct MissionAiOverrides' 'public static MissionAiOverrides ActiveMissionOverrides' 0
 $goapLines = Get-Content $goapFile
+$logicFiles = Get-ChildItem -Path (Join-Path $workspace "src\EasyRed2AI\Logic") -Filter "*.cs" -Recurse | Select-Object -ExpandProperty FullName
 $partA = Slice-LinesBetween $goapLines '^\s*internal enum SquadNetDirective' 'public Vector3 MoveOverrideDest;' 1
 $partB = Slice-LinesBetween $goapLines '^\s*internal struct BotMicroVariance' '_factionProfileCache\[faction\] = p;' 2
 $persLines = Get-Content $persFile
@@ -124,6 +111,7 @@ public enum SoldierPose : byte { Idle = 0, Crouch = 1, Prone = 2 }
 
 namespace EasyRed2HumanAI
 {
+    using EasyRed2HumanAI.Logic;
     using UnityEngine;
 
     public class ConfigBool { public bool Value = true; }
@@ -135,20 +123,6 @@ namespace EasyRed2HumanAI
 
     public static partial class AiCore
     {
-        public enum BattleAtmosphereArchetype : byte
-        {
-            None = 0,
-            Order227NotOneStepBack = 1,
-            KesselEncircledPocket = 2,
-            UrbanFortress = 3,
-            AmphibiousBeachhead = 4,
-            SiegeOfBastogne = 5,
-            PacificBunkerAndNightGyokusai = 6,
-            MountainRidgeGrind = 7,
-            BlitzkriegSchwerpunkt = 8,
-            NightAirborneCoupDeMain = 9
-        }
-
         public struct BattleTheaterSnapshot
         {
             public IntPtr BattleDataPtr;
@@ -181,7 +155,7 @@ namespace EasyRed2HumanAI
         public static float NightDarkness01;
         public static int BattleTheaterGeneration;
         public static BattleTheaterSnapshot GetBattleTheaterSnapshot() => CurrentTheater;
-$partMissionOv
+        public static MissionAiOverrides ActiveMissionOverrides { get; set; } = MissionAiOverrides.Default;
 
         public static int GetDeterministicHash(IntPtr ptr, int salt)
         {
@@ -254,7 +228,7 @@ try {
         "/r:$dotnetDir\System.Text.RegularExpressions.dll" `
         "/r:$dotnetDir\netstandard.dll" `
         "/out:$tmpDll" `
-        $tmpCs $emergentFile $coreFile
+        $tmpCs $emergentFile $coreFile $logicFiles
     if ($LASTEXITCODE -ne 0) { throw "Failed to compile EmergentPathAuditor.dll" }
 
     $runArgs = @("exec", "--runtimeconfig", $cscRuntimeConfig, $tmpDll, $workspace)

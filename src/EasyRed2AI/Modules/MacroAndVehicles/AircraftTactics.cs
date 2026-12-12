@@ -7,6 +7,8 @@ using BepInEx.Unity.IL2CPP.Hook;
 using HarmonyLib;
 using Il2CppInterop.Runtime;
 using UnityEngine;
+using EasyRed2HumanAI.Logic;
+
 
 namespace EasyRed2HumanAI
 {
@@ -920,7 +922,7 @@ namespace EasyRed2HumanAI
         }
 
         // =====================================================================
-        // Easter Egg: Imperial Japanese Kamikaze (Tokkōtai) Aircraft Behavior
+        // Easter Egg: Imperial Japanese Kamikaze (TokkÅtai) Aircraft Behavior
         // =====================================================================
         public static bool IsSpottableTargetValid(Spottable target)
         {
@@ -1103,7 +1105,7 @@ namespace EasyRed2HumanAI
                 }
             }
 
-            // 3. Airborne enemy bombers & fighters (Shinten Seikūtai aerial ramming — always preferred over infantry)
+            // 3. Airborne enemy bombers & fighters (Shinten SeikÅ«tai aerial ramming â€” always preferred over infantry)
             int airCount = _airborneAircraft.Count;
             IntPtr selfVehPtr = plane.veh.Pointer;
             for (int i = 0; i < airCount; i++)
@@ -1201,7 +1203,7 @@ namespace EasyRed2HumanAI
                 {
                     AiCore.LogDebug(
                         "Kamikaze",
-                        $"Imperial Japanese aircraft (dmg:{vp.GetDamage()}, missingParts:{vp.hasMissingParts}) committed to final Tokkōtai kamikaze dive!");
+                        $"Imperial Japanese aircraft (dmg:{vp.GetDamage()}, missingParts:{vp.hasMissingParts}) committed to final TokkÅtai kamikaze dive!");
                 }
             }
 
@@ -1230,7 +1232,7 @@ namespace EasyRed2HumanAI
 
             if (target.IsAirVehicle())
             {
-                // Aerial ramming (Shinten Seikūtai) with velocity lead intercept
+                // Aerial ramming (Shinten SeikÅ«tai) with velocity lead intercept
                 plane.planeState = AIPlane.PlaneAIState.doingDive;
                 plane.exitDiveEndTime = 0f;
                 Vehicle airVeh = target.TryCast<Vehicle>();

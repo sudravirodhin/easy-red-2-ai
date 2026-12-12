@@ -6,6 +6,8 @@ using System.Runtime.InteropServices;
 using BepInEx.Unity.IL2CPP.Hook;
 using Il2CppInterop.Runtime;
 using UnityEngine;
+using EasyRed2HumanAI.Logic;
+
 
 namespace EasyRed2HumanAI
 {
@@ -75,7 +77,7 @@ namespace EasyRed2HumanAI
     /// Declares the <see cref="CompatYieldFlags"/> domain governing a patch class; verified at build time
     /// to ensure every handler checks <see cref="ModCompat.IsEnabled"/> or <see cref="ModCompat.IsYielded"/>.
     /// </summary>
-    [AttributeUsage(AttributeTargets.Class, AllowMultiple = false, Inherited = false)]
+    [AttributeUsage(AttributeTargets.Class, AllowMultiple = true, Inherited = false)]
     internal sealed class CompatDomainAttribute : Attribute
     {
         public CompatYieldFlags Flag { get; }

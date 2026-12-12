@@ -7,6 +7,8 @@ using BepInEx.Unity.IL2CPP.Hook;
 using HarmonyLib;
 using Il2CppInterop.Runtime;
 using UnityEngine;
+using EasyRed2HumanAI.Logic;
+
 
 namespace EasyRed2HumanAI
 {
@@ -104,6 +106,7 @@ namespace EasyRed2HumanAI
         public static int GrenadesKickedCount;
         public static int GrenadesEvadedCount;
         public static int ShellShockSurrendersCount;
+        public static int SectorLastStandsTriggeredCount;
 
         private static byte DetermineVehicleRoleCategory(Vehicle veh)
         {
@@ -267,7 +270,7 @@ namespace EasyRed2HumanAI
             bool isSpecialistOrNco = isSquadLeader || roleCat == 1 || roleCat == 5 || roleCat == 8 || roleCat == 9 || roleCat == 10;
             if (isSpecialistOrNco)
             {
-                if (roll1000 < 25) indivVet01 = 0.81f + sub01 * 0.08f;       // 2.5% Vet III ★
+                if (roll1000 < 25) indivVet01 = 0.81f + sub01 * 0.08f;       // 2.5% Vet III â˜…
                 else if (roll1000 < 125) indivVet01 = 0.52f + sub01 * 0.12f; // 10.0% Vet II
                 else if (roll1000 < 400) indivVet01 = 0.22f + sub01 * 0.16f; // 27.5% Vet I
             }
@@ -714,7 +717,7 @@ namespace EasyRed2HumanAI
         public static int GetVeteranTier(Soldier s)
         {
             float v = GetVeterancy01(s);
-            if (v >= 0.80f) return 3; // 12+ mins (Vet III ★)
+            if (v >= 0.80f) return 3; // 12+ mins (Vet III â˜…)
             if (v >= 0.50f) return 2; // 7.5+ mins (Vet II)
             if (v >= 0.20f) return 1; // 3.0+ mins (Vet I)
             return 0;
@@ -1528,10 +1531,12 @@ namespace EasyRed2HumanAI
                         }
                     }
 
+                    float nowThrow = Time.time;
+                    bool keepFixedBlindPoint = h.Combat.PendingLethalFixedBlindPoint && nowThrow <= h.Combat.PendingLethalAimUntil;
+                    Vector3 lethalTargetPos = keepFixedBlindPoint ? h.Combat.PendingLethalAimPoint : __1.GetCenterOfUnit();
                     if (VisionConfig.FriendlyFireConeDegrees.Value > 0.1f)
                     {
-                        Vector3 targetPos = __1.GetCenterOfUnit();
-                        float dist = Vector3.Distance(h.Tr.position, targetPos);
+                        float dist = Vector3.Distance(h.Tr.position, lethalTargetPos);
                         float reqSafeRadius = 11.5f;
                         if (AiCore.TryGetThrowablePrefabInfo(__0, out AiCore.ThrowablePrefabInfo tInfo) &&
                             tInfo.IsValid)
@@ -1547,7 +1552,7 @@ namespace EasyRed2HumanAI
                                     reqSafeRadius = Mathf.Max(reqSafeRadius, 16.0f);
                             }
                         }
-                        if (!IsSafeToThrowGrenadeAt(__instance, targetPos, dist, reqSafeRadius))
+                        if (!IsSafeToThrowGrenadeAt(__instance, lethalTargetPos, dist, reqSafeRadius))
                         {
                             float abortNow = Time.time;
                             h.Combat.NextGrenadeRetryAfterAbortTime = abortNow + 0.85f;
@@ -1563,8 +1568,6 @@ namespace EasyRed2HumanAI
                         }
                     }
 
-                    Vector3 lethalTargetPos = __1.GetCenterOfUnit();
-                    float nowThrow = Time.time;
                     h.Combat.PendingLethalAimPoint = lethalTargetPos;
                     h.Combat.PendingLethalAimUntil = nowThrow + 2.35f;
                     ItemObject lethalPrefab = __0.GetItemPrefab();
@@ -1684,7 +1687,7 @@ namespace EasyRed2HumanAI
             if (!AiCore.IsUnityAlive(vp) || !AiCore.IsLocallyOwnedVehicle(vp))
                 return vh;
 
-            // Easter Egg: Imperial Japanese Tokkōtai (Kamikaze) terminal dive when crippled
+            // Easter Egg: Imperial Japanese TokkÅtai (Kamikaze) terminal dive when crippled
             if (vh.IsActiveKamikaze || !vh.KamikazeFactionChecked || !vh.CannotBeKamikaze)
             {
                 TryExecuteJapaneseKamikazeDive(plane, false, vh);
@@ -1897,7 +1900,7 @@ namespace EasyRed2HumanAI
                     // Check whether a friendly AircraftRepairStation actually exists via vanilla's exact lookup.
                     // In vanilla AIPlane.Update (0x18057644C), if NeedRefill() is true when GetNearestRepairStation()
                     // is null, SetGoToRefill() forces SetFlyAroundObjectiveArea() (planeState = 7) and skips
-                    // GetBestAircraftVisibleEnemy() forever — locking the plane into a permanent 200m vulture circle!
+                    // GetBestAircraftVisibleEnemy() forever â€” locking the plane into a permanent 200m vulture circle!
                     bool hasFriendlyStation = __instance.GetNearestRepairStation() != null;
                     if (!hasFriendlyStation)
                     {
@@ -1929,7 +1932,7 @@ namespace EasyRed2HumanAI
                     if (__result)
                         return;
 
-                    // Dive-bomber / fighter-bomber ("Winchester" — all bombs/rockets expended):
+                    // Dive-bomber / fighter-bomber ("Winchester" â€” all bombs/rockets expended):
                     // Vanilla AIPlane.NeedRefill (0x180572D95) skips CountBombs() whenever GetPilotTurret() != null.
                     // However, if the aircraft still has forward pilot gun ammo, let it strafe ground targets for 40s
                     // after bomb release before heading back to the repair ring to rearm bombs!

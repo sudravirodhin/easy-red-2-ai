@@ -1,0 +1,526 @@
+using System;
+using System.Runtime.CompilerServices;
+
+namespace EasyRed2HumanAI.Logic
+{
+    public enum InfantryPose : byte
+    {
+        Standing = 0,
+        Crouch = 1,
+        Prone = 2
+    }
+
+    internal struct RecentGunfireEntry
+    {
+        public IntPtr ShooterPtr;
+        public float PosX;
+        public float PosY;
+        public float PosZ;
+        public string Faction;
+        public float FiredTime;
+        public float MaxAudibleRadius;
+        public bool IsExplosionImpact;
+    }
+
+    /// <summary>
+    /// Pure vision, acoustic ring-buffer, night darkness, disguise, suppression window,
+    /// and close-proximity wake decision policies (zero engine dependencies).
+    /// </summary>
+    public static class VisionAcousticsPolicy
+    {
+        public const int GunfireRingSize = 64;
+        public const int GunfireRingMask = GunfireRingSize - 1;
+
+        internal static void RecordAcousticRingEntry(
+            RecentGunfireEntry[] ring,
+            ref int head,
+            ref float lastExplosionTime,
+            IntPtr sourceKey,
+            float posX,
+            float posY,
+            float posZ,
+            string fac,
+            float now,
+            float maxAudibleRadius,
+            bool isExplosionImpact)
+        {
+            if (ring == null || ring.Length < GunfireRingSize)
+                return;
+
+            if (isExplosionImpact && now > lastExplosionTime)
+                lastExplosionTime = now;
+
+            if (!isExplosionImpact)
+            {
+                // Coalesce rapid-fire bursts from the same shooter/turret so one MG42 doesn't evict 63 other shooters
+                for (int i = 0; i < GunfireRingSize; i++)
+                {
+                    if (!ring[i].IsExplosionImpact && ring[i].ShooterPtr == sourceKey)
+                    {
+                        ring[i].PosX = posX;
+                        ring[i].PosY = posY;
+                        ring[i].PosZ = posZ;
+                        ring[i].Faction = fac;
+                        ring[i].FiredTime = now;
+                        ring[i].MaxAudibleRadius = maxAudibleRadius;
+                        return;
+                    }
+                }
+            }
+
+            int slot = head & GunfireRingMask;
+            head = (slot + 1) & GunfireRingMask;
+            ring[slot] = new RecentGunfireEntry
+            {
+                ShooterPtr = sourceKey,
+                PosX = posX,
+                PosY = posY,
+                PosZ = posZ,
+                Faction = fac,
+                FiredTime = now,
+                MaxAudibleRadius = maxAudibleRadius,
+                IsExplosionImpact = isExplosionImpact
+            };
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static float EvaluateHumanSquintHalfFov(float dist, float closeOmniRange, float midMaxDist, float midHalfFov, float longHalfFov)
+        {
+            float omniRadius = LogicMath.Clamp(closeOmniRange, 6.0f, 14.0f);
+            if (dist <= omniRadius)
+                return 180.0f;
+
+            float nearBandEnd = LogicMath.Max(omniRadius + 14.0f, 34.0f);
+            if (dist <= nearBandEnd)
+            {
+                float tNear = (dist - omniRadius) / (nearBandEnd - omniRadius);
+                return LogicMath.Lerp(136.0f, LogicMath.Max(midHalfFov, 90.0f), tNear);
+            }
+
+            float midEnd = LogicMath.Max(nearBandEnd + 25.0f, midMaxDist);
+            if (dist <= midEnd)
+            {
+                float tMid = (dist - nearBandEnd) / (midEnd - nearBandEnd);
+                return LogicMath.Lerp(LogicMath.Max(midHalfFov, 90.0f), LogicMath.Min(midHalfFov, 64.0f), tMid);
+            }
+
+            float farEnd = LogicMath.Max(midEnd + 95.0f, 210.0f);
+            float tFar = LogicMath.Clamp01((dist - midEnd) / (farEnd - midEnd));
+            return LogicMath.Lerp(LogicMath.Min(midHalfFov, 64.0f), LogicMath.Clamp(longHalfFov, 26.0f, 52.0f), tFar);
+        }
+
+        internal static void ComputeNightDarknessAndSightFloor(
+            float dayMult,
+            float nvMult,
+            float clouds,
+            float lightning,
+            float nightSliderMult,
+            out float darkness01,
+            out float silentFloorMult)
+        {
+            float clampedSlider = LogicMath.Clamp(nightSliderMult > 0.01f ? nightSliderMult : 1.0f, 0.35f, 2.0f);
+            float clampedDay = LogicMath.Clamp01(dayMult);
+            float clampedNv = LogicMath.Clamp(nvMult, 0.10f, 1.0f);
+
+            // Scale silent-stealth night sight floor directly from vanilla's Night Light difficulty slider:
+            // 0.5x (Realistic pitch dark) -> ~0.18x (floor 0.17x), 1.0x (Normal) -> 0.30x, 1.3x+ (Bright/Easy) -> up to 0.42x.
+            if (clampedSlider < 1.0f)
+                silentFloorMult = LogicMath.Clamp(LogicMath.Lerp(0.17f, 0.30f, LogicMath.InverseLerp(0.35f, 1.0f, clampedSlider)), 0.17f, 0.30f);
+            else
+                silentFloorMult = LogicMath.Clamp(LogicMath.Lerp(0.30f, 0.42f, LogicMath.InverseLerp(1.0f, 1.50f, clampedSlider)), 0.30f, 0.42f);
+
+            if (clampedDay >= 0.78f && clampedNv >= 0.92f)
+            {
+                darkness01 = 0f;
+                return;
+            }
+
+            float darkFromDay = 1.0f - LogicMath.InverseLerp(0.05f, 0.78f, clampedDay);
+            float darkFromNv = 1.0f - LogicMath.InverseLerp(0.16f, 0.92f, clampedNv);
+            float darkness = LogicMath.Clamp01(darkFromDay * 0.68f + darkFromNv * 0.32f);
+            darkness = LogicMath.Clamp01(darkness * (1.0f + 0.18f * LogicMath.Clamp01(clouds)));
+
+            if (clampedSlider < 1.0f)
+            {
+                // Darker night slider boosts effective darkness slightly without washing out bright clearings.
+                float deepen = 1.0f + 0.25f * LogicMath.InverseLerp(1.0f, 0.35f, clampedSlider);
+                darkness = LogicMath.Clamp01(darkness * deepen);
+            }
+            else if (clampedSlider > 1.0f)
+            {
+                float ease = 1.0f - 0.28f * LogicMath.InverseLerp(1.0f, 1.60f, clampedSlider);
+                darkness = LogicMath.Clamp01(darkness * ease);
+            }
+
+            float clampedLightning = LogicMath.Clamp01(lightning);
+            if (clampedLightning > 0.12f)
+                darkness *= LogicMath.Clamp01(1.0f - 0.75f * clampedLightning);
+
+            darkness01 = darkness;
+        }
+
+        public static bool EvaluateDisguiseStateStep(
+            bool wearingEnemyUniform,
+            bool harmedEnemyThisTick,
+            bool anyEnemyWithin35m,
+            bool anyEnemyHasLos,
+            float now,
+            float clearSince,
+            bool prevBlown,
+            out bool newBlown,
+            out float newClearSince,
+            out float clearProgressSec)
+        {
+            if (!wearingEnemyUniform)
+            {
+                newBlown = false;
+                newClearSince = -1f;
+                clearProgressSec = 0f;
+                return false;
+            }
+
+            if (harmedEnemyThisTick)
+            {
+                newBlown = true;
+                newClearSince = -1f;
+                clearProgressSec = 0f;
+                return true;
+            }
+
+            if (!prevBlown)
+            {
+                newBlown = false;
+                newClearSince = -1f;
+                clearProgressSec = 0f;
+                return true;
+            }
+
+            if (anyEnemyWithin35m || anyEnemyHasLos)
+            {
+                newBlown = true;
+                newClearSince = -1f;
+                clearProgressSec = 0f;
+                return true;
+            }
+
+            float start = clearSince > 0f ? clearSince : now;
+            float elapsed = now >= start ? (now - start) : 0f;
+            if (elapsed >= 20.0f)
+            {
+                newBlown = false;
+                newClearSince = -1f;
+                clearProgressSec = 0f;
+                return true;
+            }
+
+            newBlown = true;
+            newClearSince = start;
+            clearProgressSec = elapsed;
+            return true;
+        }
+
+        internal static float ComputeFootstepAudibleRadius(InfantryPose pose, bool isSprinting)
+        {
+            if (pose == InfantryPose.Prone)
+                return 0f;
+            if (pose == InfantryPose.Crouch)
+                return isSprinting ? 7.0f : 4.5f;
+            return isSprinting ? 18.0f : 11.5f;
+        }
+
+        internal static bool EvaluateFriendlyGunfireGlanceEligibility(
+            bool featureEnabled,
+            bool observerHasActiveContact,
+            bool cueIsHumanPlayer,
+            bool cueIsDisguised,
+            bool sameSquad,
+            float cueAgeSec,
+            float absDy,
+            float horizDistSq,
+            int botHashMod100,
+            int jitterSeedSigned7,
+            out float priorityScore,
+            out float jitterDeg)
+        {
+            priorityScore = float.MaxValue;
+            jitterDeg = 0f;
+            if (!featureEnabled || observerHasActiveContact)
+                return false;
+            if (cueAgeSec < 0f || cueAgeSec > 3.0f || absDy > 4.5f)
+                return false;
+            if (cueIsDisguised && !sameSquad)
+                return false;
+            if (horizDistSq < 0.01f)
+                return false;
+
+            float maxR = (cueIsHumanPlayer && sameSquad) ? 18.0f : 14.0f;
+            if (horizDistSq > maxR * maxR)
+                return false;
+
+            int acceptPct = (cueIsHumanPlayer && sameSquad) ? 75 : 50;
+            if (botHashMod100 < 0 || botHashMod100 >= acceptPct)
+                return false;
+
+            float weight = (cueIsHumanPlayer && sameSquad)
+                ? 0.25f
+                : ((cueIsHumanPlayer || sameSquad) ? 0.60f : 1.0f);
+            priorityScore = horizDistSq * weight;
+            int clampedSeed = jitterSeedSigned7 < -7 ? -7 : (jitterSeedSigned7 > 7 ? 7 : jitterSeedSigned7);
+            jitterDeg = clampedSeed;
+            return true;
+        }
+
+        internal static float ComputeEffectiveSoldierSightRange(
+            InfantryPose pose,
+            bool aware,
+            bool preserveStanceInCombat,
+            float standingRange,
+            float crouchRange,
+            float proneRange,
+            float combatAwareMult,
+            float night01,
+            float vanillaNightDenom,
+            float sinceShot,
+            float firingBonus,
+            float camoMultiplier,
+            float opticMultiplier,
+            float silentFloorMult = 0.30f)
+        {
+            float baseDist;
+            if (!aware || preserveStanceInCombat)
+            {
+                switch (pose)
+                {
+                    case InfantryPose.Standing:
+                        baseDist = standingRange;
+                        break;
+                    case InfantryPose.Crouch:
+                        baseDist = crouchRange;
+                        break;
+                    case InfantryPose.Prone:
+                        baseDist = proneRange;
+                        break;
+                    default:
+                        baseDist = standingRange;
+                        break;
+                }
+
+                if (aware)
+                    baseDist *= combatAwareMult;
+            }
+            else
+            {
+                baseDist = 300.0f;
+            }
+
+            if (night01 > 0.05f)
+            {
+                float denom = LogicMath.Max(0.25f, vanillaNightDenom);
+                float floorMult = LogicMath.Clamp(silentFloorMult, 0.15f, 0.55f);
+                float silentNightDist = baseDist * LogicMath.Lerp(1.0f, floorMult, night01);
+                if (sinceShot >= 0f && sinceShot <= 1.85f)
+                {
+                    // Active muzzle flare in darkness: pops starkly against night sky/ground (155m-215m in FOV cone),
+                    // decaying rapidly over 1.85s so night shoot-and-scoot stealth works once firing stops!
+                    float flare01 = 1.0f - (sinceShot / 1.85f);
+                    float flarePeakDist = baseDist * LogicMath.Lerp(1.0f, 0.72f, night01) + LogicMath.Lerp(85f, 130f, night01);
+                    float worldTargetDist = LogicMath.Lerp(silentNightDist, flarePeakDist, flare01);
+                    return (worldTargetDist * camoMultiplier * opticMultiplier) / denom;
+                }
+                return (silentNightDist * camoMultiplier * opticMultiplier) / denom;
+            }
+
+            return (baseDist + firingBonus) * camoMultiplier * opticMultiplier;
+        }
+
+        internal static float ComputeFiringRevealVisibilityBonus(
+            float baseBonus,
+            float duration,
+            float elapsed,
+            bool triggerPressed,
+            bool isUsingBipod,
+            bool isMachineGunner,
+            bool shooterInSoftOrFoliageCover = false,
+            bool shooterBehindHardCover = false,
+            bool observerFacingFlashWithin35Deg = false)
+        {
+            if (duration <= 0f)
+                return 0f;
+
+            float effDuration = isUsingBipod ? duration * 1.65f : duration;
+            float effBonus = isUsingBipod ? (baseBonus + (isMachineGunner ? 45.0f : 25.0f)) : baseBonus;
+            float decay;
+            if (triggerPressed)
+            {
+                decay = 1.0f;
+            }
+            else if (elapsed >= 0f && elapsed < effDuration)
+            {
+                decay = 1.0f - (elapsed / effDuration);
+            }
+            else
+            {
+                return 0f;
+            }
+
+            float foliageAssist = (!shooterBehindHardCover && shooterInSoftOrFoliageCover && observerFacingFlashWithin35Deg)
+                ? 14.0f
+                : 0f;
+            return (effBonus + foliageAssist) * decay;
+        }
+
+        internal static int ComputeBlastSuppressionAmount(
+            int baseAmount,
+            float distMeters,
+            float blastRadius,
+            bool blockedBySolidCover)
+        {
+            float fireballRadius = LogicMath.Max(2.2f, blastRadius * 0.40f);
+            if (distMeters >= 0f && distMeters <= fireballRadius)
+                return baseAmount;
+            if (blockedBySolidCover)
+                return LogicMath.MaxInt(4, LogicMath.RoundToInt(baseAmount * 0.35f));
+            return baseAmount;
+        }
+
+        internal static float ComputeLastKnownSuppressionWindowSeconds(
+            bool isDedicatedGunner,
+            bool isManualBoltOperated,
+            int ammoLeft,
+            bool isLowHpOrSuppressed)
+        {
+            if (ammoLeft <= 3 || isLowHpOrSuppressed)
+                return 0f;
+            if (isDedicatedGunner)
+                return ammoLeft >= 12 ? 4.8f : 3.5f;
+            return isManualBoltOperated ? 1.6f : 2.25f;
+        }
+
+        internal static bool ShouldShareLastSeenDoorwayCallout(
+            bool isDefendingSquad,
+            bool isAlive,
+            bool hasSurrendered,
+            float now,
+            float nextCalloutTime,
+            float lastSeenAge,
+            bool wasInfantry,
+            float targetDistSq)
+        {
+            if (!isDefendingSquad || !isAlive || hasSurrendered || !wasInfantry)
+                return false;
+            if (now < nextCalloutTime || lastSeenAge < 0.25f || lastSeenAge > 1.80f)
+                return false;
+            return targetDistSq >= 4.0f * 4.0f && targetDistSq <= 85.0f * 85.0f;
+        }
+
+        internal static bool ShouldUseUnseenIncomingBearingOnly(
+            float now,
+            float underFireStartedAt,
+            float underFireUntil,
+            bool attackerCurrentlyVisible,
+            out bool windowExpired)
+        {
+            windowExpired = false;
+            if (attackerCurrentlyVisible)
+                return false;
+            if (now >= underFireUntil || underFireStartedAt <= 0f)
+            {
+                windowExpired = true;
+                return false;
+            }
+            if ((now - underFireStartedAt) > 5.5f)
+            {
+                windowExpired = true;
+                return false;
+            }
+            return true;
+        }
+
+        internal static bool EvaluateStationaryWatchDirectionSwitch(
+            float now,
+            float holdUntil,
+            bool hasExistingDir,
+            float angleDeltaDeg,
+            bool isUrgentThreat)
+        {
+            if (!hasExistingDir || isUrgentThreat)
+                return true;
+
+            return now >= holdUntil && angleDeltaDeg >= 32.0f;
+        }
+
+        internal static bool ShouldTriggerCloseProximityWake(
+            float botPosX,
+            float botPosY,
+            float botPosZ,
+            float botFwdX,
+            float botFwdZ,
+            float enemyPosX,
+            float enemyPosY,
+            float enemyPosZ,
+            InfantryPose enemyPose,
+            bool enemyIsSprinting,
+            float maxFrontalDist = 25.0f,
+            float maxPointBlankDist = 6.0f,
+            float frontalHalfAngleDeg = 85.0f)
+        {
+            if (LogicMath.Abs(enemyPosY - botPosY) > 6.5f)
+                return false;
+
+            float dx = enemyPosX - botPosX;
+            float dz = enemyPosZ - botPosZ;
+            float distSq = dx * dx + dz * dz;
+            if (distSq > maxFrontalDist * maxFrontalDist)
+                return false;
+
+            if (distSq < 0.04f)
+                return true;
+
+            if (LogicMath.HorizAngleDeg(botFwdX, botFwdZ, dx, dz) <= frontalHalfAngleDeg)
+                return true;
+
+            if (distSq <= maxPointBlankDist * maxPointBlankDist)
+                return enemyPose != InfantryPose.Prone && !(enemyPose == InfantryPose.Crouch && !enemyIsSprinting);
+
+            return false;
+        }
+
+        internal static bool ShouldWakeBotForCloseEnemy(
+            bool hasVisibleTarget,
+            float currentTargetDist,
+            float candidateDistSq)
+        {
+            if (!hasVisibleTarget)
+                return true;
+
+            if (candidateDistSq > 18.0f * 18.0f)
+                return false;
+
+            float candDist = LogicMath.Sqrt(candidateDistSq);
+            if (candDist <= 12.0f)
+            {
+                if (currentTargetDist <= 0.1f || currentTargetDist > 16.0f)
+                    return true;
+                return currentTargetDist > candDist + 5.5f;
+            }
+
+            return currentTargetDist > candDist + 10.0f;
+        }
+
+        internal static bool ShouldProcessUrgentWakeFrame(int wakeCount, int connectedPlayers, float dt)
+        {
+            return wakeCount > 0 && ((connectedPlayers < 4 && dt < 0.042f) || (connectedPlayers >= 4 && dt < 0.025f));
+        }
+
+        internal static int ComputeMaxUrgentWakesThisFrame(int wakeCount, int connectedPlayers, float dt)
+        {
+            if (!ShouldProcessUrgentWakeFrame(wakeCount, connectedPlayers, dt))
+                return 0;
+
+            if (connectedPlayers < 4 && dt < 0.014f && wakeCount >= 4)
+                return 2;
+
+            return 1;
+        }
+    }
+}

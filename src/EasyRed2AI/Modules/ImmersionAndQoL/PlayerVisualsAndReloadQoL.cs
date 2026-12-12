@@ -11,6 +11,8 @@ using Il2CppInterop.Runtime;
 using Photon.Pun;
 using UnityEngine;
 using UnityEngine.UI;
+using EasyRed2HumanAI.Logic;
+
 
 namespace EasyRed2HumanAI
 {
@@ -862,6 +864,7 @@ namespace EasyRed2HumanAI
         // is true! In Spectator/Free-Cam, handle the Objective Bar directly in Prefix and return false so vanilla
         // cannot toggle panel.SetActive(false) every frame (eliminates 250 Hz Unity Canvas rebuild thrashing).
         [HarmonyPatch(typeof(MissionStatusGUI), nameof(MissionStatusGUI.LateUpdate))]
+        [CompatDomain(CompatYieldFlags.SpectatorHudRetention)]
         public static class MissionStatusGUI_LateUpdate_Patch
         {
             public static bool Prefix(MissionStatusGUI __instance)
@@ -1011,6 +1014,7 @@ namespace EasyRed2HumanAI
         // whenever cinematicCameraEnabled is true OR ControlledCharacter == null. Handle spectator markers directly
         // in Prefix and return false so vanilla cannot toggle guiPanel.SetActive(false) every frame!
         [HarmonyPatch(typeof(ObjectiveGUI), nameof(ObjectiveGUI.LateUpdate))]
+        [CompatDomain(CompatYieldFlags.SpectatorHudRetention)]
         public static class ObjectiveGUI_LateUpdate_Patch
         {
             public static bool Prefix(ObjectiveGUI __instance)
@@ -1276,33 +1280,6 @@ namespace EasyRed2HumanAI
             }
         }
 
-        internal static int SelectBloodMaterialTargetQueue(
-            string materialOrRendererName,
-            string shaderName,
-            bool isGroundDecalOrPool)
-        {
-            if (isGroundDecalOrPool)
-                return 2910;
-
-            if (!string.IsNullOrEmpty(shaderName) &&
-                (shaderName.IndexOf("Decal", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                 shaderName.IndexOf("BloodSprayPatch", StringComparison.OrdinalIgnoreCase) >= 0))
-            {
-                return 2910;
-            }
-
-            if (!string.IsNullOrEmpty(materialOrRendererName) &&
-                (materialOrRendererName.IndexOf("BloodLeftover", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                 materialOrRendererName.IndexOf("bloodpool", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                 materialOrRendererName.IndexOf("blood_puddle", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                 materialOrRendererName.IndexOf("Decal", StringComparison.OrdinalIgnoreCase) >= 0))
-            {
-                return 2910;
-            }
-
-            return 2950;
-        }
-
         private static bool IsTempMaterialInstance(Material mat)
         {
             return mat != null &&
@@ -1344,7 +1321,7 @@ namespace EasyRed2HumanAI
             if (origQ > 2500 && origQ <= 4000)
             {
                 hasTransparentMat = true;
-                int targetQ = SelectBloodMaterialTargetQueue(
+                int targetQ = CombatAndSupportPolicy.SelectBloodMaterialTargetQueue(
                     mat.name ?? rendererName,
                     mat.shader != null ? mat.shader.name : null,
                     forceDecalQueue);
@@ -1843,18 +1820,6 @@ namespace EasyRed2HumanAI
         private static int _localReloadAudioCursor;
         private static Il2CppSystem.Action<AudioSource> _cachedTrackReloadAudioCallback;
 
-        internal static int ClampOverrideReloadAmmo(int overrideLoadedAmmo, int chamberCapacity, int currentChamberAmmo)
-        {
-            if (overrideLoadedAmmo <= 0 || chamberCapacity <= 0)
-                return overrideLoadedAmmo;
-
-            int cur = currentChamberAmmo > 0 ? currentChamberAmmo : 0;
-            int maxFree = chamberCapacity - cur;
-            if (maxFree < 0)
-                maxFree = 0;
-            return overrideLoadedAmmo > maxFree ? maxFree : overrideLoadedAmmo;
-        }
-
         private static void ResetTacticalReloadCancelState()
         {
             _activeLocalReloadEnum = null;
@@ -2220,7 +2185,7 @@ namespace EasyRed2HumanAI
                     if (__instance.CanTopLoadIntoInstalledMagazine(newMagazineOrAmmo, out _))
                         return;
 
-                    overrideLoadedAmmo = ClampOverrideReloadAmmo(
+                    overrideLoadedAmmo = CombatAndSupportPolicy.ClampOverrideReloadAmmo(
                         overrideLoadedAmmo,
                         __instance.chamber_capacity.Value,
                         __instance.GetCurrentChamberedAmmoCount());
@@ -2413,6 +2378,7 @@ namespace EasyRed2HumanAI
         }
 
         [HarmonyPatch(typeof(PlayerController), nameof(PlayerController.Update))]
+        [CompatDomain(CompatYieldFlags.TacticalReloadAndBipodCancel)]
         public static class PlayerController_Update_ReloadAndBipodCancel_Patch
         {
             private static Func<VirtualGamepad, GameInput, StickPressCondition, bool> _vgpGetButton;
@@ -2675,7 +2641,7 @@ namespace EasyRed2HumanAI
                         AiCore.RefreshSingleHumanDisguiseNow(__instance, AiCore.FastTime);
                         try
                         {
-                            if (__instance.IsPlayer() && AiCore.IsUnityAlive(ResourcesManager.instance))
+                            if (AiCore.IsLocalPlayerSoldier(__instance) && AiCore.IsUnityAlive(ResourcesManager.instance))
                             {
                                 var snd = ResourcesManager.LoadAndPlaySound(
                                     ResourcesManager.instance.gameObject,

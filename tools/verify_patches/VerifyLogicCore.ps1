@@ -304,6 +304,451 @@ internal static class VerifyLogicCoreProgram
             NativeDetourPolicy.FormatCompactOwnerList("ER2 Enhanced AI + ER2 Vehicle Realism + magfix + FSR3") == "ER2 Enhanced AI + ER2 Vehicle Realism (+2 more)" &&
             NativeDetourPolicy.FormatCompactOwnerList("A + B + C", 1) == "A (+2 more)");
 
+        // 10. SurrenderPolicy (Faction Normalization, Theater Matrix, Dynamic & Sector-Overrun Last Stand)
+        Assert("47. NormalizeSurrenderFaction maps sub-factions cleanly and handles null/unknown",
+            SurrenderPolicy.NormalizeSurrenderFaction("Japan_IJA") == "Japan" &&
+            SurrenderPolicy.NormalizeSurrenderFaction("Germany_Wehrmacht") == "Germany" &&
+            SurrenderPolicy.NormalizeSurrenderFaction("Ussr_Guards") == "Ussr" &&
+            SurrenderPolicy.NormalizeSurrenderFaction("UnitedStates_USMC") == "UnitedStates" &&
+            SurrenderPolicy.NormalizeSurrenderFaction("USA_Airborne") == "UnitedStates" &&
+            SurrenderPolicy.NormalizeSurrenderFaction("UK_Para") == "England" &&
+            SurrenderPolicy.NormalizeSurrenderFaction("China_NRA") == "China" &&
+            SurrenderPolicy.NormalizeSurrenderFaction("Italy_Folgore") == "Italy" &&
+            SurrenderPolicy.NormalizeSurrenderFaction(null) == string.Empty &&
+            SurrenderPolicy.NormalizeSurrenderFaction("CustomModFaction") == "CustomModFaction");
+
+        Assert("48. ClassifySurrenderMatchup resolves Honor/Fanatic, Eastern Front, Sino-Japanese, and Standard Western",
+            SurrenderPolicy.ClassifySurrenderMatchup("Japan_IJA", "UnitedStates_USMC") == SurrenderMatchupTier.FanaticHomelandOrHonor &&
+            SurrenderPolicy.ClassifySurrenderMatchup("Japan", "China") == SurrenderMatchupTier.FanaticHomelandOrHonor &&
+            SurrenderPolicy.ClassifySurrenderMatchup("Japan", "Ussr") == SurrenderMatchupTier.FanaticHomelandOrHonor &&
+            SurrenderPolicy.ClassifySurrenderMatchup("Gurkha", "Germany") == SurrenderMatchupTier.FanaticHomelandOrHonor &&
+            SurrenderPolicy.ClassifySurrenderMatchup("Finland", "Ussr") == SurrenderMatchupTier.FanaticHomelandOrHonor &&
+            SurrenderPolicy.ClassifySurrenderMatchup("Germany_Wehrmacht", "Ussr_Guards") == SurrenderMatchupTier.EasternFront &&
+            SurrenderPolicy.ClassifySurrenderMatchup("Hungary", "Ussr") == SurrenderMatchupTier.EasternFront &&
+            SurrenderPolicy.ClassifySurrenderMatchup("Ussr", "Germany") == SurrenderMatchupTier.EasternFront &&
+            SurrenderPolicy.ClassifySurrenderMatchup("Ussr", "Romania") == SurrenderMatchupTier.EasternFront &&
+            SurrenderPolicy.ClassifySurrenderMatchup("China", "Japan") == SurrenderMatchupTier.SinoJapanese &&
+            SurrenderPolicy.ClassifySurrenderMatchup("China", "Manchukuo") == SurrenderMatchupTier.SinoJapanese &&
+            SurrenderPolicy.ClassifySurrenderMatchup("Germany", "UnitedStates") == SurrenderMatchupTier.Standard &&
+            SurrenderPolicy.ClassifySurrenderMatchup("Italy", "England") == SurrenderMatchupTier.Standard &&
+            SurrenderPolicy.ClassifySurrenderMatchup("France", "Germany") == SurrenderMatchupTier.Standard);
+
+        float efHealthy = SurrenderPolicy.ComputeMatchupSurrenderSuppDelta("Germany", "Ussr", false, false, false);
+        float efDry = SurrenderPolicy.ComputeMatchupSurrenderSuppDelta("Germany", "Ussr", false, true, false);
+        float efKesselDry = SurrenderPolicy.ComputeMatchupSurrenderSuppDelta("Germany", "Ussr", false, true, true);
+        float wfDelta = SurrenderPolicy.ComputeMatchupSurrenderSuppDelta("Germany", "UnitedStates", false, false, false);
+        float jpnDelta = SurrenderPolicy.ComputeMatchupSurrenderSuppDelta("Japan", "UnitedStates", false, false, false);
+        Assert("49. ComputeMatchupSurrenderSuppDelta scales Eastern Front > Kessel dry > Western baseline and Japan highest",
+            efHealthy == 22.0f && efDry == 14.0f && efKesselDry == 6.0f && wfDelta == 0.0f && jpnDelta == 26.0f,
+            $"efH={efHealthy}, efD={efDry}, efK={efKesselDry}, wf={wfDelta}, jpn={jpnDelta}");
+
+        Assert("50. ShouldAllowDynamicJapanSurrender blocks healthy/armed Japan and allows rare bleeding+dry roll only",
+            !SurrenderPolicy.ShouldAllowDynamicJapanSurrender("Japan_IJA", false, false, 0.01f) &&
+            !SurrenderPolicy.ShouldAllowDynamicJapanSurrender("Japan_IJA", true, false, 0.01f) &&
+            !SurrenderPolicy.ShouldAllowDynamicJapanSurrender("Japan_IJA", false, true, 0.01f) &&
+            !SurrenderPolicy.ShouldAllowDynamicJapanSurrender("Japan_IJA", true, true, 0.20f) &&
+            SurrenderPolicy.ShouldAllowDynamicJapanSurrender("Japan_IJA", true, true, 0.05f) &&
+            SurrenderPolicy.ShouldAllowDynamicJapanSurrender("Germany", false, false, 0.99f));
+
+        float pWest = SurrenderPolicy.ComputeSectorOverrunSurrenderProbability("Germany", "UnitedStates", false, false, false, 0.5f, false);
+        float pIta = SurrenderPolicy.ComputeSectorOverrunSurrenderProbability("Italy", "England", false, false, false, 0.2f, false);
+        float pEfHealthy = SurrenderPolicy.ComputeSectorOverrunSurrenderProbability("Germany", "Ussr", false, false, false, 0.2f, false);
+        float pEfKesselBleedDry = SurrenderPolicy.ComputeSectorOverrunSurrenderProbability("Germany", "Ussr", true, true, false, 0.2f, true);
+        float pJpnHealthy = SurrenderPolicy.ComputeSectorOverrunSurrenderProbability("Japan", "UnitedStates", false, false, false, 0.2f, false);
+        Assert("51. Sector-overrun probabilities preserve Western vanilla (1.0), Eastern Front monotonic Kessel rise, and rare Japan",
+            pWest == 1.0f && pIta == 1.0f && pEfHealthy < pEfKesselBleedDry && pEfHealthy < 0.35f && pEfKesselBleedDry > 0.75f && pJpnHealthy <= 0.05f,
+            $"west={pWest}, ita={pIta}, efH={pEfHealthy:F2}, efKD={pEfKesselBleedDry:F2}, jpn={pJpnHealthy:F2}");
+
+        Assert("52. EvaluateSectorOverrunSurrender enforces Western vanilla, pre-1945 Gyokusai vs Kuribayashi hold, and Eastern hold",
+            SurrenderPolicy.EvaluateSectorOverrunSurrender("Germany", "UnitedStates", false, false, true, false, 0.4f, false, false, 20f, 0.99f, false) == SectorOverrunSurrenderDecision.AllowSurrender &&
+            SurrenderPolicy.EvaluateSectorOverrunSurrender("Japan", "UnitedStates", false, false, true, false, 0.4f, true, false, 18f, 0.50f, false) == SectorOverrunSurrenderDecision.LastStandCountercharge &&
+            SurrenderPolicy.EvaluateSectorOverrunSurrender("Japan", "UnitedStates", false, false, true, false, 0.4f, true, false, 18f, 0.02f, false) == SectorOverrunSurrenderDecision.AllowSurrender &&
+            SurrenderPolicy.EvaluateSectorOverrunSurrender("Japan", "UnitedStates", false, false, true, false, 0.4f, false, false, 18f, 0.50f, false) == SectorOverrunSurrenderDecision.LastStandHoldAndFight &&
+            SurrenderPolicy.EvaluateSectorOverrunSurrender("Japan", "UnitedStates", false, false, true, false, 0.4f, true, false, 50f, 0.50f, false) == SectorOverrunSurrenderDecision.LastStandHoldAndFight &&
+            SurrenderPolicy.EvaluateSectorOverrunSurrender("Germany", "Ussr", false, false, true, false, 0.2f, false, false, 35f, 0.50f, false) == SectorOverrunSurrenderDecision.LastStandHoldAndFight);
+
+        Assert("53. Sector-overrun spawn-cap safeguards allow surrender when already used, disarmed, or > 75m from enemies",
+            SurrenderPolicy.EvaluateSectorOverrunSurrender("Japan", "UnitedStates", false, false, true, false, 0.4f, true, false, 18f, 0.50f, true) == SectorOverrunSurrenderDecision.AllowSurrender &&
+            SurrenderPolicy.EvaluateSectorOverrunSurrender("Japan", "UnitedStates", false, true, false, false, 0.4f, true, false, 18f, 0.50f, false) == SectorOverrunSurrenderDecision.AllowSurrender &&
+            SurrenderPolicy.EvaluateSectorOverrunSurrender("Japan", "UnitedStates", false, false, true, false, 0.4f, true, false, 120f, 0.50f, false) == SectorOverrunSurrenderDecision.AllowSurrender &&
+            SurrenderPolicy.EvaluateSectorOverrunSurrender("Japan", "UnitedStates", false, false, true, false, 0.4f, true, false, -1f, 0.50f, false) == SectorOverrunSurrenderDecision.AllowSurrender);
+
+        Assert("54. ShouldExpireSectorLastStand keeps active firefight alive and expires cleanly when stranded",
+            !SurrenderPolicy.ShouldExpireSectorLastStand(20f, 30f, 60f, false) &&
+            !SurrenderPolicy.ShouldExpireSectorLastStand(35f, 30f, 60f, true) &&
+            !SurrenderPolicy.ShouldExpireSectorLastStand(35f, 30f, 30f, false) &&
+            SurrenderPolicy.ShouldExpireSectorLastStand(31f, 30f, 55f, false) &&
+            SurrenderPolicy.ShouldExpireSectorLastStand(31f, 30f, -1f, false) &&
+            SurrenderPolicy.ShouldExpireSectorLastStand(61f, 30f, 20f, false));
+
+        // --- Stage 2 Extracted Policies (#55-#80) ---
+
+        Assert("55. DeathScreenAndHotkeyPolicy suppresses Lights-Out Hide on transient dead null SetPlayer & checks Guide revision",
+            DeathScreenAndHotkeyPolicy.ShouldSuppressLightsOutHideOnSetPlayer(false, false, false) &&
+            !DeathScreenAndHotkeyPolicy.ShouldSuppressLightsOutHideOnSetPlayer(true, false, false) &&
+            !DeathScreenAndHotkeyPolicy.ShouldSuppressLightsOutHideOnSetPlayer(false, true, false) &&
+            !DeathScreenAndHotkeyPolicy.ShouldSuppressLightsOutHideOnSetPlayer(false, false, true) &&
+            DeathScreenAndHotkeyPolicy.ShouldAutoReopenFieldGuide(4, 5) &&
+            !DeathScreenAndHotkeyPolicy.ShouldAutoReopenFieldGuide(5, 5));
+
+        Assert("56. DeathScreenAndHotkeyPolicy releases instant-alpha DeathPanel hold on Lights-Out end or respawn transition",
+            !DeathScreenAndHotkeyPolicy.ShouldDismissDeathPanelForLightsOutEnd(true, false, 1.0f, false, false, false) &&
+            DeathScreenAndHotkeyPolicy.ShouldDismissDeathPanelForLightsOutEnd(true, false, 2.8f, false, false, false) &&
+            DeathScreenAndHotkeyPolicy.ShouldDismissDeathPanelForLightsOutEnd(true, false, 0.5f, true, false, false) &&
+            !DeathScreenAndHotkeyPolicy.ShouldDismissDeathPanelForLightsOutEnd(true, true, 5.0f, true, false, false));
+
+        {
+            bool hasFlank = ArmorFacingAndBailoutPolicy.ComputeBroadsideFlankHeading(0f, 1f, 1f, 0f, out float flankX, out float flankZ);
+            bool zeroThreat = ArmorFacingAndBailoutPolicy.ComputeBroadsideFlankHeading(0f, 0f, 1f, 0f, out _, out _);
+            Assert("57. ArmorFacingAndBailoutPolicy ComputeBroadsideFlankHeading picks nearest perpendicular heading",
+                hasFlank && !zeroThreat && LogicMath.Abs(flankX - 1f) < 1e-4f && LogicMath.Abs(flankZ) < 1e-4f);
+        }
+
+        {
+            bool holdBroadside = ArmorFacingAndBailoutPolicy.EvaluateBroadsideFlankHullFacing(true, false, false, false, false, true, true, out int yaw28);
+            bool revRelease = ArmorFacingAndBailoutPolicy.EvaluateBroadsideFlankHullFacing(true, false, true, false, false, true, true, out int yaw90);
+            Assert("58. ArmorFacingAndBailoutPolicy EvaluateBroadsideFlankHullFacing holds 28 deg flank & releases on reverse",
+                holdBroadside && yaw28 == 28 && !revRelease && yaw90 == 90);
+        }
+
+        Assert("59. CommandAndHqPolicy evaluates pinned alerts and radio-gated HQ map link modes",
+            CommandAndHqPolicy.EvaluateSquadPinnedAlert(55f, 0.8f, true, false) &&
+            !CommandAndHqPolicy.EvaluateSquadPinnedAlert(20f, 0.4f, false, false) &&
+            CommandAndHqPolicy.EvaluatePlayerHqMapLinkMode(true, false, false, true, false, false) == PlayerHqMapLinkMode.Spectator &&
+            CommandAndHqPolicy.EvaluatePlayerHqMapLinkMode(true, true, false, true, false, false) == PlayerHqMapLinkMode.Linked &&
+            CommandAndHqPolicy.EvaluatePlayerHqMapLinkMode(true, true, true, false, false, false) == PlayerHqMapLinkMode.RunnerNet &&
+            CommandAndHqPolicy.EvaluatePlayerHqMapLinkMode(true, true, false, false, false, true) == PlayerHqMapLinkMode.Relayed &&
+            CommandAndHqPolicy.EvaluatePlayerHqMapLinkMode(true, true, false, false, false, false) == PlayerHqMapLinkMode.NoSignal);
+
+        Assert("60. CommandAndHqPolicy gates HQ squad snapshot inclusion & anchors squad header Y",
+            CommandAndHqPolicy.ShouldIncludeSquadInHqMapSnapshot(true, false, false, true) &&
+            !CommandAndHqPolicy.ShouldIncludeSquadInHqMapSnapshot(true, false, false, false) &&
+            CommandAndHqPolicy.ShouldIncludeSquadInHqMapSnapshot(true, false, true, false) &&
+            LogicMath.Abs(CommandAndHqPolicy.ComputeSquadHeaderAnchoredY(2, 24f, 10f, true, 100f) - 124f) < 1e-3f);
+
+        Assert("61. CommandAndHqPolicy filters Instant Action vanilla battles and avoids active candidate wrap",
+            CommandAndHqPolicy.IsEligibleInstantActionCampaign(true, true, "normandy_1944", "Normandy") &&
+            !CommandAndHqPolicy.IsEligibleInstantActionCampaign(false, true, "mod_1", "Mod Campaign") &&
+            !CommandAndHqPolicy.IsEligibleInstantActionCampaign(true, true, "aberdeen_training", "Aberdeen Training") &&
+            CommandAndHqPolicy.IsEligibleInstantActionBattle("OmahaBeach", true) &&
+            !CommandAndHqPolicy.IsEligibleInstantActionBattle("VirtualTraining_01", true) &&
+            CommandAndHqPolicy.SelectInstantActionCandidate(3, 1, 1) != 1);
+
+        Assert("62. CommandAndHqPolicy detects barrage advance intersection and splash retention",
+            CommandAndHqPolicy.ShouldRetainFriendlyBarrageZone(55f, 50f, false, 8.0f) &&
+            !CommandAndHqPolicy.ShouldRetainFriendlyBarrageZone(59f, 50f, false, 8.0f) &&
+            CommandAndHqPolicy.DoesAdvanceSegmentIntersectBarrage(0f, 0f, 0f, 0f, 100f, 15f, 0f, 40f, 52f, 65f) &&
+            !CommandAndHqPolicy.DoesAdvanceSegmentIntersectBarrage(0f, 0f, 0f, 0f, -60f, 0f, 0f, 80f, 52f, 65f));
+
+        {
+            var fPts = new[] { new PointXZ(-40f, -100f), new PointXZ(40f, -100f) };
+            var ePts = new[] { new PointXZ(0f, 100f) };
+            float x0 = 50f, y0 = 200f, x1 = 550f, y1 = 200f;
+            bool seamOk = CommandAndHqPolicy.TryComputeFrontLineSeam(fPts, 2, ePts, 1, out _, out _, out _, out _, out _, out float fdz);
+            bool clipOk = CommandAndHqPolicy.ClipSegmentToRect(ref x0, ref y0, ref x1, ref y1, 100f, 50f, 500f, 350f);
+            Assert("63. CommandAndHqPolicy computes frontline seam & Cohen-Sutherland rect clip",
+                seamOk && LogicMath.Abs(fdz - 1f) < 0.08f && clipOk && LogicMath.Abs(x0 - 100f) < 1e-3f && LogicMath.Abs(x1 - 500f) < 1e-3f);
+        }
+
+        {
+            var snap = new HqMapNetSnapshot
+            {
+                HasData = true,
+                SideIdx = 1,
+                ActiveLeverCode = 2,
+                SquadCount = 1,
+                Squads = new[] { new HqMapNetSquadEntry { Callsign = "Alpha,1|A", Role = HqMapNetRoleCode.Building, X = 123.4f, Z = -456.6f, TargetX = 210f, TargetZ = -300f } }
+            };
+            string wire = CommandAndHqPolicy.SerializeHqSnapshotPayload(in snap);
+            bool parsedOk = CommandAndHqPolicy.TryParseHqSnapshotPayload(wire, out var parsed);
+            string status = CommandAndHqPolicy.FormatArtilleryStatusLine(1, 1, false, true, false, out _, out float gCol, out _, out _);
+            Assert("64. CommandAndHqPolicy formats artillery HQ status, callsigns & round-trips network payload",
+                CommandAndHqPolicy.CleanHqCallsign("Alpha Squad") == "Alpha" &&
+                CommandAndHqPolicy.CleanHqCallsign(null) == "SQ" &&
+                status.Contains("READY") && gCol > 0.9f &&
+                parsedOk && parsed.SideIdx == 1 && parsed.ActiveLeverCode == 2 && parsed.Squads[0].Callsign == "Alpha 1 A");
+        }
+
+        Assert("65. VisionAcousticsPolicy EvaluateHumanSquintHalfFov narrows monotonically from close omni to long range",
+            LogicMath.Abs(VisionAcousticsPolicy.EvaluateHumanSquintHalfFov(6f, 10f, 65f, 70f, 35f) - 180f) < 1e-3f &&
+            VisionAcousticsPolicy.EvaluateHumanSquintHalfFov(22f, 10f, 65f, 70f, 35f) > VisionAcousticsPolicy.EvaluateHumanSquintHalfFov(90f, 10f, 65f, 70f, 35f) &&
+            VisionAcousticsPolicy.EvaluateHumanSquintHalfFov(90f, 10f, 65f, 70f, 35f) > VisionAcousticsPolicy.EvaluateHumanSquintHalfFov(220f, 10f, 65f, 70f, 35f));
+
+        {
+            VisionAcousticsPolicy.EvaluateDisguiseStateStep(true, true, false, false, 10f, -1f, false, out bool blown1, out _, out _);
+            VisionAcousticsPolicy.EvaluateDisguiseStateStep(true, false, false, false, 100f, 79f, true, out bool blown2, out _, out _);
+            Assert("66. VisionAcousticsPolicy blows disguise on harm and restores cover after 20s unseen",
+                blown1 && !blown2);
+        }
+
+        {
+            float rStand = VisionAcousticsPolicy.ComputeEffectiveSoldierSightRange(InfantryPose.Standing, false, true, 165f, 110f, 55f, 1.0f, 0f, 1.0f, 5f, 0f, 1f, 1f);
+            float rNightProne = VisionAcousticsPolicy.ComputeEffectiveSoldierSightRange(InfantryPose.Prone, false, true, 165f, 110f, 55f, 1.0f, 1.0f, 0.4f, 5f, 0f, 1f, 1f);
+            Assert("67. VisionAcousticsPolicy scales footsteps and sight range cleanly across pose & night",
+                VisionAcousticsPolicy.ComputeFootstepAudibleRadius(InfantryPose.Prone, true) == 0f &&
+                VisionAcousticsPolicy.ComputeFootstepAudibleRadius(InfantryPose.Standing, true) > VisionAcousticsPolicy.ComputeFootstepAudibleRadius(InfantryPose.Crouch, true) &&
+                rStand > rNightProne * 2f);
+        }
+
+        Assert("68. VisionAcousticsPolicy reduces blast suppression behind solid cover and gates proximity wake on crouch stealth",
+            VisionAcousticsPolicy.ComputeBlastSuppressionAmount(40, 1.5f, 6f, true) == 40 &&
+            VisionAcousticsPolicy.ComputeBlastSuppressionAmount(40, 4.5f, 6f, true) < VisionAcousticsPolicy.ComputeBlastSuppressionAmount(40, 4.5f, 6f, false) &&
+            VisionAcousticsPolicy.ShouldTriggerCloseProximityWake(0f, 0f, 0f, 0f, 1f, 0f, 0f, 20f, InfantryPose.Prone, false) &&
+            !VisionAcousticsPolicy.ShouldTriggerCloseProximityWake(0f, 0f, 0f, 0f, 1f, 0f, 0f, -5f, InfantryPose.Crouch, false));
+
+        {
+            CoverAndStancePolicy.CoverReservations.Clear();
+            IntPtr b1 = new IntPtr(101), b2 = new IntPtr(102), c1 = new IntPtr(1001), c2 = new IntPtr(1002);
+            CoverAndStancePolicy.CoverReservations.Register(b1, c1, 10f, 0f, 10f, "US", true, 100f);
+            CoverAndStancePolicy.CoverReservations.Register(b2, c2, 20f, 0f, 10f, "US", true, 100f);
+            CoverAndStancePolicy.CoverReservations.EvaluateSpot(c2, 10.7f, 0f, 10f, "US", b2, 101f, (x, y) => x == y, out _, out bool hard, out _);
+            CoverAndStancePolicy.CoverReservations.ReleaseForSoldier(b1);
+            bool b1Free = !CoverAndStancePolicy.CoverReservations.IsReservedByOther(c1, b2, 102f);
+            bool b2Kept = CoverAndStancePolicy.CoverReservations.IsReservedByOther(c2, b1, 102f);
+            CoverAndStancePolicy.CoverReservations.Clear();
+            Assert("69. CoverAndStancePolicy CoverReservationStore tracks exclusivity, hard spacing & swap-with-last release",
+                hard && b1Free && b2Kept && CoverAndStancePolicy.CoverReservations.Count == 0);
+        }
+
+        {
+            CoverAndStancePolicy.SmokeThrows.Clear();
+            CoverAndStancePolicy.SmokeThrows.RecordThrow(50f, 0f, 50f, 0, 100f);
+            bool deduped = CoverAndStancePolicy.SmokeThrows.HasPendingSmokeNear(54f, 0f, 52f, 0, 105f);
+            bool diffSide = !CoverAndStancePolicy.SmokeThrows.HasPendingSmokeNear(54f, 0f, 52f, 1, 105f);
+            bool expired = !CoverAndStancePolicy.SmokeThrows.HasPendingSmokeNear(54f, 0f, 52f, 0, 125f);
+            CoverAndStancePolicy.SmokeThrows.Clear();
+            Assert("70. CoverAndStancePolicy SmokeThrowDedupeRing dedupes same-side active smoke and exposes pose barrel heights",
+                deduped && diffSide && expired &&
+                CoverAndStancePolicy.GetBarrelHeightForPose(InfantryPose.Standing) > CoverAndStancePolicy.GetBarrelHeightForPose(InfantryPose.Crouch) &&
+                CoverAndStancePolicy.GetBarrelHeightForPose(InfantryPose.Crouch) > CoverAndStancePolicy.GetBarrelHeightForPose(InfantryPose.Prone));
+        }
+
+        Assert("71. CoverAndStancePolicy handles stealth crouch, pose-lock bypass & theater medic targeting rules",
+            CoverAndStancePolicy.EvaluateTacticalStealthCrouch(false, true, false, false, false, false, false, false) &&
+            CoverAndStancePolicy.ShouldBypassPoseLockForTransition(false, false, InfantryPose.Prone, InfantryPose.Standing, true, 0f, false) &&
+            !CoverAndStancePolicy.DoesFactionTargetUnarmedMedics("UnitedStates_allies", BattleAtmosphereArchetype.None) &&
+            CoverAndStancePolicy.DoesFactionTargetUnarmedMedics("Japan_axis", BattleAtmosphereArchetype.PacificBunkerAndNightGyokusai));
+
+        Assert("72. CoverAndStancePolicy EvaluateProneSafetyVsWin drops prone under shelling at standoff & refuses in close CQB",
+            CoverAndStancePolicy.EvaluateProneSafetyVsWin(false, false, true, true, 65f, 70f, 0.7f, 0.7f, true, true, false, false, 0.7f, 0.3f, 0.2f, 0.3f, false, false) &&
+            !CoverAndStancePolicy.EvaluateProneSafetyVsWin(false, false, true, true, 9f, 70f, 0.7f, 0.7f, true, true, false, false, 0.7f, 0.3f, 0.2f, 0.3f, false, false));
+
+        Assert("73. CombatAndSupportPolicy EvaluateSituationalBayonetState mounts for CQB/charge & stows when calm",
+            CombatAndSupportPolicy.EvaluateSituationalBayonetState(true, true, 30f, false, false, false, false, 10f, 0f) == SituationalBayonetAction.Mount &&
+            CombatAndSupportPolicy.EvaluateSituationalBayonetState(false, true, 10f, false, false, false, false, 10f, 0f) == SituationalBayonetAction.Mount &&
+            CombatAndSupportPolicy.EvaluateSituationalBayonetState(false, true, 35f, false, false, false, true, 20f, 15f) == SituationalBayonetAction.Stow &&
+            CombatAndSupportPolicy.EvaluateSituationalBayonetState(false, true, 35f, false, false, false, true, 12f, 15f) == SituationalBayonetAction.None);
+
+        Assert("74. CombatAndSupportPolicy EvaluateKneeMortarFollowUpSafety enforces self and friendly danger zones",
+            CombatAndSupportPolicy.EvaluateKneeMortarFollowUpSafety(20f, 40f) == KneeMortarFireSafety.TooCloseSelf &&
+            CombatAndSupportPolicy.EvaluateKneeMortarFollowUpSafety(35f, 12f) == KneeMortarFireSafety.TooCloseFriendly &&
+            CombatAndSupportPolicy.EvaluateKneeMortarFollowUpSafety(45f, 25f) == KneeMortarFireSafety.Safe);
+
+        Assert("75. CombatAndSupportPolicy protects human players around grenades, clamps clip reload & shifts A* around water",
+            !CombatAndSupportPolicy.EvaluateGrenadeFriendlyClearance(0f, 0f, 0f, 0f, 0f, 25f, 25f, 13.5f, 0f, 25f, true, false, 11.5f, 15.0f) &&
+            CombatAndSupportPolicy.EvaluateGrenadeFriendlyClearance(0f, 0f, 0f, 0f, 0f, 25f, 25f, 20f, 0f, 10f, false, false, 11.5f, 15.0f) &&
+            CombatAndSupportPolicy.ClampOverrideReloadAmmo(10, 10, 5) == 5 &&
+            CombatAndSupportPolicy.ShouldYieldBoundToAStarDetour(true, 10f));
+
+        {
+            bool overPenHeavy = CombatAndSupportPolicy.TryComputeHumanOverPenetration(850f, 650, 12.7f, 24, true, false, false, 0.35f, out float exitSpd, out _);
+            bool noPenPistol = CombatAndSupportPolicy.TryComputeHumanOverPenetration(350f, 115, 9.0f, 1, false, false, false, 0.30f, out _, out _);
+            Assert("76. CombatAndSupportPolicy shifts exposed squads from repeated shelling & filters heavy over-penetration",
+                CombatAndSupportPolicy.ShouldDefendingSquadShiftFromShelling(true, false, 2, true) &&
+                !CombatAndSupportPolicy.ShouldDefendingSquadShiftFromShelling(true, true, 3, true) &&
+                overPenHeavy && exitSpd > 180f && !noPenPistol);
+        }
+
+        {
+            var closeInfSwap = VehicleAndTurretPolicy.DecideAtWeaponSelection(true, true, 70f, true, true, 120f, -1, 0f, 2, 100f, true, 10f);
+            var pullAt = VehicleAndTurretPolicy.DecideAtWeaponSelection(true, true, 45f, false, true, 150f, 1, 90f, -1, 0f);
+            Assert("77. VehicleAndTurretPolicy DecideAtWeaponSelection swaps off AT for close infantry and pulls stowed AT vs armor",
+                closeInfSwap.Action == AtWeaponSwitchAction.SwitchToSlotAndFinalize && closeInfSwap.TargetSlot == 2 &&
+                pullAt.Action == AtWeaponSwitchAction.SwitchToSlotAndFinalize && pullAt.TargetSlot == 1);
+        }
+
+        Assert("78. VehicleAndTurretPolicy enforces nation escort & catchup tank speed doctrine caps",
+            VehicleAndTurretPolicy.ComputeInfantryEscortTankSpeedCapKmh(2, true, EscortDoctrineKind.Standard) > 6.5f &&
+            VehicleAndTurretPolicy.ComputeInfantryEscortTankSpeedCapKmh(2, true, EscortDoctrineKind.GermanyBlitzkrieg) == 0f &&
+            VehicleAndTurretPolicy.ComputeInfantryEscortTankSpeedCapKmh(3, true, EscortDoctrineKind.JapanLastStandBanzai) == 0f &&
+            VehicleAndTurretPolicy.ComputeCombinedArmsCatchupTankSpeedCapKmh(0, 3, false, true, EscortDoctrineKind.GermanyBlitzkrieg) >
+            VehicleAndTurretPolicy.ComputeCombinedArmsCatchupTankSpeedCapKmh(0, 3, false, true, EscortDoctrineKind.Standard));
+
+        Assert("79. VehicleAndTurretPolicy ranks armor shells above HE/MG & weights heavy enemy tanks highest",
+            VehicleAndTurretPolicy.ScoreTurretShellAgainstArmor(ArmorShellKind.APHE, 110f, 75f, false, 76.5f) >
+            VehicleAndTurretPolicy.ScoreTurretShellAgainstArmor(ArmorShellKind.AP, 110f, 75f, false, 76.5f) &&
+            VehicleAndTurretPolicy.ComputeTurretTargetPriorityScore(60f, true, true, true, false, false, true, false, false, false, true) >
+            VehicleAndTurretPolicy.ComputeTurretTargetPriorityScore(60f, true, false, false, false, false, false, false, false, false, false));
+
+        Assert("80. VehicleAndTurretPolicy holds amphibious dismount in water & delays open-field AI repair under fire",
+            VehicleAndTurretPolicy.ShouldHoldAmphibiousDismountInWater(false, false, true, false) &&
+            !VehicleAndTurretPolicy.ShouldHoldAmphibiousDismountInWater(false, true, true, false) &&
+            VehicleAndTurretPolicy.ShouldDelayAiArmorFieldRepair(false, false, 10f, true, true) &&
+            VehicleAndTurretPolicy.ShouldDelayAiArmorFieldRepair(false, false, 2.0f, false, false) &&
+            !VehicleAndTurretPolicy.ShouldDelayAiArmorFieldRepair(false, false, 8.0f, false, true));
+
+        Assert("81. CoverAndStancePolicy prefers hard cover under fire while keeping foliage viable when unseen",
+            CoverAndStancePolicy.ClassifyImpactMaterial(true, false, false) == CoverAndStancePolicy.MaterialHard &&
+            CoverAndStancePolicy.ClassifyImpactMaterial(false, false, true) == CoverAndStancePolicy.MaterialConcealment &&
+            CoverAndStancePolicy.ComputeCoverMaterialScoreMultiplier(CoverAndStancePolicy.MaterialHard, 20f, true, true) <
+            CoverAndStancePolicy.ComputeCoverMaterialScoreMultiplier(CoverAndStancePolicy.MaterialConcealment, 20f, true, true) &&
+            CoverAndStancePolicy.ComputeCoverMaterialScoreMultiplier(CoverAndStancePolicy.MaterialConcealment, 0f, false, false) < 1.0f);
+
+        {
+            bool depOk = CoverAndStancePolicy.EvaluateTerrainMicroDepression(10.0f, 9.2f, 10.0f, 0.90f, 5.2f, true, out float depScore);
+            bool depNonTerrain = CoverAndStancePolicy.EvaluateTerrainMicroDepression(10.0f, 9.2f, 10.0f, 0.90f, 5.2f, false, out _);
+            bool depShallow = CoverAndStancePolicy.EvaluateTerrainMicroDepression(10.0f, 9.8f, 10.0f, 0.90f, 5.2f, true, out _);
+            Assert("82. CoverAndStancePolicy accepts sheltered terrain depressions and rejects non-terrain or shallow spots",
+                depOk && depScore > 0f && !depNonTerrain && !depShallow);
+        }
+
+        Assert("83. CoverAndStancePolicy breaks cover on >95deg flankers & upgrades cover during quiet lulls",
+            CoverAndStancePolicy.HasLocalDirectionalCoverBreakThreat(false, false, -1f, 1.0f, 32f, -0.25f) &&
+            !CoverAndStancePolicy.HasLocalDirectionalCoverBreakThreat(false, false, -1f, 1.0f, 32f, 0.85f) &&
+            CoverAndStancePolicy.ShouldUpgradeCoverDuringLull(false, false, false, 3f, false, false) &&
+            CoverAndStancePolicy.ShouldUpgradeCoverDuringLull(true, true, true, 5f, false, false) &&
+            !CoverAndStancePolicy.ShouldUpgradeCoverDuringLull(true, true, false, 20f, false, false));
+
+        Assert("84. CoverAndStancePolicy probes side-entrance doorways only for wall-blocked outdoor->indoor cover moves",
+            CoverAndStancePolicy.ShouldProbeSideEntranceDoorway(false, true, 8.0f, true) &&
+            !CoverAndStancePolicy.ShouldProbeSideEntranceDoorway(true, true, 8.0f, true) &&
+            !CoverAndStancePolicy.ShouldProbeSideEntranceDoorway(false, true, 8.0f, false) &&
+            !CoverAndStancePolicy.ShouldProbeSideEntranceDoorway(false, false, 8.0f, true));
+
+        Assert("85. CoverAndStancePolicy defers firing halt <=2.5m into cover vs distant enemies while fighting point-blank threats",
+            CoverAndStancePolicy.ShouldDeferFiringHaltToFinishCoverStep(true, false, 1.8f, 35.0f, 0.4f) &&
+            !CoverAndStancePolicy.ShouldDeferFiringHaltToFinishCoverStep(true, false, 1.8f, 10.0f, 0.4f) &&
+            !CoverAndStancePolicy.ShouldDeferFiringHaltToFinishCoverStep(true, false, 1.8f, 35.0f, 1.1f) &&
+            !CoverAndStancePolicy.ShouldDeferFiringHaltToFinishCoverStep(true, true, 1.8f, 35.0f, 0.4f));
+
+        {
+            float dwell = CoverAndStancePolicy.ComputePostDuckCrouchDwellSeconds(25f, 0.5f);
+            Assert("86. CoverAndStancePolicy enforces 2.2-3.2s post-duck crouch dwell against window peek yo-yo",
+                dwell >= 2.2f && dwell <= 3.2f &&
+                !CoverAndStancePolicy.CanResumeWindowPeekAfterDuck(11.0f, 12.5f, 10.5f, 5f, 25f) &&
+                CoverAndStancePolicy.CanResumeWindowPeekAfterDuck(13.0f, 12.5f, 10.5f, 5f, 25f));
+        }
+
+        Assert("87. CoverAndStancePolicy finishes <=2.5m cover hops before bandaging unless critically bleeding >6m out",
+            CoverAndStancePolicy.ShouldFinishShortCoverHopBeforeBandageOrReload(false, true, 2.0f, true) &&
+            !CoverAndStancePolicy.ShouldFinishShortCoverHopBeforeBandageOrReload(false, true, 7.5f, true) &&
+            !CoverAndStancePolicy.ShouldFinishShortCoverHopBeforeBandageOrReload(true, true, 1.0f, false));
+
+        Assert("88. CoverAndStancePolicy exempts <=8m ambush encounters from suppression lock by weapon class",
+            CoverAndStancePolicy.EvaluateCloseAmbushSuppressionExemption(6.5f, true, false, false) == CloseAmbushSuppressionResponse.SmgReturnFireMoving &&
+            CoverAndStancePolicy.EvaluateCloseAmbushSuppressionExemption(6.5f, false, false, false) == CloseAmbushSuppressionResponse.RiflePauseSnapshot &&
+            CoverAndStancePolicy.EvaluateCloseAmbushSuppressionExemption(10.0f, true, false, false) == CloseAmbushSuppressionResponse.None &&
+            CoverAndStancePolicy.EvaluateCloseAmbushSuppressionExemption(5.0f, true, false, true) == CloseAmbushSuppressionResponse.None);
+
+        Assert("89. CommandAndHqPolicy assigns advancing strongpoint alternating overwatch and bounding leapfrog roles",
+            CommandAndHqPolicy.EvaluateStrongpointLeapfrogRole(true, false, false, false, false, 6, 40f, true, true, false) == StrongpointLeapfrogRole.HoldStrongpointOverwatch &&
+            CommandAndHqPolicy.EvaluateStrongpointLeapfrogRole(true, false, false, false, false, 6, 40f, false, true, false) == StrongpointLeapfrogRole.BoundToNextCrossing &&
+            CommandAndHqPolicy.EvaluateStrongpointLeapfrogRole(true, false, false, false, false, 6, 40f, false, true, true) == StrongpointLeapfrogRole.HoldStrongpointOverwatch &&
+            CommandAndHqPolicy.EvaluateStrongpointLeapfrogRole(true, true, false, false, false, 6, 40f, true, true, false) == StrongpointLeapfrogRole.None &&
+            CommandAndHqPolicy.EvaluateStrongpointLeapfrogRole(true, false, true, false, false, 6, 40f, true, true, false) == StrongpointLeapfrogRole.None);
+
+        {
+            bool blockedByMg = CombatAndSupportPolicy.ComputeCrossingSmokeIntercept(
+                0f, 0f, 0f, 12f, 0f, 0f, 45f, 0f, 0f, 28f, false, true, out _, out _, out _);
+            bool okCross = CombatAndSupportPolicy.ComputeCrossingSmokeIntercept(
+                0f, 0f, 0f, 12f, 0f, 0f, 45f, 0f, 0f, 28f, false, false, out float lx, out _, out _);
+            var ring = new SmokeThrowDedupeRing();
+            ring.RecordThrow(lx, 0f, 0f, 0, 100f);
+            Assert("90. CombatAndSupportPolicy computes crossing smoke intercepts, skips clear MG lanes, and dedupes within 32m/14s",
+                !blockedByMg && okCross && lx > 14f && lx < 26f &&
+                ring.HasRecentSmokeWithinWindow(lx + 18f, 0f, 0f, 0, 108f, 32.0f, 14.0f) &&
+                !ring.HasRecentSmokeWithinWindow(lx + 18f, 0f, 0f, 0, 118f, 32.0f, 14.0f));
+        }
+
+        {
+            CombatAndSupportPolicy.ComputeBlindFragDispersionOffset(0x7F3A, out float ox, out float oz);
+            Assert("91. CombatAndSupportPolicy gates restrained <=18m blind-room frags with deterministic +-0.6m dispersion",
+                CombatAndSupportPolicy.EvaluateBlindRoomFragEligibility(1.8f, 12f, true, true, 50f, 30f, 10) &&
+                !CombatAndSupportPolicy.EvaluateBlindRoomFragEligibility(1.8f, 22f, true, true, 50f, 30f, 10) &&
+                !CombatAndSupportPolicy.EvaluateBlindRoomFragEligibility(1.8f, 12f, true, true, 50f, 30f, 25) &&
+                !CombatAndSupportPolicy.EvaluateBlindRoomFragEligibility(1.8f, 12f, true, true, 50f, 60f, 10) &&
+                Math.Abs(ox) <= 0.6001f && Math.Abs(oz) <= 0.6001f);
+        }
+
+        Assert("92. CommandAndHqPolicy differentiates exposed vs unseen sheltered squadmates on witnessed casualty",
+            CommandAndHqPolicy.EvaluateWitnessedCasualtyReaction(true, 18f, true, true, false) == WitnessedCasualtyReaction.HesitateAndSeekAlternateRoute &&
+            CommandAndHqPolicy.EvaluateWitnessedCasualtyReaction(true, 18f, false, false, true) == WitnessedCasualtyReaction.HoldOrders &&
+            CommandAndHqPolicy.EvaluateWitnessedCasualtyReaction(true, 10f, false, false, true) == WitnessedCasualtyReaction.FlinchAndReplan &&
+            CommandAndHqPolicy.EvaluateWitnessedCasualtyReaction(false, 20f, true, true, false) == WitnessedCasualtyReaction.HoldOrders);
+
+        Assert("93. CombatAndSupportPolicy applies 0.35s surrender recognition before breaking off bursts/melee",
+            !CombatAndSupportPolicy.ShouldCancelAttackOnSurrenderingEnemy(false, 20f, 19f, 0.35f) &&
+            !CombatAndSupportPolicy.ShouldCancelAttackOnSurrenderingEnemy(true, 20.15f, 20.0f, 0.35f) &&
+            CombatAndSupportPolicy.ShouldCancelAttackOnSurrenderingEnemy(true, 20.40f, 20.0f, 0.35f) &&
+            CombatAndSupportPolicy.ShouldCancelAttackOnSurrenderingEnemy(true, 20.0f, 0f, 0.35f));
+
+        {
+            float baseBonus = VisionAcousticsPolicy.ComputeFiringRevealVisibilityBonus(30f, 3f, 0.5f, false, false, false);
+            float foliageBonus = VisionAcousticsPolicy.ComputeFiringRevealVisibilityBonus(30f, 3f, 0.5f, false, false, false, true, false, true);
+            float hardCoverBonus = VisionAcousticsPolicy.ComputeFiringRevealVisibilityBonus(30f, 3f, 0.5f, false, false, false, true, true, true);
+            Assert("94. VisionAcousticsPolicy grants foliage firing assist within 35deg cone and clears it behind hard cover",
+                foliageBonus > baseBonus + 10.0f &&
+                Math.Abs(hardCoverBonus - baseBonus) < 0.01f);
+        }
+
+        Assert("95. CommandAndHqPolicy deduplicates vehicle contact callouts unless new, >=25m relocated, or 30s elapsed",
+            CommandAndHqPolicy.ShouldEmitVehicleContactCallout(50f, 0f, 0f) &&
+            !CommandAndHqPolicy.ShouldEmitVehicleContactCallout(55f, 50f, 100f) &&
+            CommandAndHqPolicy.ShouldEmitVehicleContactCallout(55f, 50f, 700f) &&
+            CommandAndHqPolicy.ShouldEmitVehicleContactCallout(82f, 50f, 10f));
+
+        {
+            bool ducked = VehicleAndTurretPolicy.EvaluateOpenMountGunnerDuckPose(
+                true, false, true, false, 60f, false, 10f, 0f, 0.5f, out bool wantStand, out float dwell);
+            bool blockedDriver = VehicleAndTurretPolicy.EvaluateOpenMountGunnerDuckPose(
+                true, true, true, false, 80f, true, 10f, 0f, 0.5f, out _, out _);
+            bool stayDownInDwell = VehicleAndTurretPolicy.EvaluateOpenMountGunnerDuckPose(
+                true, false, true, true, 10f, false, 12f, 14f, 0.5f, out _, out _);
+            bool standUpAfterDwell = VehicleAndTurretPolicy.EvaluateOpenMountGunnerDuckPose(
+                true, false, true, true, 20f, false, 15f, 14f, 0.5f, out bool standAfter, out _);
+            Assert("96. VehicleAndTurretPolicy enforces open-mount ducking with 3.5-5.0s dwell & driver exclusion",
+                ducked && !wantStand && dwell >= 3.5f && dwell <= 5.0f &&
+                !blockedDriver && !stayDownInDwell && standUpAfterDwell && standAfter);
+        }
+
+        Assert("97. VehicleAndTurretPolicy prioritizes AT guns with AP vs armor and prefers MGs when AT dry or inf-only",
+            VehicleAndTurretPolicy.ComputeEmplacementThreatScoreMultiplier(true, true, true, false, false) < 0.7f &&
+            VehicleAndTurretPolicy.ComputeEmplacementThreatScoreMultiplier(true, false, true, false, true) > 1.5f &&
+            VehicleAndTurretPolicy.ComputeEmplacementThreatScoreMultiplier(false, false, false, true, true) < 0.85f);
+
+        Assert("98. VehicleAndTurretPolicy reserves <=3 AT AP rounds and selects HE or coax MG for soft infantry",
+            VehicleAndTurretPolicy.ShouldReserveAtGunApAmmoForArmor(true, false, false, 3) &&
+            !VehicleAndTurretPolicy.ShouldReserveAtGunApAmmoForArmor(true, false, false, 4) &&
+            !VehicleAndTurretPolicy.ShouldReserveAtGunApAmmoForArmor(true, true, false, 2) &&
+            VehicleAndTurretPolicy.SelectAtCrewAntiInfantrySlotMode(true, true, true) == 1 &&
+            VehicleAndTurretPolicy.SelectAtCrewAntiInfantrySlotMode(false, true, true) == 2 &&
+            VehicleAndTurretPolicy.SelectAtCrewAntiInfantrySlotMode(false, false, true) == 3);
+
+        Assert("99. VehicleAndTurretPolicy resumes interrupted emplacements only when empty, reachable, calm & <=42m",
+            VehicleAndTurretPolicy.ShouldResumePendingEmplacement(true, 20f, 30f, true, true, true, 24f) &&
+            !VehicleAndTurretPolicy.ShouldResumePendingEmplacement(true, 32f, 30f, true, true, true, 24f) &&
+            !VehicleAndTurretPolicy.ShouldResumePendingEmplacement(true, 20f, 30f, false, true, true, 24f) &&
+            !VehicleAndTurretPolicy.ShouldResumePendingEmplacement(true, 20f, 30f, true, true, true, 50f));
+
+        Assert("100. VehicleAndTurretPolicy holds tank standoff 2.5-3.5s while enemy ducks behind cover",
+            VehicleAndTurretPolicy.ShouldHoldStandoffForDuckingTarget(true, 52.8f, 50f, 3.5f) &&
+            !VehicleAndTurretPolicy.ShouldHoldStandoffForDuckingTarget(true, 54.0f, 50f, 3.5f) &&
+            !VehicleAndTurretPolicy.ShouldHoldStandoffForDuckingTarget(false, 51.0f, 50f, 3.5f));
+
+        Assert("101. VehicleAndTurretPolicy aborts stalled standoff reverse (<0.6m over 2.5s) without masking unstuck",
+            VehicleAndTurretPolicy.ShouldAbortStalledStandoffReverse(true, false, 23.0f, 20.0f, 0.4f) &&
+            !VehicleAndTurretPolicy.ShouldAbortStalledStandoffReverse(true, false, 21.5f, 20.0f, 0.4f) &&
+            !VehicleAndTurretPolicy.ShouldAbortStalledStandoffReverse(true, false, 23.0f, 20.0f, 1.5f) &&
+            !VehicleAndTurretPolicy.ShouldAbortStalledStandoffReverse(true, true, 23.0f, 20.0f, 0.1f));
+
+        Assert("102. VehicleAndTurretPolicy blocks vanilla vehicle stand-up during crouch dwell or suppression >=28%",
+            VehicleAndTurretPolicy.ShouldBlockVanillaVehicleStandUp(true, false, true, 10f, 12.0f, 14.0f) &&
+            VehicleAndTurretPolicy.ShouldBlockVanillaVehicleStandUp(true, false, true, 30f, 16.0f, 14.0f) &&
+            !VehicleAndTurretPolicy.ShouldBlockVanillaVehicleStandUp(true, false, true, 20f, 16.0f, 14.0f) &&
+            !VehicleAndTurretPolicy.ShouldBlockVanillaVehicleStandUp(true, true, true, 80f, 12.0f, 14.0f) &&
+            !VehicleAndTurretPolicy.ShouldBlockVanillaVehicleStandUp(false, false, true, 80f, 12.0f, 14.0f) &&
+            !VehicleAndTurretPolicy.ShouldBlockVanillaVehicleStandUp(true, false, false, 80f, 12.0f, 14.0f));
+
         Console.WriteLine($"VerifyLogicCore: {_passed} passed, {_failed} failed");
         return _failed == 0 ? 0 : 1;
     }

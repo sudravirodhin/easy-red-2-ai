@@ -203,6 +203,7 @@ namespace EasyRed2HumanAI
 
             VisionConfig.Init(Config);
             VeteranAndTacticsPatches.RegisterCloseCombatSceneResets();
+            RegisterAllSceneResets();
             _harmony = new Harmony(PluginGuid);
             _legacyBepInEx6 = IsLegacyBepInEx6Runtime();
             if (_legacyBepInEx6)
@@ -289,6 +290,7 @@ namespace EasyRed2HumanAI
             SafePatch(typeof(VeteranAndTacticsPatches.Vehicle_OnCoverReached_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.AIVehicle_SwitchSeatAi_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Soldier_SwitchSeat_Patch));
+            SafePatch(typeof(VeteranAndTacticsPatches.Soldier_SetPoseVehicle_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Soldier_RepairVehicle_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.VehicleWithWheels_DropInfantry_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.PlayerController_SwitchSeat_Patch));
@@ -599,6 +601,26 @@ namespace EasyRed2HumanAI
                 SafePatch(patchType);
             else
                 RecordSkippedHotHook(patchType.Name, enableAstarPathing);
+        }
+
+        private static void RegisterAllSceneResets()
+        {
+            BattleStateRegistry.RegisterSceneReset("HitchProfiler", HitchProfiler.ResetOnSceneChange);
+            BattleStateRegistry.RegisterSceneReset("BotActionTrace", BotActionTrace.OnSceneRestart);
+            BattleStateRegistry.RegisterSceneReset("AiCoreSpatial", AiCore.ClearSpatialCaches);
+            BattleStateRegistry.RegisterSceneReset("AiCoreTelemetry", AiCore.ResetMatchTelemetryAndExceptions);
+            BattleStateRegistry.RegisterSceneReset("VisionCaches", VisionPatches.ClearVisionCaches);
+            BattleStateRegistry.RegisterSceneReset("CoopScoreboard", VeteranAndTacticsPatches.ResetMultiplayerBattleStatLedger);
+            BattleStateRegistry.RegisterSceneReset("BattleAtmosphere", VeteranAndTacticsPatches.ResetBattleAtmosphereBroadcastState);
+            BattleStateRegistry.RegisterSceneReset("Ballistics", () => VeteranAndTacticsPatches.ClearBallisticsCaches(forceClear: true));
+            BattleStateRegistry.RegisterSceneReset("DoorsAndCover", () => VeteranAndTacticsPatches.ClearDoorCaches(forceFull: true));
+            BattleStateRegistry.RegisterSceneReset("InfantryTactics", VeteranAndTacticsPatches.ClearInfantryTacticsCaches);
+            BattleStateRegistry.RegisterSceneReset("CombinedArms", VeteranAndTacticsPatches.ClearCombinedArmsCaches);
+            BattleStateRegistry.RegisterSceneReset("VehiclePathing", () => VeteranAndTacticsPatches.ClearVehiclePathingCaches(keepRoadMap: false));
+            BattleStateRegistry.RegisterSceneReset("VehicleRoadkill", VeteranAndTacticsPatches.ClearVehicleRoadkillCaches);
+            BattleStateRegistry.RegisterSceneReset("GoapCaches", VeteranAndTacticsPatches.ClearGoapCaches);
+            BattleStateRegistry.RegisterSceneReset("EmergentBridge", EmergentRuntimeBridge.ResetOnSceneRestart);
+            BattleStateRegistry.RegisterSceneReset("DamageAttribution", () => VeteranAndTacticsPatches.PruneExpiredDamageAttributions(UnityEngine.Time.time, forceClear: true));
         }
 
         private static void ScheduleBackgroundJitPrewarm()

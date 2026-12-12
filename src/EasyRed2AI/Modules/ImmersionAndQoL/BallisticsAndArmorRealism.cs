@@ -10,6 +10,8 @@ using Il2CppInterop.Runtime;
 using Photon.Pun;
 using UnityEngine;
 using UnityEngine.UI;
+using EasyRed2HumanAI.Logic;
+
 
 namespace EasyRed2HumanAI
 {
@@ -23,14 +25,6 @@ namespace EasyRed2HumanAI
         //  3. Parachute Wind Drift & Slower Descent (EnableParachuteWindDrift)
         //  4. Spectator / Free-Camera HUD Retention (EnableSpectatorHudRetention)
         // ============================================================================
-
-        private struct PlaneAudioState
-        {
-            public IntPtr LastClipPtr;
-            public float SmoothedPitch;
-            public float PhaseOffset;
-            public float PitchDetune;
-        }
 
         private struct ParachuteDriftState
         {
@@ -55,10 +49,8 @@ namespace EasyRed2HumanAI
             public Creature VictimCreature;
         }
 
-        private static readonly Dictionary<IntPtr, PlaneAudioState> _planeAudioStates = new Dictionary<IntPtr, PlaneAudioState>(32);
         private static readonly Dictionary<int, ColliderImpactEntry> _colliderImpactCache = new Dictionary<int, ColliderImpactEntry>(512);
         private static readonly Dictionary<IntPtr, ParachuteDriftState> _parachuteDriftStates = new Dictionary<IntPtr, ParachuteDriftState>(32);
-        private static readonly Dictionary<IntPtr, float> _vehicleExplosionArmorCache = new Dictionary<IntPtr, float>(64);
         private static readonly Dictionary<IntPtr, TrailRenderer[]> _cachedTracerTrails = new Dictionary<IntPtr, TrailRenderer[]>(64);
         private static Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<RaycastHit> _overPenHits;
 
@@ -82,12 +74,8 @@ namespace EasyRed2HumanAI
         {
             if (forceClear || _colliderImpactCache.Count > 1024)
                 _colliderImpactCache.Clear();
-            if (forceClear || _planeAudioStates.Count > 64)
-                _planeAudioStates.Clear();
             if (forceClear || _parachuteDriftStates.Count > 64)
                 _parachuteDriftStates.Clear();
-            if (forceClear || _vehicleExplosionArmorCache.Count > 128)
-                _vehicleExplosionArmorCache.Clear();
             if (forceClear || _cachedTracerTrails.Count > 128)
                 _cachedTracerTrails.Clear();
             if (forceClear || _inspectedBloodFxRoots.Count > 128)
@@ -98,8 +86,6 @@ namespace EasyRed2HumanAI
                 _modifiedBloodMaterials.Clear();
                 _suppressedBloodFxRoots.Clear();
             }
-            if (forceClear || _nextVehicleFireSeepageTime.Count > 64)
-                _nextVehicleFireSeepageTime.Clear();
             if (forceClear)
             {
                 _activeIncendiaryGrenades.Clear();
@@ -129,7 +115,7 @@ namespace EasyRed2HumanAI
                 return;
 
             IntPtr planePtr = vh.Ptr;
-            if (!_planeAudioStates.TryGetValue(planePtr, out PlaneAudioState state))
+            if (!vh.PlaneAudioInitialized)
             {
                 uint hash = (uint)planePtr.ToInt64();
                 hash ^= hash >> 16;
@@ -137,13 +123,11 @@ namespace EasyRed2HumanAI
                 hash ^= hash >> 13;
                 float norm = (hash & 0xFFFFu) / 65535f;
 
-                state = new PlaneAudioState
-                {
-                    LastClipPtr = IntPtr.Zero,
-                    SmoothedPitch = AiCore.Clamp(src.pitch, 0.85f, 1.15f),
-                    PhaseOffset = 0.10f + norm * 0.78f,
-                    PitchDetune = (norm - 0.5f) * 0.045f
-                };
+                vh.PlaneAudioInitialized = true;
+                vh.PlaneAudioLastClipPtr = IntPtr.Zero;
+                vh.PlaneAudioSmoothedPitch = AiCore.Clamp(src.pitch, 0.85f, 1.15f);
+                vh.PlaneAudioPhaseOffset = 0.10f + norm * 0.78f;
+                vh.PlaneAudioPitchDetune = (norm - 0.5f) * 0.045f;
             }
 
             float t = AiCore.FastUnscaledTime;
@@ -153,25 +137,25 @@ namespace EasyRed2HumanAI
                 AudioClip clip = src.clip;
                 if (AiCore.IsUnityAlive(clip))
                 {
-                    if (clip.Pointer != state.LastClipPtr)
+                    if (clip.Pointer != vh.PlaneAudioLastClipPtr)
                     {
-                        state.LastClipPtr = clip.Pointer;
+                        vh.PlaneAudioLastClipPtr = clip.Pointer;
                         AudioClip startClip = vp.engine_start;
                         bool isStartupClip = vp.engineStarting ||
                                              (AiCore.IsUnityAlive(startClip) && startClip.Pointer == clip.Pointer);
 
                         // Never seek compressed FMOD startup streams or the local player's own cockpit audio
                         // (prevents synchronous decode hitches on plane entry and preserves startup sound).
-                        if (!isStartupClip && !vp.PlayerIsInside())
+                        if (!isStartupClip && !AiCore.IsLocalPlayerInsideVehicle(vp))
                         {
                             float len = clip.length;
                             if (len > 0.45f && src.time < 0.08f)
                             {
-                                float targetTime = ((state.PhaseOffset + t * 0.29f) % 0.82f + 0.08f) * len;
+                                float targetTime = ((vh.PlaneAudioPhaseOffset + t * 0.29f) % 0.82f + 0.08f) * len;
                                 src.time = AiCore.Clamp(targetTime, 0.05f, len - 0.05f);
                                 PlaneAudioLoopsDesyncedCount++;
                                 if (VisionConfig.DebugLogging.Value)
-                                    AiCore.LogDebug("PlaneAudio", $"Desynchronized plane motor loop '{clip.name}' to {src.time:F2}s/{len:F2}s (detune={state.PitchDetune:+0.000;-0.000}).", 8.0f);
+                                    AiCore.LogDebug("PlaneAudio", $"Desynchronized plane motor loop '{clip.name}' to {src.time:F2}s/{len:F2}s (detune={vh.PlaneAudioPitchDetune:+0.000;-0.000}).", 8.0f);
                             }
                         }
                     }
@@ -195,19 +179,18 @@ namespace EasyRed2HumanAI
             }
             flightLoadPitch += AiCore.Clamp(AiCore.Abs(vp.rollAngle) * 0.0004f, 0f, 0.02f);
 
-            float phase = state.PhaseOffset * 6.283185f;
+            float phase = vh.PlaneAudioPhaseOffset * 6.283185f;
             float rpmDrift = MathF.Sin(t * 1.37f + phase) * 0.015f + MathF.Sin(t * 3.11f + phase * 1.7f) * 0.010f;
 
             // Low-pass filter engine pitch transitions & apply per-plane harmonic detune + flight load
-            float targetPitch = AiCore.Clamp(src.pitch + state.PitchDetune + flightLoadPitch + rpmDrift, 0.76f, 1.24f);
+            float targetPitch = AiCore.Clamp(src.pitch + vh.PlaneAudioPitchDetune + flightLoadPitch + rpmDrift, 0.76f, 1.24f);
             float dt = AiCore.Clamp(AiCore.FastDeltaTime, 0.001f, 0.1f);
-            state.SmoothedPitch = AiCore.Lerp(state.SmoothedPitch, targetPitch, dt * 4.8f);
-            src.pitch = state.SmoothedPitch;
-
-            _planeAudioStates[planePtr] = state;
+            vh.PlaneAudioSmoothedPitch = AiCore.Lerp(vh.PlaneAudioSmoothedPitch, targetPitch, dt * 4.8f);
+            src.pitch = vh.PlaneAudioSmoothedPitch;
         }
 
         [HarmonyPatch(typeof(VehiclePlane), nameof(VehiclePlane.UpdateMotorSound))]
+        [CompatDomain(CompatYieldFlags.PlaneAudioSmoothing)]
         public static class VehiclePlane_UpdateMotorSound_Patch
         {
             public static void Postfix(VehiclePlane __instance)
@@ -399,71 +382,6 @@ namespace EasyRed2HumanAI
             }
         }
 
-        internal static bool TryComputeHumanOverPenetration(
-            float impactSpeed,
-            int massGrains,
-            float caliberMm,
-            int mmPenetration,
-            bool isHighCaliber,
-            bool isLimb,
-            bool isHelmet,
-            float bodyDepthMeters,
-            out float exitSpeed,
-            out float deflectionRad)
-        {
-            exitSpeed = 0f;
-            deflectionRad = 0f;
-
-            float impactKE = massGrains > 0
-                ? (0.5f * impactSpeed * impactSpeed * (massGrains * 6.48e-5f))
-                : 0f;
-
-            bool isHeavyCal = isHighCaliber || caliberMm >= 11.0f || mmPenetration >= 14;
-            if (isHelmet)
-            {
-                if (!isHeavyCal || impactSpeed < 620f || (massGrains > 0 && impactKE < 8000f))
-                    return false;
-            }
-            else if (isLimb)
-            {
-                if (impactSpeed < 420f || mmPenetration < 2 || (massGrains > 0 && impactKE < 1150f))
-                    return false;
-            }
-            else
-            {
-                if (impactSpeed < 520f || mmPenetration < 2 || (massGrains > 0 && impactKE < 1800f))
-                    return false;
-            }
-
-            float maxBodyDepth = isHeavyCal ? 1.05f : (isLimb ? 0.55f : 0.72f);
-            if (bodyDepthMeters <= 0.01f || bodyDepthMeters > maxBodyDepth)
-                return false;
-
-            float depthRatio = Mathf.Clamp01(bodyDepthMeters / maxBodyDepth);
-            float retention;
-            if (isHeavyCal)
-            {
-                retention = Mathf.Lerp(0.84f, 0.70f, depthRatio);
-                if (isHelmet)
-                    retention *= 0.90f;
-            }
-            else if (isLimb)
-            {
-                retention = Mathf.Lerp(0.76f, 0.60f, depthRatio);
-            }
-            else
-            {
-                retention = Mathf.Lerp(0.62f, 0.46f, depthRatio);
-            }
-
-            exitSpeed = impactSpeed * retention;
-            if (exitSpeed < 180f)
-                return false;
-
-            deflectionRad = isHeavyCal ? 0.015f : (isLimb ? 0.030f : 0.048f);
-            return true;
-        }
-
         private static ColliderImpactEntry BuildColliderImpactBase(Collider col)
         {
             ColliderImpactEntry entry = new ColliderImpactEntry
@@ -515,6 +433,7 @@ namespace EasyRed2HumanAI
         }
 
         [HarmonyPatch(typeof(BulletInstance), nameof(BulletInstance.OnHit))]
+        [CompatDomain(CompatYieldFlags.ThinCoverPenetration)]
         public static class BulletInstance_OnHit_Patch
         {
             private static Soldier _activeOnHitShooter;
@@ -882,7 +801,7 @@ namespace EasyRed2HumanAI
                 bool isHighCal = AiCore.IsBulletHighCaliberFast(bulletData);
 
                 // Fast kinetic/velocity gate before any physics exit probe (zero overhead for pistols/SMGs/slow bullets).
-                if (!TryComputeHumanOverPenetration(
+                if (!CombatAndSupportPolicy.TryComputeHumanOverPenetration(
                         impactSpeed,
                         bulletData.mass_grains,
                         bulletData.caliber,
@@ -984,7 +903,7 @@ namespace EasyRed2HumanAI
                         farthestVictimExitDist = subExit;
                 }
 
-                if (!TryComputeHumanOverPenetration(
+                if (!CombatAndSupportPolicy.TryComputeHumanOverPenetration(
                         impactSpeed,
                         bulletData.mass_grains,
                         bulletData.caliber,
@@ -1220,82 +1139,8 @@ namespace EasyRed2HumanAI
         //   external explosions into concussive suppression while AT grenades, HEAT, mines,
         //   satchel charges, heavy artillery, aerial bombs, and open-topped seats stay lethal.
         // ============================================================================
-        internal static void EvaluateArmorImpactModifiers(
-            bool targetIsAir,
-            bool coverDestroyedOrDisabled,
-            bool isHeOrFlak,
-            float caliberMm,
-            int mmPenetration,
-            float basePlateArmor,
-            bool isAirOrTopAttack,
-            bool nearAirCrew,
-            float obliquityDeg,
-            out float effectiveArmorMm,
-            out float effectiveObliquityDeg,
-            out bool modifiedArmor,
-            out bool modifiedCrewSpall,
-            out float crewSpallMult,
-            out float crewSpallMaxDamage,
-            out bool blockedAirMgHit)
-        {
-            effectiveArmorMm = basePlateArmor;
-            effectiveObliquityDeg = obliquityDeg;
-            modifiedArmor = false;
-            modifiedCrewSpall = false;
-            crewSpallMult = 1.0f;
-            crewSpallMaxDamage = 9999f;
-            blockedAirMgHit = false;
-
-            // Case 1: Intact airplane fuselage hit by small-arms or heavy machine gun (< 18mm, non-HE, non-Flak).
-            if (targetIsAir)
-            {
-                if (!coverDestroyedOrDisabled && !isHeOrFlak && caliberMm < 18f)
-                {
-                    if (caliberMm >= 12.5f && nearAirCrew)
-                    {
-                        modifiedCrewSpall = true;
-                        crewSpallMult = 0.28f;
-                        crewSpallMaxDamage = 34.0f;
-                    }
-                    else
-                    {
-                        modifiedCrewSpall = true;
-                        crewSpallMult = 0.0f;
-                        crewSpallMaxDamage = 0.0f;
-                        blockedAirMgHit = true;
-                    }
-                }
-                return;
-            }
-
-            // Case 2: Ground vehicle / tank hit by an aircraft AP weapon or steep top-down dive attack.
-            if (mmPenetration >= 12 && basePlateArmor > 8f && isAirOrTopAttack)
-            {
-                modifiedArmor = true;
-                if (effectiveObliquityDeg > 15.0f)
-                    effectiveObliquityDeg = 15.0f;
-                effectiveArmorMm = Mathf.Max(8.0f, basePlateArmor * 0.45f);
-            }
-
-            // Case 3: Solid kinetic AP spall scaling inside armored ground vehicles (>= 8mm hull/turret armor).
-            if (!coverDestroyedOrDisabled && !isHeOrFlak && basePlateArmor >= 8.0f)
-            {
-                if (caliberMm < 25.0f)
-                {
-                    modifiedCrewSpall = true;
-                    crewSpallMult = 0.40f;
-                    crewSpallMaxDamage = 45.0f;
-                }
-                else if (caliberMm < 58.0f)
-                {
-                    modifiedCrewSpall = true;
-                    crewSpallMult = 0.72f;
-                    crewSpallMaxDamage = 95.0f;
-                }
-            }
-        }
-
         [HarmonyPatch(typeof(VehicleDamagablePart), nameof(VehicleDamagablePart.TryPenetrateArmor))]
+        [CompatDomain(CompatYieldFlags.RealisticVehicleArmor)]
         public static class VehicleDamagablePart_TryPenetrateArmor_Patch
         {
             public struct ArmorPenetrationPatchState
@@ -1399,7 +1244,7 @@ namespace EasyRed2HumanAI
                         }
                     }
 
-                    EvaluateArmorImpactModifiers(
+                    CombatAndSupportPolicy.EvaluateArmorImpactModifiers(
                         targetIsAir,
                         coverDestroyedOrDisabled,
                         isHeOrFlak,
@@ -1538,9 +1383,9 @@ namespace EasyRed2HumanAI
             if (veh == null || veh.Pointer == IntPtr.Zero)
                 return 0f;
 
-            IntPtr ptr = veh.Pointer;
-            if (_vehicleExplosionArmorCache.TryGetValue(ptr, out float cachedArmor))
-                return cachedArmor;
+            AiCore.VehicleFastHandles vh = AiCore.GetOrCreateVehicleHandles(veh);
+            if (vh != null && vh.CachedExplosionArmor >= 0f)
+                return vh.CachedExplosionArmor;
 
             float maxHullArmor = 0f;
             var parts = veh.damageableParts;
@@ -1569,7 +1414,8 @@ namespace EasyRed2HumanAI
                 ? 0.0f
                 : Mathf.Clamp(maxHullArmor * 0.35f, 8.0f, 28.0f);
 
-            _vehicleExplosionArmorCache[ptr] = effArmor;
+            if (vh != null)
+                vh.CachedExplosionArmor = effArmor;
             return effArmor;
         }
 
@@ -1690,6 +1536,7 @@ namespace EasyRed2HumanAI
         }
 
         [HarmonyPatch(typeof(BodyPart), nameof(BodyPart.TryDamageWithExplosion))]
+        [CompatDomain(CompatYieldFlags.RealisticVehicleArmor)]
         public static class BodyPart_TryDamageWithExplosion_Patch
         {
             public static bool Prefix(BodyPart __instance, float __0, Vector3 __2, Soldier __3)
@@ -1785,7 +1632,6 @@ namespace EasyRed2HumanAI
         //     when burning liquid sits on the upper hull / engine deck!
         // ============================================================================
         private static readonly List<ItemGrenade> _activeIncendiaryGrenades = new List<ItemGrenade>(16);
-        internal static readonly Dictionary<IntPtr, float> _nextVehicleFireSeepageTime = new Dictionary<IntPtr, float>(32);
         private static int _lastFireExplosionFxFrame = -1;
         private static Vector3 _lastFireExplosionFxPos;
 
@@ -1860,6 +1706,7 @@ namespace EasyRed2HumanAI
         }
 
         [HarmonyPatch(typeof(ItemGrenade), nameof(ItemGrenade.ExplodeAfter))]
+        [CompatDomain(CompatYieldFlags.RealisticVehicleArmor)]
         public static class ItemGrenade_ExplodeAfter_Patch
         {
             public static void Prefix(ItemGrenade __instance)
@@ -1889,6 +1736,7 @@ namespace EasyRed2HumanAI
         }
 
         [HarmonyPatch(typeof(VehicleDamageableTrackPart), nameof(VehicleDamageableTrackPart.TryDamageWithExplosion))]
+        [CompatDomain(CompatYieldFlags.RealisticVehicleArmor)]
         public static class VehicleDamageableTrackPart_TryDamageWithExplosion_Patch
         {
             public static bool Prefix(Vector3 __2, HitType __4)
@@ -1910,6 +1758,7 @@ namespace EasyRed2HumanAI
         }
 
         [HarmonyPatch(typeof(VehicleDamagablePart), nameof(VehicleDamagablePart.TryDamageWithExplosion))]
+        [CompatDomain(CompatYieldFlags.RealisticVehicleArmor)]
         public static class VehicleDamagablePart_TryDamageWithExplosion_Patch
         {
             public static bool Prefix(
@@ -2000,9 +1849,9 @@ namespace EasyRed2HumanAI
                             return false;
                         }
 
-                        IntPtr vehPtr = rootVeh.Pointer;
+                        AiCore.VehicleFastHandles fireVh = AiCore.GetOrCreateVehicleHandles(rootVeh);
                         float now = Time.time;
-                        if (!_nextVehicleFireSeepageTime.TryGetValue(vehPtr, out float nextTick) || now >= nextTick)
+                        if (fireVh == null || now >= fireVh.NextFireSeepageTime || now < fireVh.NextFireSeepageTime - 2.0f)
                         {
                             Transform vehTr = movVeh.transform;
                             if (vehTr != null)
@@ -2029,7 +1878,8 @@ namespace EasyRed2HumanAI
 
                                     if (overEngineDeck)
                                     {
-                                        _nextVehicleFireSeepageTime[vehPtr] = now + 0.45f;
+                                        if (fireVh != null)
+                                            fireVh.NextFireSeepageTime = now + 0.45f;
                                         short engDam = (short)Mathf.Clamp(Mathf.RoundToInt(Mathf.Max(15f, __1 * 0.95f)), 12, 26);
                                         short fuelDam = (short)Mathf.Clamp(Mathf.RoundToInt(Mathf.Max(9f, __1 * 0.60f)), 8, 18);
                                         movVeh.DamageEngine(engDam);
@@ -2193,6 +2043,7 @@ namespace EasyRed2HumanAI
         // before touchdown so paratroopers land safely on target.
         // ============================================================================
         [HarmonyPatch(typeof(VehicleParachute), nameof(VehicleParachute.MoveDown))]
+        [CompatDomain(CompatYieldFlags.ParachuteWindDrift)]
         public static class VehicleParachute_MoveDown_Patch
         {
             public static void Prefix(VehicleParachute __instance)

@@ -1,0 +1,788 @@
+using System;
+
+namespace EasyRed2HumanAI.Logic
+{
+    public enum EscortDoctrineKind : byte
+    {
+        Standard = 0,
+        GermanyBlitzkrieg = 1,
+        UssrRelentlessSmg = 2,
+        JapanLastStandBanzai = 3
+    }
+
+    public enum ArmorShellKind : byte
+    {
+        Other = 0,
+        AP = 1,
+        APHE = 2,
+        HEAT = 3
+    }
+
+    public enum AtWeaponSwitchAction : byte
+    {
+        FallthroughToVanilla = 0,
+        HoldSlot0AndFinalize = 1,
+        SwitchToSlotAndFinalize = 2
+    }
+
+    public struct AtWeaponSelectionDecision
+    {
+        public AtWeaponSwitchAction Action;
+        public int TargetSlot;
+        public bool ShouldRefillSlot0;
+        public bool EnemyIsInRange;
+    }
+
+    public enum PlayerRepairOrderDispatch : byte
+    {
+        RunVanilla = 0,
+        FallbackAssignLocalAiMechanic = 1,
+        RelayToCoopHost = 2
+    }
+
+    public enum PlayerTankLeaveAction : byte
+    {
+        NormalLeave = 0,
+        AutoRouteMechanicRepairAndShelterCrew = 1,
+        AbandonShipShelterWithPlayer = 2
+    }
+
+    /// <summary>
+    /// Pure anti-tank weapon selection, escort pacing, repair/remount/amphibious hold,
+    /// armor standoff slot/band, turret shell scoring, MG sweep, indirect fire-mission,
+    /// and emplacement staffing priority policies (zero engine dependencies).
+    /// </summary>
+    public static class VehicleAndTurretPolicy
+    {
+        public const float UnreachableEmplacementShoutRadius = 32.0f;
+
+        public static AtWeaponSelectionDecision DecideAtWeaponSelection(
+            bool hasTarget,
+            bool targetIsArmoredVehicle,
+            float dist,
+            bool g0IsAt,
+            bool g0HasAmmo,
+            float g0DamageRange,
+            int stowedAtSlot,
+            float stowedAtDamageRange,
+            int stowedNonAtSlot,
+            float stowedNonAtDamageRange,
+            bool hasCloseInfantryThreat = false,
+            float closeInfantryDist = 999f)
+        {
+            if (hasTarget && targetIsArmoredVehicle)
+            {
+                float activeAtRange = (g0IsAt && g0HasAmmo) ? g0DamageRange : stowedAtDamageRange;
+                float optimalAtRange = activeAtRange > 0.5f ? LogicMath.Clamp(activeAtRange * 0.72f, 24.0f, 52.0f) : 35.0f;
+                if (hasCloseInfantryThreat && closeInfantryDist <= 18.0f && dist > optimalAtRange)
+                {
+                    if (g0IsAt && stowedNonAtSlot >= 1)
+                    {
+                        return new AtWeaponSelectionDecision
+                        {
+                            Action = AtWeaponSwitchAction.SwitchToSlotAndFinalize,
+                            TargetSlot = stowedNonAtSlot,
+                            ShouldRefillSlot0 = false,
+                            EnemyIsInRange = dist <= stowedNonAtDamageRange
+                        };
+                    }
+
+                    if (!g0IsAt && g0HasAmmo)
+                    {
+                        return new AtWeaponSelectionDecision
+                        {
+                            Action = AtWeaponSwitchAction.HoldSlot0AndFinalize,
+                            TargetSlot = 0,
+                            ShouldRefillSlot0 = true,
+                            EnemyIsInRange = dist <= g0DamageRange
+                        };
+                    }
+                }
+
+                if (dist <= 95.0f)
+                {
+                    if (g0IsAt && g0HasAmmo)
+                    {
+                        return new AtWeaponSelectionDecision
+                        {
+                            Action = AtWeaponSwitchAction.HoldSlot0AndFinalize,
+                            TargetSlot = 0,
+                            ShouldRefillSlot0 = true,
+                            EnemyIsInRange = dist <= g0DamageRange
+                        };
+                    }
+
+                    if (stowedAtSlot >= 1 && dist <= LogicMath.Max(55.0f, stowedAtDamageRange + 18.0f))
+                    {
+                        return new AtWeaponSelectionDecision
+                        {
+                            Action = AtWeaponSwitchAction.SwitchToSlotAndFinalize,
+                            TargetSlot = stowedAtSlot,
+                            ShouldRefillSlot0 = false,
+                            EnemyIsInRange = dist <= stowedAtDamageRange
+                        };
+                    }
+                }
+
+                return new AtWeaponSelectionDecision { Action = AtWeaponSwitchAction.FallthroughToVanilla };
+            }
+
+            if (g0IsAt)
+            {
+                if (stowedNonAtSlot >= 1)
+                {
+                    return new AtWeaponSelectionDecision
+                    {
+                        Action = AtWeaponSwitchAction.SwitchToSlotAndFinalize,
+                        TargetSlot = stowedNonAtSlot,
+                        ShouldRefillSlot0 = false,
+                        EnemyIsInRange = hasTarget && dist <= stowedNonAtDamageRange
+                    };
+                }
+
+                if (g0HasAmmo)
+                {
+                    return new AtWeaponSelectionDecision
+                    {
+                        Action = AtWeaponSwitchAction.HoldSlot0AndFinalize,
+                        TargetSlot = 0,
+                        ShouldRefillSlot0 = hasTarget,
+                        EnemyIsInRange = hasTarget && dist <= g0DamageRange
+                    };
+                }
+            }
+
+            return new AtWeaponSelectionDecision { Action = AtWeaponSwitchAction.FallthroughToVanilla };
+        }
+
+        public static float ComputeInfantryEscortTankSpeedCapKmh(
+            int trailingFriendlyCount,
+            bool hasEnemyNearby,
+            EscortDoctrineKind doctrine)
+        {
+            if (trailingFriendlyCount < 2)
+                return 0f;
+            if (doctrine == EscortDoctrineKind.JapanLastStandBanzai)
+                return 0f;
+            if (doctrine == EscortDoctrineKind.GermanyBlitzkrieg)
+                return trailingFriendlyCount >= 3 ? (hasEnemyNearby ? 11.0f : 13.5f) : 0f;
+            if (doctrine == EscortDoctrineKind.UssrRelentlessSmg)
+                return hasEnemyNearby ? 10.0f : 12.5f;
+            return hasEnemyNearby ? 7.5f : 9.5f;
+        }
+
+        public static float ComputeCombinedArmsCatchupTankSpeedCapKmh(
+            int closeTrailingCount,
+            int midTrailingCount,
+            bool hasEnemyNearby,
+            bool approachingUnheldObjective,
+            EscortDoctrineKind doctrine)
+        {
+            float closeCap = ComputeInfantryEscortTankSpeedCapKmh(closeTrailingCount, hasEnemyNearby, doctrine);
+            if (closeCap > 0f)
+                return closeCap;
+            if (doctrine == EscortDoctrineKind.JapanLastStandBanzai || !approachingUnheldObjective)
+                return 0f;
+            if (closeTrailingCount + midTrailingCount < 2)
+                return 0f;
+            if (doctrine == EscortDoctrineKind.GermanyBlitzkrieg)
+                return hasEnemyNearby ? 12.0f : 14.5f;
+            return hasEnemyNearby ? 10.5f : 13.0f;
+        }
+
+        public static bool ShouldTriggerWheelOrTrackRepair(
+            bool vanillaCanBeRepaired,
+            bool vehicleIsActive,
+            bool hasFlatWheel,
+            bool hasBrokenTrack)
+        {
+            if (vanillaCanBeRepaired)
+                return true;
+            if (!vehicleIsActive)
+                return false;
+            return hasFlatWheel || hasBrokenTrack;
+        }
+
+        public static bool ShouldRestoreBrokenTracksAfterPartRepair(
+            bool isTrackPart,
+            short tracksLifeAfter,
+            bool anyTrackPartBroken)
+        {
+            return isTrackPart && tracksLifeAfter > 0 && anyTrackPartBroken;
+        }
+
+        public static bool ShouldInterruptForOpportunisticAtGrenade(
+            bool hasDedicatedAtGrenade,
+            float vehicleDist,
+            float maxThrowRange,
+            bool hasPersonalLosToVehicle,
+            bool hasCloseEnemyInfantryShootingMe,
+            float closestThreatInfantryDist,
+            bool hasSafeFriendlyClearance,
+            bool hasClearThrowArc,
+            float now,
+            float nextAllowedCheckTime)
+        {
+            if (!hasDedicatedAtGrenade || now < nextAllowedCheckTime)
+                return false;
+
+            if (hasCloseEnemyInfantryShootingMe && closestThreatInfantryDist < 12.0f)
+                return false;
+
+            if (vehicleDist < 5.5f || vehicleDist > maxThrowRange)
+                return false;
+
+            return hasPersonalLosToVehicle &&
+                   hasSafeFriendlyClearance &&
+                   hasClearThrowArc;
+        }
+
+        public static bool ShouldTransportEarlyUnloadForArmor(
+            bool isLocalAiTransport,
+            bool hasPassengers,
+            bool inWaterOrAfloat,
+            bool hasRadioOrLocalComms,
+            bool hasKnownArmorAhead,
+            float armorDistMeters,
+            float directDamage)
+        {
+            if (!isLocalAiTransport || !hasPassengers || inWaterOrAfloat)
+                return false;
+            if (directDamage > 0f)
+                return true;
+            if (!hasRadioOrLocalComms)
+                return false;
+            return hasKnownArmorAhead && armorDistMeters <= 125.0f;
+        }
+
+        public static bool ShouldSwapPriorityRoleBeforeTransportUnload(
+            bool occupantIsLeaderOrRadioman,
+            bool passengerIsEligibleRifleman)
+        {
+            return occupantIsLeaderOrRadioman && passengerIsEligibleRifleman;
+        }
+
+        public static float ScoreMultiVehicleStandoffSlot(
+            float angleDeg,
+            float preferredSign,
+            float travelDist,
+            float minLiveVehicleSep,
+            float minClaimedSep,
+            bool hasLosClear,
+            bool requireDirectLos = true,
+            bool isShallowWaterFallback = false)
+        {
+            float losBonus = hasLosClear ? (requireDirectLos ? 120.0f : 12.0f) : 0f;
+            float score = losBonus - travelDist * 0.22f + (isShallowWaterFallback ? -35.0f : 0f);
+
+            float effSep = LogicMath.Min(minLiveVehicleSep, minClaimedSep);
+            if (effSep < 22.0f)
+                score -= 80.0f + (22.0f - effSep) * 3.0f;
+            else if (effSep < 34.0f)
+                score -= 28.0f * (1.0f - LogicMath.Clamp01((effSep - 22.0f) / 12.0f));
+            else if (effSep < 900.0f)
+                score += 18.0f;
+
+            if (LogicMath.Abs(angleDeg) > 1.0f)
+            {
+                if (angleDeg * preferredSign > 0f)
+                    score += 6.0f;
+                score -= LogicMath.Abs(angleDeg) * 0.08f;
+            }
+
+            return score;
+        }
+
+        public static void ComputeVehicleStandoffBand(
+            bool isIndirectArty,
+            bool hasFriendlyInfantry,
+            bool hasEnemyNearCap,
+            bool isAmphibious,
+            int nearbyFriendlyCombatVehs,
+            float objRadius,
+            float missionTankStandoffOverride,
+            float missionArtyStandoffOverride,
+            out bool shouldHoldStandoff,
+            out float minStandoff,
+            out float idealBaseStandoff,
+            out float maxStandoff,
+            out bool requireDirectLos)
+        {
+            if (isIndirectArty)
+            {
+                shouldHoldStandoff = true;
+                requireDirectLos = false;
+                if (missionArtyStandoffOverride > 1.0f)
+                {
+                    float center = LogicMath.Clamp(missionArtyStandoffOverride, 110.0f, 320.0f);
+                    minStandoff = LogicMath.Clamp(center - 25.0f, 95.0f, 290.0f);
+                    idealBaseStandoff = center;
+                    maxStandoff = LogicMath.Clamp(center + 45.0f, 140.0f, 340.0f);
+                }
+                else
+                {
+                    minStandoff = 150.0f;
+                    idealBaseStandoff = 185.0f;
+                    maxStandoff = 255.0f;
+                }
+                return;
+            }
+
+            shouldHoldStandoff = hasEnemyNearCap;
+            requireDirectLos = true;
+
+            if (!hasFriendlyInfantry)
+            {
+                minStandoff = LogicMath.Clamp(LogicMath.Max(74.0f, objRadius + 36.0f), 74.0f, 102.0f);
+                idealBaseStandoff = LogicMath.Clamp(minStandoff + 14.0f, 84.0f, 114.0f);
+                maxStandoff = 122.0f;
+            }
+            else
+            {
+                minStandoff = LogicMath.Clamp(LogicMath.Max(48.0f, objRadius + 20.0f), 48.0f, 76.0f);
+                idealBaseStandoff = LogicMath.Clamp(minStandoff + 10.0f, 56.0f, 84.0f);
+                maxStandoff = 92.0f;
+            }
+
+            if (missionTankStandoffOverride > 1.0f)
+            {
+                float center = LogicMath.Clamp(missionTankStandoffOverride, 45.0f, 130.0f) + (hasFriendlyInfantry ? 0f : 18.0f);
+                minStandoff = LogicMath.Clamp(center - 12.0f, 40.0f, 125.0f);
+                idealBaseStandoff = LogicMath.Clamp(center, 48.0f, 138.0f);
+                maxStandoff = LogicMath.Clamp(center + 18.0f, 65.0f, 155.0f);
+            }
+
+            if (isAmphibious || nearbyFriendlyCombatVehs >= 4)
+            {
+                minStandoff = LogicMath.Max(isAmphibious ? 42.0f : 44.0f, minStandoff - 6.0f);
+                maxStandoff += 12.0f;
+            }
+        }
+
+        public static bool ShouldHoldArmorStandoffForApproachingInfantry(
+            bool isIndirectArty,
+            bool isDefendingObj,
+            bool isDespOvertime,
+            bool hasEnemyNearCap,
+            bool hasFriendlyInfantryScreen,
+            bool hasApproachingFriendlyInfantry)
+        {
+            if (isIndirectArty)
+                return true;
+            if (isDespOvertime)
+                return false;
+            if (hasEnemyNearCap)
+                return true;
+            return !isDefendingObj && !hasFriendlyInfantryScreen && hasApproachingFriendlyInfantry;
+        }
+
+        public static float ScoreTurretShellAgainstArmor(
+            ArmorShellKind st,
+            float effPen,
+            float caliberMm,
+            bool isTrueHeOrAntiInf,
+            float penThreshold)
+        {
+            if (effPen >= penThreshold)
+            {
+                float typeBonus = st == ArmorShellKind.APHE
+                    ? 220f
+                    : (st == ArmorShellKind.HEAT
+                        ? 175f
+                        : (st == ArmorShellKind.AP ? 140f : 80f));
+                return 1000f + typeBonus + LogicMath.Min(effPen, 250f) * 0.25f;
+            }
+            if (effPen >= 12f)
+            {
+                return effPen * 5.0f + (st == ArmorShellKind.APHE ? 8f : 0f);
+            }
+            if (caliberMm >= 37f && isTrueHeOrAntiInf)
+            {
+                return 25f + caliberMm * 0.15f;
+            }
+            return effPen;
+        }
+
+        public static int SelectNextMgSweepClusterIndex(int eligibleCount, int prevCursor)
+        {
+            if (eligibleCount <= 1)
+                return 0;
+            int next = prevCursor + 1;
+            if (next < 0 || next >= eligibleCount)
+                next = 0;
+            return next;
+        }
+
+        public static bool CanIndirectArtilleryEngageClusterWithoutRadio(bool isIndirectOrArty, bool canDirectlySee)
+        {
+            return !isIndirectOrArty || canDirectlySee;
+        }
+
+        public static float ComputeTurretTargetPriorityScore(
+            float distMeters,
+            bool hasHeavyGun,
+            bool isVehicle,
+            bool targetHasMainTurret,
+            bool targetIsAntiTank,
+            bool targetIsEmplacedFiringMg,
+            bool isPinPoint,
+            bool isMarked,
+            bool isHalfMarked,
+            bool nearRadio,
+            bool isEngagingFriendlies,
+            float clusterUnitBonus = 0f)
+        {
+            float distPenalty = distMeters <= 120.0f
+                ? (distMeters * 0.14f)
+                : (16.8f + (distMeters - 120.0f) * 0.26f);
+
+            float score = clusterUnitBonus - distPenalty;
+            if (isVehicle)
+            {
+                score += hasHeavyGun ? 48.0f : 18.0f;
+                if (hasHeavyGun && targetHasMainTurret)
+                    score += LogicMath.Lerp(95.0f, 0f, LogicMath.Clamp01((distMeters - 45.0f) / 115.0f));
+                else
+                    score += LogicMath.Lerp(45.0f, 0f, LogicMath.Clamp01((distMeters - 35.0f) / 85.0f));
+            }
+            else
+            {
+                score += 10.0f;
+                if (targetIsAntiTank && distMeters <= 75.0f)
+                    score += LogicMath.Lerp(78.0f, 18.0f, LogicMath.Clamp01((distMeters - 18.0f) / 57.0f));
+                else if (distMeters <= 45.0f)
+                    score += LogicMath.Lerp(52.0f, 8.0f, LogicMath.Clamp01((distMeters - 12.0f) / 33.0f));
+                if (targetIsEmplacedFiringMg && distMeters <= 180.0f)
+                    score += 26.0f;
+            }
+
+            float intelScale = distMeters <= 140.0f
+                ? 1.0f
+                : LogicMath.Lerp(1.0f, 0.45f, LogicMath.Clamp01((distMeters - 140.0f) / 160.0f));
+
+            if (isPinPoint) score += 42.0f * intelScale;
+            else if (isMarked) score += 34.0f * intelScale;
+            else if (isHalfMarked) score += 20.0f * intelScale;
+
+            if (nearRadio) score += 36.0f * intelScale;
+            if (isEngagingFriendlies) score += 18.0f * intelScale;
+
+            return score;
+        }
+
+        public static PlayerRepairOrderDispatch EvaluatePlayerRepairOrderDispatch(
+            bool foundLocalAiMechanic,
+            bool vanillaMechIsHumanPlayer,
+            bool inRoom,
+            bool isMasterClient,
+            bool hasRemoteOwnedBot)
+        {
+            if (foundLocalAiMechanic && !vanillaMechIsHumanPlayer)
+                return PlayerRepairOrderDispatch.RunVanilla;
+            if (foundLocalAiMechanic)
+                return PlayerRepairOrderDispatch.FallbackAssignLocalAiMechanic;
+            if (inRoom && !isMasterClient && hasRemoteOwnedBot)
+                return PlayerRepairOrderDispatch.RelayToCoopHost;
+            return PlayerRepairOrderDispatch.RunVanilla;
+        }
+
+        public static PlayerTankLeaveAction EvaluatePlayerTankLeaveOrder(
+            bool isPlayerTankSquad,
+            bool isMovableVehicle,
+            bool canBeRepaired,
+            bool isDisabledOrBurning,
+            bool exitForced,
+            bool hasCloseThreatUnder25m,
+            bool hasLocalAiMechanic)
+        {
+            if (!isPlayerTankSquad || !isMovableVehicle)
+                return PlayerTankLeaveAction.NormalLeave;
+            if (!exitForced && canBeRepaired && !isDisabledOrBurning && !hasCloseThreatUnder25m && hasLocalAiMechanic)
+                return PlayerTankLeaveAction.AutoRouteMechanicRepairAndShelterCrew;
+            return PlayerTankLeaveAction.AbandonShipShelterWithPlayer;
+        }
+
+        public static float ComputeEmplacementRolePriorityMult(
+            bool isBailedCrew,
+            bool isAntiTankGun,
+            bool isMedic,
+            bool isRadioman,
+            bool isAntiTankSoldier,
+            int squadAliveCount,
+            int squadAtCount,
+            out bool rejectCandidate)
+        {
+            if (isBailedCrew)
+            {
+                rejectCandidate = false;
+                return 0.45f;
+            }
+
+            if (isMedic || isRadioman)
+            {
+                rejectCandidate = true;
+                return 100.0f;
+            }
+
+            if (isAntiTankSoldier)
+            {
+                if (!isAntiTankGun && (squadAtCount <= 1 || squadAliveCount <= 4))
+                {
+                    rejectCandidate = true;
+                    return 100.0f;
+                }
+
+                rejectCandidate = false;
+                return isAntiTankGun ? 1.15f : 2.25f;
+            }
+
+            if (squadAliveCount > 0 && squadAliveCount <= 2)
+            {
+                rejectCandidate = !isAntiTankGun;
+                return rejectCandidate ? 100.0f : 1.50f;
+            }
+
+            rejectCandidate = false;
+            return 1.0f;
+        }
+
+        public static bool ShouldSkipUnreachableEmplacementByLocalShout(
+            IntPtr vehPtr,
+            float candX,
+            float candY,
+            float candZ,
+            float now,
+            IntPtr warnVeh0,
+            float warnUntil0,
+            float w0X,
+            float w0Y,
+            float w0Z,
+            IntPtr warnVeh1,
+            float warnUntil1,
+            float w1X,
+            float w1Y,
+            float w1Z)
+        {
+            if (vehPtr == IntPtr.Zero)
+                return false;
+
+            const float rSq = UnreachableEmplacementShoutRadius * UnreachableEmplacementShoutRadius;
+            if (warnVeh0 == vehPtr && now < warnUntil0)
+            {
+                float dx = candX - w0X;
+                float dy = candY - w0Y;
+                float dz = candZ - w0Z;
+                if (dx * dx + dy * dy + dz * dz <= rSq)
+                    return true;
+            }
+
+            if (warnVeh1 == vehPtr && now < warnUntil1)
+            {
+                float dx = candX - w1X;
+                float dy = candY - w1Y;
+                float dz = candZ - w1Z;
+                if (dx * dx + dy * dy + dz * dz <= rSq)
+                    return true;
+            }
+
+            return false;
+        }
+
+        public static bool ShouldFootCrewmanRemountPartialTank(
+            bool isVehicleCrewSquad,
+            bool isHumanSquad,
+            bool squadRetreating,
+            bool vehOperational,
+            bool vehHasCrewInside,
+            bool vehHasSpace,
+            bool vehCrewRetreatedFrom,
+            bool crewmanAliveOnFoot,
+            bool crewmanRepairingOrHealing)
+        {
+            return isVehicleCrewSquad &&
+                   !isHumanSquad &&
+                   !squadRetreating &&
+                   vehOperational &&
+                   vehHasCrewInside &&
+                   vehHasSpace &&
+                   !vehCrewRetreatedFrom &&
+                   crewmanAliveOnFoot &&
+                   !crewmanRepairingOrHealing;
+        }
+
+        public static bool ShouldHoldAmphibiousDismountInWater(
+            bool forceExit,
+            bool isHumanSquad,
+            bool isVehicleInWater,
+            bool isHullBurningOrDoomed)
+        {
+            return !forceExit && !isHumanSquad && isVehicleInWater && !isHullBurningOrDoomed;
+        }
+
+        public static bool ShouldDelayAiArmorFieldRepair(
+            bool isHumanSquad,
+            bool isHullBurningOrDoomed,
+            float secondsSinceArmorCombat,
+            bool isUnderFire,
+            bool hasHullShelterFromThreats)
+        {
+            if (isHumanSquad || isHullBurningOrDoomed)
+                return false;
+            if (isUnderFire)
+                return true;
+            if (!hasHullShelterFromThreats && secondsSinceArmorCombat >= 0f && secondsSinceArmorCombat < 5.5f)
+                return true;
+            return false;
+        }
+
+        public static bool EvaluateOpenMountGunnerDuckPose(
+            bool seatCanCrouch,
+            bool isDriverSeat,
+            bool isOpenExposedSeat,
+            bool isCurrentlyCrouched,
+            float suppression,
+            bool takingCloseFireWithoutReturnShot,
+            float now,
+            float crouchDwellUntil,
+            float jitter01,
+            out bool desiredStanding,
+            out float nextDwellDuration)
+        {
+            desiredStanding = !isCurrentlyCrouched;
+            nextDwellDuration = 0f;
+
+            if (!seatCanCrouch || isDriverSeat || !isOpenExposedSeat)
+                return false;
+
+            if (!isCurrentlyCrouched)
+            {
+                if (suppression >= 58.0f || (suppression >= 42.0f && takingCloseFireWithoutReturnShot))
+                {
+                    desiredStanding = false;
+                    nextDwellDuration = LogicMath.Clamp(3.5f + LogicMath.Clamp01(jitter01) * 1.5f, 3.5f, 5.0f);
+                    return true;
+                }
+                return false;
+            }
+
+            if (now >= crouchDwellUntil && suppression < 28.0f)
+            {
+                desiredStanding = true;
+                nextDwellDuration = 0f;
+                return true;
+            }
+
+            return false;
+        }
+
+        public static bool ShouldBlockVanillaVehicleStandUp(
+            bool canCrouch,
+            bool isDriverSeat,
+            bool isOpenExposed,
+            float suppression,
+            float now,
+            float crouchDwellUntil)
+        {
+            if (!canCrouch || isDriverSeat || !isOpenExposed)
+                return false;
+            if (now < crouchDwellUntil && now >= crouchDwellUntil - 10.0f)
+                return true;
+            return suppression >= 28.0f;
+        }
+
+        public static float ComputeEmplacementThreatScoreMultiplier(
+            bool isAntiTankGun,
+            bool atGunHasApOrHeatAmmo,
+            bool enemyArmorReportedNearby,
+            bool isMgOrAntiInfantryGun,
+            bool enemyInfantryApproaching)
+        {
+            if (isAntiTankGun)
+            {
+                if (enemyArmorReportedNearby && atGunHasApOrHeatAmmo)
+                    return 0.55f;
+                if (!atGunHasApOrHeatAmmo)
+                    return 1.85f;
+                if (!enemyArmorReportedNearby && enemyInfantryApproaching)
+                    return 1.35f;
+                return 1.0f;
+            }
+
+            if (isMgOrAntiInfantryGun && !enemyArmorReportedNearby && enemyInfantryApproaching)
+                return 0.72f;
+
+            return 1.0f;
+        }
+
+        public static bool ShouldReserveAtGunApAmmoForArmor(
+            bool isAtCannonSlot,
+            bool isTrueHeOrAntiInf,
+            bool isRapidMg,
+            int totalRoundsRemaining,
+            int minApReserve = 3)
+        {
+            return isAtCannonSlot && !isTrueHeOrAntiInf && !isRapidMg && totalRoundsRemaining <= minApReserve;
+        }
+
+        public static byte SelectAtCrewAntiInfantrySlotMode(
+            bool hasReadyHeAboveReserve,
+            bool hasRapidCoaxOrPintleMg,
+            bool hasAnyHeAboveReserve)
+        {
+            if (hasReadyHeAboveReserve)
+                return 1;
+            if (hasRapidCoaxOrPintleMg)
+                return 2;
+            if (hasAnyHeAboveReserve)
+                return 3;
+            return 0;
+        }
+
+        public static bool ShouldResumePendingEmplacement(
+            bool hasPendingEmplacement,
+            float now,
+            float pendingUntil,
+            bool gunAliveAndEmpty,
+            bool gunReachableAndSafe,
+            bool botAliveOnFootAndCalm,
+            float distMeters)
+        {
+            return hasPendingEmplacement &&
+                   pendingUntil > 0f &&
+                   now <= pendingUntil &&
+                   gunAliveAndEmpty &&
+                   gunReachableAndSafe &&
+                   botAliveOnFootAndCalm &&
+                   distMeters >= 0f &&
+                   distMeters <= 42.0f;
+        }
+
+        public static bool ShouldHoldStandoffForDuckingTarget(
+            bool objectiveStandoffActive,
+            float now,
+            float lastTargetSeenTime,
+            float maxDuckHoldSeconds = 3.5f)
+        {
+            return objectiveStandoffActive &&
+                   lastTargetSeenTime > 0f &&
+                   now >= lastTargetSeenTime &&
+                   (now - lastTargetSeenTime) <= maxDuckHoldSeconds;
+        }
+
+        public static bool ShouldAbortStalledStandoffReverse(
+            bool isReversing,
+            bool isUnstucking,
+            float now,
+            float reverseStartTime,
+            float movedMetersSinceReverseStart,
+            float minMoveMeters = 0.6f,
+            float stallDurationSeconds = 2.5f)
+        {
+            return isReversing &&
+                   !isUnstucking &&
+                   reverseStartTime > 0f &&
+                   (now - reverseStartTime) >= stallDurationSeconds &&
+                   movedMetersSinceReverseStart < minMoveMeters;
+        }
+    }
+}

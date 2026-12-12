@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using HarmonyLib;
 using UnityEngine;
+using EasyRed2HumanAI.Logic;
+
 
 namespace EasyRed2HumanAI
 {
@@ -124,8 +126,10 @@ namespace EasyRed2HumanAI
         private const byte BoxCapFragGrenade = 1 << 4;
         private const byte BoxCapSmokeGrenade = 1 << 5;
         private const byte BoxCapBandage = 1 << 6;
+        [PersistentAcrossScenes("Static item asset override capacity cache keyed by asset ID")]
         private static readonly Dictionary<string, byte> _cachedOverrideItemCaps = new Dictionary<string, byte>(128, StringComparer.Ordinal);
         private static readonly HashSet<string> _pendingAsyncOverrideItemIds = new HashSet<string>(StringComparer.Ordinal);
+        [PersistentAcrossScenes("Static magazine socket cache keyed by item asset ID")]
         private static readonly Dictionary<string, string> _cachedMagazineSocketsByItemId = new Dictionary<string, string>(256, StringComparer.Ordinal);
         private static float _nextFreeFloorItemsSnapshotTime;
         private static int _floorScanCursor;
@@ -588,6 +592,7 @@ namespace EasyRed2HumanAI
             public bool IsHelmet;
         }
 
+        [PersistentAcrossScenes("Static wearable metadata cache keyed by item asset ID")]
         private static readonly Dictionary<string, CachedWearableInfo> _cachedWearableInfo = new Dictionary<string, CachedWearableInfo>(64);
 
         private static bool TryGetVirtualWearableInfo(VirtualItem vi, out CachedWearableInfo info)
@@ -643,12 +648,13 @@ namespace EasyRed2HumanAI
         }
 
         private static readonly Dictionary<IntPtr, CachedInventoryOwner> _cachedInventoryOwners = new Dictionary<IntPtr, CachedInventoryOwner>(256);
+        [PersistentAcrossScenes("Static weapon archetype cache keyed by weapon asset ID")]
         private static readonly Dictionary<string, CachedWeaponArchetype> _cachedWeaponArchetypes = new Dictionary<string, CachedWeaponArchetype>(128);
 
         private static bool IsFloorItemFreeToPickUp(ItemObject item)
         {
-            // CRITICAL: ItemObject.Awake (0x180513F41) adds EVERY ItemObject in the scene—including equipped
-            // firearms/grenades/syringes in live soldiers' hands—into ItemObject.spawnedItems!
+            // CRITICAL: ItemObject.Awake (0x180513F41) adds EVERY ItemObject in the sceneâ€”including equipped
+            // firearms/grenades/syringes in live soldiers' handsâ€”into ItemObject.spawnedItems!
             // Vanilla InventoryManager.GetNearItems (0x1807E2468) checks ItemObject.IsPhysicEnabled() (rb != null).
             // Require IsPhysicEnabled(), CanInteract(), activeInHierarchy, and parent == null so bots NEVER steal
             // an equipped weapon or item out of a live soldier's or player's hands!
@@ -1581,47 +1587,6 @@ namespace EasyRed2HumanAI
             return arch.Valid;
         }
 
-        internal static float ScoreScavengeWeaponDistanceMult(
-            bool isFullAuto,
-            bool isManualBoltOnly,
-            bool isMg,
-            bool sameSideFaction)
-        {
-            // Weapon tier preference (kijin13): full-auto SMG/AR > MG/auto > semi-auto > manual bolt-action.
-            // Own-faction / compatible-ammo bias keeps friendly weapons favored over enemy bolt rifles.
-            float tierMult = isFullAuto && !isMg
-                ? 0.55f
-                : (isFullAuto ? 0.68f : (!isManualBoltOnly ? 0.85f : 1.35f));
-            float factionMult = sameSideFaction ? 0.72f : 1.45f;
-            return tierMult * factionMult;
-        }
-
-        internal static bool ShouldAllowDryPrimaryFallbackWeaponPickup(
-            bool needUrgentPrimary,
-            bool hasUsableSmallArmsAmmo,
-            bool foundAmmoSource,
-            bool sameSideFaction)
-        {
-            // Scavenge ammo/buddy/crate sources first whenever possible; only fall back to picking up
-            // an enemy/arbitrary weapon when completely dry and no ammo source exists in range.
-            if (foundAmmoSource || !needUrgentPrimary)
-                return false;
-            return !hasUsableSmallArmsAmmo || sameSideFaction;
-        }
-
-        internal static bool ShouldBlockOptionalWeaponSwapForAmmoOrEnemyGear(
-            bool needAmmo,
-            bool hasUsableSmallArmsAmmo,
-            bool isDryPrimaryFallback,
-            bool sameSideFaction)
-        {
-            if (isDryPrimaryFallback)
-                return false;
-            if (needAmmo)
-                return true;
-            return !sameSideFaction && hasUsableSmallArmsAmmo;
-        }
-
         private static bool DoesSoldierHoldCompatibleAmmo(Soldier soldier, string compatibleAmmo, string magazineSocket)
         {
             if (soldier == null || soldier.Pointer == IntPtr.Zero)
@@ -1770,7 +1735,7 @@ namespace EasyRed2HumanAI
 
             // CRITICAL: In Easy Red 2 (Soldier.SetItem @ 0x180765D10, Soldier.SwitchTo @ 0x18076AD20),
             // wearedItems has 3 slots: Slot 0 (hands), Slot 1 (AT/special), and Slot 2 (holster/stowed weapon).
-            // When a Squad Leader or Rifleman switches to their sidearm (Slot 2), Slot 0 and Slot 2 swap—putting
+            // When a Squad Leader or Rifleman switches to their sidearm (Slot 2), Slot 0 and Slot 2 swapâ€”putting
             // the pistol in Slot 0 (GetHeldGun(0)) and stowing their primary rifle/SMG in Slot 2 (GetHeldGun(2))!
             // Always inspect all 3 slots (plus GetHeldItem_inventory(0..2)) so a soldier holding a sidearm
             // NEVER falsely triggers needUrgentPrimary and swaps their pistol for a random bolt-action rifle!
@@ -1975,6 +1940,50 @@ namespace EasyRed2HumanAI
             return true;
         }
 
+        private struct ScavengeSearchContext
+        {
+            public Soldier Soldier;
+            public IntPtr Ptr;
+            public Vector3 MyPos;
+            public SoldierPersonality Pers;
+            public bool NeedAmmo;
+            public bool NeedBandage;
+            public bool WantFragGrenade;
+            public bool WantSmokeGrenade;
+            public bool NeedAtWeapon;
+            public bool NeedUrgentPrimary;
+            public bool WantSquadMg;
+            public bool WantRoleUpgrade;
+            public bool WantRadioPack;
+            public bool WantMedicSyringe;
+            public bool WantHelmet;
+            public bool CanFeedNeedyAlly;
+            public bool WantToolbox;
+            public bool WantAtMine;
+            public bool WantDeployableTripod;
+            public bool WantShellAmmo;
+            public bool WantRecoverLife;
+            public bool WantAnyUpgrade;
+            public float Now;
+            public IntPtr MySqPtrRadio;
+            public bool HasBoard;
+            public SquadBlackboard Board;
+            public float MaxSearchSq;
+            public float BestDistSq;
+            public string MyFac;
+            public bool HasUsableSmallArmsAmmo;
+            public bool FoundAmmoSource;
+            public BotScavengeCache Result;
+            public BotScavengeCache DryFallbackResult;
+            public float BestDryFallbackScoreSq;
+            public bool DryFallbackHasCandidate;
+            public bool DryFallbackIsSameSide;
+            public float LastRadLostTime;
+            public float SoldierSuppForRadio;
+            public bool CanPickUpNewWeapon;
+            public bool CanUseBoxOrCrate;
+        }
+
         private static bool TryGetNearbyScavengeTarget(
             Soldier soldier,
             Vector3 myPos,
@@ -2014,1048 +2023,1133 @@ namespace EasyRed2HumanAI
                 (!result.IsRadioPackPickup || wantRadioPack) &&
                 (!result.IsUrgentPrimaryPickup || needUrgentPrimary))
             {
-                if ((result.IsBuddyBandageRefill || result.IsBuddyAmmoBorrow) &&
-                    result.TargetBuddyDonor != null &&
-                    result.TargetBuddyDonor.Pointer != IntPtr.Zero &&
-                    result.TargetBuddyDonor.IsAlive &&
-                    !result.TargetBuddyDonor.IsInjured &&
-                    result.TargetBuddyDonor.transform != null)
-                {
-                    Vector3 donorPos = result.TargetBuddyDonor.transform.position;
-                    if (IsScavengePositionSafeFromThreat(myPos, donorPos, hasBoard, ref scBoard, now))
-                    {
-                        result.TargetPosition = donorPos;
-                        return true;
-                    }
-                }
-                else if (result.IsFeedingNeedyAlly &&
-                         result.TargetNeedyAllyToFeed != null &&
-                         result.TargetNeedyAllyToFeed.Pointer != IntPtr.Zero &&
-                         result.TargetNeedyAllyToFeed.IsAlive &&
-                         !result.TargetNeedyAllyToFeed.IsInjured &&
-                         result.TargetNeedyAllyToFeed.transform != null)
-                {
-                    Vector3 allyPos = result.TargetNeedyAllyToFeed.transform.position;
-                    if (IsScavengePositionSafeFromThreat(myPos, allyPos, hasBoard, ref scBoard, now))
-                    {
-                        result.TargetPosition = allyPos;
-                        return true;
-                    }
-                }
-                else if (result.TargetFloorItem != null)
-                {
-                    if (IsFloorItemFreeToPickUp(result.TargetFloorItem) &&
-                        !IsScavengeTargetClaimedByOtherBot(ptr, result.TargetFloorItem.Pointer, now))
-                    {
-                        Vector3 fPos = result.TargetFloorItem.transform.position;
-                        if (IsScavengePositionSafeFromThreat(myPos, fPos, hasBoard, ref scBoard, now))
-                        {
-                            result.TargetPosition = fPos;
-                            return true;
-                        }
-                    }
-                    // Someone else already picked up/claimed the floor item or it is now in a kill-zone; rescan!
-                }
-                else if (result.TargetRefillCrate != null)
-                {
-                    if (result.TargetRefillCrate.Pointer != IntPtr.Zero &&
-                        result.TargetRefillCrate.gameObject != null &&
-                        result.TargetRefillCrate.gameObject.activeInHierarchy &&
-                        result.TargetRefillCrate.transform != null &&
-                        !IsScavengeTargetClaimedByOtherBot(ptr, result.TargetRefillCrate.Pointer, now))
-                    {
-                        Vector3 crPos = result.TargetRefillCrate.transform.position;
-                        if (IsScavengePositionSafeFromThreat(myPos, crPos, hasBoard, ref scBoard, now))
-                        {
-                            result.TargetPosition = crPos;
-                            return true;
-                        }
-                    }
-                }
-                else if (result.TargetInventory != null &&
-                         IsInventoryValidCorpseOrCrate(result.TargetInventory, soldier.faction, result.NeedAmmo || result.NeedFragGrenade || result.NeedSmokeGrenade, result.NeedBandage || result.IsMedicSyringePickup, out _, out _) &&
-                         !IsScavengeTargetClaimedByOtherBot(ptr, result.TargetInventory.Pointer, now))
-                {
-                    Vector3 invPos = result.TargetInventory.InventoryPosition;
-                    if (IsScavengePositionSafeFromThreat(myPos, invPos, hasBoard, ref scBoard, now))
-                    {
-                        result.TargetPosition = invPos;
-                        return true;
-                    }
-                }
-                else if (result.TargetBuddyDonor == null && result.TargetNeedyAllyToFeed == null)
-                {
+                if (TryReuseCachedScavengeTarget(ptr, soldier.faction, myPos, hasBoard, ref scBoard, now, ref result))
+                    return true;
+                if (result.TargetBuddyDonor == null && result.TargetNeedyAllyToFeed == null &&
+                    result.TargetFloorItem == null && result.TargetRefillCrate == null && result.TargetInventory == null)
                     return false;
-                }
             }
 
             long profScavStart = HitchProfiler.Begin();
             try
             {
-            FactionCommandProfile factionProfile = GetFactionCommandProfile(soldier.faction);
-            BotMicroVariance micro = BotMicroVariance.FromSoldier(ptr);
-            float scanInterval = (needAtWeapon || needUrgentPrimary || needAmmo || wantRadioPack || onlyUrgentBandage)
-                ? (2.8f + micro.ReactionJitterSeconds)
-                : (5.2f + micro.ReactionJitterSeconds);
-            result = new BotScavengeCache
-            {
-                NextScanTime = now + scanInterval,
-                NeedAmmo = needAmmo,
-                NeedBandage = needBandage,
-                NeedFragGrenade = wantFragGrenade,
-                NeedSmokeGrenade = wantSmokeGrenade
-            };
-            bool wantAnyUpgrade = needUrgentPrimary || wantSquadMg || wantRoleUpgrade;
-            float doctrineSearchScale = Mathf.Clamp(1.0f / Mathf.Max(0.5f, factionProfile.ScavengeAndResupplyMult), 0.85f, 1.25f);
-            float baseSearchRadius = (needAtWeapon || needUrgentPrimary) ? 20.0f : ((wantSquadMg || wantRadioPack) ? 16.0f : 12.5f);
-            float maxSearchRadius = baseSearchRadius * doctrineSearchScale;
-            if (soldier.IsSquadLeader() && !soldier.isBleeding && soldier.joinedSquad != null &&
-                soldier.joinedSquad.units != null && soldier.joinedSquad.units.Count >= 2)
-            {
-                maxSearchRadius = Mathf.Min(maxSearchRadius, (needAmmo || needUrgentPrimary) ? 14.0f : 10.0f);
-            }
-            float maxSearchSq = maxSearchRadius * maxSearchRadius;
-            float bestDistSq = maxSearchSq;
-            string myFac = AiCore.GetCachedFaction(soldier);
-            bool hasUsableSmallArmsAmmo = AiCore.HasUsableSmallArmsAmmo(soldier);
-            bool foundAmmoSource = false;
-            BotScavengeCache dryFallbackResult = default;
-            float bestDryFallbackScoreSq = float.MaxValue;
-            bool dryFallbackHasCandidate = false;
-            bool dryFallbackIsSameSide = false;
-            float lastRadLostTime = 0f;
-            float soldierSuppForRadio = 0f;
-            if (wantRadioPack)
-            {
-                if (hasBoard)
-                    lastRadLostTime = scBoard.LastRadiomanLostTime;
-                soldierSuppForRadio = soldier.GetSuppressionValue();
-            }
-            float nextWepT = scH != null ? scH.Goap.NextWeaponUpgradeAllowedTime : 0f;
-            float nextBoxT = scH != null ? scH.Goap.NextBotBoxOrCrateResupplyTime : 0f;
-            bool canPickUpNewWeapon = (now >= nextWepT || nextWepT - now > 120.0f);
-            bool canUseBoxOrCrate = (now >= nextBoxT || nextBoxT - now > 45.0f);
-
-            // 0. Scan living friendly buddies in AiCore.WorldSoldiers for Buddy Resupply (Bandage from Medic, Ammo from Carrier, or Feeding a needy MG/AT squadmate)
-            if (VisionConfig.EnableBuddyResupply.Value && (needBandage || needAmmo || canFeedNeedyAlly))
-            {
-                AiCore.EnsureWorldSnapshot();
-                var wSoldiers = AiCore.WorldSoldiers;
-                int wCount = AiCore.WorldSoldierCount;
-                string myFaction = soldier.faction;
-                IntPtr mySqPtr = soldier.joinedSquad != null ? soldier.joinedSquad.Pointer : IntPtr.Zero;
-                bool canRefillBandageFromMedic = needBandage &&
-                                                 (scH == null || now >= scH.Goap.NextBuddyBandageRefillTime);
-                bool canResupplyBuddyAmmo = (needAmmo || canFeedNeedyAlly) &&
-                                            (scH == null || now >= scH.Goap.NextBuddyAmmoResupplyTime);
-                float buddyMaxSq = needAmmo ? (18.0f * 18.0f) : (14.0f * 14.0f);
-
-                if (canRefillBandageFromMedic || canResupplyBuddyAmmo)
+                FactionCommandProfile factionProfile = GetFactionCommandProfile(soldier.faction);
+                BotMicroVariance micro = BotMicroVariance.FromSoldier(ptr);
+                float scanInterval = (needAtWeapon || needUrgentPrimary || needAmmo || wantRadioPack || onlyUrgentBandage)
+                    ? (2.8f + micro.ReactionJitterSeconds)
+                    : (5.2f + micro.ReactionJitterSeconds);
+                float doctrineSearchScale = Mathf.Clamp(1.0f / Mathf.Max(0.5f, factionProfile.ScavengeAndResupplyMult), 0.85f, 1.25f);
+                float baseSearchRadius = (needAtWeapon || needUrgentPrimary) ? 20.0f : ((wantSquadMg || wantRadioPack) ? 16.0f : 12.5f);
+                float maxSearchRadius = baseSearchRadius * doctrineSearchScale;
+                if (soldier.IsSquadLeader() && !soldier.isBleeding && soldier.joinedSquad != null &&
+                    soldier.joinedSquad.units != null && soldier.joinedSquad.units.Count >= 2)
                 {
-                    for (int i = 0; i < wCount; i++)
+                    maxSearchRadius = Mathf.Min(maxSearchRadius, (needAmmo || needUrgentPrimary) ? 14.0f : 10.0f);
+                }
+                float maxSearchSq = maxSearchRadius * maxSearchRadius;
+                float nextWepT = scH != null ? scH.Goap.NextWeaponUpgradeAllowedTime : 0f;
+                float nextBoxT = scH != null ? scH.Goap.NextBotBoxOrCrateResupplyTime : 0f;
+
+                var ctx = new ScavengeSearchContext
+                {
+                    Soldier = soldier,
+                    Ptr = ptr,
+                    MyPos = myPos,
+                    Pers = pers,
+                    NeedAmmo = needAmmo,
+                    NeedBandage = needBandage,
+                    WantFragGrenade = wantFragGrenade,
+                    WantSmokeGrenade = wantSmokeGrenade,
+                    NeedAtWeapon = needAtWeapon,
+                    NeedUrgentPrimary = needUrgentPrimary,
+                    WantSquadMg = wantSquadMg,
+                    WantRoleUpgrade = wantRoleUpgrade,
+                    WantRadioPack = wantRadioPack,
+                    WantMedicSyringe = wantMedicSyringe,
+                    WantHelmet = wantHelmet,
+                    CanFeedNeedyAlly = canFeedNeedyAlly,
+                    WantToolbox = wantToolbox,
+                    WantAtMine = wantAtMine,
+                    WantDeployableTripod = wantDeployableTripod,
+                    WantShellAmmo = wantShellAmmo,
+                    WantRecoverLife = wantRecoverLife,
+                    WantAnyUpgrade = needUrgentPrimary || wantSquadMg || wantRoleUpgrade,
+                    Now = now,
+                    MySqPtrRadio = mySqPtrRadio,
+                    HasBoard = hasBoard,
+                    Board = scBoard,
+                    MaxSearchSq = maxSearchSq,
+                    BestDistSq = maxSearchSq,
+                    MyFac = AiCore.GetCachedFaction(soldier),
+                    HasUsableSmallArmsAmmo = AiCore.HasUsableSmallArmsAmmo(soldier),
+                    Result = new BotScavengeCache
                     {
-                        ref AiCore.SoldierSnapshot sSnap = ref wSoldiers[i];
-                        if (sSnap.Ptr == ptr || sSnap.Faction != myFaction || sSnap.IsOnVehicle || sSnap.HasSurrendered || sSnap.IsInjured || sSnap.Ref == null)
-                            continue;
+                        NextScanTime = now + scanInterval,
+                        NeedAmmo = needAmmo,
+                        NeedBandage = needBandage,
+                        NeedFragGrenade = wantFragGrenade,
+                        NeedSmokeGrenade = wantSmokeGrenade
+                    },
+                    BestDryFallbackScoreSq = float.MaxValue,
+                    LastRadLostTime = (wantRadioPack && hasBoard) ? scBoard.LastRadiomanLostTime : 0f,
+                    SoldierSuppForRadio = wantRadioPack ? soldier.GetSuppressionValue() : 0f,
+                    CanPickUpNewWeapon = (now >= nextWepT || nextWepT - now > 120.0f),
+                    CanUseBoxOrCrate = (now >= nextBoxT || nextBoxT - now > 45.0f)
+                };
 
-                        if (Mathf.Abs(sSnap.Pos.y - myPos.y) > 2.5f)
-                            continue;
+                // 0. Scan living friendly buddies + 1/2 utility candidates
+                ScanBuddyResupplyCandidates(ref ctx, scH);
 
-                        float dSq = (sSnap.Pos - myPos).sqrMagnitude;
-                        if (dSq > buddyMaxSq)
-                            continue;
+                // Refresh corpse/crate snapshot upfront so FloorItemKind.Gun can also check nearby corpse faction ownership.
+                EnsureScavengeInventoriesSnapshot(now);
+                EnsureFreeFloorItemsSnapshot(now);
+                int fCount = _freeFloorItemsSnapshot.Count;
+                for (int i = 0; i < fCount; i++)
+                {
+                    FreeFloorItemEntry fEntry = _freeFloorItemsSnapshot[i];
+                    Vector3 itemPos = fEntry.Pos;
+                    if (Mathf.Abs(itemPos.y - myPos.y) > 2.4f)
+                        continue;
 
-                        if (!IsScavengePositionSafeFromThreat(myPos, sSnap.Pos, hasBoard, ref scBoard, now) ||
-                            IsScavengeTargetClaimedByOtherBot(ptr, sSnap.Ptr, now))
-                            continue;
+                    float dSq = (itemPos - myPos).sqrMagnitude;
+                    if (dSq >= ctx.MaxSearchSq)
+                        continue;
 
-                        if (canRefillBandageFromMedic && sSnap.IsMedic && dSq <= 14.0f * 14.0f)
+                    float minFloorScoreSq = dSq * 0.39f;
+                    if (minFloorScoreSq >= ctx.BestDistSq && (!ctx.NeedUrgentPrimary || minFloorScoreSq >= ctx.BestDryFallbackScoreSq))
+                        continue;
+
+                    ItemObject item = fEntry.Item;
+                    if (!IsScavengePositionSafeFromThreat(myPos, itemPos, ctx.HasBoard, ref ctx.Board, now) ||
+                        !IsFloorItemFreeToPickUp(item) ||
+                        IsScavengeTargetClaimedByOtherBot(ptr, item.Pointer, now))
+                        continue;
+
+                    if (fEntry.Kind == FloorItemKind.DroppableBox ||
+                        fEntry.Kind == FloorItemKind.Gun ||
+                        fEntry.Kind == FloorItemKind.Ammo ||
+                        fEntry.Kind == FloorItemKind.Magazine ||
+                        fEntry.Kind == FloorItemKind.AtGrenade ||
+                        fEntry.Kind == FloorItemKind.FragGrenade ||
+                        fEntry.Kind == FloorItemKind.SmokeGrenade ||
+                        fEntry.Kind == FloorItemKind.AtMine ||
+                        fEntry.Kind == FloorItemKind.ShellAmmo)
+                    {
+                        ScoreAmmoAndWeaponCandidate(ref ctx, in fEntry, item, itemPos, dSq);
+                    }
+                    else
+                    {
+                        ScoreMedicalAndUtilityCandidate(ref ctx, fEntry.Kind, item, itemPos, dSq);
+                    }
+                }
+
+                // 1B. Scan placed map AmmoRefillCrates (trench/bunker/strongpoint crates; lazily prune destroyed entries)
+                if (ctx.CanUseBoxOrCrate && _activeAmmoRefillCrates.Count > 0)
+                    ScanAmmoRefillCrateCandidates(ref ctx);
+
+                // 2. Scan nearby verified dead corpse inventories and supply crates via the chunked _activeScavengeInventories snapshot!
+                if (_activeScavengeInventories.Count > 0)
+                    ScanCorpseAndCrateInventoryCandidates(ref ctx);
+
+                bool hasPrimaryScavengeTarget =
+                    ctx.Result.TargetFloorItem != null ||
+                    ctx.Result.TargetRefillCrate != null ||
+                    ctx.Result.TargetInventory != null ||
+                    ctx.Result.TargetBuddyDonor != null ||
+                    ctx.Result.TargetNeedyAllyToFeed != null;
+                bool resultIsCriticalNonFallback =
+                    ctx.FoundAmmoSource ||
+                    ctx.Result.IsBuddyBandageRefill ||
+                    (needBandage && ctx.Result.NeedBandage && soldier.isBleeding) ||
+                    ctx.Result.IsAtWeaponPickup ||
+                    ctx.Result.IsMedicSyringePickup ||
+                    ctx.Result.IsRadioPackPickup;
+                if (ctx.DryFallbackHasCandidate &&
+                    (!hasPrimaryScavengeTarget || !resultIsCriticalNonFallback) &&
+                    CombatAndSupportPolicy.ShouldAllowDryPrimaryFallbackWeaponPickup(needUrgentPrimary, ctx.HasUsableSmallArmsAmmo, ctx.FoundAmmoSource, ctx.DryFallbackIsSameSide))
+                {
+                    ctx.Result = ctx.DryFallbackResult;
+                }
+
+                result = ctx.Result;
+                result.ClaimedTargetPtr =
+                    result.TargetFloorItem != null ? result.TargetFloorItem.Pointer :
+                    result.TargetRefillCrate != null ? result.TargetRefillCrate.Pointer :
+                    result.TargetInventory != null ? result.TargetInventory.Pointer :
+                    result.TargetBuddyDonor != null ? result.TargetBuddyDonor.Pointer :
+                    result.TargetNeedyAllyToFeed != null ? result.TargetNeedyAllyToFeed.Pointer :
+                    IntPtr.Zero;
+                if (scH != null)
+                    scH.Goap.Scavenge = result;
+                return result.ClaimedTargetPtr != IntPtr.Zero;
+            }
+            finally
+            {
+                HitchProfiler.End(HitchBucket.GoapScavenge, profScavStart);
+            }
+        }
+
+        private static bool TryReuseCachedScavengeTarget(
+            IntPtr ptr,
+            string faction,
+            Vector3 myPos,
+            bool hasBoard,
+            ref SquadBlackboard scBoard,
+            float now,
+            ref BotScavengeCache result)
+        {
+            if ((result.IsBuddyBandageRefill || result.IsBuddyAmmoBorrow) &&
+                result.TargetBuddyDonor != null &&
+                result.TargetBuddyDonor.Pointer != IntPtr.Zero &&
+                result.TargetBuddyDonor.IsAlive &&
+                !result.TargetBuddyDonor.IsInjured &&
+                result.TargetBuddyDonor.transform != null)
+            {
+                Vector3 donorPos = result.TargetBuddyDonor.transform.position;
+                if (IsScavengePositionSafeFromThreat(myPos, donorPos, hasBoard, ref scBoard, now))
+                {
+                    result.TargetPosition = donorPos;
+                    return true;
+                }
+            }
+            else if (result.IsFeedingNeedyAlly &&
+                     result.TargetNeedyAllyToFeed != null &&
+                     result.TargetNeedyAllyToFeed.Pointer != IntPtr.Zero &&
+                     result.TargetNeedyAllyToFeed.IsAlive &&
+                     !result.TargetNeedyAllyToFeed.IsInjured &&
+                     result.TargetNeedyAllyToFeed.transform != null)
+            {
+                Vector3 allyPos = result.TargetNeedyAllyToFeed.transform.position;
+                if (IsScavengePositionSafeFromThreat(myPos, allyPos, hasBoard, ref scBoard, now))
+                {
+                    result.TargetPosition = allyPos;
+                    return true;
+                }
+            }
+            else if (result.TargetFloorItem != null)
+            {
+                if (IsFloorItemFreeToPickUp(result.TargetFloorItem) &&
+                    !IsScavengeTargetClaimedByOtherBot(ptr, result.TargetFloorItem.Pointer, now))
+                {
+                    Vector3 fPos = result.TargetFloorItem.transform.position;
+                    if (IsScavengePositionSafeFromThreat(myPos, fPos, hasBoard, ref scBoard, now))
+                    {
+                        result.TargetPosition = fPos;
+                        return true;
+                    }
+                }
+            }
+            else if (result.TargetRefillCrate != null)
+            {
+                if (result.TargetRefillCrate.Pointer != IntPtr.Zero &&
+                    result.TargetRefillCrate.gameObject != null &&
+                    result.TargetRefillCrate.gameObject.activeInHierarchy &&
+                    result.TargetRefillCrate.transform != null &&
+                    !IsScavengeTargetClaimedByOtherBot(ptr, result.TargetRefillCrate.Pointer, now))
+                {
+                    Vector3 crPos = result.TargetRefillCrate.transform.position;
+                    if (IsScavengePositionSafeFromThreat(myPos, crPos, hasBoard, ref scBoard, now))
+                    {
+                        result.TargetPosition = crPos;
+                        return true;
+                    }
+                }
+            }
+            else if (result.TargetInventory != null &&
+                     IsInventoryValidCorpseOrCrate(result.TargetInventory, faction, result.NeedAmmo || result.NeedFragGrenade || result.NeedSmokeGrenade, result.NeedBandage || result.IsMedicSyringePickup, out _, out _) &&
+                     !IsScavengeTargetClaimedByOtherBot(ptr, result.TargetInventory.Pointer, now))
+            {
+                Vector3 invPos = result.TargetInventory.InventoryPosition;
+                if (IsScavengePositionSafeFromThreat(myPos, invPos, hasBoard, ref scBoard, now))
+                {
+                    result.TargetPosition = invPos;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static void ScanBuddyResupplyCandidates(ref ScavengeSearchContext ctx, AiCore.SoldierFastHandles scH)
+        {
+            if (!VisionConfig.EnableBuddyResupply.Value || (!ctx.NeedBandage && !ctx.NeedAmmo && !ctx.CanFeedNeedyAlly))
+                return;
+
+            Soldier soldier = ctx.Soldier;
+            IntPtr ptr = ctx.Ptr;
+            Vector3 myPos = ctx.MyPos;
+            float now = ctx.Now;
+
+            AiCore.EnsureWorldSnapshot();
+            var wSoldiers = AiCore.WorldSoldiers;
+            int wCount = AiCore.WorldSoldierCount;
+            string myFaction = soldier.faction;
+            IntPtr mySqPtr = soldier.joinedSquad != null ? soldier.joinedSquad.Pointer : IntPtr.Zero;
+            bool canRefillBandageFromMedic = ctx.NeedBandage && (scH == null || now >= scH.Goap.NextBuddyBandageRefillTime);
+            bool canResupplyBuddyAmmo = (ctx.NeedAmmo || ctx.CanFeedNeedyAlly) && (scH == null || now >= scH.Goap.NextBuddyAmmoResupplyTime);
+            float buddyMaxSq = ctx.NeedAmmo ? (18.0f * 18.0f) : (14.0f * 14.0f);
+            if (!canRefillBandageFromMedic && !canResupplyBuddyAmmo)
+                return;
+
+            for (int i = 0; i < wCount; i++)
+            {
+                ref AiCore.SoldierSnapshot sSnap = ref wSoldiers[i];
+                if (sSnap.Ptr == ptr || sSnap.Faction != myFaction || sSnap.IsOnVehicle || sSnap.HasSurrendered || sSnap.IsInjured || sSnap.Ref == null)
+                    continue;
+
+                if (Mathf.Abs(sSnap.Pos.y - myPos.y) > 2.5f)
+                    continue;
+
+                float dSq = (sSnap.Pos - myPos).sqrMagnitude;
+                if (dSq > buddyMaxSq)
+                    continue;
+
+                if (!IsScavengePositionSafeFromThreat(myPos, sSnap.Pos, ctx.HasBoard, ref ctx.Board, now) ||
+                    IsScavengeTargetClaimedByOtherBot(ptr, sSnap.Ptr, now))
+                    continue;
+
+                if (canRefillBandageFromMedic && sSnap.IsMedic && dSq <= 14.0f * 14.0f)
+                {
+                    float scoreSq = dSq * 0.55f;
+                    if (scoreSq < ctx.BestDistSq)
+                    {
+                        ctx.BestDistSq = scoreSq;
+                        ctx.Result = new BotScavengeCache
                         {
-                            float scoreSq = dSq * 0.55f;
-                            if (scoreSq < bestDistSq)
-                            {
-                                bestDistSq = scoreSq;
-                                result = new BotScavengeCache
-                                {
-                                    NextScanTime = now + 2.8f,
-                                    NeedAmmo = needAmmo,
-                                    NeedBandage = needBandage,
-                                    TargetBuddyDonor = sSnap.Ref,
-                                    TargetPosition = sSnap.Pos,
-                                    IsBuddyBandageRefill = true
-                                };
-                            }
-                            continue;
-                        }
+                            NextScanTime = now + 2.8f,
+                            NeedAmmo = ctx.NeedAmmo,
+                            NeedBandage = ctx.NeedBandage,
+                            TargetBuddyDonor = sSnap.Ref,
+                            TargetPosition = sSnap.Pos,
+                            IsBuddyBandageRefill = true
+                        };
+                    }
+                    continue;
+                }
 
-                        if (canResupplyBuddyAmmo && needAmmo && (sSnap.IsAmmoCarrier || sSnap.CanBorrowAmmo))
+                if (canResupplyBuddyAmmo && ctx.NeedAmmo && (sSnap.IsAmmoCarrier || sSnap.CanBorrowAmmo))
+                {
+                    ctx.FoundAmmoSource = true;
+                    float scoreSq = dSq * 0.40f;
+                    if (scoreSq < ctx.BestDistSq)
+                    {
+                        ctx.BestDistSq = scoreSq;
+                        ctx.Result = new BotScavengeCache
                         {
-                            foundAmmoSource = true;
-                            float scoreSq = dSq * 0.40f;
-                            if (scoreSq < bestDistSq)
-                            {
-                                bestDistSq = scoreSq;
-                                result = new BotScavengeCache
-                                {
-                                    NextScanTime = now + 2.8f,
-                                    NeedAmmo = needAmmo,
-                                    NeedBandage = needBandage,
-                                    TargetBuddyDonor = sSnap.Ref,
-                                    TargetPosition = sSnap.Pos,
-                                    IsBuddyAmmoBorrow = true
-                                };
-                            }
-                            continue;
-                        }
+                            NextScanTime = now + 2.8f,
+                            NeedAmmo = ctx.NeedAmmo,
+                            NeedBandage = ctx.NeedBandage,
+                            TargetBuddyDonor = sSnap.Ref,
+                            TargetPosition = sSnap.Pos,
+                            IsBuddyAmmoBorrow = true
+                        };
+                    }
+                    continue;
+                }
 
-                        if (canResupplyBuddyAmmo && canFeedNeedyAlly && mySqPtr != IntPtr.Zero && sSnap.SquadPtr == mySqPtr && dSq <= 14.0f * 14.0f)
+                if (canResupplyBuddyAmmo && ctx.CanFeedNeedyAlly && mySqPtr != IntPtr.Zero && sSnap.SquadPtr == mySqPtr && dSq <= 14.0f * 14.0f)
+                {
+                    if (sSnap.Handles != null && now < sSnap.Handles.Goap.NextBuddyAmmoResupplyTime)
+                        continue;
+
+                    Soldier ally = sSnap.Ref;
+                    GenericGun allyGun = ally.GetHeldGun();
+                    if (allyGun != null && (ally.hasMg || allyGun.IsAtWeapon()) && ally.IsOutOfAmmosFor(allyGun))
+                    {
+                        float scoreSq = dSq * 0.65f;
+                        if (scoreSq < ctx.BestDistSq)
                         {
-                            if (sSnap.Handles != null && now < sSnap.Handles.Goap.NextBuddyAmmoResupplyTime)
-                                continue;
-
-                            Soldier ally = sSnap.Ref;
-                            GenericGun allyGun = ally.GetHeldGun();
-                            if (allyGun != null && (ally.hasMg || allyGun.IsAtWeapon()) && ally.IsOutOfAmmosFor(allyGun))
+                            ctx.BestDistSq = scoreSq;
+                            ctx.Result = new BotScavengeCache
                             {
-                                float scoreSq = dSq * 0.65f;
-                                if (scoreSq < bestDistSq)
-                                {
-                                    bestDistSq = scoreSq;
-                                    result = new BotScavengeCache
-                                    {
-                                        NextScanTime = now + 2.8f,
-                                        NeedAmmo = needAmmo,
-                                        NeedBandage = needBandage,
-                                        TargetNeedyAllyToFeed = ally,
-                                        TargetPosition = sSnap.Pos,
-                                        IsFeedingNeedyAlly = true
-                                    };
-                                }
-                            }
+                                NextScanTime = now + 2.8f,
+                                NeedAmmo = ctx.NeedAmmo,
+                                NeedBandage = ctx.NeedBandage,
+                                TargetNeedyAllyToFeed = ally,
+                                TargetPosition = sSnap.Pos,
+                                IsFeedingNeedyAlly = true
+                            };
                         }
                     }
                 }
             }
+        }
 
-            // Refresh corpse/crate snapshot upfront so FloorItemKind.Gun can also check nearby corpse faction ownership.
-            EnsureScavengeInventoriesSnapshot(now);
-
-            // 1. Scan ONLY genuinely dropped physical floor items via the shared 0.75s _freeFloorItemsSnapshot
-            EnsureFreeFloorItemsSnapshot(now);
-            int fCount = _freeFloorItemsSnapshot.Count;
-            for (int i = 0; i < fCount; i++)
+        private static void ScoreAmmoAndWeaponCandidate(
+            ref ScavengeSearchContext ctx,
+            in FreeFloorItemEntry fEntry,
+            ItemObject item,
+            Vector3 itemPos,
+            float dSq)
+        {
+            Soldier soldier = ctx.Soldier;
+            float now = ctx.Now;
+            switch (fEntry.Kind)
             {
-                FreeFloorItemEntry fEntry = _freeFloorItemsSnapshot[i];
-                Vector3 itemPos = fEntry.Pos;
-                if (Mathf.Abs(itemPos.y - myPos.y) > 2.4f)
-                    continue;
-
-                float dSq = (itemPos - myPos).sqrMagnitude;
-                if (dSq >= maxSearchSq)
-                    continue;
-
-                float minFloorScoreSq = dSq * 0.39f;
-                if (minFloorScoreSq >= bestDistSq && (!needUrgentPrimary || minFloorScoreSq >= bestDryFallbackScoreSq))
-                    continue;
-
-                ItemObject item = fEntry.Item;
-                if (!IsScavengePositionSafeFromThreat(myPos, itemPos, hasBoard, ref scBoard, now) ||
-                    !IsFloorItemFreeToPickUp(item) ||
-                    IsScavengeTargetClaimedByOtherBot(ptr, item.Pointer, now))
-                    continue;
-
-                switch (fEntry.Kind)
-                {
-                    case FloorItemKind.DroppableBox:
-                        if (canUseBoxOrCrate && fEntry.Box != null)
+                case FloorItemKind.DroppableBox:
+                    if (ctx.CanUseBoxOrCrate && fEntry.Box != null)
+                    {
+                        CachedBoxOverrideInfo ov = GetCachedBoxOverrideInfo(fEntry.Box.Pointer, fEntry.Box.overrideContent, true);
+                        if (BoxOverrideMatchesNeeds(ov, ctx.NeedAmmo, ctx.NeedAtWeapon && ctx.CanPickUpNewWeapon, ctx.WantFragGrenade, ctx.WantSmokeGrenade, ctx.NeedBandage))
                         {
-                            CachedBoxOverrideInfo ov = GetCachedBoxOverrideInfo(fEntry.Box.Pointer, fEntry.Box.overrideContent, true);
-                            if (BoxOverrideMatchesNeeds(ov, needAmmo, needAtWeapon && canPickUpNewWeapon, wantFragGrenade, wantSmokeGrenade, needBandage))
+                            bool hasBoxAmmo = ctx.NeedAmmo && ov.HasAmmo;
+                            if (hasBoxAmmo)
+                                ctx.FoundAmmoSource = true;
+                            float boxScoreSq = (hasBoxAmmo || (ctx.NeedBandage && ov.HasBandage)) ? (dSq * 0.45f) : (dSq * 0.85f);
+                            if (boxScoreSq < ctx.BestDistSq)
                             {
-                                bool hasBoxAmmo = needAmmo && ov.HasAmmo;
-                                if (hasBoxAmmo)
-                                    foundAmmoSource = true;
-                                float boxScoreSq = (hasBoxAmmo || (needBandage && ov.HasBandage)) ? (dSq * 0.45f) : (dSq * 0.85f);
-                                if (boxScoreSq < bestDistSq)
-                                {
-                                    bestDistSq = boxScoreSq;
-                                    result = new BotScavengeCache
-                                    {
-                                        NextScanTime = now + 2.8f,
-                                        NeedAmmo = needAmmo,
-                                        NeedBandage = needBandage,
-                                        NeedFragGrenade = wantFragGrenade,
-                                        NeedSmokeGrenade = wantSmokeGrenade,
-                                        TargetFloorItem = item,
-                                        TargetPosition = itemPos,
-                                        IsDroppableAmmoBox = true,
-                                        IsAtWeaponPickup = needAtWeapon && (ov.HasAtWeapon || ov.HasAtGrenade)
-                                    };
-                                }
-                            }
-                        }
-                        break;
-
-                    case FloorItemKind.Gun:
-                        if (canPickUpNewWeapon && fEntry.Gun != null)
-                        {
-                            if (needAtWeapon &&
-                                fEntry.Gun.IsAtWeapon() &&
-                                fEntry.Gun.GetCurrentAmmoCount() > 0 &&
-                                (soldier.GetHeldGun(1) != null || CanSoldierAcceptExtraMass(soldier, Mathf.Max(0f, item.mass) * 0.5f, 0.0f)))
-                            {
-                                float atScoreSq = dSq * 0.65f;
-                                if (atScoreSq < bestDistSq)
-                                {
-                                    bestDistSq = atScoreSq;
-                                    result = new BotScavengeCache
-                                    {
-                                        NextScanTime = now + 2.8f,
-                                        NeedAmmo = needAmmo,
-                                        NeedBandage = needBandage,
-                                        TargetFloorItem = item,
-                                        TargetPosition = itemPos,
-                                        IsAtWeaponPickup = true
-                                    };
-                                }
-                            }
-                            else if (wantAnyUpgrade && IsCandidateGunValidUpgrade(fEntry.Gun, pers, needUrgentPrimary, wantSquadMg, wantRoleUpgrade, true))
-                            {
-                                bool gunIsFullAuto = fEntry.Gun.IsFullAuto();
-                                bool gunIsMg = fEntry.Gun.integratedBipod != null || fEntry.Gun.IsHeavyMg();
-                                bool gunIsManualBoltOnly = fEntry.Gun.isManualBoltOperated && !gunIsFullAuto;
-                                bool sameSideGun = IsFloorGunLikelySameSide(soldier, myFac, fEntry.Gun, itemPos);
-                                float gunScoreSq = dSq * ScoreScavengeWeaponDistanceMult(gunIsFullAuto, gunIsManualBoltOnly, gunIsMg, sameSideGun);
-                                if (needUrgentPrimary)
-                                {
-                                    if ((!hasUsableSmallArmsAmmo || sameSideGun) && gunScoreSq < bestDryFallbackScoreSq)
-                                    {
-                                        bestDryFallbackScoreSq = gunScoreSq;
-                                        dryFallbackHasCandidate = true;
-                                        dryFallbackIsSameSide = sameSideGun;
-                                        dryFallbackResult = new BotScavengeCache
-                                        {
-                                            NextScanTime = now + 2.8f,
-                                            NeedAmmo = needAmmo,
-                                            NeedBandage = needBandage,
-                                            TargetFloorItem = item,
-                                            TargetPosition = itemPos,
-                                            IsRoleWeaponUpgrade = true,
-                                            IsUrgentPrimaryPickup = true
-                                        };
-                                    }
-                                }
-                                else if (!ShouldBlockOptionalWeaponSwapForAmmoOrEnemyGear(needAmmo, hasUsableSmallArmsAmmo, isDryPrimaryFallback: false, sameSideGun) &&
-                                         gunScoreSq < bestDistSq)
-                                {
-                                    bestDistSq = gunScoreSq;
-                                    result = new BotScavengeCache
-                                    {
-                                        NextScanTime = now + 2.8f,
-                                        NeedAmmo = needAmmo,
-                                        NeedBandage = needBandage,
-                                        TargetFloorItem = item,
-                                        TargetPosition = itemPos,
-                                        IsRoleWeaponUpgrade = true,
-                                        IsSquadMgInheritance = wantSquadMg && gunIsMg,
-                                        IsUrgentPrimaryPickup = false
-                                    };
-                                }
-                            }
-                        }
-                        break;
-
-                    case FloorItemKind.Helmet:
-                        if (wantHelmet && dSq <= 9.0f * 9.0f && dSq < bestDistSq)
-                        {
-                            bestDistSq = dSq;
-                            result = new BotScavengeCache
-                            {
-                                NextScanTime = now + 2.8f,
-                                NeedAmmo = needAmmo,
-                                NeedBandage = needBandage,
-                                TargetFloorItem = item,
-                                TargetPosition = itemPos,
-                                IsHelmetPickup = true
-                            };
-                        }
-                        break;
-
-                    case FloorItemKind.RadioPack:
-                        if (wantRadioPack && dSq <= 12.0f * 12.0f && dSq < bestDistSq)
-                        {
-                            bestDistSq = dSq;
-                            result = new BotScavengeCache
-                            {
-                                NextScanTime = now + 2.8f,
-                                NeedAmmo = needAmmo,
-                                NeedBandage = needBandage,
-                                TargetFloorItem = item,
-                                TargetPosition = itemPos,
-                                IsRadioPackPickup = true,
-                                ClaimingSquadPtr = mySqPtrRadio
-                            };
-                        }
-                        break;
-
-                    case FloorItemKind.Ammo:
-                        if (needAmmo &&
-                            CanSoldierAcceptExtraMass(soldier, item.mass, 0.20f) &&
-                            IsAmmoOrMagCompatibleWithAnyHeldGun(soldier, item.item_id, isMagazine: false))
-                        {
-                            foundAmmoSource = true;
-                            float scoreSq = dSq * 0.45f;
-                            if (scoreSq < bestDistSq)
-                            {
-                                bestDistSq = scoreSq;
-                                result = new BotScavengeCache
+                                ctx.BestDistSq = boxScoreSq;
+                                ctx.Result = new BotScavengeCache
                                 {
                                     NextScanTime = now + 2.8f,
-                                    NeedAmmo = needAmmo,
-                                    NeedBandage = needBandage,
+                                    NeedAmmo = ctx.NeedAmmo,
+                                    NeedBandage = ctx.NeedBandage,
+                                    NeedFragGrenade = ctx.WantFragGrenade,
+                                    NeedSmokeGrenade = ctx.WantSmokeGrenade,
                                     TargetFloorItem = item,
-                                    TargetPosition = itemPos
+                                    TargetPosition = itemPos,
+                                    IsDroppableAmmoBox = true,
+                                    IsAtWeaponPickup = ctx.NeedAtWeapon && (ov.HasAtWeapon || ov.HasAtGrenade)
                                 };
                             }
                         }
-                        break;
+                    }
+                    break;
 
-                    case FloorItemKind.Magazine:
-                        if (needAmmo &&
-                            CanSoldierAcceptExtraMass(soldier, item.mass, 0.20f) &&
-                            fEntry.Mag != null &&
-                            fEntry.Mag.GetCurrentAmmoCount() > 0 &&
-                            IsAmmoOrMagCompatibleWithAnyHeldGun(soldier, item.item_id, isMagazine: true, fEntry.Mag.socket))
+                case FloorItemKind.Gun:
+                    if (ctx.CanPickUpNewWeapon && fEntry.Gun != null)
+                    {
+                        if (ctx.NeedAtWeapon &&
+                            fEntry.Gun.IsAtWeapon() &&
+                            fEntry.Gun.GetCurrentAmmoCount() > 0 &&
+                            (soldier.GetHeldGun(1) != null || CanSoldierAcceptExtraMass(soldier, Mathf.Max(0f, item.mass) * 0.5f, 0.0f)))
                         {
-                            foundAmmoSource = true;
-                            float scoreSq = dSq * 0.45f;
-                            if (scoreSq < bestDistSq)
+                            float atScoreSq = dSq * 0.65f;
+                            if (atScoreSq < ctx.BestDistSq)
                             {
-                                bestDistSq = scoreSq;
-                                result = new BotScavengeCache
+                                ctx.BestDistSq = atScoreSq;
+                                ctx.Result = new BotScavengeCache
                                 {
                                     NextScanTime = now + 2.8f,
-                                    NeedAmmo = needAmmo,
-                                    NeedBandage = needBandage,
-                                    TargetFloorItem = item,
-                                    TargetPosition = itemPos
-                                };
-                            }
-                        }
-                        break;
-
-                    case FloorItemKind.Bandage:
-                        if (needBandage && (soldier.isBleeding || CanSoldierAcceptExtraMass(soldier, item.mass, 0.20f)))
-                        {
-                            float bndScoreSq = soldier.isBleeding ? (dSq * 0.40f) : (dSq * 0.55f);
-                            if (bndScoreSq < bestDistSq)
-                            {
-                                bestDistSq = bndScoreSq;
-                                result = new BotScavengeCache
-                                {
-                                    NextScanTime = now + 2.8f,
-                                    NeedAmmo = needAmmo,
-                                    NeedBandage = needBandage,
-                                    TargetFloorItem = item,
-                                    TargetPosition = itemPos
-                                };
-                            }
-                        }
-                        break;
-
-                    case FloorItemKind.AtGrenade:
-                        if (needAtWeapon && CanSoldierAcceptExtraMass(soldier, item.mass, 0.20f))
-                        {
-                            float atGrenScoreSq = dSq * 0.65f;
-                            if (atGrenScoreSq < bestDistSq)
-                            {
-                                bestDistSq = atGrenScoreSq;
-                                result = new BotScavengeCache
-                                {
-                                    NextScanTime = now + 2.8f,
-                                    NeedAmmo = needAmmo,
-                                    NeedBandage = needBandage,
+                                    NeedAmmo = ctx.NeedAmmo,
+                                    NeedBandage = ctx.NeedBandage,
                                     TargetFloorItem = item,
                                     TargetPosition = itemPos,
                                     IsAtWeaponPickup = true
                                 };
                             }
                         }
-                        break;
-
-                    case FloorItemKind.FragGrenade:
-                        if (wantFragGrenade && dSq < bestDistSq && CanSoldierAcceptExtraMass(soldier, item.mass, 0.20f))
+                        else if (ctx.WantAnyUpgrade && IsCandidateGunValidUpgrade(fEntry.Gun, ctx.Pers, ctx.NeedUrgentPrimary, ctx.WantSquadMg, ctx.WantRoleUpgrade, true))
                         {
-                            bestDistSq = dSq;
-                            result = new BotScavengeCache
+                            bool gunIsFullAuto = fEntry.Gun.IsFullAuto();
+                            bool gunIsMg = fEntry.Gun.integratedBipod != null || fEntry.Gun.IsHeavyMg();
+                            bool gunIsManualBoltOnly = fEntry.Gun.isManualBoltOperated && !gunIsFullAuto;
+                            bool sameSideGun = IsFloorGunLikelySameSide(soldier, ctx.MyFac, fEntry.Gun, itemPos);
+                            float gunScoreSq = dSq * CombatAndSupportPolicy.ScoreScavengeWeaponDistanceMult(gunIsFullAuto, gunIsManualBoltOnly, gunIsMg, sameSideGun);
+                            if (ctx.NeedUrgentPrimary)
                             {
-                                NextScanTime = now + 2.8f,
-                                NeedAmmo = needAmmo,
-                                NeedBandage = needBandage,
-                                NeedFragGrenade = true,
-                                TargetFloorItem = item,
-                                TargetPosition = itemPos
-                            };
-                        }
-                        break;
-
-                    case FloorItemKind.SmokeGrenade:
-                        if (wantSmokeGrenade && dSq < bestDistSq && CanSoldierAcceptExtraMass(soldier, item.mass, 0.20f))
-                        {
-                            bestDistSq = dSq;
-                            result = new BotScavengeCache
+                                if ((!ctx.HasUsableSmallArmsAmmo || sameSideGun) && gunScoreSq < ctx.BestDryFallbackScoreSq)
+                                {
+                                    ctx.BestDryFallbackScoreSq = gunScoreSq;
+                                    ctx.DryFallbackHasCandidate = true;
+                                    ctx.DryFallbackIsSameSide = sameSideGun;
+                                    ctx.DryFallbackResult = new BotScavengeCache
+                                    {
+                                        NextScanTime = now + 2.8f,
+                                        NeedAmmo = ctx.NeedAmmo,
+                                        NeedBandage = ctx.NeedBandage,
+                                        TargetFloorItem = item,
+                                        TargetPosition = itemPos,
+                                        IsRoleWeaponUpgrade = true,
+                                        IsUrgentPrimaryPickup = true
+                                    };
+                                }
+                            }
+                            else if (!CombatAndSupportPolicy.ShouldBlockOptionalWeaponSwapForAmmoOrEnemyGear(ctx.NeedAmmo, ctx.HasUsableSmallArmsAmmo, isDryPrimaryFallback: false, sameSideGun) &&
+                                     gunScoreSq < ctx.BestDistSq)
                             {
-                                NextScanTime = now + 2.8f,
-                                NeedAmmo = needAmmo,
-                                NeedBandage = needBandage,
-                                NeedSmokeGrenade = true,
-                                TargetFloorItem = item,
-                                TargetPosition = itemPos
-                            };
-                        }
-                        break;
-
-                    case FloorItemKind.Syringe:
-                        if (wantMedicSyringe &&
-                            !IsFriendlyPlayerWithinDistance(soldier, itemPos, 25.0f) &&
-                            (soldier.inventory == null ||
-                             soldier.inventory.inventory == null ||
-                             string.IsNullOrEmpty(item.item_id) ||
-                             soldier.inventory.inventory.FindItemWithID(item.item_id) == null))
-                        {
-                            float syrScoreSq = dSq * 0.75f;
-                            if (syrScoreSq < bestDistSq)
-                            {
-                                bestDistSq = syrScoreSq;
-                                result = new BotScavengeCache
+                                ctx.BestDistSq = gunScoreSq;
+                                ctx.Result = new BotScavengeCache
                                 {
                                     NextScanTime = now + 2.8f,
-                                    NeedAmmo = needAmmo,
-                                    NeedBandage = needBandage,
+                                    NeedAmmo = ctx.NeedAmmo,
+                                    NeedBandage = ctx.NeedBandage,
                                     TargetFloorItem = item,
                                     TargetPosition = itemPos,
-                                    IsMedicSyringePickup = true
+                                    IsRoleWeaponUpgrade = true,
+                                    IsSquadMgInheritance = ctx.WantSquadMg && gunIsMg,
+                                    IsUrgentPrimaryPickup = false
                                 };
                             }
                         }
-                        break;
+                    }
+                    break;
 
-                    case FloorItemKind.AtMine:
-                        if ((wantAtMine || (needAtWeapon && AiCore.AnyEnemyGroundVehiclesPresent(soldier.faction))) &&
-                            dSq < bestDistSq &&
-                            CanSoldierAcceptExtraMass(soldier, item.mass, 0.20f))
+                case FloorItemKind.Ammo:
+                    if (ctx.NeedAmmo &&
+                        CanSoldierAcceptExtraMass(soldier, item.mass, 0.20f) &&
+                        IsAmmoOrMagCompatibleWithAnyHeldGun(soldier, item.item_id, isMagazine: false))
+                    {
+                        ctx.FoundAmmoSource = true;
+                        float scoreSq = dSq * 0.45f;
+                        if (scoreSq < ctx.BestDistSq)
                         {
-                            bestDistSq = dSq;
-                            result = new BotScavengeCache
+                            ctx.BestDistSq = scoreSq;
+                            ctx.Result = new BotScavengeCache
                             {
                                 NextScanTime = now + 2.8f,
-                                NeedAmmo = needAmmo,
-                                NeedBandage = needBandage,
+                                NeedAmmo = ctx.NeedAmmo,
+                                NeedBandage = ctx.NeedBandage,
                                 TargetFloorItem = item,
-                                TargetPosition = itemPos,
-                                IsAtMinePickup = true
+                                TargetPosition = itemPos
                             };
                         }
-                        break;
+                    }
+                    break;
 
-                    case FloorItemKind.DeployableTripod:
-                        if (wantDeployableTripod &&
-                            dSq < bestDistSq &&
-                            !IsFriendlyPlayerWithinDistance(soldier, itemPos, 20.0f) &&
-                            CanSoldierAcceptExtraMass(soldier, item.mass, 0.15f))
+                case FloorItemKind.Magazine:
+                    if (ctx.NeedAmmo &&
+                        CanSoldierAcceptExtraMass(soldier, item.mass, 0.20f) &&
+                        fEntry.Mag != null &&
+                        fEntry.Mag.GetCurrentAmmoCount() > 0 &&
+                        IsAmmoOrMagCompatibleWithAnyHeldGun(soldier, item.item_id, isMagazine: true, fEntry.Mag.socket))
+                    {
+                        ctx.FoundAmmoSource = true;
+                        float scoreSq = dSq * 0.45f;
+                        if (scoreSq < ctx.BestDistSq)
                         {
-                            bestDistSq = dSq;
-                            result = new BotScavengeCache
+                            ctx.BestDistSq = scoreSq;
+                            ctx.Result = new BotScavengeCache
                             {
                                 NextScanTime = now + 2.8f,
-                                NeedAmmo = needAmmo,
-                                NeedBandage = needBandage,
+                                NeedAmmo = ctx.NeedAmmo,
+                                NeedBandage = ctx.NeedBandage,
                                 TargetFloorItem = item,
-                                TargetPosition = itemPos,
-                                IsDeployableTripodPickup = true
+                                TargetPosition = itemPos
                             };
                         }
-                        break;
+                    }
+                    break;
 
-                    case FloorItemKind.ShellAmmo:
-                        if (wantShellAmmo && dSq < bestDistSq && CanSoldierAcceptExtraMass(soldier, item.mass, 0.20f))
+                case FloorItemKind.AtGrenade:
+                    if (ctx.NeedAtWeapon && CanSoldierAcceptExtraMass(soldier, item.mass, 0.20f))
+                    {
+                        float atGrenScoreSq = dSq * 0.65f;
+                        if (atGrenScoreSq < ctx.BestDistSq)
                         {
-                            bestDistSq = dSq;
-                            result = new BotScavengeCache
+                            ctx.BestDistSq = atGrenScoreSq;
+                            ctx.Result = new BotScavengeCache
                             {
                                 NextScanTime = now + 2.8f,
-                                NeedAmmo = needAmmo,
-                                NeedBandage = needBandage,
+                                NeedAmmo = ctx.NeedAmmo,
+                                NeedBandage = ctx.NeedBandage,
                                 TargetFloorItem = item,
                                 TargetPosition = itemPos,
-                                IsShellAmmoPickup = true
+                                IsAtWeaponPickup = true
                             };
                         }
-                        break;
+                    }
+                    break;
 
-                    case FloorItemKind.Toolbox:
-                        if (wantToolbox &&
-                            dSq < bestDistSq &&
-                            !IsFriendlyPlayerWithinDistance(soldier, itemPos, 22.0f) &&
-                            CanSoldierAcceptExtraMass(soldier, item.mass, 0.10f))
+                case FloorItemKind.FragGrenade:
+                    if (ctx.WantFragGrenade && dSq < ctx.BestDistSq && CanSoldierAcceptExtraMass(soldier, item.mass, 0.20f))
+                    {
+                        ctx.BestDistSq = dSq;
+                        ctx.Result = new BotScavengeCache
                         {
-                            bestDistSq = dSq;
-                            result = new BotScavengeCache
-                            {
-                                NextScanTime = now + 2.8f,
-                                NeedAmmo = needAmmo,
-                                NeedBandage = needBandage,
-                                TargetFloorItem = item,
-                                TargetPosition = itemPos,
-                                IsToolboxPickup = true
-                            };
-                        }
-                        break;
+                            NextScanTime = now + 2.8f,
+                            NeedAmmo = ctx.NeedAmmo,
+                            NeedBandage = ctx.NeedBandage,
+                            NeedFragGrenade = true,
+                            TargetFloorItem = item,
+                            TargetPosition = itemPos
+                        };
+                    }
+                    break;
 
-                    case FloorItemKind.RecoverLife:
-                        if (wantRecoverLife && dSq <= 10.5f * 10.5f && dSq < bestDistSq && !IsFriendlyPlayerWithinDistance(soldier, itemPos, 16.0f))
+                case FloorItemKind.SmokeGrenade:
+                    if (ctx.WantSmokeGrenade && dSq < ctx.BestDistSq && CanSoldierAcceptExtraMass(soldier, item.mass, 0.20f))
+                    {
+                        ctx.BestDistSq = dSq;
+                        ctx.Result = new BotScavengeCache
                         {
-                            bestDistSq = dSq;
-                            result = new BotScavengeCache
-                            {
-                                NextScanTime = now + 2.8f,
-                                NeedAmmo = needAmmo,
-                                NeedBandage = needBandage,
-                                TargetFloorItem = item,
-                                TargetPosition = itemPos,
-                                IsRecoverLifePickup = true
-                            };
-                        }
-                        break;
-                }
+                            NextScanTime = now + 2.8f,
+                            NeedAmmo = ctx.NeedAmmo,
+                            NeedBandage = ctx.NeedBandage,
+                            NeedSmokeGrenade = true,
+                            TargetFloorItem = item,
+                            TargetPosition = itemPos
+                        };
+                    }
+                    break;
+
+                case FloorItemKind.AtMine:
+                    if ((ctx.WantAtMine || (ctx.NeedAtWeapon && AiCore.AnyEnemyGroundVehiclesPresent(soldier.faction))) &&
+                        dSq < ctx.BestDistSq &&
+                        CanSoldierAcceptExtraMass(soldier, item.mass, 0.20f))
+                    {
+                        ctx.BestDistSq = dSq;
+                        ctx.Result = new BotScavengeCache
+                        {
+                            NextScanTime = now + 2.8f,
+                            NeedAmmo = ctx.NeedAmmo,
+                            NeedBandage = ctx.NeedBandage,
+                            TargetFloorItem = item,
+                            TargetPosition = itemPos,
+                            IsAtMinePickup = true
+                        };
+                    }
+                    break;
+
+                case FloorItemKind.ShellAmmo:
+                    if (ctx.WantShellAmmo && dSq < ctx.BestDistSq && CanSoldierAcceptExtraMass(soldier, item.mass, 0.20f))
+                    {
+                        ctx.BestDistSq = dSq;
+                        ctx.Result = new BotScavengeCache
+                        {
+                            NextScanTime = now + 2.8f,
+                            NeedAmmo = ctx.NeedAmmo,
+                            NeedBandage = ctx.NeedBandage,
+                            TargetFloorItem = item,
+                            TargetPosition = itemPos,
+                            IsShellAmmoPickup = true
+                        };
+                    }
+                    break;
             }
+        }
 
-            // 1B. Scan placed map AmmoRefillCrates (trench/bunker/strongpoint crates; lazily prune destroyed entries)
-            if (canUseBoxOrCrate && _activeAmmoRefillCrates.Count > 0)
+        private static void ScoreMedicalAndUtilityCandidate(
+            ref ScavengeSearchContext ctx,
+            FloorItemKind kind,
+            ItemObject item,
+            Vector3 itemPos,
+            float dSq)
+        {
+            Soldier soldier = ctx.Soldier;
+            float now = ctx.Now;
+            switch (kind)
             {
-                for (int i = _activeAmmoRefillCrates.Count - 1; i >= 0; i--)
-                {
-                    AmmoRefillCrate crate = _activeAmmoRefillCrates[i];
-                    if (crate == null || crate.Pointer == IntPtr.Zero)
+                case FloorItemKind.Helmet:
+                    if (ctx.WantHelmet && dSq <= 9.0f * 9.0f && dSq < ctx.BestDistSq)
                     {
-                        _activeAmmoRefillCrates.RemoveAt(i);
-                        continue;
-                    }
-
-                    if (crate.gameObject == null || !crate.gameObject.activeInHierarchy || crate.transform == null)
-                        continue;
-
-                    Vector3 cPos = crate.transform.position;
-                    if (Mathf.Abs(cPos.y - myPos.y) > 2.4f)
-                        continue;
-
-                    float dSq = (cPos - myPos).sqrMagnitude;
-                    if (dSq >= maxSearchSq ||
-                        (dSq * 0.45f) >= bestDistSq ||
-                        !IsScavengePositionSafeFromThreat(myPos, cPos, hasBoard, ref scBoard, now) ||
-                        IsScavengeTargetClaimedByOtherBot(ptr, crate.Pointer, now))
-                        continue;
-
-                    CachedBoxOverrideInfo ov = GetCachedBoxOverrideInfo(crate.Pointer, crate.overrideContent, crate.allowTakeWeaponIntoInventory);
-                    if (BoxOverrideMatchesNeeds(ov, needAmmo, needAtWeapon && canPickUpNewWeapon, wantFragGrenade, wantSmokeGrenade, needBandage))
-                    {
-                        bool hasCrateAmmo = needAmmo && ov.HasAmmo;
-                        if (hasCrateAmmo)
-                            foundAmmoSource = true;
-                        float crateScoreSq = (hasCrateAmmo || (needBandage && ov.HasBandage)) ? (dSq * 0.45f) : (dSq * 0.85f);
-                        if (crateScoreSq < bestDistSq)
+                        ctx.BestDistSq = dSq;
+                        ctx.Result = new BotScavengeCache
                         {
-                            bestDistSq = crateScoreSq;
-                            result = new BotScavengeCache
+                            NextScanTime = now + 2.8f,
+                            NeedAmmo = ctx.NeedAmmo,
+                            NeedBandage = ctx.NeedBandage,
+                            TargetFloorItem = item,
+                            TargetPosition = itemPos,
+                            IsHelmetPickup = true
+                        };
+                    }
+                    break;
+
+                case FloorItemKind.RadioPack:
+                    if (ctx.WantRadioPack && dSq <= 12.0f * 12.0f && dSq < ctx.BestDistSq)
+                    {
+                        ctx.BestDistSq = dSq;
+                        ctx.Result = new BotScavengeCache
+                        {
+                            NextScanTime = now + 2.8f,
+                            NeedAmmo = ctx.NeedAmmo,
+                            NeedBandage = ctx.NeedBandage,
+                            TargetFloorItem = item,
+                            TargetPosition = itemPos,
+                            IsRadioPackPickup = true,
+                            ClaimingSquadPtr = ctx.MySqPtrRadio
+                        };
+                    }
+                    break;
+
+                case FloorItemKind.Bandage:
+                    if (ctx.NeedBandage && (soldier.isBleeding || CanSoldierAcceptExtraMass(soldier, item.mass, 0.20f)))
+                    {
+                        float bndScoreSq = soldier.isBleeding ? (dSq * 0.40f) : (dSq * 0.55f);
+                        if (bndScoreSq < ctx.BestDistSq)
+                        {
+                            ctx.BestDistSq = bndScoreSq;
+                            ctx.Result = new BotScavengeCache
                             {
                                 NextScanTime = now + 2.8f,
-                                NeedAmmo = needAmmo,
-                                NeedBandage = needBandage,
-                                NeedFragGrenade = wantFragGrenade,
-                                NeedSmokeGrenade = wantSmokeGrenade,
-                                TargetRefillCrate = crate,
-                                TargetPosition = cPos,
-                                IsAtWeaponPickup = needAtWeapon && (ov.HasAtWeapon || ov.HasAtGrenade)
+                                NeedAmmo = ctx.NeedAmmo,
+                                NeedBandage = ctx.NeedBandage,
+                                TargetFloorItem = item,
+                                TargetPosition = itemPos
                             };
                         }
                     }
+                    break;
+
+                case FloorItemKind.Syringe:
+                    if (ctx.WantMedicSyringe &&
+                        !IsFriendlyPlayerWithinDistance(soldier, itemPos, 25.0f) &&
+                        (soldier.inventory == null ||
+                         soldier.inventory.inventory == null ||
+                         string.IsNullOrEmpty(item.item_id) ||
+                         soldier.inventory.inventory.FindItemWithID(item.item_id) == null))
+                    {
+                        float syrScoreSq = dSq * 0.75f;
+                        if (syrScoreSq < ctx.BestDistSq)
+                        {
+                            ctx.BestDistSq = syrScoreSq;
+                            ctx.Result = new BotScavengeCache
+                            {
+                                NextScanTime = now + 2.8f,
+                                NeedAmmo = ctx.NeedAmmo,
+                                NeedBandage = ctx.NeedBandage,
+                                TargetFloorItem = item,
+                                TargetPosition = itemPos,
+                                IsMedicSyringePickup = true
+                            };
+                        }
+                    }
+                    break;
+
+                case FloorItemKind.DeployableTripod:
+                    if (ctx.WantDeployableTripod &&
+                        dSq < ctx.BestDistSq &&
+                        !IsFriendlyPlayerWithinDistance(soldier, itemPos, 20.0f) &&
+                        CanSoldierAcceptExtraMass(soldier, item.mass, 0.15f))
+                    {
+                        ctx.BestDistSq = dSq;
+                        ctx.Result = new BotScavengeCache
+                        {
+                            NextScanTime = now + 2.8f,
+                            NeedAmmo = ctx.NeedAmmo,
+                            NeedBandage = ctx.NeedBandage,
+                            TargetFloorItem = item,
+                            TargetPosition = itemPos,
+                            IsDeployableTripodPickup = true
+                        };
+                    }
+                    break;
+
+                case FloorItemKind.Toolbox:
+                    if (ctx.WantToolbox &&
+                        dSq < ctx.BestDistSq &&
+                        !IsFriendlyPlayerWithinDistance(soldier, itemPos, 22.0f) &&
+                        CanSoldierAcceptExtraMass(soldier, item.mass, 0.10f))
+                    {
+                        ctx.BestDistSq = dSq;
+                        ctx.Result = new BotScavengeCache
+                        {
+                            NextScanTime = now + 2.8f,
+                            NeedAmmo = ctx.NeedAmmo,
+                            NeedBandage = ctx.NeedBandage,
+                            TargetFloorItem = item,
+                            TargetPosition = itemPos,
+                            IsToolboxPickup = true
+                        };
+                    }
+                    break;
+
+                case FloorItemKind.RecoverLife:
+                    if (ctx.WantRecoverLife && dSq <= 10.5f * 10.5f && dSq < ctx.BestDistSq && !IsFriendlyPlayerWithinDistance(soldier, itemPos, 16.0f))
+                    {
+                        ctx.BestDistSq = dSq;
+                        ctx.Result = new BotScavengeCache
+                        {
+                            NextScanTime = now + 2.8f,
+                            NeedAmmo = ctx.NeedAmmo,
+                            NeedBandage = ctx.NeedBandage,
+                            TargetFloorItem = item,
+                            TargetPosition = itemPos,
+                            IsRecoverLifePickup = true
+                        };
+                    }
+                    break;
+            }
+        }
+
+        private static void ScanAmmoRefillCrateCandidates(ref ScavengeSearchContext ctx)
+        {
+            Vector3 myPos = ctx.MyPos;
+            float now = ctx.Now;
+            for (int i = _activeAmmoRefillCrates.Count - 1; i >= 0; i--)
+            {
+                AmmoRefillCrate crate = _activeAmmoRefillCrates[i];
+                if (crate == null || crate.Pointer == IntPtr.Zero)
+                {
+                    _activeAmmoRefillCrates.RemoveAt(i);
+                    continue;
+                }
+
+                if (crate.gameObject == null || !crate.gameObject.activeInHierarchy || crate.transform == null)
+                    continue;
+
+                Vector3 cPos = crate.transform.position;
+                if (Mathf.Abs(cPos.y - myPos.y) > 2.4f)
+                    continue;
+
+                float dSq = (cPos - myPos).sqrMagnitude;
+                if (dSq >= ctx.MaxSearchSq ||
+                    (dSq * 0.45f) >= ctx.BestDistSq ||
+                    !IsScavengePositionSafeFromThreat(myPos, cPos, ctx.HasBoard, ref ctx.Board, now) ||
+                    IsScavengeTargetClaimedByOtherBot(ctx.Ptr, crate.Pointer, now))
+                    continue;
+
+                CachedBoxOverrideInfo ov = GetCachedBoxOverrideInfo(crate.Pointer, crate.overrideContent, crate.allowTakeWeaponIntoInventory);
+                if (BoxOverrideMatchesNeeds(ov, ctx.NeedAmmo, ctx.NeedAtWeapon && ctx.CanPickUpNewWeapon, ctx.WantFragGrenade, ctx.WantSmokeGrenade, ctx.NeedBandage))
+                {
+                    bool hasCrateAmmo = ctx.NeedAmmo && ov.HasAmmo;
+                    if (hasCrateAmmo)
+                        ctx.FoundAmmoSource = true;
+                    float crateScoreSq = (hasCrateAmmo || (ctx.NeedBandage && ov.HasBandage)) ? (dSq * 0.45f) : (dSq * 0.85f);
+                    if (crateScoreSq < ctx.BestDistSq)
+                    {
+                        ctx.BestDistSq = crateScoreSq;
+                        ctx.Result = new BotScavengeCache
+                        {
+                            NextScanTime = now + 2.8f,
+                            NeedAmmo = ctx.NeedAmmo,
+                            NeedBandage = ctx.NeedBandage,
+                            NeedFragGrenade = ctx.WantFragGrenade,
+                            NeedSmokeGrenade = ctx.WantSmokeGrenade,
+                            TargetRefillCrate = crate,
+                            TargetPosition = cPos,
+                            IsAtWeaponPickup = ctx.NeedAtWeapon && (ov.HasAtWeapon || ov.HasAtGrenade)
+                        };
+                    }
                 }
             }
+        }
 
-            // 2. Scan nearby verified dead corpse inventories and supply crates via the chunked _activeScavengeInventories snapshot!
+        private static void ScanCorpseAndCrateInventoryCandidates(ref ScavengeSearchContext ctx)
+        {
+            Soldier soldier = ctx.Soldier;
+            Vector3 myPos = ctx.MyPos;
+            float now = ctx.Now;
+            IntPtr myInvPtr = (!ReferenceEquals(soldier.inventory, null) && soldier.inventory != null) ? soldier.inventory.Pointer : IntPtr.Zero;
+            bool needAmmoOrNade = ctx.NeedAmmo || ctx.WantFragGrenade || ctx.WantSmokeGrenade;
+            bool needMedOrSyringe = ctx.NeedBandage || ctx.WantMedicSyringe;
             int invCount = _activeScavengeInventories.Count;
-            if (invCount > 0)
+
+            for (int i = 0; i < invCount; i++)
             {
-                IntPtr myInvPtr = (!ReferenceEquals(soldier.inventory, null) && soldier.inventory != null) ? soldier.inventory.Pointer : IntPtr.Zero;
-                bool needAmmoOrNade = needAmmo || wantFragGrenade || wantSmokeGrenade;
-                bool needMedOrSyringe = needBandage || wantMedicSyringe;
+                ScavengeInventoryEntry sEntry = _activeScavengeInventories[i];
+                if (sEntry.Ptr == IntPtr.Zero || sEntry.Ptr == myInvPtr)
+                    continue;
 
-                for (int i = 0; i < invCount; i++)
+                Vector3 invPos = sEntry.Pos;
+                if (Mathf.Abs(invPos.y - myPos.y) > 2.4f)
+                    continue;
+
+                float dSq = (invPos - myPos).sqrMagnitude;
+                if (dSq >= ctx.MaxSearchSq)
+                    continue;
+
+                float minInvScoreSq = dSq * 0.39f;
+                if (minInvScoreSq >= ctx.BestDistSq && (!ctx.NeedUrgentPrimary || minInvScoreSq >= ctx.BestDryFallbackScoreSq))
+                    continue;
+
+                if (!IsScavengePositionSafeFromThreat(myPos, invPos, ctx.HasBoard, ref ctx.Board, now) ||
+                    IsScavengeTargetClaimedByOtherBot(ctx.Ptr, sEntry.Ptr, now))
+                    continue;
+
+                InventoryManager inv = sEntry.Inv;
+                if (!IsInventoryValidCorpseOrCrate(
+                        inv,
+                        ctx.MyFac,
+                        needAmmoOrNade,
+                        needMedOrSyringe,
+                        out Soldier owner,
+                        out bool isDeadBodyOrCrate))
                 {
-                    ScavengeInventoryEntry sEntry = _activeScavengeInventories[i];
-                    if (sEntry.Ptr == IntPtr.Zero || sEntry.Ptr == myInvPtr)
-                        continue;
+                    continue;
+                }
 
-                    Vector3 invPos = sEntry.Pos;
-                    if (Mathf.Abs(invPos.y - myPos.y) > 2.4f)
-                        continue;
-
-                    float dSq = (invPos - myPos).sqrMagnitude;
-                    if (dSq >= maxSearchSq)
-                        continue;
-
-                    float minInvScoreSq = dSq * 0.39f;
-                    if (minInvScoreSq >= bestDistSq && (!needUrgentPrimary || minInvScoreSq >= bestDryFallbackScoreSq))
-                        continue;
-
-                    if (!IsScavengePositionSafeFromThreat(myPos, invPos, hasBoard, ref scBoard, now) ||
-                        IsScavengeTargetClaimedByOtherBot(ptr, sEntry.Ptr, now))
-                        continue;
-
-                    InventoryManager inv = sEntry.Inv;
-                    if (!IsInventoryValidCorpseOrCrate(
-                            inv,
-                            myFac,
-                            needAmmoOrNade,
-                            needMedOrSyringe,
-                            out Soldier owner,
-                            out bool isDeadBodyOrCrate))
+                // 2A. Field Radio Pack Inheritance (from dead friendly OR enemy radioman) & Corpse Helmet Recovery (from dead friendly comrade)
+                if (isDeadBodyOrCrate && (ctx.WantRadioPack || ctx.WantHelmet))
+                {
+                    if (ctx.WantRadioPack)
                     {
-                        continue;
-                    }
-
-                    // 2A. Field Radio Pack Inheritance (from dead friendly OR enemy radioman) & Corpse Helmet Recovery (from dead friendly comrade)
-                    if (isDeadBodyOrCrate && (wantRadioPack || wantHelmet))
-                    {
-                        if (wantRadioPack)
+                        bool isFriendlyCorpse = owner == null ||
+                            (!string.IsNullOrEmpty(sEntry.OwnerFaction) && AiCore.AreSameSideFactions(ctx.MyFac, sEntry.OwnerFaction));
+                        bool canClaimThisRadio = isFriendlyCorpse
+                            ? (dSq <= 14.0f * 14.0f)
+                            : (dSq <= 10.0f * 10.0f &&
+                               ctx.SoldierSuppForRadio < 8.0f &&
+                               (ctx.LastRadLostTime <= 0f || (now - ctx.LastRadLostTime) >= 20.0f));
+                        float radScoreSq = dSq * 0.85f;
+                        if (canClaimThisRadio && radScoreSq < ctx.BestDistSq)
                         {
-                            bool isFriendlyCorpse = owner == null ||
-                                (!string.IsNullOrEmpty(sEntry.OwnerFaction) && AiCore.AreSameSideFactions(myFac, sEntry.OwnerFaction));
-                            bool canClaimThisRadio = isFriendlyCorpse
-                                ? (dSq <= 14.0f * 14.0f)
-                                : (dSq <= 10.0f * 10.0f &&
-                                   soldierSuppForRadio < 8.0f &&
-                                   (lastRadLostTime <= 0f || (now - lastRadLostTime) >= 20.0f));
-                            float radScoreSq = dSq * 0.85f;
-                            if (canClaimThisRadio && radScoreSq < bestDistSq)
+                            // Uniforms (isRadio == false) sit at index 0 in VirtualClothing lists; iterate all items to find the radio pack!
+                            VirtualItem candRadio = null;
+                            var clothItems = inv.inventory != null ? inv.inventory.items : null;
+                            if (clothItems != null)
                             {
-                                // Uniforms (isRadio == false) sit at index 0 in VirtualClothing lists; iterate all items to find the radio pack!
-                                VirtualItem candRadio = null;
-                                var clothItems = inv.inventory != null ? inv.inventory.items : null;
-                                if (clothItems != null)
+                                int cLim = Mathf.Min(clothItems.Count, 24);
+                                for (int k = 0; k < cLim; k++)
                                 {
-                                    int cLim = Mathf.Min(clothItems.Count, 24);
-                                    for (int k = 0; k < cLim; k++)
+                                    VirtualItem ci = clothItems[k];
+                                    if (ci != null &&
+                                        ci.TryCast<VirtualClothing>() != null &&
+                                        TryGetVirtualWearableInfo(ci, out CachedWearableInfo wInfo) &&
+                                        wInfo.IsRadio)
                                     {
-                                        VirtualItem ci = clothItems[k];
-                                        if (ci != null &&
-                                            ci.TryCast<VirtualClothing>() != null &&
-                                            TryGetVirtualWearableInfo(ci, out CachedWearableInfo wInfo) &&
-                                            wInfo.IsRadio)
-                                        {
-                                            candRadio = ci;
-                                            break;
-                                        }
+                                        candRadio = ci;
+                                        break;
                                     }
                                 }
-
-                                if (candRadio != null)
-                                {
-                                    bestDistSq = radScoreSq;
-                                    result = new BotScavengeCache
-                                    {
-                                        NextScanTime = now + 2.8f,
-                                        NeedAmmo = needAmmo,
-                                        NeedBandage = needBandage,
-                                        TargetInventory = inv,
-                                        TargetInventoryWearable = candRadio,
-                                        TargetPosition = invPos,
-                                        IsRadioPackPickup = true,
-                                        IsEnemyRadioCapture = (owner != null && !isFriendlyCorpse),
-                                        ClaimingSquadPtr = mySqPtrRadio
-                                    };
-                                    continue;
-                                }
                             }
-                        }
 
-                        if (wantHelmet && dSq <= 8.5f * 8.5f && dSq < bestDistSq && owner != null && sEntry.OwnerFaction == myFac)
-                        {
-                            VirtualItem vHelm = inv.FindItemOfType<VirtualHelmet>();
-                            if (vHelm != null)
+                            if (candRadio != null)
                             {
-                                bestDistSq = dSq;
-                                result = new BotScavengeCache
+                                ctx.BestDistSq = radScoreSq;
+                                ctx.Result = new BotScavengeCache
                                 {
                                     NextScanTime = now + 2.8f,
-                                    NeedAmmo = needAmmo,
-                                    NeedBandage = needBandage,
+                                    NeedAmmo = ctx.NeedAmmo,
+                                    NeedBandage = ctx.NeedBandage,
                                     TargetInventory = inv,
-                                    TargetInventoryWearable = vHelm,
+                                    TargetInventoryWearable = candRadio,
                                     TargetPosition = invPos,
-                                    IsHelmetPickup = true
+                                    IsRadioPackPickup = true,
+                                    IsEnemyRadioCapture = (owner != null && !isFriendlyCorpse),
+                                    ClaimingSquadPtr = ctx.MySqPtrRadio
                                 };
                                 continue;
                             }
                         }
                     }
 
-                    bool sameSideCorpse = owner == null ||
-                        (!string.IsNullOrEmpty(sEntry.OwnerFaction) && AiCore.AreSameSideFactions(myFac, sEntry.OwnerFaction));
-                    bool hasAmmoInInv = needAmmo && (HasCompatibleAmmoInInventory(soldier, inv) || (owner != null && sameSideCorpse));
-                    bool hasBandageInInv = needBandage && inv.FindItemOfType<VirtualBandages>() != null;
-
-                    if (canPickUpNewWeapon && (needAtWeapon || wantAnyUpgrade) && isDeadBodyOrCrate)
+                    if (ctx.WantHelmet && dSq <= 8.5f * 8.5f && dSq < ctx.BestDistSq && owner != null && sEntry.OwnerFaction == ctx.MyFac)
                     {
-                        if (needAtWeapon)
+                        VirtualItem vHelm = inv.FindItemOfType<VirtualHelmet>();
+                        if (vHelm != null)
                         {
-                            VirtualItem atGren = inv.FindItemOfType<VirtualATGrenade>();
-                            if (atGren != null && !AiCore.IsPressureMineItem(atGren, out _))
-                            {
-                                float atScoreSq = dSq * 0.65f;
-                                if (atScoreSq < bestDistSq)
-                                {
-                                    bestDistSq = atScoreSq;
-                                    result = new BotScavengeCache
-                                    {
-                                        NextScanTime = now + 2.8f,
-                                        NeedAmmo = needAmmo,
-                                        NeedBandage = needBandage,
-                                        TargetInventory = inv,
-                                        TargetPosition = invPos,
-                                        IsAtWeaponPickup = true
-                                    };
-                                    continue;
-                                }
-                            }
-                        }
-
-                        // Scan all VirtualWeapons in inv.inventory.items (up to 32) so AT launchers & best full-auto SMGs/MGs win over bolt rifles!
-                        var invItems = inv.inventory != null ? inv.inventory.items : null;
-                        if (invItems != null)
-                        {
-                            int itemLim = Mathf.Min(invItems.Count, 32);
-                            VirtualItem matchedAtWep = null;
-                            VirtualItem matchedUpgWep = null;
-                            bool matchedUpgSameSide = sameSideCorpse;
-                            bool matchedUpgIsMg = false;
-                            float matchedUpgScoreSq = float.MaxValue;
-                            for (int k = 0; k < itemLim; k++)
-                            {
-                                VirtualItem candVi = invItems[k];
-                                if (candVi == null || candVi.TryCast<VirtualWeapon>() == null)
-                                    continue;
-                                if (!TryGetVirtualWeaponArchetype(candVi, out CachedWeaponArchetype arch))
-                                    continue;
-
-                                if (needAtWeapon && arch.IsAtWeapon)
-                                {
-                                    matchedAtWep = candVi;
-                                    break;
-                                }
-                                if (wantAnyUpgrade &&
-                                    IsWeaponArchetypeValidUpgrade(
-                                        arch.IsPistol,
-                                        arch.IsAtWeapon,
-                                        arch.IsMg,
-                                        arch.IsScopedOrSniper,
-                                        arch.IsManualBoltOnly,
-                                        pers,
-                                        needUrgentPrimary,
-                                        wantSquadMg,
-                                        wantRoleUpgrade))
-                                {
-                                    bool candSameSide = sameSideCorpse || DoesSoldierHoldCompatibleAmmo(soldier, arch.CompatibleAmmo, arch.MagazineSocket);
-                                    float candScoreSq = dSq * ScoreScavengeWeaponDistanceMult(arch.IsFullAuto, arch.IsManualBoltOnly, arch.IsMg, candSameSide);
-                                    if (matchedUpgWep == null || candScoreSq < matchedUpgScoreSq)
-                                    {
-                                        matchedUpgWep = candVi;
-                                        matchedUpgSameSide = candSameSide;
-                                        matchedUpgIsMg = arch.IsMg;
-                                        matchedUpgScoreSq = candScoreSq;
-                                    }
-                                }
-                            }
-
-                            if (matchedAtWep != null)
-                            {
-                                float atScoreSq = dSq * 0.65f;
-                                if (atScoreSq < bestDistSq)
-                                {
-                                    bestDistSq = atScoreSq;
-                                    result = new BotScavengeCache
-                                    {
-                                        NextScanTime = now + 2.8f,
-                                        NeedAmmo = needAmmo,
-                                        NeedBandage = needBandage,
-                                        TargetInventory = inv,
-                                        TargetInventoryAtWeapon = matchedAtWep,
-                                        TargetPosition = invPos,
-                                        IsAtWeaponPickup = true
-                                    };
-                                    continue;
-                                }
-                            }
-                            if (matchedUpgWep != null)
-                            {
-                                if (needUrgentPrimary)
-                                {
-                                    if ((!hasUsableSmallArmsAmmo || matchedUpgSameSide) && matchedUpgScoreSq < bestDryFallbackScoreSq)
-                                    {
-                                        bestDryFallbackScoreSq = matchedUpgScoreSq;
-                                        dryFallbackHasCandidate = true;
-                                        dryFallbackIsSameSide = matchedUpgSameSide;
-                                        dryFallbackResult = new BotScavengeCache
-                                        {
-                                            NextScanTime = now + 2.8f,
-                                            NeedAmmo = needAmmo,
-                                            NeedBandage = needBandage,
-                                            TargetInventory = inv,
-                                            TargetInventoryPrimaryWeapon = matchedUpgWep,
-                                            TargetPosition = invPos,
-                                            IsRoleWeaponUpgrade = true,
-                                            IsUrgentPrimaryPickup = true
-                                        };
-                                    }
-                                }
-                                else if (!(hasAmmoInInv || hasBandageInInv) &&
-                                         !ShouldBlockOptionalWeaponSwapForAmmoOrEnemyGear(needAmmo, hasUsableSmallArmsAmmo, isDryPrimaryFallback: false, matchedUpgSameSide) &&
-                                         matchedUpgScoreSq < bestDistSq)
-                                {
-                                    bestDistSq = matchedUpgScoreSq;
-                                    result = new BotScavengeCache
-                                    {
-                                        NextScanTime = now + 2.8f,
-                                        NeedAmmo = needAmmo,
-                                        NeedBandage = needBandage,
-                                        TargetInventory = inv,
-                                        TargetInventoryPrimaryWeapon = matchedUpgWep,
-                                        TargetPosition = invPos,
-                                        IsRoleWeaponUpgrade = true,
-                                        IsSquadMgInheritance = wantSquadMg && matchedUpgIsMg,
-                                        IsUrgentPrimaryPickup = false
-                                    };
-                                    continue;
-                                }
-                            }
-                        }
-                    }
-
-                    if (wantMedicSyringe &&
-                        isDeadBodyOrCrate &&
-                        !IsFriendlyPlayerWithinDistance(soldier, invPos, 25.0f) &&
-                        CanTransferFullMedicKit(soldier.inventory, inv, out _, out _, out _))
-                    {
-                        float medScoreSq = dSq * 0.75f;
-                        if (medScoreSq < bestDistSq)
-                        {
-                            bestDistSq = medScoreSq;
-                            result = new BotScavengeCache
+                            ctx.BestDistSq = dSq;
+                            ctx.Result = new BotScavengeCache
                             {
                                 NextScanTime = now + 2.8f,
-                                NeedAmmo = needAmmo,
-                                NeedBandage = needBandage,
+                                NeedAmmo = ctx.NeedAmmo,
+                                NeedBandage = ctx.NeedBandage,
                                 TargetInventory = inv,
+                                TargetInventoryWearable = vHelm,
                                 TargetPosition = invPos,
-                                IsMedicSyringePickup = true
+                                IsHelmetPickup = true
                             };
                             continue;
                         }
                     }
-
-                    VirtualItem fgCand = wantFragGrenade ? inv.FindItemOfType<VirtualGrenade>() : null;
-                    bool hasFragInInv = fgCand != null && !AiCore.IsPressureMineItem(fgCand, out _);
-                    bool hasSmokeInInv = wantSmokeGrenade && inv.FindItemOfType<VirtualSmokeGrenade>() != null;
-
-                    bool hasAtMineInInv = false;
-                    if (wantAtMine)
-                    {
-                        VirtualItem candMine = inv.FindItemOfType<VirtualATGrenade>();
-                        if (candMine != null && AiCore.IsPressureMineItem(candMine, out bool atMineFlag) && atMineFlag)
-                            hasAtMineInInv = true;
-                    }
-                    bool hasTripodInInv = wantDeployableTripod &&
-                                          isDeadBodyOrCrate &&
-                                          !IsFriendlyPlayerWithinDistance(soldier, invPos, 20.0f) &&
-                                          inv.FindItemOfType<VirtualDeployableVehicle>() != null;
-                    bool hasShellInInv = wantShellAmmo && inv.FindItemOfType<VirtualShellAmmo>() != null;
-                    bool hasToolboxInInv = wantToolbox &&
-                                           isDeadBodyOrCrate &&
-                                           !IsFriendlyPlayerWithinDistance(soldier, invPos, 22.0f) &&
-                                           inv.FindItemOfType<VirtualToolbox>() != null;
-                    bool hasRecoverLifeInInv = wantRecoverLife &&
-                                               dSq <= 10.5f * 10.5f &&
-                                               !IsFriendlyPlayerWithinDistance(soldier, invPos, 16.0f) &&
-                                               inv.FindItemOfType<VirtualRecoverLife>() != null;
-
-                    if (!hasAmmoInInv && !hasBandageInInv && !hasFragInInv && !hasSmokeInInv &&
-                        !hasAtMineInInv && !hasTripodInInv && !hasShellInInv && !hasToolboxInInv && !hasRecoverLifeInInv)
-                        continue;
-
-                    if (hasAmmoInInv)
-                        foundAmmoSource = true;
-
-                    float consScoreSq = (hasAmmoInInv || hasBandageInInv) ? (dSq * 0.50f) : dSq;
-                    if (consScoreSq >= bestDistSq)
-                        continue;
-
-                    bestDistSq = consScoreSq;
-                    result = new BotScavengeCache
-                    {
-                        NextScanTime = now + 2.8f,
-                        NeedAmmo = hasAmmoInInv,
-                        NeedBandage = hasBandageInInv,
-                        NeedFragGrenade = hasFragInInv,
-                        NeedSmokeGrenade = hasSmokeInInv,
-                        IsAtMinePickup = hasAtMineInInv,
-                        IsDeployableTripodPickup = hasTripodInInv,
-                        IsShellAmmoPickup = hasShellInInv,
-                        IsToolboxPickup = hasToolboxInInv,
-                        IsRecoverLifePickup = hasRecoverLifeInInv,
-                        TargetInventory = inv,
-                        TargetPosition = invPos
-                    };
                 }
-            }
 
-            bool hasPrimaryScavengeTarget =
-                result.TargetFloorItem != null ||
-                result.TargetRefillCrate != null ||
-                result.TargetInventory != null ||
-                result.TargetBuddyDonor != null ||
-                result.TargetNeedyAllyToFeed != null;
-            bool resultIsCriticalNonFallback =
-                foundAmmoSource ||
-                result.IsBuddyBandageRefill ||
-                (needBandage && result.NeedBandage && soldier.isBleeding) ||
-                result.IsAtWeaponPickup ||
-                result.IsMedicSyringePickup ||
-                result.IsRadioPackPickup;
-            if (dryFallbackHasCandidate &&
-                (!hasPrimaryScavengeTarget || !resultIsCriticalNonFallback) &&
-                ShouldAllowDryPrimaryFallbackWeaponPickup(needUrgentPrimary, hasUsableSmallArmsAmmo, foundAmmoSource, dryFallbackIsSameSide))
-            {
-                result = dryFallbackResult;
-            }
+                bool sameSideCorpse = owner == null ||
+                    (!string.IsNullOrEmpty(sEntry.OwnerFaction) && AiCore.AreSameSideFactions(ctx.MyFac, sEntry.OwnerFaction));
+                bool hasAmmoInInv = ctx.NeedAmmo && (HasCompatibleAmmoInInventory(soldier, inv) || (owner != null && sameSideCorpse));
+                bool hasBandageInInv = ctx.NeedBandage && inv.FindItemOfType<VirtualBandages>() != null;
 
-            result.ClaimedTargetPtr =
-                result.TargetFloorItem != null ? result.TargetFloorItem.Pointer :
-                result.TargetRefillCrate != null ? result.TargetRefillCrate.Pointer :
-                result.TargetInventory != null ? result.TargetInventory.Pointer :
-                result.TargetBuddyDonor != null ? result.TargetBuddyDonor.Pointer :
-                result.TargetNeedyAllyToFeed != null ? result.TargetNeedyAllyToFeed.Pointer :
-                IntPtr.Zero;
-            if (scH != null)
-                scH.Goap.Scavenge = result;
-            return result.TargetFloorItem != null ||
-                   result.TargetRefillCrate != null ||
-                   result.TargetInventory != null ||
-                   result.TargetBuddyDonor != null ||
-                   result.TargetNeedyAllyToFeed != null;
-            }
-            finally
-            {
-                HitchProfiler.End(HitchBucket.GoapScavenge, profScavStart);
+                if (ctx.CanPickUpNewWeapon && (ctx.NeedAtWeapon || ctx.WantAnyUpgrade) && isDeadBodyOrCrate)
+                {
+                    if (ctx.NeedAtWeapon)
+                    {
+                        VirtualItem atGren = inv.FindItemOfType<VirtualATGrenade>();
+                        if (atGren != null && !AiCore.IsPressureMineItem(atGren, out _))
+                        {
+                            float atScoreSq = dSq * 0.65f;
+                            if (atScoreSq < ctx.BestDistSq)
+                            {
+                                ctx.BestDistSq = atScoreSq;
+                                ctx.Result = new BotScavengeCache
+                                {
+                                    NextScanTime = now + 2.8f,
+                                    NeedAmmo = ctx.NeedAmmo,
+                                    NeedBandage = ctx.NeedBandage,
+                                    TargetInventory = inv,
+                                    TargetPosition = invPos,
+                                    IsAtWeaponPickup = true
+                                };
+                                continue;
+                            }
+                        }
+                    }
+
+                    // Scan all VirtualWeapons in inv.inventory.items (up to 32) so AT launchers & best full-auto SMGs/MGs win over bolt rifles!
+                    var invItems = inv.inventory != null ? inv.inventory.items : null;
+                    if (invItems != null)
+                    {
+                        int itemLim = Mathf.Min(invItems.Count, 32);
+                        VirtualItem matchedAtWep = null;
+                        VirtualItem matchedUpgWep = null;
+                        bool matchedUpgSameSide = sameSideCorpse;
+                        bool matchedUpgIsMg = false;
+                        float matchedUpgScoreSq = float.MaxValue;
+                        for (int k = 0; k < itemLim; k++)
+                        {
+                            VirtualItem candVi = invItems[k];
+                            if (candVi == null || candVi.TryCast<VirtualWeapon>() == null)
+                                continue;
+                            if (!TryGetVirtualWeaponArchetype(candVi, out CachedWeaponArchetype arch))
+                                continue;
+
+                            if (ctx.NeedAtWeapon && arch.IsAtWeapon)
+                            {
+                                matchedAtWep = candVi;
+                                break;
+                            }
+                            if (ctx.WantAnyUpgrade &&
+                                IsWeaponArchetypeValidUpgrade(
+                                    arch.IsPistol,
+                                    arch.IsAtWeapon,
+                                    arch.IsMg,
+                                    arch.IsScopedOrSniper,
+                                    arch.IsManualBoltOnly,
+                                    ctx.Pers,
+                                    ctx.NeedUrgentPrimary,
+                                    ctx.WantSquadMg,
+                                    ctx.WantRoleUpgrade))
+                            {
+                                bool candSameSide = sameSideCorpse || DoesSoldierHoldCompatibleAmmo(soldier, arch.CompatibleAmmo, arch.MagazineSocket);
+                                float candScoreSq = dSq * CombatAndSupportPolicy.ScoreScavengeWeaponDistanceMult(arch.IsFullAuto, arch.IsManualBoltOnly, arch.IsMg, candSameSide);
+                                if (matchedUpgWep == null || candScoreSq < matchedUpgScoreSq)
+                                {
+                                    matchedUpgWep = candVi;
+                                    matchedUpgSameSide = candSameSide;
+                                    matchedUpgIsMg = arch.IsMg;
+                                    matchedUpgScoreSq = candScoreSq;
+                                }
+                            }
+                        }
+
+                        if (matchedAtWep != null)
+                        {
+                            float atScoreSq = dSq * 0.65f;
+                            if (atScoreSq < ctx.BestDistSq)
+                            {
+                                ctx.BestDistSq = atScoreSq;
+                                ctx.Result = new BotScavengeCache
+                                {
+                                    NextScanTime = now + 2.8f,
+                                    NeedAmmo = ctx.NeedAmmo,
+                                    NeedBandage = ctx.NeedBandage,
+                                    TargetInventory = inv,
+                                    TargetInventoryAtWeapon = matchedAtWep,
+                                    TargetPosition = invPos,
+                                    IsAtWeaponPickup = true
+                                };
+                                continue;
+                            }
+                        }
+                        if (matchedUpgWep != null)
+                        {
+                            if (ctx.NeedUrgentPrimary)
+                            {
+                                if ((!ctx.HasUsableSmallArmsAmmo || matchedUpgSameSide) && matchedUpgScoreSq < ctx.BestDryFallbackScoreSq)
+                                {
+                                    ctx.BestDryFallbackScoreSq = matchedUpgScoreSq;
+                                    ctx.DryFallbackHasCandidate = true;
+                                    ctx.DryFallbackIsSameSide = matchedUpgSameSide;
+                                    ctx.DryFallbackResult = new BotScavengeCache
+                                    {
+                                        NextScanTime = now + 2.8f,
+                                        NeedAmmo = ctx.NeedAmmo,
+                                        NeedBandage = ctx.NeedBandage,
+                                        TargetInventory = inv,
+                                        TargetInventoryPrimaryWeapon = matchedUpgWep,
+                                        TargetPosition = invPos,
+                                        IsRoleWeaponUpgrade = true,
+                                        IsUrgentPrimaryPickup = true
+                                    };
+                                }
+                            }
+                            else if (!(hasAmmoInInv || hasBandageInInv) &&
+                                     !CombatAndSupportPolicy.ShouldBlockOptionalWeaponSwapForAmmoOrEnemyGear(ctx.NeedAmmo, ctx.HasUsableSmallArmsAmmo, isDryPrimaryFallback: false, matchedUpgSameSide) &&
+                                     matchedUpgScoreSq < ctx.BestDistSq)
+                            {
+                                ctx.BestDistSq = matchedUpgScoreSq;
+                                ctx.Result = new BotScavengeCache
+                                {
+                                    NextScanTime = now + 2.8f,
+                                    NeedAmmo = ctx.NeedAmmo,
+                                    NeedBandage = ctx.NeedBandage,
+                                    TargetInventory = inv,
+                                    TargetInventoryPrimaryWeapon = matchedUpgWep,
+                                    TargetPosition = invPos,
+                                    IsRoleWeaponUpgrade = true,
+                                    IsSquadMgInheritance = ctx.WantSquadMg && matchedUpgIsMg,
+                                    IsUrgentPrimaryPickup = false
+                                };
+                                continue;
+                            }
+                        }
+                    }
+                }
+
+                if (ctx.WantMedicSyringe &&
+                    isDeadBodyOrCrate &&
+                    !IsFriendlyPlayerWithinDistance(soldier, invPos, 25.0f) &&
+                    CanTransferFullMedicKit(soldier.inventory, inv, out _, out _, out _))
+                {
+                    float medScoreSq = dSq * 0.75f;
+                    if (medScoreSq < ctx.BestDistSq)
+                    {
+                        ctx.BestDistSq = medScoreSq;
+                        ctx.Result = new BotScavengeCache
+                        {
+                            NextScanTime = now + 2.8f,
+                            NeedAmmo = ctx.NeedAmmo,
+                            NeedBandage = ctx.NeedBandage,
+                            TargetInventory = inv,
+                            TargetPosition = invPos,
+                            IsMedicSyringePickup = true
+                        };
+                        continue;
+                    }
+                }
+
+                VirtualItem fgCand = ctx.WantFragGrenade ? inv.FindItemOfType<VirtualGrenade>() : null;
+                bool hasFragInInv = fgCand != null && !AiCore.IsPressureMineItem(fgCand, out _);
+                bool hasSmokeInInv = ctx.WantSmokeGrenade && inv.FindItemOfType<VirtualSmokeGrenade>() != null;
+
+                bool hasAtMineInInv = false;
+                if (ctx.WantAtMine)
+                {
+                    VirtualItem candMine = inv.FindItemOfType<VirtualATGrenade>();
+                    if (candMine != null && AiCore.IsPressureMineItem(candMine, out bool atMineFlag) && atMineFlag)
+                        hasAtMineInInv = true;
+                }
+                bool hasTripodInInv = ctx.WantDeployableTripod &&
+                                      isDeadBodyOrCrate &&
+                                      !IsFriendlyPlayerWithinDistance(soldier, invPos, 20.0f) &&
+                                      inv.FindItemOfType<VirtualDeployableVehicle>() != null;
+                bool hasShellInInv = ctx.WantShellAmmo && inv.FindItemOfType<VirtualShellAmmo>() != null;
+                bool hasToolboxInInv = ctx.WantToolbox &&
+                                       isDeadBodyOrCrate &&
+                                       !IsFriendlyPlayerWithinDistance(soldier, invPos, 22.0f) &&
+                                       inv.FindItemOfType<VirtualToolbox>() != null;
+                bool hasRecoverLifeInInv = ctx.WantRecoverLife &&
+                                           dSq <= 10.5f * 10.5f &&
+                                           !IsFriendlyPlayerWithinDistance(soldier, invPos, 16.0f) &&
+                                           inv.FindItemOfType<VirtualRecoverLife>() != null;
+
+                if (!hasAmmoInInv && !hasBandageInInv && !hasFragInInv && !hasSmokeInInv &&
+                    !hasAtMineInInv && !hasTripodInInv && !hasShellInInv && !hasToolboxInInv && !hasRecoverLifeInInv)
+                    continue;
+
+                if (hasAmmoInInv)
+                    ctx.FoundAmmoSource = true;
+
+                float consScoreSq = (hasAmmoInInv || hasBandageInInv) ? (dSq * 0.50f) : dSq;
+                if (consScoreSq >= ctx.BestDistSq)
+                    continue;
+
+                ctx.BestDistSq = consScoreSq;
+                ctx.Result = new BotScavengeCache
+                {
+                    NextScanTime = now + 2.8f,
+                    NeedAmmo = hasAmmoInInv,
+                    NeedBandage = hasBandageInInv,
+                    NeedFragGrenade = hasFragInInv,
+                    NeedSmokeGrenade = hasSmokeInInv,
+                    IsAtMinePickup = hasAtMineInInv,
+                    IsDeployableTripodPickup = hasTripodInInv,
+                    IsShellAmmoPickup = hasShellInInv,
+                    IsToolboxPickup = hasToolboxInInv,
+                    IsRecoverLifePickup = hasRecoverLifeInInv,
+                    TargetInventory = inv,
+                    TargetPosition = invPos
+                };
             }
         }
 

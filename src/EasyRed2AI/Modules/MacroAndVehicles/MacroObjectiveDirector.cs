@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using HarmonyLib;
 using UnityEngine;
+using EasyRed2HumanAI.Logic;
+
 
 namespace EasyRed2HumanAI
 {
@@ -128,8 +130,8 @@ namespace EasyRed2HumanAI
         }
 
         internal static readonly HqBattlePlanState[] _hqBattlePlans = new HqBattlePlanState[2];
-        private static readonly Vector3[] _directorFriendlyPos = new Vector3[48];
-        private static readonly Vector3[] _directorEnemyPos = new Vector3[48];
+        private static readonly PointXZ[] _directorFriendlyPos = new PointXZ[48];
+        private static readonly PointXZ[] _directorEnemyPos = new PointXZ[48];
 
         private static BattleData _currentDirectorBattleData;
         private static string _sortThreatFaction;
@@ -146,91 +148,6 @@ namespace EasyRed2HumanAI
             return dA.CompareTo(dB);
         }
 
-        internal static float ComputeDefenderFrontlineExposureScore(
-            float distToEnemyFrontSq,
-            float closestEnemySq,
-            float captureUrgency,
-            float defenderFrontlineBias)
-        {
-            float frontBias = Mathf.Clamp(defenderFrontlineBias, 0.5f, 2.0f);
-            float weightedFrontSq = distToEnemyFrontSq / frontBias;
-            float score = Mathf.Min(weightedFrontSq, closestEnemySq * 1.15f);
-            if (captureUrgency > 0.05f)
-            {
-                float clampU = Mathf.Clamp01(captureUrgency);
-                float capVirtualDistSq = Mathf.Lerp(45.0f * 45.0f, 6.0f * 6.0f, clampU);
-                score = Mathf.Min(score * Mathf.Lerp(0.30f, 0.05f, clampU), capVirtualDistSq);
-            }
-            return score;
-        }
-
-        internal static bool EvaluateDefensiveLineBreach(
-            float lineMidX,
-            float lineMidZ,
-            float faceDirX,
-            float faceDirZ,
-            float halfWidth,
-            float enemyX,
-            float enemyZ,
-            bool anchorObjectiveLost,
-            float maxAnchorCapDrain)
-        {
-            if (anchorObjectiveLost || maxAnchorCapDrain >= 0.55f)
-                return true;
-
-            float faceLenSq = faceDirX * faceDirX + faceDirZ * faceDirZ;
-            if (faceLenSq < 0.01f)
-                return false;
-
-            float inv = 1.0f / Mathf.Sqrt(faceLenSq);
-            float fx = faceDirX * inv;
-            float fz = faceDirZ * inv;
-            float dx = enemyX - lineMidX;
-            float dz = enemyZ - lineMidZ;
-            float signedFwd = dx * fx + dz * fz;
-            if (signedFwd > -18.0f)
-                return false;
-
-            float latAbs = Mathf.Abs(dx * (-fz) + dz * fx);
-            return latAbs <= Mathf.Max(45.0f, halfWidth) + 25.0f;
-        }
-
-        internal static bool IsPointNearOrPastFrontLine(
-            float lineX0,
-            float lineZ0,
-            float lineX1,
-            float lineZ1,
-            float towardEnemyDirX,
-            float towardEnemyDirZ,
-            float px,
-            float pz,
-            float alertBandMeters)
-        {
-            float sx = lineX1 - lineX0;
-            float sz = lineZ1 - lineZ0;
-            float segLenSq = sx * sx + sz * sz;
-            float dirLenSq = towardEnemyDirX * towardEnemyDirX + towardEnemyDirZ * towardEnemyDirZ;
-            if (segLenSq < 25.0f || dirLenSq < 0.01f)
-                return false;
-
-            float dirInv = 1.0f / Mathf.Sqrt(dirLenSq);
-            float nx = towardEnemyDirX * dirInv;
-            float nz = towardEnemyDirZ * dirInv;
-            float midX = (lineX0 + lineX1) * 0.5f;
-            float midZ = (lineZ0 + lineZ1) * 0.5f;
-            float dx = px - midX;
-            float dz = pz - midZ;
-            float signedTowardEnemy = dx * nx + dz * nz;
-            if (signedTowardEnemy < -Mathf.Max(5.0f, alertBandMeters))
-                return false;
-
-            float segInv = 1.0f / Mathf.Sqrt(segLenSq);
-            float tx = sx * segInv;
-            float tz = sz * segInv;
-            float latDist = Mathf.Abs(dx * tx + dz * tz);
-            return latDist <= (Mathf.Sqrt(segLenSq) * 0.5f + 45.0f);
-        }
-
         internal static bool TryGetActiveFrontlineWatchForSoldier(string faction, Vector3 obsPos, out Vector3 watchDir)
         {
             watchDir = Vector3.zero;
@@ -242,7 +159,7 @@ namespace EasyRed2HumanAI
             if (!plan.HasActiveFrontLine)
                 return false;
 
-            if (!IsPointNearOrPastFrontLine(
+            if (!CommandAndHqPolicy.IsPointNearOrPastFrontLine(
                 plan.FrontX0,
                 plan.FrontZ0,
                 plan.FrontX1,
@@ -669,7 +586,7 @@ namespace EasyRed2HumanAI
                 if (sq != null && sq.Leader != null && sq.Leader.transform != null)
                 {
                     Vector3 p = sq.Leader.transform.position;
-                    _directorFriendlyPos[fN++] = new Vector3(p.x, 0f, p.z);
+                    _directorFriendlyPos[fN++] = new PointXZ(p.x, p.z);
                 }
             }
 
@@ -679,12 +596,12 @@ namespace EasyRed2HumanAI
                 var kv = allEnemyLeaderPositions[i];
                 if (!AiCore.AreSameSideFactions(faction, kv.Key))
                 {
-                    _directorEnemyPos[eN++] = new Vector3(kv.Value.x, 0f, kv.Value.z);
+                    _directorEnemyPos[eN++] = new PointXZ(kv.Value.x, kv.Value.z);
                 }
             }
 
             if (fN > 0 && eN > 0 &&
-                TryComputeFrontLineSeam(
+                CommandAndHqPolicy.TryComputeFrontLineSeam(
                     _directorFriendlyPos,
                     fN,
                     _directorEnemyPos,
@@ -760,12 +677,12 @@ namespace EasyRed2HumanAI
                     (plan.DefLineX1 - plan.DefLineX0) * (plan.DefLineX1 - plan.DefLineX0) +
                     (plan.DefLineZ1 - plan.DefLineZ0) * (plan.DefLineZ1 - plan.DefLineZ0));
 
-                bool breached = EvaluateDefensiveLineBreach(midX, midZ, plan.DefFaceDirX, plan.DefFaceDirZ, halfW, 0f, 0f, lostAnchor0 || lostAnchor1, maxDrain);
+                bool breached = CommandAndHqPolicy.EvaluateDefensiveLineBreach(midX, midZ, plan.DefFaceDirX, plan.DefFaceDirZ, halfW, 0f, 0f, lostAnchor0 || lostAnchor1, maxDrain);
                 if (!breached && eN > 0)
                 {
                     for (int e = 0; e < eN; e++)
                     {
-                        if (EvaluateDefensiveLineBreach(midX, midZ, plan.DefFaceDirX, plan.DefFaceDirZ, halfW, _directorEnemyPos[e].x, _directorEnemyPos[e].z, false, 0f))
+                        if (CommandAndHqPolicy.EvaluateDefensiveLineBreach(midX, midZ, plan.DefFaceDirX, plan.DefFaceDirZ, halfW, _directorEnemyPos[e].X, _directorEnemyPos[e].Z, false, 0f))
                         {
                             breached = true;
                             break;
@@ -1166,138 +1083,6 @@ namespace EasyRed2HumanAI
             catch { }
         }
 
-        internal enum CoordinatedCounterattackAction : byte
-        {
-            DirectPush = 0,
-            StageForReinforcements = 1,
-            ReleaseLaunch = 2
-        }
-
-        internal static CoordinatedCounterattackAction EvaluateCoordinatedCounterattackStaging(
-            bool objectiveKnownDefended,
-            bool hasInboundReinforcementEnRoute,
-            float distToObjective,
-            float reinforcementGapMeters,
-            bool isAlreadyStaging,
-            float now,
-            float stageUntil,
-            bool urgentOrOvertime)
-        {
-            if (urgentOrOvertime)
-                return isAlreadyStaging ? CoordinatedCounterattackAction.ReleaseLaunch : CoordinatedCounterattackAction.DirectPush;
-
-            if (isAlreadyStaging)
-            {
-                if (!objectiveKnownDefended ||
-                    now >= stageUntil ||
-                    !hasInboundReinforcementEnRoute ||
-                    reinforcementGapMeters <= 45.0f ||
-                    distToObjective <= 55.0f)
-                {
-                    return CoordinatedCounterattackAction.ReleaseLaunch;
-                }
-                return CoordinatedCounterattackAction.StageForReinforcements;
-            }
-
-            if (!objectiveKnownDefended)
-                return CoordinatedCounterattackAction.DirectPush;
-
-            if (hasInboundReinforcementEnRoute &&
-                distToObjective >= 68.0f &&
-                distToObjective <= 135.0f &&
-                reinforcementGapMeters > 45.0f &&
-                reinforcementGapMeters <= 170.0f)
-            {
-                return CoordinatedCounterattackAction.StageForReinforcements;
-            }
-
-            return CoordinatedCounterattackAction.DirectPush;
-        }
-
-        internal static bool ShouldReleaseStaleSectorCoverLocks(
-            bool taskChanged,
-            bool hasHumanPlayerInSquad,
-            bool explicitReleaseRequested)
-        {
-            return !hasHumanPlayerInSquad && (taskChanged || explicitReleaseRequested);
-        }
-
-        internal static bool EvaluateStagedCounterattackReassessment(
-            bool isConnectedToRadioNet,
-            bool supportStillAssignedToTarget,
-            int supportAliveCount,
-            int supportInitialAlive,
-            bool supportRecalledToGarrison,
-            float now,
-            float stageUntil)
-        {
-            if (now >= stageUntil)
-                return true;
-            if (!isConnectedToRadioNet)
-                return false;
-            if (!supportStillAssignedToTarget || supportRecalledToGarrison)
-                return true;
-            if (supportAliveCount <= 2)
-                return true;
-            if (supportInitialAlive >= 4 && supportAliveCount * 2 <= supportInitialAlive)
-                return true;
-            return false;
-        }
-
-        internal static bool ShouldKeepLastTwoSquadsRoleSticky(
-            int eligibleSquadCount,
-            bool candAlreadyGarrisoningTarget,
-            float currentGarrisonDistSq,
-            float challengerDistSq)
-        {
-            if (eligibleSquadCount > 2 || !candAlreadyGarrisoningTarget)
-                return false;
-            return !(challengerDistSq < 18.0f * 18.0f && currentGarrisonDistSq > 110.0f * 110.0f);
-        }
-
-        internal static bool IsTaskPtrRetiredFromPhase(
-            IntPtr taskPtr,
-            IntPtr[] activeTaskPtrs,
-            int activeCount)
-        {
-            if (taskPtr == IntPtr.Zero || activeTaskPtrs == null || activeCount <= 0)
-                return true;
-            for (int i = 0; i < activeCount; i++)
-            {
-                if (activeTaskPtrs[i] == taskPtr)
-                    return false;
-            }
-            return true;
-        }
-
-        internal static bool IsSquadUnavailableForHqReinforcement(
-            bool fullySpawned,
-            bool anyMemberInTransportOrTransition,
-            bool leaderCannotGiveOrdersOrMove,
-            bool hasScriptedHoldFire,
-            bool isPlayerSquad,
-            bool isVehicleCrew)
-        {
-            return !fullySpawned ||
-                   anyMemberInTransportOrTransition ||
-                   leaderCannotGiveOrdersOrMove ||
-                   hasScriptedHoldFire ||
-                   isPlayerSquad ||
-                   isVehicleCrew;
-        }
-
-        internal static bool ShouldUseAllLostRallyFocus(
-            int heldObjectivesCount,
-            int unheldObjectivesCount,
-            int eligibleAiSquadCount,
-            bool enabled)
-        {
-            return enabled &&
-                   heldObjectivesCount == 0 &&
-                   unheldObjectivesCount >= 2 &&
-                   eligibleAiSquadCount >= 2;
-        }
-
         private static bool IsObjectiveKnownDefendedByIntel(
             MissionObjective obj,
             string faction,
@@ -1401,7 +1186,7 @@ namespace EasyRed2HumanAI
                 h.Stance.CoverSettledUntil = 0f;
                 h.Stance.LocalCoverProtectedUntil = 0f;
                 h.Stance.SettledCoverPtr = IntPtr.Zero;
-                AiCore.ReleaseCoverReservation(u.Pointer);
+                CoverAndStancePolicy.CoverReservations.ReleaseForSoldier(u.Pointer);
                 if (u.HasDestinationAssigned &&
                     (dk == AiCore.CachedDestKind.CombatCover || dk == AiCore.CachedDestKind.DestinationWithoutCover) &&
                     !_assignedEmplacementVehicle.ContainsKey(u.Pointer))
@@ -1455,7 +1240,7 @@ namespace EasyRed2HumanAI
                 }
             }
 
-            return IsSquadUnavailableForHqReinforcement(
+            return CommandAndHqPolicy.IsSquadUnavailableForHqReinforcement(
                 fullySpawned: sq.fullySpawned,
                 anyMemberInTransportOrTransition: anyInVehicleOrTrans,
                 leaderCannotGiveOrdersOrMove: leaderCantCommand,
@@ -1650,7 +1435,7 @@ namespace EasyRed2HumanAI
                 bool objDefended = IsObjectiveKnownDefendedByIntel(targetObj, faction, now);
                 bool urgent = capUrg >= 0.30f || lowTickets;
 
-                CoordinatedCounterattackAction action = EvaluateCoordinatedCounterattackStaging(
+                CoordinatedCounterattackAction action = CommandAndHqPolicy.EvaluateCoordinatedCounterattackStaging(
                     objDefended,
                     hasInbound,
                     distToObj,
@@ -1678,7 +1463,7 @@ namespace EasyRed2HumanAI
                         }
                     }
 
-                    if (EvaluateStagedCounterattackReassessment(
+                    if (CommandAndHqPolicy.EvaluateStagedCounterattackReassessment(
                         isConnectedToRadioNet: IsSquadConnectedToRadioNet(sq),
                         supportStillAssignedToTarget: supStillAssigned,
                         supportAliveCount: supAliveNow,
@@ -1806,7 +1591,7 @@ namespace EasyRed2HumanAI
                     _reusableRetiredGarrisonKeys.Clear();
                     foreach (var kv in _garrisonAssignedObjectiveBySquad)
                     {
-                        if (IsTaskPtrRetiredFromPhase(kv.Value, _reusableActiveTaskArray, _reusableActiveTaskCount))
+                        if (CommandAndHqPolicy.IsTaskPtrRetiredFromPhase(kv.Value, _reusableActiveTaskArray, _reusableActiveTaskCount))
                             _reusableRetiredGarrisonKeys.Add(kv.Key);
                     }
                     for (int k = 0; k < _reusableRetiredGarrisonKeys.Count; k++)
@@ -1816,7 +1601,7 @@ namespace EasyRed2HumanAI
 
                 for (int pIdx = _pendingMacroSquadOrders.Count - 1; pIdx >= 0; pIdx--)
                 {
-                    if (IsTaskPtrRetiredFromPhase(_pendingMacroSquadOrders[pIdx].ExpectedTaskPtr, _reusableActiveTaskArray, _reusableActiveTaskCount))
+                    if (CommandAndHqPolicy.IsTaskPtrRetiredFromPhase(_pendingMacroSquadOrders[pIdx].ExpectedTaskPtr, _reusableActiveTaskArray, _reusableActiveTaskCount))
                         _pendingMacroSquadOrders.RemoveAt(pIdx);
                 }
 
@@ -1831,7 +1616,7 @@ namespace EasyRed2HumanAI
                     {
                         bool modSb = false;
                         if (sbPhase.IsStagingCounterattack &&
-                            IsTaskPtrRetiredFromPhase(sbPhase.CounterattackTargetTaskPtr, _reusableActiveTaskArray, _reusableActiveTaskCount))
+                            CommandAndHqPolicy.IsTaskPtrRetiredFromPhase(sbPhase.CounterattackTargetTaskPtr, _reusableActiveTaskArray, _reusableActiveTaskCount))
                         {
                             sbPhase.IsStagingCounterattack = false;
                             sbPhase.CounterattackStageUntil = 0f;
@@ -1841,7 +1626,7 @@ namespace EasyRed2HumanAI
                             modSb = true;
                         }
                         if (sbPhase.HasPersistentFlankCorridor &&
-                            IsTaskPtrRetiredFromPhase(sbPhase.FlankCorridorTaskPtr, _reusableActiveTaskArray, _reusableActiveTaskCount))
+                            CommandAndHqPolicy.IsTaskPtrRetiredFromPhase(sbPhase.FlankCorridorTaskPtr, _reusableActiveTaskArray, _reusableActiveTaskCount))
                         {
                             sbPhase.HasPersistentFlankCorridor = false;
                             sbPhase.FlankCorridorInterruptedByContact = false;
@@ -1854,7 +1639,7 @@ namespace EasyRed2HumanAI
 
                     if (ss.Ref.currentTask != null &&
                         ss.Ref.currentTask.Pointer != IntPtr.Zero &&
-                        IsTaskPtrRetiredFromPhase(ss.Ref.currentTask.Pointer, _reusableActiveTaskArray, _reusableActiveTaskCount) &&
+                        CommandAndHqPolicy.IsTaskPtrRetiredFromPhase(ss.Ref.currentTask.Pointer, _reusableActiveTaskArray, _reusableActiveTaskCount) &&
                         IsSquadConnectedToRadioNet(ss.Ref))
                     {
                         _squadTaskCommittedUntil.Remove(ss.Ptr);
@@ -2075,7 +1860,7 @@ namespace EasyRed2HumanAI
                             if (eligibleSquads.Count == 2 &&
                                 incumbentGarrisonSq != null &&
                                 cand.Pointer != incumbentGarrisonSq.Pointer &&
-                                ShouldKeepLastTwoSquadsRoleSticky(eligibleSquads.Count, true, incumbentDistSq, minChallengerDistSq))
+                                CommandAndHqPolicy.ShouldKeepLastTwoSquadsRoleSticky(eligibleSquads.Count, true, incumbentDistSq, minChallengerDistSq))
                             {
                                 continue;
                             }
@@ -2357,7 +2142,7 @@ namespace EasyRed2HumanAI
                     }
 
                     bool allLostRally = singleNonAttractHeld == null &&
-                                        ShouldUseAllLostRallyFocus(heldObjectives.Count, unheldObjectives.Count, eligibleSquads.Count, coordEnabled) &&
+                                        CommandAndHqPolicy.ShouldUseAllLostRallyFocus(heldObjectives.Count, unheldObjectives.Count, eligibleSquads.Count, coordEnabled) &&
                                         (isDefenderFaction || !allUnheldNeutral);
                     MissionObjective rallyObj = allLostRally
                         ? PickReachableRallyObjectiveForFaction(faction, bd, unheldObjectives, eligibleSquads, now)
@@ -2838,7 +2623,7 @@ namespace EasyRed2HumanAI
             if (isGarrisonHold && task != null && task.Pointer != IntPtr.Zero)
             {
                 // Native Squad.Leader_OrderAttackCurrentTask (0x180806F70) checks BattleData.IsDefenderFaction, which
-                // returns FALSE for the invader-slot team on Dynamic Conquest even on their own held flags—rolling
+                // returns FALSE for the invader-slot team on Dynamic Conquest even on their own held flagsâ€”rolling
                 // 68% AttackFromSide wide arcs and 20-40% SetHoldFireOrder(true)! Issue explicit HoldArea + fire-at-will.
                 if (sq.HoldFire)
                 {
@@ -2972,11 +2757,6 @@ namespace EasyRed2HumanAI
             }
         }
 
-        internal static bool ShouldAllowMacroTaskAssignment(bool isSquadRetreating)
-        {
-            return !isSquadRetreating;
-        }
-
         private static void AssignAiSquadMacroTask(
             Squad sq,
             MissionObjective obj,
@@ -2988,12 +2768,12 @@ namespace EasyRed2HumanAI
             if (sq == null || obj == null || obj.missionTask == null)
                 return;
 
-            if (!ShouldAllowMacroTaskAssignment(IsSquadOnRetreatTask(sq) || IsSquadActivelyRetreating(sq.Pointer, now)))
+            if (!CommandAndHqPolicy.ShouldAllowMacroTaskAssignment(IsSquadOnRetreatTask(sq) || IsSquadActivelyRetreating(sq.Pointer, now)))
                 return;
 
             IntPtr newTaskPtr = obj.missionTask.Pointer;
             bool changed = sq.currentTask == null || sq.currentTask.Pointer != newTaskPtr;
-            bool shouldReleaseCovers = ShouldReleaseStaleSectorCoverLocks(
+            bool shouldReleaseCovers = CommandAndHqPolicy.ShouldReleaseStaleSectorCoverLocks(
                 changed,
                 AiCore.HasAnyHumanPlayerInSquad(sq),
                 releaseStaleCovers);
@@ -3086,65 +2866,6 @@ namespace EasyRed2HumanAI
                         minInterval: 10.0f);
                 }
             }
-        }
-
-        internal enum PendingHqOrderKind
-        {
-            None = 0,
-            ObjectiveTask = 1,
-            TacticalFlank = 2
-        }
-
-        internal enum PlayerHqOrderPostDecision
-        {
-            AllowNew = 0,
-            RefreshSameTarget = 1,
-            SuppressCooldown = 2,
-            SuppressActiveOrder = 3,
-            SuppressCommitted = 4
-        }
-
-        internal static PlayerHqOrderPostDecision EvaluatePlayerHqOrderPostGate(
-            float now,
-            bool hasActivePending,
-            PendingHqOrderKind activeKind,
-            bool activeIsUrgentDefend,
-            bool sameTarget,
-            PendingHqOrderKind incomingKind,
-            bool isUrgentDefend,
-            float nextNormalAllowedTime,
-            float nextUrgentAllowedTime,
-            float taskCommittedUntil)
-        {
-            if (hasActivePending && activeKind == incomingKind && sameTarget)
-                return PlayerHqOrderPostDecision.RefreshSameTarget;
-
-            if (hasActivePending)
-            {
-                if (isUrgentDefend &&
-                    incomingKind == PendingHqOrderKind.ObjectiveTask &&
-                    !activeIsUrgentDefend &&
-                    now >= nextUrgentAllowedTime)
-                {
-                    return PlayerHqOrderPostDecision.AllowNew;
-                }
-                return PlayerHqOrderPostDecision.SuppressActiveOrder;
-            }
-
-            if (isUrgentDefend)
-            {
-                return now < nextUrgentAllowedTime
-                    ? PlayerHqOrderPostDecision.SuppressCooldown
-                    : PlayerHqOrderPostDecision.AllowNew;
-            }
-
-            if (now < nextNormalAllowedTime)
-                return PlayerHqOrderPostDecision.SuppressCooldown;
-
-            if (now < taskCommittedUntil)
-                return PlayerHqOrderPostDecision.SuppressCommitted;
-
-            return PlayerHqOrderPostDecision.AllowNew;
         }
 
         internal struct PlayerPendingHqOrderState
@@ -3332,7 +3053,7 @@ namespace EasyRed2HumanAI
                 committedUntil = sqCommittedUntil;
             }
 
-            PlayerHqOrderPostDecision gate = EvaluatePlayerHqOrderPostGate(
+            PlayerHqOrderPostDecision gate = CommandAndHqPolicy.EvaluatePlayerHqOrderPostGate(
                 now,
                 hasActivePending,
                 existing.Kind,
@@ -3508,7 +3229,7 @@ namespace EasyRed2HumanAI
                     RefreshSquadHeaderLabel();
                 }
 
-                AiCore.ShowPlayerOrderOrRadioNotification($"HQ Radio: Copy — {state.ShortActionLabel} (squad ordered)");
+                AiCore.ShowPlayerOrderOrRadioNotification($"HQ Radio: Copy â€” {state.ShortActionLabel} (squad ordered)");
             }
             catch { }
         }
@@ -3538,7 +3259,7 @@ namespace EasyRed2HumanAI
 
             try
             {
-                AiCore.ShowPlayerOrderOrRadioNotification("HQ Radio: Balked HQ order — holding current initiative (reassigning net)");
+                AiCore.ShowPlayerOrderOrRadioNotification("HQ Radio: Balked HQ order â€” holding current initiative (reassigning net)");
             }
             catch { }
         }
@@ -4566,10 +4287,10 @@ namespace EasyRed2HumanAI
             if (_hasSortEnemyFrontRef)
             {
                 float distFrontSq = (obj.GetTaskPosition() - _sortEnemyFrontRef).sqrMagnitude;
-                return ComputeDefenderFrontlineExposureScore(distFrontSq, bestSq, captureUrgency, _sortFrontlineBias);
+                return CommandAndHqPolicy.ComputeDefenderFrontlineExposureScore(distFrontSq, bestSq, captureUrgency, _sortFrontlineBias);
             }
 
-            return ComputeDefenderFrontlineExposureScore(bestSq, bestSq, captureUrgency, 1.0f);
+            return CommandAndHqPolicy.ComputeDefenderFrontlineExposureScore(bestSq, bestSq, captureUrgency, 1.0f);
         }
 
         private static float GetClosestEnemyDistanceSqToPoint(

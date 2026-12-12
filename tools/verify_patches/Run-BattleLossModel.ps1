@@ -35,24 +35,11 @@ if ([string]::IsNullOrWhiteSpace($GameDir) -or -not (Test-Path $GameDir)) {
     }
 }
 
-function Slice-LinesBetween {
-    param([string[]]$Lines, [string]$StartPattern, [string]$EndPattern, [int]$ExtraAfterEnd = 0)
-    $startIdx = -1
-    for ($i = 0; $i -lt $Lines.Length; $i++) {
-        if ($Lines[$i] -match $StartPattern) { $startIdx = $i; break }
-    }
-    if ($startIdx -lt 0) { throw "Start pattern not found: $StartPattern" }
-    $endIdx = -1
-    for ($i = $startIdx; $i -lt $Lines.Length; $i++) {
-        if ($Lines[$i] -match $EndPattern) { $endIdx = $i + $ExtraAfterEnd; break }
-    }
-    if ($endIdx -lt 0) { throw "End pattern not found: $EndPattern" }
-    return ($Lines[$startIdx..$endIdx] -join "`n")
-}
+. (Join-Path $PSScriptRoot 'TestHelpers.ps1')
 
 $aiLines = Get-Content $aiFile
-$aiMissionOv = Slice-LinesBetween $aiLines '^\s*public struct MissionAiOverrides' 'public static MissionAiOverrides ActiveMissionOverrides' 0
 $goapLines = Get-Content $goapFile
+$logicFiles = Get-ChildItem -Path (Join-Path $workspace "src\EasyRed2AI\Logic") -Filter "*.cs" -Recurse | Select-Object -ExpandProperty FullName
 $partA = Slice-LinesBetween $goapLines '^\s*internal enum SquadNetDirective' 'public Vector3 MoveOverrideDest;' 1
 $partB = Slice-LinesBetween $goapLines '^\s*internal struct BotMicroVariance' '_factionProfileCache\[faction\] = p;' 2
 
@@ -76,11 +63,12 @@ using System.Collections.Generic;
 
 namespace EasyRed2HumanAI
 {
+    using EasyRed2HumanAI.Logic;
     using UnityEngine;
 
     public static partial class AiCore
     {
-$aiMissionOv
+        public static MissionAiOverrides ActiveMissionOverrides { get; set; } = MissionAiOverrides.Default;
 $wqSnapProbe
     }
 
@@ -127,7 +115,7 @@ try {
         "/r:$dotnetDir\System.Threading.Tasks.Parallel.dll" `
         "/r:$dotnetDir\netstandard.dll" `
         "/out:$tmpDll" `
-        $coreFile $tmpSlice $emergentFile
+        $coreFile $tmpSlice $emergentFile $logicFiles
     if ($LASTEXITCODE -ne 0) { throw "Failed to compile BattleLossModel.dll" }
 
     $runArgs = @("exec", "--runtimeconfig", $cscRuntimeConfig, $tmpDll, "--seeds", $Seeds.ToString(), "--engine", $Engine)

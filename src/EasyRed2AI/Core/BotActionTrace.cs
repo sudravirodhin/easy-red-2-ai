@@ -6,6 +6,8 @@ using System.Text;
 using System.Threading;
 using BepInEx;
 using UnityEngine;
+using EasyRed2HumanAI.Logic;
+
 
 namespace EasyRed2HumanAI
 {

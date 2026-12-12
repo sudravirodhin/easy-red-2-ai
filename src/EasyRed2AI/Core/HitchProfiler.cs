@@ -6,6 +6,8 @@ using HarmonyLib;
 using Il2CppInterop.Runtime;
 using UnityEngine;
 using UnityEngine.Profiling;
+using EasyRed2HumanAI.Logic;
+
 
 namespace EasyRed2HumanAI
 {
@@ -336,7 +338,7 @@ namespace EasyRed2HumanAI
                     _hudModEnabled = curOn;
                     _hudAvgModMs = 0.0;
                     ResetHudOverlayWindowState(
-                        curOn ? $"[BATTLE HARDENED v{Plugin.PluginVersion}]  Sampling performance..." : "[VANILLA AI — F8 OFF]  Sampling performance...",
+                        curOn ? $"[BATTLE HARDENED v{Plugin.PluginVersion}]  Sampling performance..." : "[VANILLA AI â€” F8 OFF]  Sampling performance...",
                         "Waiting for active gameplay frame...",
                         0f);
                 }
@@ -578,7 +580,7 @@ namespace EasyRed2HumanAI
             if (_perfOverlayActive)
             {
                 ResetHudOverlayWindowState(
-                    curOn ? $"[BATTLE HARDENED v{Plugin.PluginVersion}]  Switching mode..." : "[VANILLA AI — F8 OFF]  Switching mode...",
+                    curOn ? $"[BATTLE HARDENED v{Plugin.PluginVersion}]  Switching mode..." : "[VANILLA AI â€” F8 OFF]  Switching mode...",
                     "Measuring live frame time & Mod CPU...",
                     now + 0.5f);
             }
@@ -685,7 +687,7 @@ namespace EasyRed2HumanAI
                 _hudModEnabled = curOn;
                 _hudAvgModMs = 0.0;
                 ResetHudOverlayWindowState(
-                    curOn ? $"[BATTLE HARDENED v{Plugin.PluginVersion}]  Loading scene..." : "[VANILLA AI — F8 OFF]  Loading scene...",
+                    curOn ? $"[BATTLE HARDENED v{Plugin.PluginVersion}]  Loading scene..." : "[VANILLA AI â€” F8 OFF]  Loading scene...",
                     "Waiting for active gameplay frame...",
                     0f);
             }
@@ -910,7 +912,7 @@ namespace EasyRed2HumanAI
                               dtMs > 0.05f &&
                               dtMs < 500.0f;
             bool pastToggleSettle = unscaledNow >= _ignoreBenchUntilUnscaledTime;
-            float focusedHitchThresholdMs = AiCore.ComputeRelativeSpikeThreshold(AiCore.BaselineFrameDt, HitchThresholdMs * 0.001f, 1.45f) * 1000f;
+            float focusedHitchThresholdMs = CommandAndHqPolicy.ComputeRelativeSpikeThreshold(AiCore.BaselineFrameDt, HitchThresholdMs * 0.001f, 1.45f) * 1000f;
 
             if (_perfOverlayActive && inGameplay && _bmWasFocused && pastToggleSettle)
             {
@@ -935,7 +937,7 @@ namespace EasyRed2HumanAI
                     if (_bmModEnabled)
                         _hudSb.Append("[BATTLE HARDENED v").Append(Plugin.PluginVersion).Append("]  ");
                     else
-                        _hudSb.Append("[VANILLA AI — F8 OFF]  ");
+                        _hudSb.Append("[VANILLA AI â€” F8 OFF]  ");
 
                     _hudSb.Append(fps.ToString("F0")).Append(" FPS (")
                           .Append(avgDt.ToString("F1")).Append("ms | Max ")
@@ -954,7 +956,7 @@ namespace EasyRed2HumanAI
                     else
                     {
                         _hudSb.Append("Mod CPU: ").Append(avgModMs.ToString("F2"))
-                              .Append("ms/f (Bypassed — Press F8 to A/B Compare)  |  Bots:").Append(AiCore.WorldSoldierCount);
+                              .Append("ms/f (Bypassed â€” Press F8 to A/B Compare)  |  Bots:").Append(AiCore.WorldSoldierCount);
                     }
                     _hudLine2 = _hudSb.ToString();
                     _hudModEnabled = _bmModEnabled;

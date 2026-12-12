@@ -145,5 +145,80 @@ namespace EasyRed2HumanAI.Logic
             // Only abandon a helpless/out-of-ammo/weaponless vehicle if it also cannot move.
             return !canDrive || (hasWeaponSystem && !hasUsableAmmo);
         }
+
+        /// <summary>
+        /// Selects left or right broadside perpendicular to threat direction, choosing whichever side lies closer
+        /// to current hull forward so rear/side-mounted autocannons clear front cab dead zones without spinning.
+        /// </summary>
+        public static bool ComputeBroadsideFlankHeading(
+            float threatDirX,
+            float threatDirZ,
+            float hullFwdX,
+            float hullFwdZ,
+            out float flankDirX,
+            out float flankDirZ)
+        {
+            float sq = threatDirX * threatDirX + threatDirZ * threatDirZ;
+            if (sq <= 1e-4f)
+            {
+                flankDirX = 0f;
+                flankDirZ = 0f;
+                return false;
+            }
+
+            float invLen = 1f / (float)Math.Sqrt(sq);
+            float tx = threatDirX * invLen;
+            float tz = threatDirZ * invLen;
+
+            float leftX = -tz;
+            float leftZ = tx;
+            float rightX = tz;
+            float rightZ = -tx;
+            float dotLeft = leftX * hullFwdX + leftZ * hullFwdZ;
+            float dotRight = rightX * hullFwdX + rightZ * hullFwdZ;
+
+            if (dotLeft >= dotRight)
+            {
+                flankDirX = leftX;
+                flankDirZ = leftZ;
+            }
+            else
+            {
+                flankDirX = rightX;
+                flankDirZ = rightZ;
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// Determines whether a vehicle with a forward turret dead zone should hold a broadside flank angle
+        /// (<c>28°</c> yaw limit) instead of pointing directly into the threat.
+        /// </summary>
+        public static bool EvaluateBroadsideFlankHullFacing(
+            bool hasForwardDeadZone,
+            bool isIndirectArty,
+            bool isReversing,
+            bool isUnstucking,
+            bool isSeekingRepair,
+            bool isStoppedOrEngaging,
+            bool hasGroundThreatDir,
+            out int desiredMaxYAngle)
+        {
+            if (hasForwardDeadZone &&
+                !isIndirectArty &&
+                !isReversing &&
+                !isUnstucking &&
+                !isSeekingRepair &&
+                isStoppedOrEngaging &&
+                hasGroundThreatDir)
+            {
+                desiredMaxYAngle = 28;
+                return true;
+            }
+
+            desiredMaxYAngle = 90;
+            return false;
+        }
     }
 }

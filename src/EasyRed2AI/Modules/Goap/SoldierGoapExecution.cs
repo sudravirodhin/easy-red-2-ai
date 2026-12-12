@@ -1,7 +1,9 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using HarmonyLib;
 using UnityEngine;
+using EasyRed2HumanAI.Logic;
+
 
 namespace EasyRed2HumanAI
 {
@@ -591,7 +593,7 @@ namespace EasyRed2HumanAI
                     stuckH.Goap.FootStuck = st;
 
                 soldier.SetGunTriggerPressed(false);
-                soldier.SurrenderSynched();
+                VeteranAndTacticsPatches.InvokeInternalBypassSurrender(soldier);
                 StuckSurrendersCount++;
                 float toEndDist = AiCore.Sqrt(toEndFlatSq);
                 BotActionTrace.RecordEvent(soldier, BotTraceEventKind.Surrender, "stuck_trapped", toEndDist, roomTrapAge);
@@ -1331,7 +1333,7 @@ namespace EasyRed2HumanAI
             if (board.FlankLeftCover != null &&
                 AiCore.IsCombatCoverIntact(board.FlankLeftCover) &&
                 !board.FlankLeftCover.IsCoverOccupied(myFac) &&
-                !AiCore.IsCombatCoverReservedByOther(board.FlankLeftCover.Pointer, ptr, now) &&
+                !CoverAndStancePolicy.CoverReservations.IsReservedByOther(board.FlankLeftCover.Pointer, ptr, now) &&
                 (board.FlankerLeftPtr == IntPtr.Zero || board.FlankerLeftPtr == ptr) &&
                 (unreachable == null || !unreachable.Contains(board.FlankLeftCover.Cast<AiDestination>())))
             {
@@ -1342,7 +1344,7 @@ namespace EasyRed2HumanAI
             if (board.FlankRightCover != null &&
                 AiCore.IsCombatCoverIntact(board.FlankRightCover) &&
                 !board.FlankRightCover.IsCoverOccupied(myFac) &&
-                !AiCore.IsCombatCoverReservedByOther(board.FlankRightCover.Pointer, ptr, now) &&
+                !CoverAndStancePolicy.CoverReservations.IsReservedByOther(board.FlankRightCover.Pointer, ptr, now) &&
                 (board.FlankerRightPtr == IntPtr.Zero || board.FlankerRightPtr == ptr) &&
                 (unreachable == null || !unreachable.Contains(board.FlankRightCover.Cast<AiDestination>())))
             {
@@ -2794,7 +2796,7 @@ namespace EasyRed2HumanAI
                                 continue;
                             }
 
-                            AiCore.ComputeCoverCrowdingPenalty(false, nearestFriendlySq, out float advCrowdMult, out _);
+                            CoverAndStancePolicy.ComputeCoverCrowdingPenalty(false, nearestFriendlySq, out float advCrowdMult, out _);
                             if (advCrowdMult > 1.0f)
                             {
                                 score -= 10.0f;
@@ -2887,8 +2889,8 @@ namespace EasyRed2HumanAI
                                  AiCore.IsCombatCoverIntact(covH.CachedCover);
             if (onIntactCover)
             {
-                bool localThreatBreak = HasLocalDirectionalCoverBreakThreat(soldier, covH, now);
-                float attackerMinDwell = ComputeAttackerCoverMinDwell(localThreatBreak, GetCoverDisciplineHoldScale());
+                bool localThreatBreak = CheckLocalDirectionalCoverBreakThreat(soldier, covH, now);
+                float attackerMinDwell = CoverAndStancePolicy.ComputeAttackerCoverMinDwell(localThreatBreak, GetCoverDisciplineHoldScale());
                 bool inAttackerMinDwell = covH.Stance.CoverArrivedTime > 0f &&
                                           (now - covH.Stance.CoverArrivedTime) < attackerMinDwell;
                 SquadBlackboard bndBoard = default;

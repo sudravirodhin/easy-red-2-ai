@@ -1712,6 +1712,24 @@ internal static class VerifyPatches
         return line;
     }
 
+    private static bool ContainsKeywordBefore(string text, int startIdx, int endIdx, string keyword)
+    {
+        int pos = startIdx;
+        while (pos < endIdx)
+        {
+            int hit = text.IndexOf(keyword, pos, endIdx - pos, StringComparison.Ordinal);
+            if (hit < 0)
+                return false;
+            bool leftOk = hit == startIdx || !IsIdentChar(text[hit - 1]);
+            int after = hit + keyword.Length;
+            bool rightOk = after >= endIdx || !IsIdentChar(text[after]);
+            if (leftOk && rightOk)
+                return true;
+            pos = after;
+        }
+        return false;
+    }
+
     private static string ExtractClassBodyFromStripped(string codeNoStrings, string className)
     {
         int searchPos = 0;
@@ -1776,8 +1794,12 @@ internal static class VerifyPatches
         int errors = 0;
         int logicFileCount = 0;
         int driverLeakCount = 0;
+        int coopPlayerLeakCount = 0;
+        int staticCollectionCount = 0;
         string[] bannedLogicTokens = { "UnityEngine", "Il2Cpp", "HarmonyLib", "BepInEx", "Photon" };
+        string[] bannedCoopPlayerMethods = { ".IsPlayer", ".PlayerIsDriving", ".PlayerIsInside" };
         var fileCodeNoStrings = new List<(string RelPath, string FullCode)>(files.Length);
+        var fileCodeLines = new List<(string RelPath, string[] Lines)>(files.Length);
 
         foreach (string filePath in files)
         {
@@ -1787,10 +1809,16 @@ internal static class VerifyPatches
             bool inBlockComment = false;
             bool inVerbatimString = false;
             var fullCodeSb = new System.Text.StringBuilder(lines.Length * 40);
+            var strippedLines = new string[lines.Length];
 
             bool isLogicFile = relPath.StartsWith("src/EasyRed2AI/Logic/", StringComparison.OrdinalIgnoreCase);
-            bool isAiCoreFile = relPath.Equals("src/EasyRed2AI/Core/AiCore.cs", StringComparison.OrdinalIgnoreCase);
+            bool isAiCoreFile = relPath.StartsWith("src/EasyRed2AI/Core/AiCore.", StringComparison.OrdinalIgnoreCase) &&
+                                !relPath.Equals("src/EasyRed2AI/Core/AiCore.WorldQuery.cs", StringComparison.OrdinalIgnoreCase);
             bool checkDriverContract = !isAiCoreFile;
+            bool checkCoopPlayerContract =
+                !isLogicFile &&
+                !relPath.StartsWith("src/EasyRed2AI/UI/", StringComparison.OrdinalIgnoreCase) &&
+                !relPath.Equals("src/EasyRed2AI/Core/AiCore.OwnershipAndCoop.cs", StringComparison.OrdinalIgnoreCase);
             if (isLogicFile)
                 logicFileCount++;
 
@@ -1813,6 +1841,7 @@ internal static class VerifyPatches
                 }
 
                 string codeNoStr = StripCSharpCommentsAndStrings(lines[li], ref inBlockComment, ref inVerbatimString);
+                strippedLines[li] = codeNoStr;
                 fullCodeSb.Append(codeNoStr).Append('\n');
 
                 if (checkDriverContract && !string.IsNullOrWhiteSpace(codeNoStr))
@@ -1852,9 +1881,36 @@ internal static class VerifyPatches
                         fIdx = after;
                     }
                 }
+
+                // 2c. Co-op human player contract outside AiCore.OwnershipAndCoop / UI
+                if (checkCoopPlayerContract && !string.IsNullOrWhiteSpace(codeNoStr))
+                {
+                    foreach (string bannedMethod in bannedCoopPlayerMethods)
+                    {
+                        int cIdx = 0;
+                        while ((cIdx = codeNoStr.IndexOf(bannedMethod, cIdx, StringComparison.Ordinal)) >= 0)
+                        {
+                            int after = cIdx + bannedMethod.Length;
+                            if (after >= codeNoStr.Length || !IsIdentChar(codeNoStr[after]))
+                            {
+                                int p = after;
+                                while (p < codeNoStr.Length && char.IsWhiteSpace(codeNoStr[p])) p++;
+                                if (p < codeNoStr.Length && codeNoStr[p] == '(')
+                                {
+                                    Console.Error.WriteLine($"  [COOP PLAYER CONTRACT ERROR] {relPath}:{li + 1} calls raw '{bannedMethod}()' outside AiCore.OwnershipAndCoop / UI; use AiCore.IsAnyHumanPlayer* or AiCore.IsLocalPlayer*.");
+                                    coopPlayerLeakCount++;
+                                    errors++;
+                                    break;
+                                }
+                            }
+                            cIdx = after;
+                        }
+                    }
+                }
             }
 
             fileCodeNoStrings.Add((relPath, fullCodeSb.ToString()));
+            fileCodeLines.Add((relPath, strippedLines));
         }
 
         // 3. CoopProtocol single-registry & uniqueness + anti-hardcode scan
@@ -1947,38 +2003,45 @@ internal static class VerifyPatches
             }
         }
 
-        // 4. [CompatDomain] gate enforcement
+        // 4. Bidirectional [CompatDomain] gate enforcement
         int compatDomainCount = 0;
+        string[] compatCheckPrefixes = { "ModCompat.IsEnabled(", "ModCompat.IsYielded(" };
         foreach (Type t in modAsm.GetTypes())
         {
-            CustomAttributeData compatAttr = null;
+            var declaredFlags = new HashSet<string>(StringComparer.Ordinal);
+            bool hasCompatAttr = false;
+            bool isHarmonyPatchType = false;
             foreach (CustomAttributeData a in t.GetCustomAttributesData())
             {
-                if (a.AttributeType.Name == "CompatDomainAttribute")
+                if (a.AttributeType.Name == "HarmonyPatchAttribute")
+                    isHarmonyPatchType = true;
+
+                if (a.AttributeType.Name != "CompatDomainAttribute")
+                    continue;
+
+                hasCompatAttr = true;
+                if (a.ConstructorArguments.Count != 1)
                 {
-                    compatAttr = a;
-                    break;
+                    Console.Error.WriteLine($"  [COMPAT CONTRACT ERROR] {t.FullName} has invalid [CompatDomain] constructor arguments.");
+                    errors++;
+                    continue;
                 }
+
+                CustomAttributeTypedArgument arg = a.ConstructorArguments[0];
+                string flagName = Enum.GetName(arg.ArgumentType, arg.Value);
+                if (string.IsNullOrEmpty(flagName))
+                {
+                    Console.Error.WriteLine($"  [COMPAT CONTRACT ERROR] {t.FullName} [CompatDomain] must specify a single named CompatYieldFlags member.");
+                    errors++;
+                    continue;
+                }
+                declaredFlags.Add(flagName);
             }
-            if (compatAttr == null)
+            if (!hasCompatAttr && !isHarmonyPatchType)
                 continue;
 
-            compatDomainCount++;
-            if (compatAttr.ConstructorArguments.Count != 1)
-            {
-                Console.Error.WriteLine($"  [COMPAT CONTRACT ERROR] {t.FullName} has invalid [CompatDomain] constructor arguments.");
-                errors++;
-                continue;
-            }
-
-            CustomAttributeTypedArgument arg = compatAttr.ConstructorArguments[0];
-            string flagName = Enum.GetName(arg.ArgumentType, arg.Value);
-            if (string.IsNullOrEmpty(flagName))
-            {
-                Console.Error.WriteLine($"  [COMPAT CONTRACT ERROR] {t.FullName} [CompatDomain] must specify a single named CompatYieldFlags member.");
-                errors++;
-                continue;
-            }
+            if (declaredFlags.Count > 0)
+                compatDomainCount++;
 
             string classBody = null;
             string matchedRelPath = null;
@@ -1995,18 +2058,67 @@ internal static class VerifyPatches
 
             if (classBody == null)
             {
-                Console.Error.WriteLine($"  [COMPAT CONTRACT ERROR] Could not locate source class body for [CompatDomain] type '{t.Name}'.");
-                errors++;
+                if (hasCompatAttr)
+                {
+                    Console.Error.WriteLine($"  [COMPAT CONTRACT ERROR] Could not locate source class body for [CompatDomain] type '{t.Name}'.");
+                    errors++;
+                }
                 continue;
             }
 
-            bool hasFlagRef = classBody.Contains("CompatYieldFlags." + flagName, StringComparison.Ordinal);
             bool hasCompatCall = classBody.Contains("ModCompat.IsEnabled(", StringComparison.Ordinal) ||
                                  classBody.Contains("ModCompat.IsYielded(", StringComparison.Ordinal);
-            if (!hasFlagRef || !hasCompatCall)
+            foreach (string flagName in declaredFlags)
             {
-                Console.Error.WriteLine($"  [COMPAT CONTRACT ERROR] {matchedRelPath} ({t.Name}) declares [CompatDomain(CompatYieldFlags.{flagName})] without checking ModCompat.IsEnabled/IsYielded(..., CompatYieldFlags.{flagName}).");
-                errors++;
+                bool hasFlagRef = classBody.Contains("CompatYieldFlags." + flagName, StringComparison.Ordinal);
+                if (!hasFlagRef || !hasCompatCall)
+                {
+                    Console.Error.WriteLine($"  [COMPAT CONTRACT ERROR] {matchedRelPath} ({t.Name}) declares [CompatDomain(CompatYieldFlags.{flagName})] without checking ModCompat.IsEnabled/IsYielded(..., CompatYieldFlags.{flagName}).");
+                    errors++;
+                }
+            }
+
+            if (isHarmonyPatchType && hasCompatCall)
+            {
+                var missingReported = new HashSet<string>(StringComparer.Ordinal);
+                foreach (string prefix in compatCheckPrefixes)
+                {
+                    int searchIdx = 0;
+                    while ((searchIdx = classBody.IndexOf(prefix, searchIdx, StringComparison.Ordinal)) >= 0)
+                    {
+                        int openParen = searchIdx + prefix.Length - 1;
+                        int pDepth = 1;
+                        int pScan = openParen + 1;
+                        while (pScan < classBody.Length && pDepth > 0)
+                        {
+                            char ch = classBody[pScan];
+                            if (ch == '(') pDepth++;
+                            else if (ch == ')') pDepth--;
+                            else if (ch == ';' || ch == '{' || ch == '}') break;
+                            pScan++;
+                        }
+
+                        int fScan = openParen;
+                        while ((fScan = classBody.IndexOf("CompatYieldFlags.", fScan, pScan - fScan, StringComparison.Ordinal)) >= 0)
+                        {
+                            int fnStart = fScan + "CompatYieldFlags.".Length;
+                            int fnEnd = fnStart;
+                            while (fnEnd < pScan && IsIdentChar(classBody[fnEnd]))
+                                fnEnd++;
+                            if (fnEnd > fnStart)
+                            {
+                                string usedFlag = classBody.Substring(fnStart, fnEnd - fnStart);
+                                if (!declaredFlags.Contains(usedFlag) && missingReported.Add(usedFlag))
+                                {
+                                    Console.Error.WriteLine($"  [COMPAT CONTRACT ERROR] {matchedRelPath} ({t.Name}) checks ModCompat(..., CompatYieldFlags.{usedFlag}) without [CompatDomain(CompatYieldFlags.{usedFlag})].");
+                                    errors++;
+                                }
+                            }
+                            fScan = fnEnd;
+                        }
+                        searchIdx = openParen + 1;
+                    }
+                }
             }
         }
 
@@ -2080,11 +2192,729 @@ internal static class VerifyPatches
             }
         }
 
+        // 6. Static collection lifecycle enforcement ([STATIC STATE CONTRACT ERROR])
+        var resetRootQueue = new Queue<string>();
+        var visitedResetMethods = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var fileEntry in fileCodeNoStrings)
+        {
+            string fc = fileEntry.FullCode;
+            int rIdx = 0;
+            while ((rIdx = fc.IndexOf("BattleStateRegistry.RegisterSceneReset", rIdx, StringComparison.Ordinal)) >= 0)
+            {
+                int semi = fc.IndexOf(';', rIdx);
+                if (semi < 0)
+                    break;
+                int comma = fc.IndexOf(',', rIdx, semi - rIdx);
+                if (comma > 0)
+                {
+                    int i = comma + 1;
+                    while (i < semi)
+                    {
+                        if (IsIdentChar(fc[i]) && !(fc[i] >= '0' && fc[i] <= '9'))
+                        {
+                            int s = i;
+                            while (i < semi && IsIdentChar(fc[i])) i++;
+                            int p = i;
+                            while (p < semi && char.IsWhiteSpace(fc[p])) p++;
+                            if (p < semi && (fc[p] == '(' || fc[p] == ',' || fc[p] == ')'))
+                            {
+                                string ident = fc.Substring(s, i - s);
+                                if (visitedResetMethods.Add(ident))
+                                    resetRootQueue.Enqueue(ident);
+                            }
+                        }
+                        else
+                        {
+                            i++;
+                        }
+                    }
+                }
+                rIdx = semi + 1;
+            }
+        }
+
+        var staticMethodsByName = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (var fileEntry in fileCodeNoStrings)
+        {
+            string fullCode = fileEntry.FullCode;
+            for (int pos = 0; pos < fullCode.Length; pos++)
+            {
+                if (fullCode[pos] != '{')
+                    continue;
+
+                int prev = pos - 1;
+                while (prev >= 0 && char.IsWhiteSpace(fullCode[prev])) prev--;
+                if (prev < 0 || fullCode[prev] != ')')
+                    continue;
+
+                int pDepth = 1;
+                int openP = prev - 1;
+                while (openP >= 0 && pDepth > 0)
+                {
+                    if (fullCode[openP] == ')') pDepth++;
+                    else if (fullCode[openP] == '(') pDepth--;
+                    openP--;
+                }
+                if (pDepth != 0)
+                    continue;
+
+                int nameEnd = openP;
+                while (nameEnd >= 0 && char.IsWhiteSpace(fullCode[nameEnd])) nameEnd--;
+                if (nameEnd < 0 || !IsIdentChar(fullCode[nameEnd]))
+                    continue;
+                int nameStart = nameEnd;
+                while (nameStart >= 0 && IsIdentChar(fullCode[nameStart])) nameStart--;
+                nameStart++;
+                string mName = fullCode.Substring(nameStart, nameEnd - nameStart + 1);
+                if (mName == "if" || mName == "for" || mName == "foreach" || mName == "while" || mName == "switch" || mName == "lock" || mName == "catch" || mName == "using" || mName == "fixed")
+                    continue;
+
+                int declStart = nameStart - 1;
+                while (declStart >= 0 && fullCode[declStart] != ';' && fullCode[declStart] != '{' && fullCode[declStart] != '}')
+                    declStart--;
+                declStart++;
+                if (!ContainsKeywordBefore(fullCode, declStart, nameStart, "static") ||
+                    ContainsKeywordBefore(fullCode, declStart, nameStart, "=>"))
+                {
+                    continue;
+                }
+
+                int depth = 1;
+                int scan = pos + 1;
+                while (scan < fullCode.Length && depth > 0)
+                {
+                    char ch = fullCode[scan];
+                    if (ch == '{') depth++;
+                    else if (ch == '}') depth--;
+                    scan++;
+                }
+                if (depth == 0)
+                {
+                    if (!staticMethodsByName.TryGetValue(mName, out List<string> bodies))
+                    {
+                        bodies = new List<string>(2);
+                        staticMethodsByName[mName] = bodies;
+                    }
+                    bodies.Add(fullCode.Substring(pos, scan - pos));
+                }
+            }
+        }
+
+        var clearedOnReset = new HashSet<string>(StringComparer.Ordinal);
+        while (resetRootQueue.Count > 0)
+        {
+            string mName = resetRootQueue.Dequeue();
+            if (!staticMethodsByName.TryGetValue(mName, out List<string> bodies))
+                continue;
+
+            for (int bi = 0; bi < bodies.Count; bi++)
+            {
+                string body = bodies[bi];
+
+                // Record every `fieldName.Clear(`
+                int cPos = 0;
+                while ((cPos = body.IndexOf(".Clear", cPos, StringComparison.Ordinal)) >= 0)
+                {
+                    int after = cPos + ".Clear".Length;
+                    while (after < body.Length && char.IsWhiteSpace(body[after])) after++;
+                    if (after < body.Length && body[after] == '(')
+                    {
+                        int idEnd = cPos - 1;
+                        while (idEnd >= 0 && char.IsWhiteSpace(body[idEnd])) idEnd--;
+                        if (idEnd >= 0 && IsIdentChar(body[idEnd]))
+                        {
+                            int idStart = idEnd;
+                            while (idStart >= 0 && IsIdentChar(body[idStart])) idStart--;
+                            idStart++;
+                            clearedOnReset.Add(body.Substring(idStart, idEnd - idStart + 1));
+                        }
+                    }
+                    cPos += ".Clear".Length;
+                }
+
+                // Record every `fieldName = null;`
+                int nPos = 0;
+                while ((nPos = body.IndexOf("null", nPos, StringComparison.Ordinal)) >= 0)
+                {
+                    bool leftOk = nPos == 0 || !IsIdentChar(body[nPos - 1]);
+                    int afterNull = nPos + "null".Length;
+                    bool rightOk = afterNull >= body.Length || !IsIdentChar(body[afterNull]);
+                    if (leftOk && rightOk)
+                    {
+                        int eqPos = nPos - 1;
+                        while (eqPos >= 0 && char.IsWhiteSpace(body[eqPos])) eqPos--;
+                        if (eqPos >= 0 && body[eqPos] == '=' && (eqPos == 0 || (body[eqPos - 1] != '=' && body[eqPos - 1] != '!' && body[eqPos - 1] != '<' && body[eqPos - 1] != '>')))
+                        {
+                            int idEnd = eqPos - 1;
+                            while (idEnd >= 0 && char.IsWhiteSpace(body[idEnd])) idEnd--;
+                            if (idEnd >= 0 && IsIdentChar(body[idEnd]))
+                            {
+                                int idStart = idEnd;
+                                while (idStart >= 0 && IsIdentChar(body[idStart])) idStart--;
+                                idStart++;
+                                clearedOnReset.Add(body.Substring(idStart, idEnd - idStart + 1));
+                            }
+                        }
+                    }
+                    nPos += "null".Length;
+                }
+
+                // Enqueue static helper callees `callee(`
+                for (int idx = 0; idx < body.Length; idx++)
+                {
+                    if (body[idx] != '(')
+                        continue;
+                    int idEnd = idx - 1;
+                    while (idEnd >= 0 && char.IsWhiteSpace(body[idEnd])) idEnd--;
+                    if (idEnd >= 0 && IsIdentChar(body[idEnd]))
+                    {
+                        int idStart = idEnd;
+                        while (idStart >= 0 && IsIdentChar(body[idStart])) idStart--;
+                        idStart++;
+                        string callee = body.Substring(idStart, idEnd - idStart + 1);
+                        if (staticMethodsByName.ContainsKey(callee) && visitedResetMethods.Add(callee))
+                            resetRootQueue.Enqueue(callee);
+                    }
+                }
+            }
+        }
+
+        string[] staticCollectionTypes = { "Dictionary", "HashSet", "List", "Queue", "Stack" };
+        foreach (var entry in fileCodeLines)
+        {
+            string relPath = entry.RelPath;
+            if (relPath.Equals("src/EasyRed2AI/Core/BattleContracts.cs", StringComparison.OrdinalIgnoreCase) ||
+                relPath.StartsWith("src/EasyRed2AI/Logic/", StringComparison.OrdinalIgnoreCase) ||
+                relPath.StartsWith("src/EasyRed2AI/UI/", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            string[] cLines = entry.Lines;
+            for (int li = 0; li < cLines.Length; li++)
+            {
+                string line = cLines[li];
+                if (!ContainsKeywordBefore(line, 0, line.Length, "static"))
+                    continue;
+
+                foreach (string colType in staticCollectionTypes)
+                {
+                    int tPos = 0;
+                    while ((tPos = line.IndexOf(colType, tPos, StringComparison.Ordinal)) >= 0)
+                    {
+                        bool leftOk = tPos == 0 || !IsIdentChar(line[tPos - 1]);
+                        int afterType = tPos + colType.Length;
+                        bool rightOk = afterType < line.Length && !IsIdentChar(line[afterType]);
+                        if (!leftOk || !rightOk || !ContainsKeywordBefore(line, 0, tPos, "static"))
+                        {
+                            tPos = afterType;
+                            continue;
+                        }
+
+                        int p = afterType;
+                        while (p < line.Length && char.IsWhiteSpace(line[p])) p++;
+                        if (p >= line.Length || line[p] != '<')
+                        {
+                            tPos = afterType;
+                            continue;
+                        }
+
+                        int angleDepth = 1;
+                        int scan = p + 1;
+                        while (scan < line.Length && angleDepth > 0)
+                        {
+                            if (line[scan] == '<') angleDepth++;
+                            else if (line[scan] == '>') angleDepth--;
+                            scan++;
+                        }
+                        if (angleDepth != 0)
+                        {
+                            tPos = afterType;
+                            continue;
+                        }
+
+                        while (scan < line.Length && char.IsWhiteSpace(line[scan])) scan++;
+                        int nameStart = scan;
+                        while (scan < line.Length && IsIdentChar(line[scan])) scan++;
+                        if (scan <= nameStart)
+                        {
+                            tPos = afterType;
+                            continue;
+                        }
+
+                        string fieldName = line.Substring(nameStart, scan - nameStart);
+                        while (scan < line.Length && char.IsWhiteSpace(line[scan])) scan++;
+                        if (scan < line.Length && line[scan] != '=' && line[scan] != ';')
+                        {
+                            tPos = afterType;
+                            continue;
+                        }
+
+                        staticCollectionCount++;
+                        bool hasPersistentAttr = false;
+                        for (int prev = Math.Max(0, li - 4); prev <= li; prev++)
+                        {
+                            if (cLines[prev].Contains("PersistentAcrossScenes", StringComparison.Ordinal))
+                            {
+                                hasPersistentAttr = true;
+                                break;
+                            }
+                        }
+
+                        if (!hasPersistentAttr && !clearedOnReset.Contains(fieldName))
+                        {
+                            Console.Error.WriteLine($"  [STATIC STATE CONTRACT ERROR] {relPath}:{li + 1} static collection '{fieldName}' is neither cleared by a BattleStateRegistry.RegisterSceneReset callback nor tagged [PersistentAcrossScenes].");
+                            errors++;
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+
+        // 7. FeatureRegistry 1:1 parity, mojibake, getter & UI slot contract ([FEATURE REGISTRY CONTRACT ERROR])
+        int featureDescriptorCount = VerifyFeatureRegistryContract(workspaceDir, ref errors);
+
         if (errors > 0)
             return errors;
 
-        Console.WriteLine($"  -> Verified architectural contracts: {logicFileCount} pure Logic file(s), {driverLeakCount} raw .isDriver leaks, {coopCodeCount} unique CoopProtocol event code(s), {compatDomainCount} [CompatDomain] patch(es), {checkedEnumCount} cross-branch enum(s)");
+        Console.WriteLine($"  -> Verified architectural contracts: {logicFileCount} pure Logic file(s), {driverLeakCount} raw .isDriver leaks, {coopPlayerLeakCount} raw player leaks, {staticCollectionCount} guarded static collections, {coopCodeCount} unique CoopProtocol event code(s), {compatDomainCount} [CompatDomain] patch(es), {checkedEnumCount} cross-branch enum(s), {featureDescriptorCount} FeatureDescriptor binding(s)");
         return 0;
+    }
+
+    private static int VerifyFeatureRegistryContract(string workspaceDir, ref int errors)
+    {
+        string fdPath = Path.Combine(workspaceDir, @"src\EasyRed2AI\Core\FeatureDescriptor.cs");
+        string vcPath = Path.Combine(workspaceDir, @"src\EasyRed2AI\Core\VisionConfig.cs");
+        if (!File.Exists(fdPath) || !File.Exists(vcPath))
+        {
+            Console.Error.WriteLine("  [FEATURE REGISTRY CONTRACT ERROR] Missing Core/FeatureDescriptor.cs or Core/VisionConfig.cs.");
+            errors++;
+            return 0;
+        }
+
+        string fdRaw = File.ReadAllText(fdPath, System.Text.Encoding.UTF8);
+        string vcRaw = File.ReadAllText(vcPath, System.Text.Encoding.UTF8);
+
+        string[] mojibakeSeqs = { "\u00e2\u20ac", "\u00c3\u00a2", "\u00c2\u00a0" };
+        foreach (string seq in mojibakeSeqs)
+        {
+            int mIdx = fdRaw.IndexOf(seq, StringComparison.Ordinal);
+            if (mIdx >= 0)
+            {
+                int lineNo = CountNewlinesBefore(fdRaw, mIdx);
+                Console.Error.WriteLine($"  [FEATURE REGISTRY CONTRACT ERROR] Core/FeatureDescriptor.cs:{lineNo} contains UTF-8/CP1252 mojibake sequence.");
+                errors++;
+            }
+        }
+
+        int secCount = 0;
+        int secAnchor = fdRaw.IndexOf("FeatureSectionDescriptor[] Sections", StringComparison.Ordinal);
+        if (secAnchor >= 0)
+        {
+            int secSemi = fdRaw.IndexOf("};", secAnchor, StringComparison.Ordinal);
+            if (secSemi > secAnchor)
+            {
+                int sp = secAnchor;
+                while ((sp = fdRaw.IndexOf("new FeatureSectionDescriptor(", sp, secSemi - sp, StringComparison.Ordinal)) >= 0)
+                {
+                    secCount++;
+                    sp += "new FeatureSectionDescriptor(".Length;
+                }
+            }
+        }
+        if (secCount <= 0)
+        {
+            Console.Error.WriteLine("  [FEATURE REGISTRY CONTRACT ERROR] FeatureRegistry.Sections count is 0.");
+            errors++;
+        }
+
+        int allAnchor = fdRaw.IndexOf("FeatureDescriptor[] All", StringComparison.Ordinal);
+        int allBraceStart = allAnchor >= 0 ? fdRaw.IndexOf('{', allAnchor) : -1;
+        int allBraceEnd = -1;
+        if (allBraceStart >= 0)
+        {
+            int depth = 1;
+            int scan = allBraceStart + 1;
+            bool inLineCmt = false, inBlkCmt = false, inStr = false, esc = false;
+            while (scan < fdRaw.Length && depth > 0)
+            {
+                char c = fdRaw[scan];
+                char nx = scan + 1 < fdRaw.Length ? fdRaw[scan + 1] : '\0';
+                if (inLineCmt) { if (c == '\n') inLineCmt = false; scan++; continue; }
+                if (inBlkCmt) { if (c == '*' && nx == '/') { inBlkCmt = false; scan += 2; continue; } scan++; continue; }
+                if (inStr)
+                {
+                    if (esc) esc = false;
+                    else if (c == '\\') esc = true;
+                    else if (c == '"') inStr = false;
+                    scan++;
+                    continue;
+                }
+                if (c == '/' && nx == '/') { inLineCmt = true; scan += 2; continue; }
+                if (c == '/' && nx == '*') { inBlkCmt = true; scan += 2; continue; }
+                if (c == '"') { inStr = true; scan++; continue; }
+                if (c == '{') depth++;
+                else if (c == '}') depth--;
+                if (depth == 0) { allBraceEnd = scan; break; }
+                scan++;
+            }
+        }
+
+        if (allBraceStart < 0 || allBraceEnd <= allBraceStart)
+        {
+            Console.Error.WriteLine("  [FEATURE REGISTRY CONTRACT ERROR] Could not locate FeatureRegistry.All initializer block.");
+            errors++;
+            return 0;
+        }
+
+        var boundFields = new HashSet<string>(StringComparer.Ordinal);
+        var seenConfigKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenUiSlots = new HashSet<string>(StringComparer.Ordinal);
+        int descriptorCount = 0;
+        string[] entryKinds = { "Bool", "Float", "Int", "Str", "Key" };
+
+        int pos = allBraceStart + 1;
+        bool topLineCmt = false, topBlkCmt = false;
+        while (pos < allBraceEnd)
+        {
+            char c = fdRaw[pos];
+            char nx = pos + 1 < allBraceEnd ? fdRaw[pos + 1] : '\0';
+            if (topLineCmt) { if (c == '\n') topLineCmt = false; pos++; continue; }
+            if (topBlkCmt) { if (c == '*' && nx == '/') { topBlkCmt = false; pos += 2; continue; } pos++; continue; }
+            if (c == '/' && nx == '/') { topLineCmt = true; pos += 2; continue; }
+            if (c == '/' && nx == '*') { topBlkCmt = true; pos += 2; continue; }
+
+            string matchedKind = null;
+            if (pos == 0 || !IsIdentChar(fdRaw[pos - 1]))
+            {
+                foreach (string ek in entryKinds)
+                {
+                    if (pos + ek.Length < allBraceEnd &&
+                        string.CompareOrdinal(fdRaw, pos, ek, 0, ek.Length) == 0 &&
+                        !IsIdentChar(fdRaw[pos + ek.Length]))
+                    {
+                        int p = pos + ek.Length;
+                        while (p < allBraceEnd && char.IsWhiteSpace(fdRaw[p])) p++;
+                        if (p < allBraceEnd && fdRaw[p] == '(')
+                        {
+                            matchedKind = ek;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if (matchedKind == null)
+            {
+                pos++;
+                continue;
+            }
+
+            int openP = fdRaw.IndexOf('(', pos);
+            int pDepth = 1;
+            int scan = openP + 1;
+            bool inStr = false, inChar = false, esc = false;
+            var callNoStrSb = new System.Text.StringBuilder(256);
+            var strLiterals = new List<string>(4);
+            var curStrSb = new System.Text.StringBuilder(128);
+
+            while (scan < allBraceEnd && pDepth > 0)
+            {
+                char ch = fdRaw[scan];
+                if (inStr)
+                {
+                    if (esc)
+                    {
+                        curStrSb.Append(ch);
+                        esc = false;
+                    }
+                    else if (ch == '\\')
+                    {
+                        esc = true;
+                    }
+                    else if (ch == '"')
+                    {
+                        inStr = false;
+                        strLiterals.Add(curStrSb.ToString());
+                        curStrSb.Clear();
+                        callNoStrSb.Append("\"\"");
+                    }
+                    else
+                    {
+                        curStrSb.Append(ch);
+                    }
+                    scan++;
+                    continue;
+                }
+                if (inChar)
+                {
+                    if (esc) esc = false;
+                    else if (ch == '\\') esc = true;
+                    else if (ch == '\'') inChar = false;
+                    callNoStrSb.Append(' ');
+                    scan++;
+                    continue;
+                }
+                if (ch == '"')
+                {
+                    inStr = true;
+                    scan++;
+                    continue;
+                }
+                if (ch == '\'')
+                {
+                    inChar = true;
+                    callNoStrSb.Append('\'');
+                    scan++;
+                    continue;
+                }
+                if (ch == '(') pDepth++;
+                else if (ch == ')') pDepth--;
+                if (pDepth > 0)
+                    callNoStrSb.Append(ch);
+                scan++;
+            }
+
+            int entryLine = CountNewlinesBefore(fdRaw, pos);
+            descriptorCount++;
+            pos = scan;
+
+            string callNoStr = callNoStrSb.ToString();
+            if (strLiterals.Count < 2)
+            {
+                Console.Error.WriteLine($"  [FEATURE REGISTRY CONTRACT ERROR] Core/FeatureDescriptor.cs:{entryLine} {matchedKind}(...) entry missing section/key string literals.");
+                errors++;
+                continue;
+            }
+
+            string cfgSection = strLiterals[0];
+            string cfgKey = strLiterals[1];
+            if (!seenConfigKeys.Add(cfgSection + "\0" + cfgKey))
+            {
+                Console.Error.WriteLine($"  [FEATURE REGISTRY CONTRACT ERROR] Core/FeatureDescriptor.cs:{entryLine} duplicate config key '{cfgSection}.{cfgKey}'.");
+                errors++;
+            }
+
+            string setterField = ExtractVisionConfigFieldAccess(callNoStr, "=>", allowAssign: true);
+            if (string.IsNullOrEmpty(setterField))
+            {
+                Console.Error.WriteLine($"  [FEATURE REGISTRY CONTRACT ERROR] Core/FeatureDescriptor.cs:{entryLine} '{cfgKey}' missing VisionConfig.<Field> = e setter.");
+                errors++;
+            }
+            else if (!boundFields.Add(setterField))
+            {
+                Console.Error.WriteLine($"  [FEATURE REGISTRY CONTRACT ERROR] Core/FeatureDescriptor.cs:{entryLine} duplicate setter target VisionConfig.{setterField}.");
+                errors++;
+            }
+
+            if (matchedKind == "Bool")
+            {
+                bool needsGetter =
+                    ContainsNamedArg(callNoStr, "uiWidget", "FeatureUiWidget.Toggle") ||
+                    ContainsNamedArgPrefix(callNoStr, "compatFlag") ||
+                    ContainsNamedArg(callNoStr, "isVanillaPvpEntry", "true");
+                if (needsGetter)
+                {
+                    string getterField = ExtractVisionConfigGetterField(callNoStr);
+                    if (string.IsNullOrEmpty(getterField) || !string.Equals(getterField, setterField, StringComparison.Ordinal))
+                    {
+                        Console.Error.WriteLine($"  [FEATURE REGISTRY CONTRACT ERROR] Core/FeatureDescriptor.cs:{entryLine} '{cfgKey}' getter '() => VisionConfig.{getterField ?? "<missing>"}' does not match setter '{setterField}'.");
+                        errors++;
+                    }
+                }
+            }
+
+            if (TryExtractNamedArgIdent(callNoStr, "uiWidget", out string uiWidgetVal) &&
+                !string.Equals(uiWidgetVal, "FeatureUiWidget.None", StringComparison.Ordinal))
+            {
+                if (!TryExtractNamedArgInt(callNoStr, "sectionId", out int secId) || secId < 0 || secId >= secCount)
+                {
+                    Console.Error.WriteLine($"  [FEATURE REGISTRY CONTRACT ERROR] Core/FeatureDescriptor.cs:{entryLine} '{cfgKey}' has invalid sectionId for {uiWidgetVal}.");
+                    errors++;
+                }
+                else if (!TryExtractNamedArgInt(callNoStr, "uiOrder", out int uiOrd))
+                {
+                    Console.Error.WriteLine($"  [FEATURE REGISTRY CONTRACT ERROR] Core/FeatureDescriptor.cs:{entryLine} '{cfgKey}' with {uiWidgetVal} is missing uiOrder.");
+                    errors++;
+                }
+                else if (!seenUiSlots.Add(secId + ":" + uiOrd))
+                {
+                    Console.Error.WriteLine($"  [FEATURE REGISTRY CONTRACT ERROR] Core/FeatureDescriptor.cs:{entryLine} '{cfgKey}' collides on F6 UI slot (sectionId={secId}, uiOrder={uiOrd}).");
+                    errors++;
+                }
+            }
+        }
+
+        var vcFields = new HashSet<string>(StringComparer.Ordinal);
+        string[] vcLines = vcRaw.Split('\n');
+        bool vcInBlk = false, vcInVerb = false;
+        for (int li = 0; li < vcLines.Length; li++)
+        {
+            string line = StripCSharpCommentsAndStrings(vcLines[li], ref vcInBlk, ref vcInVerb);
+            int ceIdx = line.IndexOf("ConfigEntry<", StringComparison.Ordinal);
+            if (ceIdx < 0 || !ContainsKeywordBefore(line, 0, ceIdx, "public") || !ContainsKeywordBefore(line, 0, ceIdx, "static"))
+                continue;
+
+            int gt = line.IndexOf('>', ceIdx + "ConfigEntry<".Length);
+            if (gt < 0)
+                continue;
+
+            int p = gt + 1;
+            while (p < line.Length && char.IsWhiteSpace(line[p])) p++;
+            int fStart = p;
+            while (p < line.Length && IsIdentChar(line[p])) p++;
+            if (p <= fStart)
+                continue;
+
+            string fName = line.Substring(fStart, p - fStart);
+            while (p < line.Length && char.IsWhiteSpace(line[p])) p++;
+            if (p < line.Length && line[p] == ';')
+                vcFields.Add(fName);
+        }
+
+        foreach (string vf in vcFields)
+        {
+            if (!boundFields.Contains(vf))
+            {
+                Console.Error.WriteLine($"  [FEATURE REGISTRY CONTRACT ERROR] VisionConfig.{vf} is not bound in FeatureRegistry.All.");
+                errors++;
+            }
+        }
+        foreach (string bf in boundFields)
+        {
+            if (!vcFields.Contains(bf))
+            {
+                Console.Error.WriteLine($"  [FEATURE REGISTRY CONTRACT ERROR] FeatureRegistry.All references unknown VisionConfig field '{bf}'.");
+                errors++;
+            }
+        }
+
+        if (descriptorCount <= 0 || descriptorCount != boundFields.Count)
+        {
+            Console.Error.WriteLine($"  [FEATURE REGISTRY CONTRACT ERROR] Descriptor count ({descriptorCount}) does not match unique bound field count ({boundFields.Count}).");
+            errors++;
+        }
+
+        return descriptorCount;
+    }
+
+    private static string ExtractVisionConfigFieldAccess(string text, string arrowToken, bool allowAssign)
+    {
+        int idx = 0;
+        while ((idx = text.IndexOf("VisionConfig.", idx, StringComparison.Ordinal)) >= 0)
+        {
+            int fStart = idx + "VisionConfig.".Length;
+            int fEnd = fStart;
+            while (fEnd < text.Length && IsIdentChar(text[fEnd])) fEnd++;
+            if (fEnd > fStart)
+            {
+                int after = fEnd;
+                while (after < text.Length && char.IsWhiteSpace(text[after])) after++;
+                bool isAssign = after < text.Length && text[after] == '=' && (after + 1 >= text.Length || text[after + 1] != '=');
+                if (allowAssign == isAssign)
+                    return text.Substring(fStart, fEnd - fStart);
+            }
+            idx = fEnd;
+        }
+        return null;
+    }
+
+    private static string ExtractVisionConfigGetterField(string text)
+    {
+        int idx = 0;
+        while ((idx = text.IndexOf("()", idx, StringComparison.Ordinal)) >= 0)
+        {
+            int p = idx + 2;
+            while (p < text.Length && char.IsWhiteSpace(text[p])) p++;
+            if (p + 1 < text.Length && text[p] == '=' && text[p + 1] == '>')
+            {
+                p += 2;
+                while (p < text.Length && char.IsWhiteSpace(text[p])) p++;
+                if (p + "VisionConfig.".Length <= text.Length &&
+                    string.CompareOrdinal(text, p, "VisionConfig.", 0, "VisionConfig.".Length) == 0)
+                {
+                    int fStart = p + "VisionConfig.".Length;
+                    int fEnd = fStart;
+                    while (fEnd < text.Length && IsIdentChar(text[fEnd])) fEnd++;
+                    if (fEnd > fStart)
+                        return text.Substring(fStart, fEnd - fStart);
+                }
+            }
+            idx += 2;
+        }
+        return null;
+    }
+
+    private static bool ContainsNamedArgPrefix(string text, string argName)
+    {
+        int idx = 0;
+        while ((idx = text.IndexOf(argName, idx, StringComparison.Ordinal)) >= 0)
+        {
+            bool leftOk = idx == 0 || !IsIdentChar(text[idx - 1]);
+            int p = idx + argName.Length;
+            while (p < text.Length && char.IsWhiteSpace(text[p])) p++;
+            if (leftOk && p < text.Length && text[p] == ':')
+                return true;
+            idx += argName.Length;
+        }
+        return false;
+    }
+
+    private static bool ContainsNamedArg(string text, string argName, string expectedVal)
+    {
+        return TryExtractNamedArgIdent(text, argName, out string val) &&
+               string.Equals(val, expectedVal, StringComparison.Ordinal);
+    }
+
+    private static bool TryExtractNamedArgIdent(string text, string argName, out string value)
+    {
+        value = null;
+        int idx = 0;
+        while ((idx = text.IndexOf(argName, idx, StringComparison.Ordinal)) >= 0)
+        {
+            bool leftOk = idx == 0 || !IsIdentChar(text[idx - 1]);
+            int p = idx + argName.Length;
+            while (p < text.Length && char.IsWhiteSpace(text[p])) p++;
+            if (leftOk && p < text.Length && text[p] == ':')
+            {
+                p++;
+                while (p < text.Length && char.IsWhiteSpace(text[p])) p++;
+                int vStart = p;
+                while (p < text.Length && (IsIdentChar(text[p]) || text[p] == '.')) p++;
+                if (p > vStart)
+                {
+                    value = text.Substring(vStart, p - vStart);
+                    return true;
+                }
+            }
+            idx += argName.Length;
+        }
+        return false;
+    }
+
+    private static bool TryExtractNamedArgInt(string text, string argName, out int value)
+    {
+        value = 0;
+        int idx = 0;
+        while ((idx = text.IndexOf(argName, idx, StringComparison.Ordinal)) >= 0)
+        {
+            bool leftOk = idx == 0 || !IsIdentChar(text[idx - 1]);
+            int p = idx + argName.Length;
+            while (p < text.Length && char.IsWhiteSpace(text[p])) p++;
+            if (leftOk && p < text.Length && text[p] == ':')
+            {
+                p++;
+                while (p < text.Length && char.IsWhiteSpace(text[p])) p++;
+                int vStart = p;
+                if (p < text.Length && text[p] == '-') p++;
+                while (p < text.Length && char.IsDigit(text[p])) p++;
+                if (p > vStart && int.TryParse(text.Substring(vStart, p - vStart), out value))
+                    return true;
+            }
+            idx += argName.Length;
+        }
+        return false;
     }
 
     private static string ResolveTypeReferenceFullName(MetadataReader reader, TypeReferenceHandle handle, out string asmName)

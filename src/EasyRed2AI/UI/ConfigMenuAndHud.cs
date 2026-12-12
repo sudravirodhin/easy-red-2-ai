@@ -9,6 +9,8 @@ using HarmonyLib;
 using Il2CppInterop.Runtime.Injection;
 using UnityEngine;
 using UnityEngine.UI;
+using EasyRed2HumanAI.Logic;
+
 
 namespace EasyRed2HumanAI
 {
@@ -665,7 +667,7 @@ namespace EasyRed2HumanAI
                     VeteranAndTacticsPatches.RefreshBottomLeftSquadRosterVisuals();
                 string state = VisionConfig.EnableMod.Value
                     ? $"ENABLED (Stand:{VisionConfig.StandingSightRange.Value}m, Crouch:{VisionConfig.CrouchingSightRange.Value}m, Prone:{VisionConfig.ProneSightRange.Value}m)"
-                    : "DISABLED (Vanilla AI — Spectator F-View stays active for A/B)";
+                    : "DISABLED (Vanilla AI â€” Spectator F-View stays active for A/B)";
                 ShowToast($"[Battle Hardened v{Plugin.PluginVersion}] Mod {state}");
                 _lastHotkeyActionFrame = frame;
                 return true;
@@ -697,7 +699,7 @@ namespace EasyRed2HumanAI
                 ShowToast(
                     $"[Battle Hardened v{Plugin.PluginVersion} Telemetry] MaxFrame:{AiCore.RollingMaxFrameMs:F1}ms (Hitches:{AiCore.TotalHitchesOver28ms}) | Vets:{VeteranAndTacticsPatches.ActiveVeteransCount} (Prom:{VeteranAndTacticsPatches.FieldPromotionsCount}) | ExtraTicks:{AiCore.TotalAdaptiveAiExtraTicks} (PingSkip:{AiCore.TotalPingGovernorSkippedCycles}) | UrgWake:{AiCore.TotalUrgentCqbWakes}(Sw:{AiCore.TotalCqbTargetSwitchWakes}) CqbNoTgt:{AiCore.TotalCqbNoTargetPairs}/{AiCore.TotalCqbClosePairs} | FFSaved:{VeteranAndTacticsPatches.FriendlyFirePrevented} (Yield:{VeteranAndTacticsPatches.PlayerCrosshairYieldsCount}) | MedRedirect:{VeteranAndTacticsPatches.MedicTriageRedirectsCount}\n" +
                     $"HARM:{EmergentRuntimeBridge.TotalT1DecisionsCount} (Flank:{VeteranAndTacticsPatches.GoapPinAndFlankCount} Balk:{VeteranAndTacticsPatches.SquadLeaderBalksCount} Retreat:{VeteranAndTacticsPatches.TacticalRetreatsCount} Smoke:{VeteranAndTacticsPatches.GoapSmokeScreensCount} RadioCut:{VeteranAndTacticsPatches.RadioNetCutoffsCount}) | WepUp:{VeteranAndTacticsPatches.RoleWeaponUpgradesCount} | BuddyResup:{VeteranAndTacticsPatches.BuddyResuppliesCount} | RadioLoot:{VeteranAndTacticsPatches.FieldRadiosInheritedCount} | Helmets:{VeteranAndTacticsPatches.HelmetsRecoveredCount} | Dragged:{VeteranAndTacticsPatches.CasualtiesDraggedCount} | Sap:{AiCore.SpecialMunitionsUsedCount}\n" +
-                    $"Drops:{VeteranAndTacticsPatches.SelfPreservationDrops} | Peeks:{VeteranAndTacticsPatches.AutoPeeksTriggered} | MicroCov:{VeteranAndTacticsPatches.ProceduralMicroCoversFoundCount} | CovSettle:{VeteranAndTacticsPatches.CoverSettledHoldsCount} | CovResvBlk:{AiCore.CoverReservationsBlockedCount} | CovStk:{AiCore.CoverStackSameNodePeak}/{AiCore.CoverStackClosePairsPeak}({AiCore.CoverStackCloseSamples}/{AiCore.CoverStackAuditTicks}) | LoneBrk:{EmergentRuntimeBridge.LoneAdvanceBrakesCount} | HvtSwitch:{VeteranAndTacticsPatches.InfantryHvtSwitchesCount} | SoloBanzaiBlk:{VeteranAndTacticsPatches.SoloBanzaisPreventedCount} | BndBlk:{VeteranAndTacticsPatches.UnsafeBandagesBlockedCount} | IndoorCrouch:{VeteranAndTacticsPatches.IndoorPronePreventedCount} | Pies:{VeteranAndTacticsPatches.CornerPiesExecutedCount} | TankCov:{VeteranAndTacticsPatches.TankHullCoverUsesCount} | Bounds:{VeteranAndTacticsPatches.BoundingOverwatchHoldsCount} | Doors:{VeteranAndTacticsPatches.DoorsStrategicallyClosedCount} | Bipods:{VeteranAndTacticsPatches.BipodsDeployed} | WallBlk:{VeteranAndTacticsPatches.WallsBlocked} | FragBlk:{VeteranAndTacticsPatches.UselessTankFragsBlockedCount} | Melee:{VeteranAndTacticsPatches.MeleeAttacksTriggered} (Sup:{VeteranAndTacticsPatches.CloseGunfireMeleeSuppressedCount}) | Vault:{VeteranAndTacticsPatches.WallsVaulted} (Rej:{VeteranAndTacticsPatches.SlopedVaultsRejectedCount}) | Surr:{VeteranAndTacticsPatches.ShellShockSurrendersCount}/Lib:{VeteranAndTacticsPatches.ComradesLiberated}\n" +
+                    $"Drops:{VeteranAndTacticsPatches.SelfPreservationDrops} | Peeks:{VeteranAndTacticsPatches.AutoPeeksTriggered} | MicroCov:{VeteranAndTacticsPatches.ProceduralMicroCoversFoundCount} | CovSettle:{VeteranAndTacticsPatches.CoverSettledHoldsCount} | CovResvBlk:{AiCore.CoverReservationsBlockedCount} | CovStk:{AiCore.CoverStackSameNodePeak}/{AiCore.CoverStackClosePairsPeak}({AiCore.CoverStackCloseSamples}/{AiCore.CoverStackAuditTicks}) | LoneBrk:{EmergentRuntimeBridge.LoneAdvanceBrakesCount} | HvtSwitch:{VeteranAndTacticsPatches.InfantryHvtSwitchesCount} | SoloBanzaiBlk:{VeteranAndTacticsPatches.SoloBanzaisPreventedCount} | BndBlk:{VeteranAndTacticsPatches.UnsafeBandagesBlockedCount} | IndoorCrouch:{VeteranAndTacticsPatches.IndoorPronePreventedCount} | Pies:{VeteranAndTacticsPatches.CornerPiesExecutedCount} | TankCov:{VeteranAndTacticsPatches.TankHullCoverUsesCount} | Bounds:{VeteranAndTacticsPatches.BoundingOverwatchHoldsCount} | Doors:{VeteranAndTacticsPatches.DoorsStrategicallyClosedCount} | Bipods:{VeteranAndTacticsPatches.BipodsDeployed} | WallBlk:{VeteranAndTacticsPatches.WallsBlocked} | FragBlk:{VeteranAndTacticsPatches.UselessTankFragsBlockedCount} | Melee:{VeteranAndTacticsPatches.MeleeAttacksTriggered} (Sup:{VeteranAndTacticsPatches.CloseGunfireMeleeSuppressedCount}) | Vault:{VeteranAndTacticsPatches.WallsVaulted} (Rej:{VeteranAndTacticsPatches.SlopedVaultsRejectedCount}) | Surr:{VeteranAndTacticsPatches.ShellShockSurrendersCount}/LS:{VeteranAndTacticsPatches.SectorLastStandsTriggeredCount}/Lib:{VeteranAndTacticsPatches.ComradesLiberated}\n" +
                     $"Garrisons:{VeteranAndTacticsPatches.MacroGarrisonsAssignedCount} (Pivots:{VeteranAndTacticsPatches.MacroObjectivePivotsCount}) | BldgGarr:{VeteranAndTacticsPatches.BuildingStrongpointsClaimedCount} (BunkDn:{VeteranAndTacticsPatches.BuildingBunkerDownsCount}) | SpawnSaved:{VeteranAndTacticsPatches.UnderwaterSpawnsRescuedCount} | Emplace:{VeteranAndTacticsPatches.StaticGunsStaffedCount} | APC:{VeteranAndTacticsPatches.SmartApcDismountsCount} | TankStandoff:{VeteranAndTacticsPatches.ArmorObjectiveStandoffsCount} | SmartAmmo:{VeteranAndTacticsPatches.SmartAmmoSwitchesCount} | Unsticks:{VeteranAndTacticsPatches.TankRockUnsticksCount} (Unstk:{VeteranAndTacticsPatches.FootBotUnsticksCount}) | Repairs:{VeteranAndTacticsPatches.ShelteredRepairsCount} | RoadkillSaved:{VeteranAndTacticsPatches.FriendlyRoadkillsPreventedCount}\n" +
                     $"CombArms:{VeteranAndTacticsPatches.CombinedArmsPriorityAssistsCount} (Intercom:{VeteranAndTacticsPatches.TankIntercomHandoffsCount} Kamikaze:{VeteranAndTacticsPatches.KamikazeDivesTriggeredCount}) | Callouts:{VeteranAndTacticsPatches.LocalCalloutsSharedCount} | Supp:{VeteranAndTacticsPatches.SuppressiveEventsCount} | WoodPen:{VeteranAndTacticsPatches.ThinCoverPenetrationsCount} | BodyPen:{VeteranAndTacticsPatches.HumanOverPenetrationsCount} | TopAP:{VeteranAndTacticsPatches.AircraftTopAttackPenetrationsAssistedCount} (HostAssist:{VeteranAndTacticsPatches.HostVanillaClientApAssistsCount}) | CrewBlastBlk:{VeteranAndTacticsPatches.EnclosedCrewExplosionHitsBlockedCount} | CrewClipBlk:{VeteranAndTacticsPatches.EnclosedCrewBulletClipsBlockedCount} | AirMgBlk:{VeteranAndTacticsPatches.AirplanePilotMgHitsBlockedCount} | Chutes:{VeteranAndTacticsPatches.ParachutesDriftedCount} | BloodOcc:{VeteranAndTacticsPatches.BloodSmokeWaterOccludedCount}\n" +
                     $"Handles:{AiCore.ActiveSoldierHandlesCount}/{AiCore.ActiveVehicleHandlesCount} | MoveOvr:{AiCore.MoveOverridePreemptionsCount} | BotRPC:{AiCore.BotRpcBudgetGrantedCount}/{AiCore.BotRpcBudgetThrottledCount}{AiCore.GetCoopRpcTelemetrySuffix()} | NetFlush:{VeteranAndTacticsPatches.ScoreboardCoalescedFlushesCount} (Sup:{VeteranAndTacticsPatches.ScoreboardVanillaPacketsSuppressedCount}) | PatchErrs:{AiCore.TotalCaughtPatchExceptions} | Anoms[Z:{AiCore.AnomalyZombieCount} V:{AiCore.AnomalyVehicleStuckCount} P:{AiCore.AnomalyPrisonerCount} M:{AiCore.AnomalyMeleeCount}]{mpSbSummary}",
@@ -1410,9 +1412,9 @@ namespace EasyRed2HumanAI
 
                 string text = isBlown
                     ? (clearCountdown >= 0f
-                        ? $"DISGUISE BLOWN  •  Allies & Enemies Hostile (Reset in {clearCountdown:F0}s)"
-                        : "DISGUISE BLOWN  •  Allies & Enemies Hostile (>35m clear 20s to reset)")
-                    : "ENEMY UNIFORM DISGUISE  •  Enemies ignore you | Non-squad friendlies shoot!";
+                        ? $"DISGUISE BLOWN  â€¢  Allies & Enemies Hostile (Reset in {clearCountdown:F0}s)"
+                        : "DISGUISE BLOWN  â€¢  Allies & Enemies Hostile (>35m clear 20s to reset)")
+                    : "ENEMY UNIFORM DISGUISE  â€¢  Enemies ignore you | Non-squad friendlies shoot!";
 
                 GUIStyle lbl = GUI.skin != null ? GUI.skin.label : null;
                 int oldSize = 0;
@@ -1465,6 +1467,17 @@ namespace EasyRed2HumanAI
             private static int _cachedUiScalePct = -1;
             private static int _cachedEffScaleX100 = -1;
             private static string _cachedUiScaleHeaderText = "=== 4K / High-DPI UI Scale: 100% (1.00x) ===";
+            private static ConfigEntry<bool> _cachedDescriptorBindMarker;
+            private static FeatureDescriptor[][] _cachedSectionRows;
+            private static ConfigEntry<bool>[][] _cachedSectionBundles;
+            private static int _cachedDynHotkeyMask = -1;
+            private static KeyCode _cachedDynDogTagKey = (KeyCode)(-999);
+            private static string _cachedPerfOverlayLabel = "Live Performance & Mod CPU Overlay (F8 A/B)";
+            private static string _cachedMasterModLabel = "Master Mod Toggle (F8)";
+            private static string _cachedDogTagArchiveLabel = "Dogtag Collection Archive (F7)";
+            private static string _cachedDebugHotkeysLabel = "Debug Hotkeys (F8 Mod / F9 Reload / F10 Stats)";
+            private static int _cachedDeathCapTenths = -1;
+            private static string _cachedDeathCapLabel = "[SET] Death Screen Max Wait: 3.0s [Click to Cycle]";
             private static readonly Dictionary<string, string> _toggleOnLabelCache = new Dictionary<string, string>(96, StringComparer.Ordinal);
             private static readonly Dictionary<string, string> _toggleOffLabelCache = new Dictionary<string, string>(96, StringComparer.Ordinal);
             private static readonly Dictionary<ConfigEntry<bool>, string> _toggleYieldedLabelCache = new Dictionary<ConfigEntry<bool>, string>(32);
@@ -1547,7 +1560,7 @@ namespace EasyRed2HumanAI
                     }
                     GUI.color = new Color(0.96f, 0.94f, 0.86f, 1.0f);
                     GUI.Label(new Rect(panelX + 32f, noteY + 26f, panelW - 60f, 58f),
-                        "Thank you for downloading and playing Easy Red 2: Battle Hardened. Whether you're squadding up in Co-op, storming beaches, or sharing bug reports and historical ideas with us — your feedback directly shapes every update. See you on the line!\n— Sudra");
+                        "Thank you for downloading and playing Easy Red 2: Battle Hardened. Whether you're squadding up in Co-op, storming beaches, or sharing bug reports and historical ideas with us â€” your feedback directly shapes every update. See you on the line!\nâ€” Sudra");
 
                     // Field Guide Pillars
                     float guideY = noteY + noteH + 8f;
@@ -1899,449 +1912,11 @@ namespace EasyRed2HumanAI
                 float yL = startY;
                 float yR = startY;
 
-                switch (_activeConfigTab)
-                {
-                    case 0: // 1. H.A.R.M. & Bot Behaviors
-                        DrawSectionHeaderWithBundle(colLeftX, ref yL, colW, "H.A.R.M. 3-Tier Emergent AI & HQ Command Net",
-                            VisionConfig.EnableEmergentDecisionEngine,
-                            VisionConfig.EnableTacticalVoiceCallouts,
-                            VisionConfig.EnableRadiomanIntelNet,
-                            VisionConfig.EnableMacroObjectiveDirector,
-                            VisionConfig.EnableCoordinatedCounterattacks,
-                            VisionConfig.EnableProactiveEmplacementStaffing,
-                            VisionConfig.EnableCombinedArmsPrioritySupport,
-                            VisionConfig.EnableArmorObjectiveStandoff,
-                            VisionConfig.EnableCoordinatedChargeDiscipline);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "H.A.R.M. 3-Tier Emergent Decision Engine", VisionConfig.EnableEmergentDecisionEngine);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Audible Tactical Voice Callouts", VisionConfig.EnableTacticalVoiceCallouts);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Radioman-Gated Command Net", VisionConfig.EnableRadiomanIntelNet);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Objective Garrison, Pivot & Counterattack", VisionConfig.EnableMacroObjectiveDirector);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Coordinated Counterattacks (Rally & Push)", VisionConfig.EnableCoordinatedCounterattacks);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Proactive Static Gun & Halftrack Staffing", VisionConfig.EnableProactiveEmplacementStaffing);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Combined-Arms Known Target Priority", VisionConfig.EnableCombinedArmsPrioritySupport);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Armor & Artillery Standoff / Hull Facing", VisionConfig.EnableArmorObjectiveStandoff);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Coordinated Banzai & Charge Discipline", VisionConfig.EnableCoordinatedChargeDiscipline);
-
-                        yL += 8f;
-                        DrawSectionHeaderWithBundle(colLeftX, ref yL, colW, "Emergent Squad & Battlefield Actions",
-                            VisionConfig.EnableTacticalRetreatsAndRegroup,
-                            VisionConfig.EnableBuddyResupply,
-                            VisionConfig.EnableEmergentWearableScavenge,
-                            VisionConfig.EnableBuddyCasualtyDragging,
-                            VisionConfig.EnableFieldCasualtyStabilization,
-                            VisionConfig.EnableShellShockSurrender,
-                            VisionConfig.EnableComradeLiberation,
-                            VisionConfig.EnableSpecialMunitionsAndSappers);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "3-Tier Tactical Retreats & Regroup", VisionConfig.EnableTacticalRetreatsAndRegroup);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Buddy Resupply (Medic Bandage & Ammo Share)", VisionConfig.EnableBuddyResupply);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Field Radio Inheritance & Helmet Gifting", VisionConfig.EnableEmergentWearableScavenge);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Buddy Casualty Dragging to Cover / Medic", VisionConfig.EnableBuddyCasualtyDragging);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Field Casualty Stabilization (Bandage Bleed-Out)", VisionConfig.EnableFieldCasualtyStabilization);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Shell-Shocked & Skittish Surrender", VisionConfig.EnableShellShockSurrender);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Surrendered Comrade Liberation", VisionConfig.EnableComradeLiberation);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Special Munitions & Sappers (Mines, Satchels, Tripods)", VisionConfig.EnableSpecialMunitionsAndSappers);
-
-                        DrawSectionHeaderWithBundle(colRightX, ref yR, colW, "Infantry Combat, Cover & CQB",
-                            VisionConfig.EnableBoundingOverwatch,
-                            VisionConfig.EnableSmartWallSideCover,
-                            VisionConfig.EnableAutoPeekOverCover,
-                            VisionConfig.EnableProceduralMicroCover,
-                            VisionConfig.EnableInfantryHvtTargeting,
-                            VisionConfig.EnableGunnerBipodWallMounting,
-                            VisionConfig.EnablePointBlankMelee,
-                            VisionConfig.EnableStrategicDoorDiscipline,
-                            VisionConfig.EnableBridgeCrossingDiscipline,
-                            VisionConfig.EnableLiveGrenadeReflexes,
-                            VisionConfig.EnableWallVaulting,
-                            VisionConfig.EnableAntiStacking,
-                            VisionConfig.EnableSmartApcDismount);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Attacker Bounding Overwatch", VisionConfig.EnableBoundingOverwatch);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Stand BEHIND Walls (Smart Wall Cover)", VisionConfig.EnableSmartWallSideCover);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Auto-Peek Over Low Cover", VisionConfig.EnableAutoPeekOverCover);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Procedural Micro-Cover Fallback (Rocks / Trees / Berms)", VisionConfig.EnableProceduralMicroCover);
-                        float radVal = VisionConfig.CoverSeekRadiusMeters != null ? VisionConfig.CoverSeekRadiusMeters.Value : 14f;
-                        string radText = radVal >= 23f
-                            ? "[SET] Cover Seek Radius: 26m [Click to Cycle]"
-                            : (radVal >= 17f ? "[SET] Cover Seek Radius: 20m [Click to Cycle]" : "[SET] Cover Seek Radius: 14m [Click to Cycle]");
-                        DrawCycleButton(colRightX, ref yR, colW, rowH, radText, new Color(0.55f, 0.88f, 1.0f, 1.0f), () =>
-                        {
-                            if (VisionConfig.CoverSeekRadiusMeters == null) return;
-                            float cur = VisionConfig.CoverSeekRadiusMeters.Value;
-                            VisionConfig.CoverSeekRadiusMeters.Value = cur < 17f ? 20f : (cur < 23f ? 26f : 14f);
-                        });
-                        int discPreset = VisionConfig.CoverDisciplinePreset != null ? Mathf.Clamp(VisionConfig.CoverDisciplinePreset.Value, 0, 2) : 1;
-                        string discText = discPreset == 0
-                            ? "[SET] Cover Discipline: Aggressive [Click to Cycle]"
-                            : (discPreset == 2 ? "[SET] Cover Discipline: Cautious [Click to Cycle]" : "[SET] Cover Discipline: Balanced [Click to Cycle]");
-                        Color discTint = discPreset == 0
-                            ? new Color(1.0f, 0.72f, 0.42f, 1.0f)
-                            : (discPreset == 2 ? new Color(0.55f, 0.96f, 0.72f, 1.0f) : new Color(0.55f, 0.88f, 1.0f, 1.0f));
-                        DrawCycleButton(colRightX, ref yR, colW, rowH, discText, discTint, () =>
-                        {
-                            if (VisionConfig.CoverDisciplinePreset == null) return;
-                            int cur = Mathf.Clamp(VisionConfig.CoverDisciplinePreset.Value, 0, 2);
-                            VisionConfig.CoverDisciplinePreset.Value = cur == 1 ? 2 : (cur == 2 ? 0 : 1);
-                        });
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Infantry HVT Target Priority (MG / AT / SL / Radio)", VisionConfig.EnableInfantryHvtTargeting);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Gunner Bipod Wall, Bridge & Ground Mounting", VisionConfig.EnableGunnerBipodWallMounting);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Point-Blank Bayonet & Melee CQB", VisionConfig.EnablePointBlankMelee);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Strategic Door & Shutter Discipline", VisionConfig.EnableStrategicDoorDiscipline);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Bridge Cover, Wall Hug & Crossing Discipline", VisionConfig.EnableBridgeCrossingDiscipline);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Live Grenade Kick-Back & Evasion Reflexes", VisionConfig.EnableLiveGrenadeReflexes);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Wall & Fence Vaulting", VisionConfig.EnableWallVaulting);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Anti-Stacking Personal Spacing", VisionConfig.EnableAntiStacking);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Smart APC Dismount & Crew Seat Swap", VisionConfig.EnableSmartApcDismount);
-                        float artyCd = VisionConfig.AiArtilleryFactionCooldownSeconds != null ? VisionConfig.AiArtilleryFactionCooldownSeconds.Value : 75f;
-                        string artyCdText = artyCd <= 0.5f
-                            ? "[SET] AI Artillery Faction Cooldown: Off (Vanilla) [Click to Cycle]"
-                            : (artyCd < 60f
-                                ? "[SET] AI Artillery Faction Cooldown: 45s (Brisk) [Click to Cycle]"
-                                : (artyCd < 100f
-                                    ? "[SET] AI Artillery Faction Cooldown: 75s (Balanced) [Click to Cycle]"
-                                    : "[SET] AI Artillery Faction Cooldown: 120s (Scarce) [Click to Cycle]"));
-                        Action cycleArtyCooldown = () =>
-                        {
-                            if (VisionConfig.AiArtilleryFactionCooldownSeconds == null) return;
-                            float cur = VisionConfig.AiArtilleryFactionCooldownSeconds.Value;
-                            VisionConfig.AiArtilleryFactionCooldownSeconds.Value = cur <= 0.5f ? 45f : (cur < 60f ? 75f : (cur < 100f ? 120f : 0f));
-                        };
-                        if (ModCompat.TryGetFlagYieldStatus(CompatYieldFlags.AiArtilleryFactionCooldown, out string artyOwner, out bool artyOverridden, out _))
-                        {
-                            if (!artyOverridden)
-                            {
-                                DrawCycleButton(colRightX, ref yR, colW, rowH, "[YIELDED: " + artyOwner + "] AI Artillery Faction Cooldown", new Color(0.68f, 0.68f, 0.60f, 0.86f), () =>
-                                {
-                                    if (ModCompat.ToggleFlagSessionOverride(CompatYieldFlags.AiArtilleryFactionCooldown, out string ovOwner, out _))
-                                        ShowToast("Override ON: 'AI Artillery Faction Cooldown' forced active alongside " + ovOwner + " (session only; Shift-click to restore Auto-Yield).");
-                                });
-                            }
-                            else
-                            {
-                                DrawCycleButton(colRightX, ref yR, colW, rowH, "[OVERRIDE] " + artyCdText, new Color(1.0f, 0.78f, 0.30f, 1.0f), () =>
-                                {
-                                    if (IsAnyShiftHeld())
-                                    {
-                                        if (ModCompat.ToggleFlagSessionOverride(CompatYieldFlags.AiArtilleryFactionCooldown, out string ovOwner, out _))
-                                            ShowToast("Restored Auto-Yield to " + ovOwner + " for 'AI Artillery Faction Cooldown'.");
-                                        return;
-                                    }
-                                    cycleArtyCooldown();
-                                });
-                            }
-                        }
-                        else
-                        {
-                            DrawCycleButton(colRightX, ref yR, colW, rowH, artyCdText, new Color(0.55f, 0.88f, 1.0f, 1.0f), cycleArtyCooldown);
-                        }
-                        break;
-
-                    case 1: // 2. Vanilla Fixes
-                        DrawSectionHeaderWithBundle(colLeftX, ref yL, colW, "Vanilla Infantry & Camera Bugfixes",
-                            VisionConfig.EnableBloodSmokeWaterOcclusion,
-                            VisionConfig.NeverShootStandingInOpen,
-                            VisionConfig.EnforceStandingWhenOutOfCombat,
-                            VisionConfig.EnableIndoorCeilingPronePrevention,
-                            VisionConfig.EnableWallShootingPrevention,
-                            VisionConfig.EnableFriendlyFireAvoidance,
-                            VisionConfig.EnableAntiDogpileMedicTriage);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Smoke & Water Blood Spray Occlusion Fix", VisionConfig.EnableBloodSmokeWaterOcclusion);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Never Shoot Standing Upright in Open", VisionConfig.NeverShootStandingInOpen);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Enforce Standing Speed Out of Combat", VisionConfig.EnforceStandingWhenOutOfCombat);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Indoor Low-Ceiling Prone Prevention", VisionConfig.EnableIndoorCeilingPronePrevention);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Wall-Muzzle Shooting Prevention", VisionConfig.EnableWallShootingPrevention);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Friendly Fire Line-of-Fire Avoidance", VisionConfig.EnableFriendlyFireAvoidance);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Anti-Dogpile Medic Triage & Claim Release", VisionConfig.EnableAntiDogpileMedicTriage);
-
-                        DrawSectionHeaderWithBundle(colRightX, ref yR, colW, "Vanilla Vehicle, Plane & MP Sync Fixes",
-                            VisionConfig.EnableSmartVehicleAmmoSelection,
-                            VisionConfig.EnableSmartTankCrewRepair,
-                            VisionConfig.EnableFullVehicleTakeover,
-                            VisionConfig.EnableTankRockUnstickAssist,
-                            VisionConfig.EnableUrgentVehicleCruiseSpeed,
-                            VisionConfig.EnableVehicleRoadAndClearPathing,
-                            VisionConfig.EnableCoopAirborneSpawnFix,
-                            VisionConfig.EnableMultiplayerBattleStatSyncFix,
-                            VisionConfig.EnableFriendlyVehicleRightOfWay,
-                            VisionConfig.PreventSmallArmsFireAtTanks,
-                            VisionConfig.EnablePlaneAudioSmoothing,
-                            VisionConfig.EnableDynamicSoldierVoicePitch);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Smart Vehicle & Plane Ammo (HE vs AP)", VisionConfig.EnableSmartVehicleAmmoSelection);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Sheltered Tank Crew Repair & Remount Fix", VisionConfig.EnableSmartTankCrewRepair);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Full-Vehicle Human Takeover (Displace AI Seat)", VisionConfig.EnableFullVehicleTakeover);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Tank Rock / Obstacle Unstick Assist", VisionConfig.EnableTankRockUnstickAssist);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Urgent AI Vehicle Straightaway Cruise Speed", VisionConfig.EnableUrgentVehicleCruiseSpeed);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Vehicle & Tank Road / Clear-Route Pathing", VisionConfig.EnableVehicleRoadAndClearPathing);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Co-op Airborne Plane Spawn Hot-Start Fix", VisionConfig.EnableCoopAirborneSpawnFix);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "MP Scoreboard, Casualties & Stat Sync Fix", VisionConfig.EnableMultiplayerBattleStatSyncFix);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Friendly Right-of-Way & Client Roadkill Fix", VisionConfig.EnableFriendlyVehicleRightOfWay);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Stop Small-Arms Fire at Tanks / Aim Crew", VisionConfig.PreventSmallArmsFireAtTanks);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Plane Engine Audio Loop De-Throbber", VisionConfig.EnablePlaneAudioSmoothing);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Individualistic Soldier Voice Pitch", VisionConfig.EnableDynamicSoldierVoicePitch);
-                        break;
-
-                    case 2: // 3. Vision & Realism
-                        DrawSectionHeaderWithBundle(colLeftX, ref yL, colW, "Human Vision, Gaze & Memory",
-                            VisionConfig.PreserveStanceStealthInCombat,
-                            VisionConfig.EnableRealisticNightDarkness,
-                            VisionConfig.EnableEnemyUniformDisguise,
-                            VisionConfig.EnforceHumanFOVWhenAlerted,
-                            VisionConfig.EnableDynamicHumanReactionTime,
-                            VisionConfig.EnableThreatSectorConcentration,
-                            VisionConfig.EnableLocalContactCallouts,
-                            VisionConfig.EnableLastKnownSuppression,
-                            VisionConfig.EnableScopeVisionScaling,
-                            VisionConfig.LimitAircraftInfantrySpotting);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Preserve Stance Stealth in Combat", VisionConfig.PreserveStanceStealthInCombat);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Night Darkness & Muzzle-Flare Contrast", VisionConfig.EnableRealisticNightDarkness);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Enemy Uniform Disguise & Blue-on-Blue", VisionConfig.EnableEnemyUniformDisguise);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Enforce Human Squint FOV Cones", VisionConfig.EnforceHumanFOVWhenAlerted);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Dynamic Human Reaction & Tank Intercom", VisionConfig.EnableDynamicHumanReactionTime);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Threat-Sector Gaze & Window Alignment", VisionConfig.EnableThreatSectorConcentration);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Local Contact Callouts (15m Radius)", VisionConfig.EnableLocalContactCallouts);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Last-Known Suppressive Fire & Grenades", VisionConfig.EnableLastKnownSuppression);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Scope & Turret Optic Vision Scaling", VisionConfig.EnableScopeVisionScaling);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Limit Aircraft Infantry Spotting", VisionConfig.LimitAircraftInfantrySpotting);
-
-                        DrawSectionHeaderWithBundle(colRightX, ref yR, colW, "Ballistics, Armor & Environment Realism",
-                            VisionConfig.EnableThinCoverBulletPenetration,
-                            VisionConfig.EnableHumanBulletOverPenetration,
-                            VisionConfig.EnableRealisticVehicleArmorAndTopAttack,
-                            VisionConfig.EnableParachuteWindDrift);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Thin-Cover Wood Bullet Penetration", VisionConfig.EnableThinCoverBulletPenetration);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Human Bullet Over-Penetration (Rifle/HMG)", VisionConfig.EnableHumanBulletOverPenetration);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Realistic Vehicle Armor & Top-Attack AP", VisionConfig.EnableRealisticVehicleArmorAndTopAttack);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Parachute Wind Drift & Slower Descent", VisionConfig.EnableParachuteWindDrift);
-                        break;
-
-                    case 3: // 4. Vets & Roles
-                        DrawSectionHeaderWithBundle(colLeftX, ref yL, colW, "15-Minute Veteran Progression",
-                            VisionConfig.EnableVeteranSystem,
-                            VisionConfig.PromoteVeteranRanks,
-                            VisionConfig.ShowVeteran3DIcons,
-                            VisionConfig.ShowVeteranSquadRosterTags);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "15-Minute Veteran Progression (Master)", VisionConfig.EnableVeteranSystem);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Field Rank Promotions & Uniform Decals", VisionConfig.PromoteVeteranRanks);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "3D Overhead Veteran Chevron Icons", VisionConfig.ShowVeteran3DIcons);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Squad Roster Veteran Tags", VisionConfig.ShowVeteranSquadRosterTags);
-
-                        DrawSectionHeaderWithBundle(colRightX, ref yR, colW, "30 Role Personalities & Doctrines",
-                            VisionConfig.EnableRolePersonalities,
-                            VisionConfig.EnableInfantryPersonalities,
-                            VisionConfig.EnableVehicleAndPilotPersonalities,
-                            VisionConfig.VeterancyCuresSkittishness,
-                            VisionConfig.ShowPersonalityInSquadRoster,
-                            VisionConfig.EnableFactionNetDoctrines,
-                            VisionConfig.EnableBattleAtmosphereDirectives,
-                            VisionConfig.BroadcastBattleAtmosphereChat);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Enable AI Role Personalities (Master)", VisionConfig.EnableRolePersonalities);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Infantry Role Personalities (21 Types)", VisionConfig.EnableInfantryPersonalities);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Vehicle & Pilot Personalities (9 Types)", VisionConfig.EnableVehicleAndPilotPersonalities);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Veterancy Cures Skittishness", VisionConfig.VeterancyCuresSkittishness);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Show Personalities in Squad Roster", VisionConfig.ShowPersonalityInSquadRoster);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "20-Nation Historical Command Doctrines", VisionConfig.EnableFactionNetDoctrines);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Battle Atmosphere Directives (9 Theater Archetypes)", VisionConfig.EnableBattleAtmosphereDirectives);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Broadcast [HQ Dispatch] Atmosphere Banner in Chat", VisionConfig.BroadcastBattleAtmosphereChat);
-                        break;
-
-                    case 4: // 5. Optimizations & QoL
-                        bool prevNativeDetours = VisionConfig.EnableNativeDetours != null && VisionConfig.EnableNativeDetours.Value;
-                        bool prevAutoCompat = ModCompat.IsAutoCompatEnabled;
-                        DrawSectionHeaderWithBundle(colLeftX, ref yL, colW, "CPU & Network Frame-Time Optimizations",
-                            VisionConfig.EnableAdaptiveAiTickScaling,
-                            VisionConfig.EnableNativeDetours,
-                            VisionConfig.EnableAutoModCompatibility);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Adaptive AI Brain Tick Scaling (SP & Co-op)", VisionConfig.EnableAdaptiveAiTickScaling);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Win64 Native AI Detours (Restart; OFF = 100% Harmony)", VisionConfig.EnableNativeDetours);
-                        if (VisionConfig.EnableNativeDetours != null && VisionConfig.EnableNativeDetours.Value != prevNativeDetours)
-                            ShowToast("Win64 Native AI Detours updated — restart Easy Red 2 to apply.");
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Auto-Mod Compatibility (Yield Overlapping Mods)", VisionConfig.EnableAutoModCompatibility);
-                        if (ModCompat.IsAutoCompatEnabled != prevAutoCompat)
-                        {
-                            ModCompat.RefreshActiveMask();
-                            string extra = ModCompat.HasHeavyOverhaul ? " Restart Easy Red 2 to apply startup hook changes." : "";
-                            ShowToast(ModCompat.IsAutoCompatEnabled
-                                ? $"Auto-Mod Compatibility ON ({ModCompat.ActiveYieldedHookCount} hooks yielded).{extra}"
-                                : $"Auto-Mod Compatibility OFF (all toggles under manual control).{extra}");
-                        }
-
-                        yL += 10f;
-                        DrawSectionHeaderWithBundle(colLeftX, ref yL, colW, "Performance & Diagnostics (Default OFF)",
-                            VisionConfig.EnablePerformanceOverlay,
-                            VisionConfig.EnableHitchFlightRecorder,
-                            VisionConfig.EnableBotActionTrace,
-                            VisionConfig.EnableEmergentDebugTelemetry,
-                            VisionConfig.DebugLogging);
-                        string f8Lbl = FormatDebugHotkeyLabel(KeyCode.F8);
-                        string f9Lbl = FormatDebugHotkeyLabel(KeyCode.F9);
-                        string f10Lbl = FormatDebugHotkeyLabel(KeyCode.F10);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, $"Live Performance & Mod CPU Overlay ({f8Lbl} A/B)", VisionConfig.EnablePerformanceOverlay);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Hitch Flight Recorder (LogOutput + 15s Benchmarks)", VisionConfig.EnableHitchFlightRecorder);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Per-Bot Action Trace (BotActionTrace.jsonl)", VisionConfig.EnableBotActionTrace);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Emergent Signal Debug Telemetry", VisionConfig.EnableEmergentDebugTelemetry);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Diagnostic Debug Logs (BepInEx Console)", VisionConfig.DebugLogging);
-
-                        yL += 10f;
-                        DrawSectionHeaderWithBundle(colLeftX, ref yL, colW, "Multiplayer Gameplay Enhancements (Default OFF)",
-                            VisionConfig.EnableObjectiveTeamplayScoring,
-                            VisionConfig.EnableVanillaPvpMode);
-                        string ptfoLabel = "Objective & Teamplay Scoring (PTFO, Host-Synced)";
-                        if (VeteranAndTacticsPatches.IsPtfoControlledByRemoteHost(out bool ptfoHostOn, out bool ptfoHostKnown))
-                        {
-                            ptfoLabel = ptfoHostKnown
-                                ? (ptfoHostOn ? "Objective & Teamplay Scoring (PTFO) [Host: ON]" : "Objective & Teamplay Scoring (PTFO) [Host: OFF]")
-                                : "Objective & Teamplay Scoring (PTFO) [Host: Vanilla/OFF]";
-                        }
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, ptfoLabel, VisionConfig.EnableObjectiveTeamplayScoring);
-                        bool prevPvpMode = VisionConfig.EnableVanillaPvpMode.Value;
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Vanilla PvP Mode (Disable Local Ballistics/HUD Edge)", VisionConfig.EnableVanillaPvpMode);
-                        if (VisionConfig.EnableVanillaPvpMode.Value != prevPvpMode)
-                        {
-                            VisionConfig.ApplyVanillaPvpMode(VisionConfig.EnableVanillaPvpMode.Value);
-                            ShowToast(VisionConfig.EnableVanillaPvpMode.Value
-                                ? "Vanilla PvP Mode ON: local ballistics/HUD advantages disabled."
-                                : "Vanilla PvP Mode OFF: previous settings restored.");
-                        }
-
-                        yL += 10f;
-                        DrawSectionHeaderWithBundle(colLeftX, ref yL, colW, "Squad Roster, Map & Overhead Names",
-                            VisionConfig.EnableAlwaysShowSquadNames,
-                            VisionConfig.EnableInWorldSquadMemberNames,
-                            VisionConfig.EnableMapSquadLabels);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Always Show Squad Roster Names (Bottom-Left)", VisionConfig.EnableAlwaysShowSquadNames);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Always Show Own Squad 3D Overhead Names", VisionConfig.EnableInWorldSquadMemberNames);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Map & 3D Squad Letters (A, B, C...)", VisionConfig.EnableMapSquadLabels);
-
-                        yL += 4f;
-                        DrawSectionHeaderWithBundle(colLeftX, ref yL, colW, "HQ Map & Onboarding",
-                            VisionConfig.ShowStartupFieldGuide,
-                            VisionConfig.EnableRadioMapHqOverlay,
-                            VisionConfig.EnableCoopVanillaHqRadioChat);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Show Welcome Field Guide on Startup", VisionConfig.ShowStartupFieldGuide);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Radio-Gated M-Map HQ Command Net Overlay", VisionConfig.EnableRadioMapHqOverlay);
-                        DrawToggleButton(colLeftX, ref yL, colW, rowH, "Co-op Vanilla Client [HQ Radio] Chat Briefs", VisionConfig.EnableCoopVanillaHqRadioChat);
-                        int notifMode = VisionConfig.OrderNotificationMode != null ? Mathf.Clamp(VisionConfig.OrderNotificationMode.Value, 0, 2) : 0;
-                        string notifLabel = notifMode == 1
-                            ? "[SET] HQ & Order Notices: Minimal (M-Map & Voice)"
-                            : (notifMode == 2
-                                ? "[SET] HQ & Order Notices: Vanilla Center Banner"
-                                : "[SET] HQ & Order Notices: Compact Corner Dispatch");
-                        Color notifTint = notifMode == 0
-                            ? new Color(0.55f, 0.96f, 0.72f, 1.0f)
-                            : (notifMode == 1 ? new Color(0.55f, 0.88f, 1.0f, 1.0f) : new Color(1.0f, 0.78f, 0.42f, 1.0f));
-                        DrawCycleButton(colLeftX, ref yL, colW, rowH, notifLabel + " [Click]", notifTint, () =>
-                        {
-                            if (VisionConfig.OrderNotificationMode == null) return;
-                            int cur = Mathf.Clamp(VisionConfig.OrderNotificationMode.Value, 0, 2);
-                            VisionConfig.OrderNotificationMode.Value = (cur + 1) % 3;
-                        });
-
-                        DrawSectionHeaderWithBundle(colRightX, ref yR, colW, "Player QoL & Obituary",
-                            VisionConfig.EnableQuickTapSpot,
-                            VisionConfig.EnableDeathScreenAttribution,
-                            VisionConfig.EnableDogTagArchive,
-                            VisionConfig.EnableObjectiveBarFactionNames,
-                            VisionConfig.EnableSpectatorHudRetention,
-                            VisionConfig.EnableSpectatorBotInspector,
-                            VisionConfig.EnableCalmAutoCamera,
-                            VisionConfig.EnableExtendedRoomNames,
-                            VisionConfig.EnableLobbyJoinMotd,
-                            VisionConfig.EnableTacticalReloadAndBipodCancel,
-                            VisionConfig.EnableFriendlyBlastWarnings,
-                            VisionConfig.EnableDebugHotkeys);
-                        string dbg8Lbl = FormatDebugHotkeyLabel(KeyCode.F8);
-                        string dbg9Lbl = FormatDebugHotkeyLabel(KeyCode.F9);
-                        string dbg10Lbl = FormatDebugHotkeyLabel(KeyCode.F10);
-                        KeyCode tab5DtKey = VisionConfig.DogTagArchiveHotkey != null ? VisionConfig.DogTagArchiveHotkey.Value : KeyCode.F7;
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, $"Master Mod Toggle ({dbg8Lbl})", VisionConfig.EnableMod);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Short-Press Orders Key to Spot", VisionConfig.EnableQuickTapSpot);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Death Screen Kill Attribution + Age", VisionConfig.EnableDeathScreenAttribution);
-                        float deathCap = VisionConfig.DeathScreenMaxSeconds != null ? VisionConfig.DeathScreenMaxSeconds.Value : 3.0f;
-                        string deathCapText = deathCap <= 0.05f
-                            ? "[SET] Death Screen Max Wait: Off (Vanilla) [Click to Cycle]"
-                            : $"[SET] Death Screen Max Wait: {deathCap:F1}s [Click to Cycle]";
-                        DrawCycleButton(colRightX, ref yR, colW, rowH, deathCapText, new Color(0.55f, 0.88f, 1.0f, 1.0f), () =>
-                        {
-                            if (VisionConfig.DeathScreenMaxSeconds == null) return;
-                            float cur = VisionConfig.DeathScreenMaxSeconds.Value;
-                            VisionConfig.DeathScreenMaxSeconds.Value = cur <= 0.05f ? 2.0f : (cur < 2.5f ? 3.0f : (cur < 4.5f ? 5.0f : (cur < 7.5f ? 8.0f : 0f)));
-                        });
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, $"Dogtag Collection Archive ({FormatKeyLabel(tab5DtKey)})", VisionConfig.EnableDogTagArchive);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Objective Bar Faction + Side Names", VisionConfig.EnableObjectiveBarFactionNames);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Spectator Tactical HUD + Overhead Net (F Cycles)", VisionConfig.EnableSpectatorHudRetention);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Spectator Hovered-Bot H.A.R.M. Inspector (F Cycles)", VisionConfig.EnableSpectatorBotInspector);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Calm Auto Battle Camera (Anti-Thrash & Smooth)", VisionConfig.EnableCalmAutoCamera);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "64-Char Multiplayer Room Names", VisionConfig.EnableExtendedRoomNames);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Host Lobby Welcome MOTD (Joiners)", VisionConfig.EnableLobbyJoinMotd);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Tactical Reload & Bipod Animation Cancel", VisionConfig.EnableTacticalReloadAndBipodCancel);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, "Friendly Blast Warnings (HUD Banner + Co-op Chat)", VisionConfig.EnableFriendlyBlastWarnings);
-                        DrawToggleButton(colRightX, ref yR, colW, rowH, $"Debug Hotkeys ({dbg8Lbl} Mod / {dbg9Lbl} Reload / {dbg10Lbl} Stats)", VisionConfig.EnableDebugHotkeys);
-
-                        yR += 6f;
-                        float curMult = VisionConfig.UiScaleMultiplier != null
-                            ? Mathf.Clamp(VisionConfig.UiScaleMultiplier.Value, 0.75f, 1.50f)
-                            : 1.0f;
-                        float effScale = GetEffectiveImGuiScale(out _, out _);
-                        int curScalePct = Mathf.RoundToInt(curMult * 100f);
-                        int effScaleX100 = Mathf.RoundToInt(effScale * 100f);
-                        if (curScalePct != _cachedUiScalePct || effScaleX100 != _cachedEffScaleX100)
-                        {
-                            _cachedUiScalePct = curScalePct;
-                            _cachedEffScaleX100 = effScaleX100;
-                            _cachedUiScaleHeaderText = $"=== 4K / High-DPI UI Scale: {curScalePct}% ({effScale:F2}x) ===";
-                        }
-                        GUI.color = new Color(0.55f, 0.82f, 1.0f, 1.0f);
-                        GUI.Label(new Rect(colRightX, yR, colW, 20f), _cachedUiScaleHeaderText);
-                        yR += 21f;
-
-                        float btnW = (colW - 12f) / 3f;
-                        GUI.color = new Color(0.82f, 0.90f, 1.0f, 1.0f);
-                        if (GUI.Button(new Rect(colRightX, yR, btnW, 23f), "- 10% Smaller") && VisionConfig.UiScaleMultiplier != null)
-                        {
-                            VisionConfig.UiScaleMultiplier.Value = Mathf.Clamp(Mathf.Round((curMult - 0.10f) * 20f) / 20f, 0.75f, 1.50f);
-                            Plugin.Instance.Config.Save();
-                        }
-                        GUI.color = new Color(1.0f, 0.88f, 0.42f, 1.0f);
-                        if (GUI.Button(new Rect(colRightX + btnW + 6f, yR, btnW, 23f), "Auto (100%)") && VisionConfig.UiScaleMultiplier != null)
-                        {
-                            VisionConfig.UiScaleMultiplier.Value = 1.0f;
-                            Plugin.Instance.Config.Save();
-                        }
-                        GUI.color = new Color(0.82f, 0.90f, 1.0f, 1.0f);
-                        if (GUI.Button(new Rect(colRightX + (btnW + 6f) * 2f, yR, btnW, 23f), "+ 10% Larger") && VisionConfig.UiScaleMultiplier != null)
-                        {
-                            VisionConfig.UiScaleMultiplier.Value = Mathf.Clamp(Mathf.Round((curMult + 0.10f) * 20f) / 20f, 0.75f, 1.50f);
-                            Plugin.Instance.Config.Save();
-                        }
-                        yR += 25f;
-
-                        yR += 6f;
-                        KeyCode t5CfgKey = VisionConfig.ConfigMenuHotkey != null ? VisionConfig.ConfigMenuHotkey.Value : KeyCode.F6;
-                        KeyCode t5MpKey = VisionConfig.MapPickerHotkey != null ? VisionConfig.MapPickerHotkey.Value : KeyCode.F5;
-                        bool t5DbgOn = VisionConfig.EnableDebugHotkeys == null || VisionConfig.EnableDebugHotkeys.Value;
-                        string t5Conflict = ModCompat.BuildActiveHotkeyConflictsBanner(t5CfgKey, t5MpKey, tab5DtKey, t5DbgOn);
-                        GUI.color = new Color(0.55f, 0.82f, 1.0f, 1.0f);
-                        GUI.Label(new Rect(colRightX, yR, colW, 20f), "=== Hotkeys & Mod Conflicts (Click to Rebind) ===");
-                        yR += 20f;
-                        if (!string.IsNullOrEmpty(t5Conflict))
-                        {
-                            GUI.color = new Color(1.0f, 0.78f, 0.32f, 1.0f);
-                            GUI.Label(new Rect(colRightX, yR, colW, 18f), $"Shared: {t5Conflict}");
-                            yR += 18f;
-                        }
-                        DrawHotkeyRebindRow(colRightX, ref yR, colW, "Feature Menu", t5CfgKey, HotkeyRebindTarget.ConfigMenu, null);
-                        DrawHotkeyRebindRow(colRightX, ref yR, colW, "Map Picker", t5MpKey, HotkeyRebindTarget.MapPicker, VisionConfig.MapPickerHotkey);
-                        DrawHotkeyRebindRow(colRightX, ref yR, colW, "Dogtag Archive", tab5DtKey, HotkeyRebindTarget.DogTagArchive, VisionConfig.DogTagArchiveHotkey);
-
-                        float halfBtnW = (colW - 6f) * 0.5f;
-                        GUI.color = new Color(0.58f, 0.90f, 1.0f, 1.0f);
-                        if (GUI.Button(new Rect(colRightX, yR, halfBtnW, 22f), "Single-Hotkey Mode (Menu Only)"))
-                            ApplySingleHotkeyMode();
-                        GUI.color = new Color(0.84f, 0.88f, 0.94f, 0.96f);
-                        if (GUI.Button(new Rect(colRightX + halfBtnW + 6f, yR, halfBtnW, 22f), "Reset Hotkeys to Defaults"))
-                            ResetHotkeysToDefaults();
-                        yR += 24f;
-                        break;
-                }
+                EnsureDescriptorUiCache();
+                EnsureDynamicUiLabels();
+                DrawTabSections(_activeConfigTab, colLeftX, colRightX, colW, rowH, ref yL, ref yR);
+                if (_activeConfigTab == 4)
+                    DrawTab4RightFooter(colRightX, ref yR, colW);
 
                 // Bottom Action Buttons
                 float bottomY = panelY + panelH - 38f;
@@ -2373,6 +1948,339 @@ namespace EasyRed2HumanAI
                 }
 
                 GUI.color = Color.white;
+            }
+
+            private static void EnsureDescriptorUiCache()
+            {
+                if (_cachedSectionRows != null && ReferenceEquals(_cachedDescriptorBindMarker, VisionConfig.EnableMod))
+                    return;
+
+                _cachedDescriptorBindMarker = VisionConfig.EnableMod;
+                _cachedSectionRows = FeatureRegistry.BuildSectionRows();
+                _cachedSectionBundles = FeatureRegistry.BuildSectionBundles(_cachedSectionRows);
+            }
+
+            private static void EnsureDynamicUiLabels()
+            {
+                int mask = (ModCompat.RequiresCtrlModifierForDebugKey(KeyCode.F8, out _) ? 1 : 0) |
+                           (ModCompat.RequiresCtrlModifierForDebugKey(KeyCode.F9, out _) ? 2 : 0) |
+                           (ModCompat.RequiresCtrlModifierForDebugKey(KeyCode.F10, out _) ? 4 : 0);
+                KeyCode dtKey = VisionConfig.DogTagArchiveHotkey != null ? VisionConfig.DogTagArchiveHotkey.Value : KeyCode.F7;
+                if (mask != _cachedDynHotkeyMask || dtKey != _cachedDynDogTagKey)
+                {
+                    _cachedDynHotkeyMask = mask;
+                    _cachedDynDogTagKey = dtKey;
+                    string dbg8Lbl = FormatDebugHotkeyLabel(KeyCode.F8);
+                    string dbg9Lbl = FormatDebugHotkeyLabel(KeyCode.F9);
+                    string dbg10Lbl = FormatDebugHotkeyLabel(KeyCode.F10);
+                    _cachedPerfOverlayLabel = $"Live Performance & Mod CPU Overlay ({dbg8Lbl} A/B)";
+                    _cachedMasterModLabel = $"Master Mod Toggle ({dbg8Lbl})";
+                    _cachedDogTagArchiveLabel = $"Dogtag Collection Archive ({FormatKeyLabel(dtKey)})";
+                    _cachedDebugHotkeysLabel = $"Debug Hotkeys ({dbg8Lbl} Mod / {dbg9Lbl} Reload / {dbg10Lbl} Stats)";
+                }
+
+                float deathCap = VisionConfig.DeathScreenMaxSeconds != null ? VisionConfig.DeathScreenMaxSeconds.Value : 3.0f;
+                int tenths = deathCap <= 0.05f ? 0 : Mathf.RoundToInt(deathCap * 10f);
+                if (tenths != _cachedDeathCapTenths)
+                {
+                    _cachedDeathCapTenths = tenths;
+                    _cachedDeathCapLabel = tenths == 0
+                        ? "[SET] Death Screen Max Wait: Off (Vanilla) [Click to Cycle]"
+                        : $"[SET] Death Screen Max Wait: {deathCap:F1}s [Click to Cycle]";
+                }
+            }
+
+            private static string ResolveFeatureDynamicLabel(FeatureDescriptor d)
+            {
+                switch (d.DynamicLabel)
+                {
+                    case FeatureUiDynamicLabel.PerformanceOverlayF8:
+                        return _cachedPerfOverlayLabel;
+                    case FeatureUiDynamicLabel.PtfoHostSynced:
+                        if (VeteranAndTacticsPatches.IsPtfoControlledByRemoteHost(out bool ptfoHostOn, out bool ptfoHostKnown))
+                        {
+                            return ptfoHostKnown
+                                ? (ptfoHostOn
+                                    ? "Objective & Teamplay Scoring (PTFO) [Host: ON]"
+                                    : "Objective & Teamplay Scoring (PTFO) [Host: OFF]")
+                                : "Objective & Teamplay Scoring (PTFO) [Host: Vanilla/OFF]";
+                        }
+                        return d.UiLabel;
+                    case FeatureUiDynamicLabel.MasterModF8:
+                        return _cachedMasterModLabel;
+                    case FeatureUiDynamicLabel.DogTagArchiveKey:
+                        return _cachedDogTagArchiveLabel;
+                    case FeatureUiDynamicLabel.DebugHotkeys:
+                        return _cachedDebugHotkeysLabel;
+                    default:
+                        return d.UiLabel;
+                }
+            }
+
+            private static void DrawTabSections(int tabIndex, float colLeftX, float colRightX, float colW, float rowH, ref float yL, ref float yR)
+            {
+                FeatureSectionDescriptor[] sections = FeatureRegistry.Sections;
+                for (int s = 0; s < sections.Length; s++)
+                {
+                    FeatureSectionDescriptor sec = sections[s];
+                    if (sec.TabIndex != tabIndex)
+                        continue;
+
+                    FeatureDescriptor[] rows = _cachedSectionRows[sec.Id];
+                    ConfigEntry<bool>[] bundle = _cachedSectionBundles[sec.Id];
+                    if (sec.RightColumn)
+                    {
+                        if (sec.TopGap > 0f) yR += sec.TopGap;
+                        DrawSectionHeaderWithBundle(colRightX, ref yR, colW, sec.Title, bundle);
+                        for (int r = 0; r < rows.Length; r++)
+                        {
+                            FeatureDescriptor row = rows[r];
+                            if (row.UiWidget == FeatureUiWidget.Toggle)
+                                DrawToggleFeatureRow(colRightX, ref yR, colW, rowH, row);
+                            else if (row.UiWidget == FeatureUiWidget.CustomCycle)
+                                DrawCustomFeatureRow(colRightX, ref yR, colW, rowH, row);
+                        }
+                    }
+                    else
+                    {
+                        if (sec.TopGap > 0f) yL += sec.TopGap;
+                        DrawSectionHeaderWithBundle(colLeftX, ref yL, colW, sec.Title, bundle);
+                        for (int r = 0; r < rows.Length; r++)
+                        {
+                            FeatureDescriptor row = rows[r];
+                            if (row.UiWidget == FeatureUiWidget.Toggle)
+                                DrawToggleFeatureRow(colLeftX, ref yL, colW, rowH, row);
+                            else if (row.UiWidget == FeatureUiWidget.CustomCycle)
+                                DrawCustomFeatureRow(colLeftX, ref yL, colW, rowH, row);
+                        }
+                    }
+                }
+            }
+
+            private static void DrawToggleFeatureRow(float colX, ref float y, float colW, float rowH, FeatureDescriptor d)
+            {
+                ConfigEntry<bool> entry = d.BoolEntryGetter();
+                string label = d.DynamicLabel == FeatureUiDynamicLabel.None ? d.UiLabel : ResolveFeatureDynamicLabel(d);
+                if (d.ToggleHook == FeatureToggleHook.None)
+                {
+                    DrawToggleButton(colX, ref y, colW, rowH, label, entry);
+                    return;
+                }
+
+                if (d.ToggleHook == FeatureToggleHook.NativeDetoursToast)
+                {
+                    bool prev = entry != null && entry.Value;
+                    DrawToggleButton(colX, ref y, colW, rowH, label, entry);
+                    if (entry != null && entry.Value != prev)
+                        ShowToast("Win64 Native AI Detours updated \u2014 restart Easy Red 2 to apply.");
+                }
+                else if (d.ToggleHook == FeatureToggleHook.AutoCompatRefreshToast)
+                {
+                    bool prevAutoCompat = ModCompat.IsAutoCompatEnabled;
+                    DrawToggleButton(colX, ref y, colW, rowH, label, entry);
+                    if (ModCompat.IsAutoCompatEnabled != prevAutoCompat)
+                    {
+                        ModCompat.RefreshActiveMask();
+                        string extra = ModCompat.HasHeavyOverhaul ? " Restart Easy Red 2 to apply startup hook changes." : "";
+                        ShowToast(ModCompat.IsAutoCompatEnabled
+                            ? $"Auto-Mod Compatibility ON ({ModCompat.ActiveYieldedHookCount} hooks yielded).{extra}"
+                            : $"Auto-Mod Compatibility OFF (all toggles under manual control).{extra}");
+                    }
+                }
+                else if (d.ToggleHook == FeatureToggleHook.VanillaPvpModeApply)
+                {
+                    bool prevPvpMode = entry != null && entry.Value;
+                    DrawToggleButton(colX, ref y, colW, rowH, label, entry);
+                    if (entry != null && entry.Value != prevPvpMode)
+                    {
+                        VisionConfig.ApplyVanillaPvpMode(entry.Value);
+                        ShowToast(entry.Value
+                            ? "Vanilla PvP Mode ON: local ballistics/HUD advantages disabled."
+                            : "Vanilla PvP Mode OFF: previous settings restored.");
+                    }
+                }
+            }
+
+            private static void DrawCustomFeatureRow(float colX, ref float y, float colW, float rowH, FeatureDescriptor d)
+            {
+                switch (d.ConfigKey)
+                {
+                    case "CoverSeekRadiusMeters":
+                    {
+                        float radVal = VisionConfig.CoverSeekRadiusMeters != null ? VisionConfig.CoverSeekRadiusMeters.Value : 14f;
+                        string radText = radVal >= 23f
+                            ? "[SET] Cover Seek Radius: 26m [Click to Cycle]"
+                            : (radVal >= 17f ? "[SET] Cover Seek Radius: 20m [Click to Cycle]" : "[SET] Cover Seek Radius: 14m [Click to Cycle]");
+                        DrawCycleButton(colX, ref y, colW, rowH, radText, new Color(0.55f, 0.88f, 1.0f, 1.0f), () =>
+                        {
+                            if (VisionConfig.CoverSeekRadiusMeters == null) return;
+                            float cur = VisionConfig.CoverSeekRadiusMeters.Value;
+                            VisionConfig.CoverSeekRadiusMeters.Value = cur < 17f ? 20f : (cur < 23f ? 26f : 14f);
+                        });
+                        break;
+                    }
+                    case "CoverDisciplinePreset":
+                    {
+                        int discPreset = VisionConfig.CoverDisciplinePreset != null ? Mathf.Clamp(VisionConfig.CoverDisciplinePreset.Value, 0, 2) : 1;
+                        string discText = discPreset == 0
+                            ? "[SET] Cover Discipline: Aggressive [Click to Cycle]"
+                            : (discPreset == 2 ? "[SET] Cover Discipline: Cautious [Click to Cycle]" : "[SET] Cover Discipline: Balanced [Click to Cycle]");
+                        Color discTint = discPreset == 0
+                            ? new Color(1.0f, 0.72f, 0.42f, 1.0f)
+                            : (discPreset == 2 ? new Color(0.55f, 0.96f, 0.72f, 1.0f) : new Color(0.55f, 0.88f, 1.0f, 1.0f));
+                        DrawCycleButton(colX, ref y, colW, rowH, discText, discTint, () =>
+                        {
+                            if (VisionConfig.CoverDisciplinePreset == null) return;
+                            int cur = Mathf.Clamp(VisionConfig.CoverDisciplinePreset.Value, 0, 2);
+                            VisionConfig.CoverDisciplinePreset.Value = cur == 1 ? 2 : (cur == 2 ? 0 : 1);
+                        });
+                        break;
+                    }
+                    case "AiArtilleryFactionCooldownSeconds":
+                    {
+                        float artyCd = VisionConfig.AiArtilleryFactionCooldownSeconds != null ? VisionConfig.AiArtilleryFactionCooldownSeconds.Value : 75f;
+                        string artyCdText = artyCd <= 0.5f
+                            ? "[SET] AI Artillery Faction Cooldown: Off (Vanilla) [Click to Cycle]"
+                            : (artyCd < 60f
+                                ? "[SET] AI Artillery Faction Cooldown: 45s (Brisk) [Click to Cycle]"
+                                : (artyCd < 100f
+                                    ? "[SET] AI Artillery Faction Cooldown: 75s (Balanced) [Click to Cycle]"
+                                    : "[SET] AI Artillery Faction Cooldown: 120s (Scarce) [Click to Cycle]"));
+                        Action cycleArtyCooldown = () =>
+                        {
+                            if (VisionConfig.AiArtilleryFactionCooldownSeconds == null) return;
+                            float cur = VisionConfig.AiArtilleryFactionCooldownSeconds.Value;
+                            VisionConfig.AiArtilleryFactionCooldownSeconds.Value = cur <= 0.5f ? 45f : (cur < 60f ? 75f : (cur < 100f ? 120f : 0f));
+                        };
+                        if (ModCompat.TryGetFlagYieldStatus(CompatYieldFlags.AiArtilleryFactionCooldown, out string artyOwner, out bool artyOverridden, out _))
+                        {
+                            if (!artyOverridden)
+                            {
+                                DrawCycleButton(colX, ref y, colW, rowH, "[YIELDED: " + artyOwner + "] AI Artillery Faction Cooldown", new Color(0.68f, 0.68f, 0.60f, 0.86f), () =>
+                                {
+                                    if (ModCompat.ToggleFlagSessionOverride(CompatYieldFlags.AiArtilleryFactionCooldown, out string ovOwner, out _))
+                                        ShowToast("Override ON: 'AI Artillery Faction Cooldown' forced active alongside " + ovOwner + " (session only; Shift-click to restore Auto-Yield).");
+                                });
+                            }
+                            else
+                            {
+                                DrawCycleButton(colX, ref y, colW, rowH, "[OVERRIDE] " + artyCdText, new Color(1.0f, 0.78f, 0.30f, 1.0f), () =>
+                                {
+                                    if (IsAnyShiftHeld())
+                                    {
+                                        if (ModCompat.ToggleFlagSessionOverride(CompatYieldFlags.AiArtilleryFactionCooldown, out string ovOwner, out _))
+                                            ShowToast("Restored Auto-Yield to " + ovOwner + " for 'AI Artillery Faction Cooldown'.");
+                                        return;
+                                    }
+                                    cycleArtyCooldown();
+                                });
+                            }
+                        }
+                        else
+                        {
+                            DrawCycleButton(colX, ref y, colW, rowH, artyCdText, new Color(0.55f, 0.88f, 1.0f, 1.0f), cycleArtyCooldown);
+                        }
+                        break;
+                    }
+                    case "OrderNotificationMode":
+                    {
+                        int notifMode = VisionConfig.OrderNotificationMode != null ? Mathf.Clamp(VisionConfig.OrderNotificationMode.Value, 0, 2) : 0;
+                        string notifLabel = notifMode == 1
+                            ? "[SET] HQ & Order Notices: Minimal (M-Map & Voice) [Click]"
+                            : (notifMode == 2
+                                ? "[SET] HQ & Order Notices: Vanilla Center Banner [Click]"
+                                : "[SET] HQ & Order Notices: Compact Corner Dispatch [Click]");
+                        Color notifTint = notifMode == 0
+                            ? new Color(0.55f, 0.96f, 0.72f, 1.0f)
+                            : (notifMode == 1 ? new Color(0.55f, 0.88f, 1.0f, 1.0f) : new Color(1.0f, 0.78f, 0.42f, 1.0f));
+                        DrawCycleButton(colX, ref y, colW, rowH, notifLabel, notifTint, () =>
+                        {
+                            if (VisionConfig.OrderNotificationMode == null) return;
+                            int cur = Mathf.Clamp(VisionConfig.OrderNotificationMode.Value, 0, 2);
+                            VisionConfig.OrderNotificationMode.Value = (cur + 1) % 3;
+                        });
+                        break;
+                    }
+                    case "DeathScreenMaxSeconds":
+                    {
+                        DrawCycleButton(colX, ref y, colW, rowH, _cachedDeathCapLabel, new Color(0.55f, 0.88f, 1.0f, 1.0f), () =>
+                        {
+                            if (VisionConfig.DeathScreenMaxSeconds == null) return;
+                            float cur = VisionConfig.DeathScreenMaxSeconds.Value;
+                            VisionConfig.DeathScreenMaxSeconds.Value = cur <= 0.05f ? 2.0f : (cur < 2.5f ? 3.0f : (cur < 4.5f ? 5.0f : (cur < 7.5f ? 8.0f : 0f)));
+                        });
+                        break;
+                    }
+                }
+            }
+
+            private static void DrawTab4RightFooter(float colRightX, ref float yR, float colW)
+            {
+                yR += 6f;
+                float curMult = VisionConfig.UiScaleMultiplier != null
+                    ? Mathf.Clamp(VisionConfig.UiScaleMultiplier.Value, 0.75f, 1.50f)
+                    : 1.0f;
+                float effScale = GetEffectiveImGuiScale(out _, out _);
+                int curScalePct = Mathf.RoundToInt(curMult * 100f);
+                int effScaleX100 = Mathf.RoundToInt(effScale * 100f);
+                if (curScalePct != _cachedUiScalePct || effScaleX100 != _cachedEffScaleX100)
+                {
+                    _cachedUiScalePct = curScalePct;
+                    _cachedEffScaleX100 = effScaleX100;
+                    _cachedUiScaleHeaderText = $"=== 4K / High-DPI UI Scale: {curScalePct}% ({effScale:F2}x) ===";
+                }
+                GUI.color = new Color(0.55f, 0.82f, 1.0f, 1.0f);
+                GUI.Label(new Rect(colRightX, yR, colW, 20f), _cachedUiScaleHeaderText);
+                yR += 21f;
+
+                float btnW = (colW - 12f) / 3f;
+                GUI.color = new Color(0.82f, 0.90f, 1.0f, 1.0f);
+                if (GUI.Button(new Rect(colRightX, yR, btnW, 23f), "- 10% Smaller") && VisionConfig.UiScaleMultiplier != null)
+                {
+                    VisionConfig.UiScaleMultiplier.Value = Mathf.Clamp(Mathf.Round((curMult - 0.10f) * 20f) / 20f, 0.75f, 1.50f);
+                    Plugin.Instance.Config.Save();
+                }
+                GUI.color = new Color(1.0f, 0.88f, 0.42f, 1.0f);
+                if (GUI.Button(new Rect(colRightX + btnW + 6f, yR, btnW, 23f), "Auto (100%)") && VisionConfig.UiScaleMultiplier != null)
+                {
+                    VisionConfig.UiScaleMultiplier.Value = 1.0f;
+                    Plugin.Instance.Config.Save();
+                }
+                GUI.color = new Color(0.82f, 0.90f, 1.0f, 1.0f);
+                if (GUI.Button(new Rect(colRightX + (btnW + 6f) * 2f, yR, btnW, 23f), "+ 10% Larger") && VisionConfig.UiScaleMultiplier != null)
+                {
+                    VisionConfig.UiScaleMultiplier.Value = Mathf.Clamp(Mathf.Round((curMult + 0.10f) * 20f) / 20f, 0.75f, 1.50f);
+                    Plugin.Instance.Config.Save();
+                }
+                yR += 25f;
+
+                yR += 6f;
+                KeyCode t5CfgKey = VisionConfig.ConfigMenuHotkey != null ? VisionConfig.ConfigMenuHotkey.Value : KeyCode.F6;
+                KeyCode t5MpKey = VisionConfig.MapPickerHotkey != null ? VisionConfig.MapPickerHotkey.Value : KeyCode.F5;
+                KeyCode tab5DtKey = VisionConfig.DogTagArchiveHotkey != null ? VisionConfig.DogTagArchiveHotkey.Value : KeyCode.F7;
+                bool t5DbgOn = VisionConfig.EnableDebugHotkeys == null || VisionConfig.EnableDebugHotkeys.Value;
+                string t5Conflict = ModCompat.BuildActiveHotkeyConflictsBanner(t5CfgKey, t5MpKey, tab5DtKey, t5DbgOn);
+                GUI.color = new Color(0.55f, 0.82f, 1.0f, 1.0f);
+                GUI.Label(new Rect(colRightX, yR, colW, 20f), "=== Hotkeys & Mod Conflicts (Click to Rebind) ===");
+                yR += 20f;
+                if (!string.IsNullOrEmpty(t5Conflict))
+                {
+                    GUI.color = new Color(1.0f, 0.78f, 0.32f, 1.0f);
+                    GUI.Label(new Rect(colRightX, yR, colW, 18f), $"Shared: {t5Conflict}");
+                    yR += 18f;
+                }
+                DrawHotkeyRebindRow(colRightX, ref yR, colW, "Feature Menu", t5CfgKey, HotkeyRebindTarget.ConfigMenu, null);
+                DrawHotkeyRebindRow(colRightX, ref yR, colW, "Map Picker", t5MpKey, HotkeyRebindTarget.MapPicker, VisionConfig.MapPickerHotkey);
+                DrawHotkeyRebindRow(colRightX, ref yR, colW, "Dogtag Archive", tab5DtKey, HotkeyRebindTarget.DogTagArchive, VisionConfig.DogTagArchiveHotkey);
+
+                float halfBtnW = (colW - 6f) * 0.5f;
+                GUI.color = new Color(0.58f, 0.90f, 1.0f, 1.0f);
+                if (GUI.Button(new Rect(colRightX, yR, halfBtnW, 22f), "Single-Hotkey Mode (Menu Only)"))
+                    ApplySingleHotkeyMode();
+                GUI.color = new Color(0.84f, 0.88f, 0.94f, 0.96f);
+                if (GUI.Button(new Rect(colRightX + halfBtnW + 6f, yR, halfBtnW, 22f), "Reset Hotkeys to Defaults"))
+                    ResetHotkeysToDefaults();
+                yR += 24f;
             }
 
             private static void DrawSectionHeaderWithBundle(float x, ref float y, float width, string title, params ConfigEntry<bool>[] bundleEntries)
@@ -2550,7 +2458,7 @@ namespace EasyRed2HumanAI
     {
         private static float _nextStateCleanupTime;
 
-        // Procedural 32x32 chevron textures for Tier 1 (^), Tier 2 (^^), Tier 3 (^^^ ★)
+        // Procedural 32x32 chevron textures for Tier 1 (^), Tier 2 (^^), Tier 3 (^^^ â˜…)
         private static Texture2D _texVet1;
         private static Texture2D _texVet2;
         private static Texture2D _texVet3;
@@ -3486,20 +3394,6 @@ namespace EasyRed2HumanAI
 
         private static float _suppressSquadLayoutSnapUntil;
 
-        internal static float ComputeSquadHeaderAnchoredY(
-            int activeRowCount,
-            float rowHeight,
-            float labelStartY,
-            bool hasMeasuredTopRow,
-            float measuredTopRowY)
-        {
-            float safeRowH = rowHeight > 1f ? rowHeight : 25.0f;
-            float formulaY = (activeRowCount + 1) * safeRowH + labelStartY;
-            if (!hasMeasuredTopRow)
-                return formulaY;
-            return Mathf.Max(formulaY, measuredTopRowY + safeRowH);
-        }
-
         private static bool AreSquadRowsDrifted(Transform panel, float rowHeight, float labelStartY)
         {
             if (panel == null)
@@ -3638,7 +3532,7 @@ namespace EasyRed2HumanAI
                 float rowHeight = prefabRect.sizeDelta.y > 1f ? prefabRect.sizeDelta.y : 25.0f;
                 _squadHeaderRect.sizeDelta = new Vector2(Mathf.Max(prefabRect.sizeDelta.x, 280.0f), rowHeight);
 
-                float headerY = ComputeSquadHeaderAnchoredY(
+                float headerY = CommandAndHqPolicy.ComputeSquadHeaderAnchoredY(
                     memberLabelCount,
                     rowHeight,
                     PlayerGUI.labelStartY,
@@ -3859,9 +3753,6 @@ namespace EasyRed2HumanAI
             if (sceneRestarted)
             {
                 forceFull = true;
-                HitchProfiler.ResetOnSceneChange();
-                BotActionTrace.OnSceneRestart();
-                ResetMultiplayerBattleStatLedger();
                 _specHasValidTarget = false;
                 _specTargetSoldier = null;
                 _specTargetPtr = IntPtr.Zero;
@@ -3873,19 +3764,6 @@ namespace EasyRed2HumanAI
                 _cachedVetHoverFriendly = null;
                 _cachedVetHoverAlpha = 0f;
                 _nextVetHoverScanTime = 0f;
-                _coverExposureCache.Clear();
-                _medicPatientClaims.Clear();
-                _barbedWireColliderCache.Clear();
-                VisionPatches.ClearVisionCaches();
-                AiCore.ClearSpatialCaches();
-                ClearBallisticsCaches(forceClear: true);
-                ClearDoorCaches(forceFull: true);
-                ClearCombinedArmsCaches();
-                VeteranAndTacticsPatches.ClearVehiclePathingCaches();
-                ClearGoapCaches();
-                EmergentRuntimeBridge.ResetOnSceneRestart();
-                VeteranAndTacticsPatches.ResetBattleAtmosphereBroadcastState();
-                VeteranAndTacticsPatches.PruneExpiredDamageAttributions(Time.time, forceClear: true);
                 BattleStateRegistry.InvokeAllSceneResets();
             }
 

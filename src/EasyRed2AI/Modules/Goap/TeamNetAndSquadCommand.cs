@@ -1,48 +1,14 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using HarmonyLib;
 using UnityEngine;
+using EasyRed2HumanAI.Logic;
+
 
 namespace EasyRed2HumanAI
 {
     public static partial class VeteranAndTacticsPatches
     {
-        internal static bool EvaluateMedicConfidentlySafeForEnemyHeal(
-            bool medicAliveAndStanding,
-            bool medicBleeding,
-            bool medicInVehicleOrCarrying,
-            float suppression,
-            bool underFireRecently,
-            bool hasVisibleEnemy,
-            bool hasActiveCombatEnemyNearby,
-            float medicHarm,
-            float patientSpotHarm,
-            bool underShellingOrDangerClose,
-            bool enemyPlaneOverhead,
-            bool hasWoundedFriendlyNearby)
-        {
-            if (!medicAliveAndStanding || medicBleeding || medicInVehicleOrCarrying)
-                return false;
-
-            if (hasWoundedFriendlyNearby)
-                return false;
-
-            if (suppression >= 6.0f ||
-                underFireRecently ||
-                hasVisibleEnemy ||
-                hasActiveCombatEnemyNearby ||
-                underShellingOrDangerClose ||
-                enemyPlaneOverhead)
-            {
-                return false;
-            }
-
-            if (medicHarm >= 0.16f || patientSpotHarm >= 0.20f)
-                return false;
-
-            return true;
-        }
-
         internal static bool IsMedicConfidentlySafeToHealEnemy(
             SoldierAI ai,
             Soldier medic,
@@ -172,7 +138,7 @@ namespace EasyRed2HumanAI
                 }
             }
 
-            return EvaluateMedicConfidentlySafeForEnemyHeal(
+            return CombatAndSupportPolicy.EvaluateMedicConfidentlySafeForEnemyHeal(
                 medicAliveAndStanding,
                 medicBleeding,
                 medicInVehOrCarry,
@@ -185,64 +151,6 @@ namespace EasyRed2HumanAI
                 underShelling,
                 enemyPlaneOverhead,
                 hasWoundedFriendlyNearby);
-        }
-
-        internal enum MedicApproachDecision
-        {
-            AbortStalledOrNoSyringe,
-            WaitForReload,
-            TriggerSyringe,
-            DirectMicroStep,
-            PathfindApproach
-        }
-
-        internal static bool ShouldAbortStalledMedicApproach(
-            bool isActivelySyringing,
-            float totalElapsed,
-            float closeElapsed,
-            float flatDistSq)
-        {
-            if (isActivelySyringing)
-                return false;
-
-            if (totalElapsed > 24.0f)
-                return true;
-
-            if (flatDistSq > 36.0f)
-                return totalElapsed > 18.0f;
-
-            return closeElapsed > 6.0f;
-        }
-
-        internal static MedicApproachDecision EvaluateMedicApproachDecision(
-            bool hasUsableSyringe,
-            float flatDistSq,
-            float dist3DSq,
-            float vertDelta,
-            float closeElapsed,
-            float totalElapsed,
-            bool solidBlocked,
-            bool isReloading)
-        {
-            if (!hasUsableSyringe ||
-                ShouldAbortStalledMedicApproach(isActivelySyringing: false, totalElapsed, closeElapsed, flatDistSq))
-            {
-                return MedicApproachDecision.AbortStalledOrNoSyringe;
-            }
-
-            if ((dist3DSq <= 1.80f * 1.80f || (flatDistSq <= 2.45f * 2.45f && closeElapsed >= 0.70f)) &&
-                vertDelta <= 2.2f &&
-                (!solidBlocked || flatDistSq <= 1.35f * 1.35f))
-            {
-                return (isReloading && closeElapsed < 3.0f)
-                    ? MedicApproachDecision.WaitForReload
-                    : MedicApproachDecision.TriggerSyringe;
-            }
-
-            if (flatDistSq <= 2.50f * 2.50f && vertDelta <= 1.6f && !solidBlocked)
-                return MedicApproachDecision.DirectMicroStep;
-
-            return MedicApproachDecision.PathfindApproach;
         }
 
         private static void ClearMedicHealDestinationState(Soldier medic, AiCore.SoldierFastHandles medH, SoldierAI ai)
@@ -376,7 +284,7 @@ namespace EasyRed2HumanAI
                         float closeElapsed = medH.Goap.MedicCloseApproachSince > 0f
                             ? (now - medH.Goap.MedicCloseApproachSince)
                             : 0f;
-                        if (ShouldAbortStalledMedicApproach(
+                        if (CombatAndSupportPolicy.ShouldAbortStalledMedicApproach(
                                 isActivelySyringing: false,
                                 now - medH.Goap.MedicHealStartTime,
                                 closeElapsed,
@@ -508,7 +416,7 @@ namespace EasyRed2HumanAI
                 solidBlocked = !AiCore.IsTerrainCollider(blockHit.collider) || Mathf.Abs(blockHit.normal.y) < 0.62f;
             }
 
-            MedicApproachDecision decision = EvaluateMedicApproachDecision(
+            MedicApproachDecision decision = CombatAndSupportPolicy.EvaluateMedicApproachDecision(
                 hasUsableSyringe,
                 flatDistSq,
                 dist3DSq,
@@ -794,44 +702,6 @@ namespace EasyRed2HumanAI
             public bool IsPendingRequest;
         }
 
-        internal enum ShellingEscapeStatus : byte
-        {
-            EscapeComplete = 0,
-            KeepCommitted = 1,
-            PickNewExit = 2
-        }
-
-        internal static ShellingEscapeStatus EvaluateShellingEscapeCommitment(
-            bool hasExistingEscape,
-            bool stillInsideZone,
-            float now,
-            float escapeUntil,
-            float movedDistSinceCheck,
-            float stallDuration)
-        {
-            if (!stillInsideZone && (!hasExistingEscape || now >= escapeUntil))
-                return ShellingEscapeStatus.EscapeComplete;
-
-            if (!hasExistingEscape || now >= escapeUntil)
-                return ShellingEscapeStatus.PickNewExit;
-
-            if (stillInsideZone && movedDistSinceCheck < 1.25f && stallDuration >= 2.5f)
-                return ShellingEscapeStatus.PickNewExit;
-
-            return ShellingEscapeStatus.KeepCommitted;
-        }
-
-        internal static bool ShouldDefendingSquadShiftFromShelling(
-            bool isDefendingObjective,
-            bool hasLowCeilingOverhead,
-            int pocketHitCount,
-            bool insidePocket)
-        {
-            if (!isDefendingObjective || hasLowCeilingOverhead || !insidePocket)
-                return false;
-            return pocketHitCount >= 2;
-        }
-
         private static ActiveBarragePocket[] _friendlyArtilleryZones = new ActiveBarragePocket[16];
         private static int _friendlyArtilleryZoneCount;
         private static float _nextFriendlyArtilleryRefreshTime;
@@ -845,79 +715,6 @@ namespace EasyRed2HumanAI
         internal static ActiveBarragePocket[] FriendlyArtilleryZones => _friendlyArtilleryZones;
         internal static int FriendlyArtilleryZoneCount => _friendlyArtilleryZoneCount;
         internal static ActiveBarragePocket[] ActiveShellingPockets => _activeShellingPockets;
-
-        internal static Vector3 ComputeProjectedArtilleryTarget(Vector3 callerPos, Vector3 enemyPos)
-        {
-            float d = Vector3.Distance(callerPos, enemyPos);
-            if (d > 30.0f && d < 70.0f)
-                return enemyPos + (enemyPos - callerPos) * 1.8f;
-            return enemyPos;
-        }
-
-        internal static bool EvaluateAiExplosiveArtilleryGate(
-            bool isHumanSquad,
-            bool isExplosiveArtillery,
-            float now,
-            float lastSideArtyTime,
-            float factionCooldownSec,
-            bool isDangerClose,
-            bool meetsTargetValueGate)
-        {
-            if (isHumanSquad || !isExplosiveArtillery)
-                return true;
-            if (factionCooldownSec > 0f && lastSideArtyTime > 0f && (now - lastSideArtyTime) < factionCooldownSec)
-                return false;
-            if (isDangerClose || !meetsTargetValueGate)
-                return false;
-            return true;
-        }
-
-        internal static bool ShouldRetainFriendlyBarrageZone(
-            float now,
-            float radioRequestEnd,
-            bool isActiveOrWaiting,
-            float graceTailSec = 8.0f)
-        {
-            return isActiveOrWaiting || (radioRequestEnd > 0f && now < radioRequestEnd + graceTailSec);
-        }
-
-        internal static bool DoesAdvanceSegmentIntersectBarrage(
-            Vector3 startPos,
-            Vector3 destPos,
-            Vector3 barrageCenter,
-            float barrageRadius,
-            float maxLookaheadMeters = 65.0f)
-        {
-            if (Mathf.Abs(startPos.y - barrageCenter.y) > 35.0f)
-                return false;
-
-            float radSq = barrageRadius * barrageRadius;
-            float sdx = startPos.x - barrageCenter.x;
-            float sdz = startPos.z - barrageCenter.z;
-            if (sdx * sdx + sdz * sdz <= radSq)
-                return true;
-
-            float vx = destPos.x - startPos.x;
-            float vz = destPos.z - startPos.z;
-            float lenSq = vx * vx + vz * vz;
-            if (lenSq < 0.25f)
-                return false;
-
-            float len = Mathf.Sqrt(lenSq);
-            float dx = vx / len;
-            float dz = vz / len;
-            float lookahead = Mathf.Min(len, maxLookaheadMeters);
-            float toCx = barrageCenter.x - startPos.x;
-            float toCz = barrageCenter.z - startPos.z;
-            float proj = toCx * dx + toCz * dz;
-            if (proj <= 0f)
-                return false;
-
-            float t = Mathf.Clamp(proj, 0f, lookahead);
-            float cx = startPos.x + dx * t - barrageCenter.x;
-            float cz = startPos.z + dz * t - barrageCenter.z;
-            return (cx * cx + cz * cz) <= radSq;
-        }
 
         internal static void ClearBarrageCoordinationCaches()
         {
@@ -946,7 +743,7 @@ namespace EasyRed2HumanAI
             for (int i = 0; i < _friendlyArtilleryZoneCount; i++)
             {
                 ActiveBarragePocket existing = _friendlyArtilleryZones[i];
-                if (ShouldRetainFriendlyBarrageZone(now, existing.ExpireTime - 8.0f, false, 8.0f))
+                if (CommandAndHqPolicy.ShouldRetainFriendlyBarrageZone(now, existing.ExpireTime - 8.0f, false, 8.0f))
                 {
                     existing.IsPendingRequest = true;
                     _friendlyArtilleryZones[keepCount++] = existing;
@@ -1450,6 +1247,50 @@ namespace EasyRed2HumanAI
             return false;
         }
 
+        private static bool HasActiveFriendlyMgFireLane(Soldier thrower, Vector3 myPos, Vector3 threatPos, float now)
+        {
+            Squad sq = thrower != null ? thrower.joinedSquad : null;
+            if (sq == null || sq.units == null)
+                return false;
+
+            Vector3 laneDir = threatPos - myPos;
+            laneDir.y = 0f;
+            float laneSq = laneDir.sqrMagnitude;
+            if (laneSq < 9.0f)
+                return false;
+            Vector3 laneNorm = laneDir / Mathf.Sqrt(laneSq);
+
+            var units = sq.units;
+            int count = units.Count;
+            IntPtr throwerPtr = thrower.Pointer;
+            for (int i = 0; i < count; i++)
+            {
+                Soldier ally = units[i];
+                if (ally == null || ally.Pointer == IntPtr.Zero || ally.Pointer == throwerPtr ||
+                    !ally.IsAlive || ally.IsInjured || ally.IsOnVehicle() || ally.transform == null)
+                {
+                    continue;
+                }
+
+                AiCore.SoldierFastHandles ah = AiCore.GetOrCreateSoldierHandles(ally);
+                bool isMg = ally.hasMg || (ah != null && ah.Combat.CachedIsMachineGunner) || AiCore.UsingBipodFast(ally);
+                if (!isMg)
+                    continue;
+
+                if ((ally.transform.position - myPos).sqrMagnitude > 22.0f * 22.0f)
+                    continue;
+
+                if (!ally.pressTriggerRequest && !VisionPatches.HasFiredRecently(ally, 2.5f))
+                    continue;
+
+                Vector3 allyFwd = ally.transform.forward;
+                allyFwd.y = 0f;
+                if (allyFwd.sqrMagnitude > 0.01f && Vector3.Angle(allyFwd.normalized, laneNorm) <= 28.0f)
+                    return true;
+            }
+            return false;
+        }
+
         internal static bool TryPrepareBotSmokeThrowAim(
             Soldier soldier,
             AiCore.SoldierFastHandles h,
@@ -1470,28 +1311,39 @@ namespace EasyRed2HumanAI
             if (AiCore.HasLowCeilingOverhead(myPos, 3.2f))
                 return false;
 
-            Vector3 toThreat = threatPos - myPos;
-            toThreat.y = 0f;
-            float flatSq = toThreat.sqrMagnitude;
-            if (flatSq < 4.0f)
+            float maxRange = Mathf.Clamp(soldier.GetGrenadeThrowRange(smokeItem), 10.0f, 32.0f);
+            Vector3 crossingMid = myPos;
+            Squad sq = AiCore.GetCachedSquad(h, now);
+            if (sq != null && sq.Pointer != IntPtr.Zero &&
+                _squadBlackboards.TryGetValue(sq.Pointer, out SquadBlackboard smkBoard) &&
+                smkBoard.HasActiveObjectiveTask && !smkBoard.IsDefendingObjective)
+            {
+                float objSq = (smkBoard.ObjectivePosition - myPos).sqrMagnitude;
+                if (objSq >= 12.0f * 12.0f && objSq <= 95.0f * 95.0f)
+                    crossingMid = Vector3.Lerp(myPos, smkBoard.ObjectivePosition, 0.35f);
+            }
+
+            bool mgLaneClear = HasActiveFriendlyMgFireLane(soldier, myPos, threatPos, now);
+            if (!CombatAndSupportPolicy.ComputeCrossingSmokeIntercept(
+                    myPos.x, myPos.y, myPos.z,
+                    crossingMid.x, crossingMid.y, crossingMid.z,
+                    threatPos.x, threatPos.y, threatPos.z,
+                    maxRange,
+                    isDefensive,
+                    mgLaneClear,
+                    out float landX, out float landY, out float landZ))
+            {
                 return false;
+            }
 
             if (checkRpcBudget && !AiCore.TryConsumeBotRpcBudget(0.45f))
                 return false;
 
-            float distToThreat = Mathf.Sqrt(flatSq);
-            Vector3 dirToThreat = toThreat / distToThreat;
-            float maxRange = Mathf.Clamp(soldier.GetGrenadeThrowRange(smokeItem), 10.0f, 32.0f);
-            float throwDist = isDefensive
-                ? Mathf.Clamp(distToThreat * 0.45f, 5.0f, Mathf.Min(maxRange * 0.72f, 14.0f))
-                : Mathf.Clamp(distToThreat * 0.65f, 8.0f, maxRange * 0.88f);
-
-            Vector3 landingPos = myPos + dirToThreat * throwDist;
-            landingPos.y = myPos.y + Mathf.Clamp((threatPos.y - myPos.y) * (throwDist / distToThreat), -2.5f, 1.2f);
+            Vector3 landingPos = new Vector3(landX, landY, landZ);
 
             int sideIdx = EmergentRuntimeBridge.ResolveSideIndex(soldier.faction);
             bool emergencyBleedingBypass = !soldier.IsOnCover() && soldier.isBleeding && !AiCore.IsPointInsideSmoke(myPos);
-            if (!emergencyBleedingBypass && AiCore.HasActiveOrPendingSmokeNear(myPos, landingPos, sideIdx, now, 17.5f))
+            if (!emergencyBleedingBypass && AiCore.HasActiveOrRecentSmokeNear(myPos, landingPos, sideIdx, now, 32.0f, 14.0f))
                 return false;
 
             if (!AiCore.IsThrowableArcClearOfObstacles(myPos, landingPos, soldier.transform != null ? soldier.transform.root : null, isLethal: false, out _))
@@ -1527,7 +1379,12 @@ namespace EasyRed2HumanAI
                 ? preferredTarget
                 : soldier.Cast<Spottable>();
             soldier.Throw(smokeItem, safeTarget);
-            AiCore.RecordRecentSmokeThrow(h.Combat.PendingSmokeAimPoint, EmergentRuntimeBridge.ResolveSideIndex(soldier.faction), now);
+            CoverAndStancePolicy.SmokeThrows.RecordThrow(
+                h.Combat.PendingSmokeAimPoint.x,
+                h.Combat.PendingSmokeAimPoint.y,
+                h.Combat.PendingSmokeAimPoint.z,
+                EmergentRuntimeBridge.ResolveSideIndex(soldier.faction),
+                now);
             AiCore.InvalidateSoldierInventoryCache(h);
             return true;
         }
@@ -1723,7 +1580,7 @@ namespace EasyRed2HumanAI
                                 continue;
                             }
 
-                            AiCore.ComputeCoverCrowdingPenalty(false, nearestFriendlySq, out float fbCrowdMult, out float fbCrowdAdd);
+                            CoverAndStancePolicy.ComputeCoverCrowdingPenalty(false, nearestFriendlySq, out float fbCrowdMult, out float fbCrowdAdd);
                             float covScore = (cPos - searchAnchor).sqrMagnitude * fbCrowdMult + fbCrowdAdd;
                             if (hasFbWater)
                             {
@@ -1970,7 +1827,8 @@ namespace EasyRed2HumanAI
                         leader.transform != null &&
                         AiCore.TryGetSpottableCenter(leader.aiController.visibleTarget, out Vector3 visEnemyPos))
                     {
-                        ComputeProjectedArtilleryTarget(leader.transform.position, visEnemyPos);
+                        Vector3 lp = leader.transform.position;
+                        CommandAndHqPolicy.ComputeProjectedArtilleryTarget(lp.x, lp.y, lp.z, visEnemyPos.x, visEnemyPos.y, visEnemyPos.z, out _, out _, out _);
                     }
                     sq.TryAssignRadioOrder(leader.aiController, leader);
                 }
@@ -2033,12 +1891,15 @@ namespace EasyRed2HumanAI
                 TrySayTacticalVoice(victim, victimSq, hitClip, 0.06f);
             }
 
-            // Cross-squad witness reaction: nearby friendly infantry (<= 14m same squad, <= 12m adjacent squads)
-            // flinch under realistic suppression caps, cancel open-ground halts, and replan into cover!
+            // Cross-squad witness reaction (#23): up to 25m LOS / 14m close shout in same squad (14m adjacent).
+            // Exposed wingmen who see a squadmate go down hesitate and reroute instead of sprinting into the killzone;
+            // unseen squadmates already sheltered behind cover hold orders without panic suppression.
             AiCore.EnsureWorldSnapshot();
             int wCount = AiCore.WorldSoldierCount;
             var soldiers = AiCore.WorldSoldiers;
             int addCapBase = isFatalOrDown ? 28 : 22;
+            bool isSpike = AiCore.IsFrameSpike(0.030f);
+            int losChecksLeft = 4;
 
             for (int i = 0; i < wCount; i++)
             {
@@ -2057,12 +1918,34 @@ namespace EasyRed2HumanAI
                     continue;
 
                 bool sameSquad = victimSqPtr != IntPtr.Zero && s.SquadPtr == victimSqPtr;
-                float maxR = sameSquad ? 14.0f : 12.0f;
-                if ((s.Pos - hitPos).sqrMagnitude > maxR * maxR)
+                float maxR = sameSquad ? 25.0f : 14.0f;
+                float distSq = (s.Pos - hitPos).sqrMagnitude;
+                if (distSq > maxR * maxR)
                     continue;
 
                 AiCore.SoldierFastHandles ah = s.Handles ?? AiCore.GetOrCreateSoldierHandles(s.Ref);
                 if (ah == null || now < ah.NextWitnessReactTime || !AiCore.IsLocallyOwnedBot(ah))
+                    continue;
+
+                float dist = Mathf.Sqrt(distSq);
+                bool isShelteredInCover = AiCore.IsOnCoverFast(ah) || now < ah.Stance.LocalCoverProtectedUntil;
+                bool isMovingOrExposed = !isShelteredInCover || (ah.Ai != null && AiCore.IsMovingFast(ah, ah.Ai, now));
+                bool hasVisualLos = false;
+                if (losChecksLeft > 0 && !isSpike && (dist > 12.0f || isMovingOrExposed))
+                {
+                    losChecksLeft--;
+                    Transform obsRoot = ah.RootTr ?? (ah.Tr != null ? ah.Tr.root : null);
+                    hasVisualLos = !AiCore.LinecastEnvironment(
+                        s.Pos + Vector3.up * 1.45f,
+                        hitPos + Vector3.up * 1.0f,
+                        obsRoot,
+                        out _,
+                        ignoreVehicles: true);
+                }
+
+                WitnessedCasualtyReaction react = CommandAndHqPolicy.EvaluateWitnessedCasualtyReaction(
+                    sameSquad, dist, hasVisualLos, isMovingOrExposed, isShelteredInCover);
+                if (react == WitnessedCasualtyReaction.HoldOrders)
                     continue;
 
                 ah.NextWitnessReactTime = now + 3.5f;
@@ -2080,6 +1963,13 @@ namespace EasyRed2HumanAI
                 if (ah.Combat.FireAndMovement.InFiringHalt)
                 {
                     ah.Combat.FireAndMovement.InFiringHalt = false;
+                }
+
+                if (react == WitnessedCasualtyReaction.HesitateAndSeekAlternateRoute)
+                {
+                    float hesitateDur = 0.90f + ((AiCore.GetDeterministicHash(s.Ptr, 47) & 15) * (0.60f / 15f));
+                    ah.Combat.WitnessHesitateUntil = Mathf.Max(ah.Combat.WitnessHesitateUntil, now + hesitateDur);
+                    ah.Stance.NextLocalCoverSeekTime = Mathf.Min(ah.Stance.NextLocalCoverSeekTime, now + 0.15f);
                 }
 
                 if (hasShooterOrigin &&
@@ -3036,7 +2926,7 @@ namespace EasyRed2HumanAI
                     }
                 }
 
-                AiCore.ComputeCoverCrowdingPenalty(false, nearestFriendlySq, out float flankCrowdMult, out _);
+                CoverAndStancePolicy.ComputeCoverCrowdingPenalty(false, nearestFriendlySq, out float flankCrowdMult, out _);
                 float crowdPen = flankCrowdMult > 1.0f ? 12.0f : 0f;
                 float leewardBonus = flankSheltered ? 8.0f : 0f;
                 float side = Vector3.Dot(covPos - squadCenter, rightPerp);
@@ -3343,6 +3233,25 @@ namespace EasyRed2HumanAI
             b.FlankCorridorLastContactTime = 0f;
         }
 
+        private struct SquadLeaderOrderContext
+        {
+            public Squad Sq;
+            public Soldier Leader;
+            public AiCore.SoldierFastHandles LeaderHandles;
+            public IntPtr SqPtr;
+            public string LeaderFac;
+            public Vector3 LeaderPos;
+            public Vector3 LeaderFwd;
+            public Vector3 LeaderRight;
+            public float LeaderSupp;
+            public float DistToThreat;
+            public float DistToObj;
+            public bool SyncOnline;
+            public SquadTask SqCurTask;
+            public bool HasSqCurTask;
+            public float Now;
+        }
+
         internal static void ExecuteEmergentSquadLeaderOrders(
             Squad sq,
             Soldier leader,
@@ -3365,17 +3274,26 @@ namespace EasyRed2HumanAI
 
             CheckAndAbortSuicidalAiCharge(sq, leader, ref board, now);
 
-            IntPtr sqPtr = sq.Pointer;
-            string leaderFac = AiCore.GetCachedFaction(leader);
             ldrTr.GetPositionAndRotation(out Vector3 leaderPos, out Quaternion ldrRot);
-            Vector3 leaderFwd = AiCore.QuaternionForward(in ldrRot);
-            Vector3 leaderRight = AiCore.QuaternionRight(in ldrRot);
-            float leaderSupp = leader.GetSuppressionValue();
-            float distToThreat = board.HasActiveThreat ? AiCore.VecDist(in leaderPos, in board.ThreatPosition) : 9999f;
-            float distToObj = board.HasActiveObjectiveTask ? AiCore.VecDist(in leaderPos, in board.ObjectivePosition) : 9999f;
-            bool syncOnline = Photon.Pun.PhotonNetwork.InRoom;
             SquadTask sqCurTask = sq.currentTask;
-            bool hasSqCurTask = !ReferenceEquals(sqCurTask, null) && sqCurTask.Pointer != IntPtr.Zero;
+            var ctx = new SquadLeaderOrderContext
+            {
+                Sq = sq,
+                Leader = leader,
+                LeaderHandles = ldrH,
+                SqPtr = sq.Pointer,
+                LeaderFac = AiCore.GetCachedFaction(leader),
+                LeaderPos = leaderPos,
+                LeaderFwd = AiCore.QuaternionForward(in ldrRot),
+                LeaderRight = AiCore.QuaternionRight(in ldrRot),
+                LeaderSupp = leader.GetSuppressionValue(),
+                DistToThreat = board.HasActiveThreat ? AiCore.VecDist(in leaderPos, in board.ThreatPosition) : 9999f,
+                DistToObj = board.HasActiveObjectiveTask ? AiCore.VecDist(in leaderPos, in board.ObjectivePosition) : 9999f,
+                SyncOnline = Photon.Pun.PhotonNetwork.InRoom,
+                SqCurTask = sqCurTask,
+                HasSqCurTask = !ReferenceEquals(sqCurTask, null) && sqCurTask.Pointer != IntPtr.Zero,
+                Now = now
+            };
 
             // A. Auto-Release AI Covert Hold-Fire immediately when discovered, suppressed, or entering close assault range.
             //    Strictly scoped to board.IsAiCovertHoldFireActive so mission-scripted Lua holdFire orders are NEVER touched!
@@ -3390,20 +3308,20 @@ namespace EasyRed2HumanAI
                 {
                     bool expired = board.AiCovertHoldFireExpireTime <= 0f || now >= board.AiCovertHoldFireExpireTime;
                     bool compromised = sq.IsEnemyAwareOfThisSquad ||
-                                       leaderSupp >= 8.0f ||
+                                       ctx.LeaderSupp >= 8.0f ||
                                        leader.isBleeding ||
-                                       distToThreat <= 36.0f ||
-                                       distToObj <= 36.0f ||
+                                       ctx.DistToThreat <= 36.0f ||
+                                       ctx.DistToObj <= 36.0f ||
                                        sq.InChargeTime() ||
                                        (board.IsDefendingObjective && board.ObjectiveCaptureProgress >= 0.35f);
 
-                    if ((expired || compromised) && (!syncOnline || AiCore.TryConsumeBotRpcBudget(0.20f)))
+                    if ((expired || compromised) && (!ctx.SyncOnline || AiCore.TryConsumeBotRpcBudget(0.20f)))
                     {
                         board.IsAiCovertHoldFireActive = false;
                         board.AiCovertHoldFireExpireTime = 0f;
                         try
                         {
-                            sq.SetHoldFireOrder(false, false, compromised && !expired, syncOnline);
+                            sq.SetHoldFireOrder(false, false, compromised && !expired, ctx.SyncOnline);
                         }
                         catch { }
                     }
@@ -3421,14 +3339,14 @@ namespace EasyRed2HumanAI
                 else if (now >= board.AiFollowColumnUntil ||
                          board.HasActiveThreat ||
                          sq.IsEnemyAwareOfThisSquad ||
-                         leaderSupp >= 4.0f ||
+                         ctx.LeaderSupp >= 4.0f ||
                          leader.isBleeding ||
-                         distToObj <= 78.0f)
+                         ctx.DistToObj <= 78.0f)
                 {
                     board.AiFollowColumnUntil = 0f;
                     if (sq.timed_order_end > now)
                         sq.timed_order_end = 0f;
-                    if (hasSqCurTask && (!syncOnline || AiCore.TryConsumeBotRpcBudget(0.35f)))
+                    if (ctx.HasSqCurTask && (!ctx.SyncOnline || AiCore.TryConsumeBotRpcBudget(0.35f)))
                     {
                         try
                         {
@@ -3443,7 +3361,7 @@ namespace EasyRed2HumanAI
             // B2. Auto-Release AI Fighting Withdrawal once rally window completes or squad is out of immediate danger
             if (board.AiSquadRetreatUntil > 0f)
             {
-                if (now >= board.AiSquadRetreatUntil || (!board.HasActiveThreat && leaderSupp < 5.0f))
+                if (now >= board.AiSquadRetreatUntil || (!board.HasActiveThreat && ctx.LeaderSupp < 5.0f))
                 {
                     board.AiSquadRetreatUntil = 0f;
                 }
@@ -3452,6 +3370,31 @@ namespace EasyRed2HumanAI
                     return;
                 }
             }
+
+            if (!ResolveSquadObjectiveAction(in ctx, ref board, ref issuedSquadCoverOrderThisTick))
+                return;
+
+            ApplySquadDirectiveAndStance(in ctx, ref board, t2Directive, activeT3Lever, ref issuedSquadCoverOrderThisTick);
+        }
+
+        private static bool ResolveSquadObjectiveAction(
+            in SquadLeaderOrderContext ctx,
+            ref SquadBlackboard board,
+            ref bool issuedSquadCoverOrderThisTick)
+        {
+            Squad sq = ctx.Sq;
+            Soldier leader = ctx.Leader;
+            IntPtr sqPtr = ctx.SqPtr;
+            string leaderFac = ctx.LeaderFac;
+            Vector3 leaderPos = ctx.LeaderPos;
+            Vector3 leaderFwd = ctx.LeaderFwd;
+            Vector3 leaderRight = ctx.LeaderRight;
+            float leaderSupp = ctx.LeaderSupp;
+            float distToObj = ctx.DistToObj;
+            bool syncOnline = ctx.SyncOnline;
+            SquadTask sqCurTask = ctx.SqCurTask;
+            bool hasSqCurTask = ctx.HasSqCurTask;
+            float now = ctx.Now;
 
             // B2b. Workstream C (#2): Flank Route Persistence After Mid-Route Contact
             if (board.HasPersistentFlankCorridor)
@@ -3545,7 +3488,7 @@ namespace EasyRed2HumanAI
                             ref ActiveBarragePocket z = ref _friendlyArtilleryZones[zIdx];
                             if (now >= z.ExpireTime || !AiCore.AreSameSideFactions(leaderFac, z.Faction))
                                 continue;
-                            if (DoesAdvanceSegmentIntersectBarrage(leaderPos, advDest, z.Position, z.Radius, 65.0f))
+                            if (CommandAndHqPolicy.DoesAdvanceSegmentIntersectBarrage(leaderPos.x, leaderPos.y, leaderPos.z, advDest.x, advDest.z, z.Position.x, z.Position.y, z.Position.z, z.Radius, 65.0f))
                             {
                                 hitFriendlyBarrage = true;
                                 fBarrageCenter = z.Position;
@@ -3626,7 +3569,7 @@ namespace EasyRed2HumanAI
                         }
                     }
 
-                    ShellingEscapeStatus escStatus = EvaluateShellingEscapeCommitment(
+                    ShellingEscapeStatus escStatus = CombatAndSupportPolicy.EvaluateShellingEscapeCommitment(
                         hasEsc,
                         inShellPocket,
                         now,
@@ -3697,7 +3640,7 @@ namespace EasyRed2HumanAI
                 else
                 {
                     bool indoorDef = AiCore.HasLowCeilingOverhead(leaderPos, 4.2f);
-                    if (ShouldDefendingSquadShiftFromShelling(true, indoorDef, shellHits, inShellPocket))
+                    if (CombatAndSupportPolicy.ShouldDefendingSquadShiftFromShelling(true, indoorDef, shellHits, inShellPocket))
                     {
                         if (!board.DefenderShiftedForShelling)
                         {
@@ -3858,7 +3801,7 @@ namespace EasyRed2HumanAI
                         issuedSquadCoverOrderThisTick = true;
                     }
                     catch { }
-                    return;
+                    return false;
                 }
             }
 
@@ -3920,9 +3863,31 @@ namespace EasyRed2HumanAI
                         issuedSquadCoverOrderThisTick = true;
                     }
                     catch { }
-                    return;
+                    return false;
                 }
             }
+
+            return true;
+        }
+
+        private static void ApplySquadDirectiveAndStance(
+            in SquadLeaderOrderContext ctx,
+            ref SquadBlackboard board,
+            EmergentEngine.Tier2SquadDirective t2Directive,
+            EmergentEngine.Tier3NetLever activeT3Lever,
+            ref bool issuedSquadCoverOrderThisTick)
+        {
+            Squad sq = ctx.Sq;
+            Soldier leader = ctx.Leader;
+            AiCore.SoldierFastHandles ldrH = ctx.LeaderHandles;
+            IntPtr sqPtr = ctx.SqPtr;
+            string leaderFac = ctx.LeaderFac;
+            Vector3 leaderPos = ctx.LeaderPos;
+            float leaderSupp = ctx.LeaderSupp;
+            float distToThreat = ctx.DistToThreat;
+            float distToObj = ctx.DistToObj;
+            bool syncOnline = ctx.SyncOnline;
+            float now = ctx.Now;
 
             // C. H.A.R.M.-Guided Tier 2 Execution Orders (Charge! / Covert Hold-Fire / Follow Column / Fighting Withdrawal)
             if (issuedSquadCoverOrderThisTick)
@@ -4358,7 +4323,7 @@ namespace EasyRed2HumanAI
                 for (int u = 0; u < uCount; u++)
                 {
                     Soldier s = units[u];
-                    if (s == null || !s.IsAlive || s.IsPlayer() || !AiCore.IsAnyHumanPlayerSoldier(s))
+                    if (s == null || !s.IsAlive || AiCore.IsLocalPlayerSoldier(s) || !AiCore.IsAnyHumanPlayerSoldier(s))
                         continue;
 
                     SyncSoldier syn = s.soldierSyncher;
@@ -4785,6 +4750,7 @@ namespace EasyRed2HumanAI
         }
 
         [HarmonyPatch(typeof(Squad), nameof(Squad.Leader_OrderAttackCurrentTask))]
+        [CompatDomain(CompatYieldFlags.TacticalRetreatsAndRegroup)]
         public static class Squad_Leader_OrderAttackCurrentTask_Patch
         {
             public static bool Prefix(Squad __instance, Soldier __0, out bool __state)
@@ -4854,50 +4820,6 @@ namespace EasyRed2HumanAI
             }
         }
 
-        internal static bool ShouldBlockAutoHoldFireCancel(
-            bool currentlyHoldFire,
-            bool setEnabled,
-            bool isHumanSquad,
-            bool isAiCovertHoldFireActive,
-            bool playOrderAnim,
-            bool playOrderVoice,
-            bool syncOnline,
-            bool isEnemyAwareOfSquad,
-            bool anyMemberUnderDirectFireOrBleeding,
-            bool hasPointBlankEnemyUnder12m)
-        {
-            bool isAutoAiCancel = !setEnabled && !playOrderAnim && playOrderVoice && syncOnline;
-            return currentlyHoldFire &&
-                   isHumanSquad &&
-                   !isAiCovertHoldFireActive &&
-                   isAutoAiCancel &&
-                   !isEnemyAwareOfSquad &&
-                   !anyMemberUnderDirectFireOrBleeding &&
-                   !hasPointBlankEnemyUnder12m;
-        }
-
-        internal static bool ShouldReleaseStaleMidfieldHoldOrder(
-            bool isAiSquad,
-            bool isDefendingObjective,
-            bool isGarrisoned,
-            bool isOrderDefend,
-            bool hadRecentThreat,
-            bool prevDirectiveWasHoldOrFallback,
-            bool newDirectiveIsHoldOrFallback,
-            bool hasActiveTask,
-            float distToTaskMeters)
-        {
-            return isAiSquad &&
-                   !isDefendingObjective &&
-                   !isGarrisoned &&
-                   isOrderDefend &&
-                   !hadRecentThreat &&
-                   prevDirectiveWasHoldOrFallback &&
-                   !newDirectiveIsHoldOrFallback &&
-                   hasActiveTask &&
-                   distToTaskMeters > 28.0f;
-        }
-
         [HarmonyPatch(typeof(Squad), nameof(Squad.SetHoldFireOrder))]
         public static class Squad_SetHoldFireOrder_Patch
         {
@@ -4953,7 +4875,7 @@ namespace EasyRed2HumanAI
                         }
                     }
 
-                    if (ShouldBlockAutoHoldFireCancel(
+                    if (CombatAndSupportPolicy.ShouldBlockAutoHoldFireCancel(
                             currentlyHoldFire: true,
                             setEnabled: __0,
                             isHumanSquad: true,
@@ -5008,6 +4930,7 @@ namespace EasyRed2HumanAI
         }
 
         [HarmonyPatch(typeof(Squad), nameof(Squad.GiveRadioRequest))]
+        [CompatDomain(CompatYieldFlags.AiArtilleryFactionCooldown)]
         public static class Squad_GiveRadioRequest_Patch
         {
             [HarmonyPriority(Priority.High)]
@@ -5039,7 +4962,7 @@ namespace EasyRed2HumanAI
                                        AiCore.IsIndirectFireImpactDangerClose(fac, __0, IntPtr.Zero, 45.0f, 55.0f);
                     bool highValue = !dangerClose && HasHighValueArtilleryTargetNear(fac, __0);
 
-                    if (!EvaluateAiExplosiveArtilleryGate(
+                    if (!CommandAndHqPolicy.EvaluateAiExplosiveArtilleryGate(
                             isHumanSquad: false,
                             isExplosiveArtillery: true,
                             now: now,

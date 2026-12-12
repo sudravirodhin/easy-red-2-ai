@@ -90,60 +90,6 @@ namespace EasyRed2HumanAI
         private static int _mpTransitionBannerLastSec = -1;
         private static string _mpTransitionBannerCachedText = "";
 
-        internal static bool IsEligibleInstantActionCampaign(bool isVanilla, bool isOwned, string campaignId, string campaignName)
-        {
-            if (!isVanilla || !isOwned)
-                return false;
-
-            if (!string.IsNullOrEmpty(campaignId) &&
-                (string.Equals(campaignId, "conquest_gamemodes", StringComparison.OrdinalIgnoreCase) ||
-                 string.Equals(campaignId, "aberdeen_training", StringComparison.OrdinalIgnoreCase)))
-            {
-                return false;
-            }
-
-            if (!string.IsNullOrEmpty(campaignName) &&
-                (campaignName.IndexOf("Dynamic Operation", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                 campaignName.IndexOf("Training", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                 campaignName.IndexOf("Shooting Range", StringComparison.OrdinalIgnoreCase) >= 0))
-            {
-                return false;
-            }
-
-            return true;
-        }
-
-        internal static bool IsEligibleInstantActionBattle(string uniqueId, bool allowFullCampaignMode)
-        {
-            if (!allowFullCampaignMode || string.IsNullOrWhiteSpace(uniqueId))
-                return false;
-
-            if (uniqueId.StartsWith("VirtualTraining_", StringComparison.OrdinalIgnoreCase) ||
-                uniqueId.StartsWith("VirtualShootingRange_", StringComparison.OrdinalIgnoreCase))
-            {
-                return false;
-            }
-
-            return true;
-        }
-
-        internal static int SelectInstantActionCandidate(int candidateCount, int currentActiveIndex, int randomRoll)
-        {
-            if (candidateCount <= 0)
-                return -1;
-            if (candidateCount == 1)
-                return 0;
-
-            if (currentActiveIndex >= 0 && currentActiveIndex < candidateCount)
-            {
-                int span = candidateCount - 1;
-                int pick = ((randomRoll % span) + span) % span;
-                return pick >= currentActiveIndex ? pick + 1 : pick;
-            }
-
-            return ((randomRoll % candidateCount) + candidateCount) % candidateCount;
-        }
-
         private static string ResolveNextTransitionMapName(string fallback = null)
         {
             try
@@ -3258,7 +3204,7 @@ namespace EasyRed2HumanAI
                 {
                     PickerCampaignEntry camp = _mapPickerCampaigns[cIdx];
                     bool campOwnedLive = camp.IsOwned && CheckDlcOwnedLive(camp.NeededDlc);
-                    if (!IsEligibleInstantActionCampaign(camp.IsVanilla, campOwnedLive, camp.CampaignId, camp.CampaignName) ||
+                    if (!CommandAndHqPolicy.IsEligibleInstantActionCampaign(camp.IsVanilla, campOwnedLive, camp.CampaignId, camp.CampaignName) ||
                         camp.Battles == null)
                     {
                         continue;
@@ -3277,7 +3223,7 @@ namespace EasyRed2HumanAI
                             catch { allowFull = true; }
                         }
 
-                        if (!IsEligibleInstantActionBattle(b.UniqueId, allowFull))
+                        if (!CommandAndHqPolicy.IsEligibleInstantActionBattle(b.UniqueId, allowFull))
                             continue;
 
                         if (activeCandidateIdx < 0 && IsBattleEntryActive(in b, in active))
@@ -3294,7 +3240,7 @@ namespace EasyRed2HumanAI
                 }
 
                 int roll = UnityEngine.Random.Range(0, int.MaxValue);
-                int chosenIdx = SelectInstantActionCandidate(candidates.Count, activeCandidateIdx, roll);
+                int chosenIdx = CommandAndHqPolicy.SelectInstantActionCandidate(candidates.Count, activeCandidateIdx, roll);
                 if (chosenIdx < 0 || chosenIdx >= candidates.Count)
                     return;
 

@@ -1,5 +1,7 @@
 using System;
 using UnityEngine;
+using EasyRed2HumanAI.Logic;
+
 
 namespace EasyRed2HumanAI
 {
@@ -1282,98 +1284,40 @@ namespace EasyRed2HumanAI
             bool hasCommit = prev.Step0 != EmergentActionId.None && now < prev.CommitUntil;
             EmergentActionId prevStep0 = prev.Step0;
             bool hasSoftTail = !hasCommit && prevStep0 != EmergentActionId.None && now < prev.CommitUntil + 3.0f;
-            float wSurv = w.WSurvive;
-            float wWin = w.WWin;
-            float wAid = w.WAid;
             bool cqbImmediate = !inp.IsVehicle && inp.HasVisibleEnemy && !inp.AmmoEmpty && inp.CanHarmTarget > 0.20f && inp.VisibleEnemyDist <= 12.0f;
             bool ambushFightBack = !inp.IsVehicle && inp.UnderFireCloseAmbush && !inp.AmmoEmpty && !inp.UncounterableArmorClose && !inp.HasImmediateSidestepCover;
-            float rejUntil = inp.RejectedActionUntil;
-            byte rejAct = inp.RejectedAction;
-            bool IsActionRejected(EmergentActionId a) => now < rejUntil && rejAct == (byte)a;
+            bool safeInCover = inp.InCover && !inp.ExposedSideOfWall;
 
-            float bestScore = -999f;
-            EmergentActionId bestStep0 = EmergentActionId.None;
-            EmergentActionId bestStep1 = EmergentActionId.None;
-            float runnerScore = -999f;
-            EmergentActionId runnerAct = EmergentActionId.None;
-            float bestChainHarm = curHarm;
-            bool unsafePrereqRejected = false;
-            EmergentActionId rejectedPrereqAction = EmergentActionId.None;
-            string bestReason = "idle";
-
-            void ConsiderCandidate(
-                EmergentActionId act0,
-                EmergentActionId act1,
-                float afterHarm,
-                float winDelta,
-                float aidDelta,
-                float chainHarm,
-                float extraBonus,
-                string reason)
+            var s = new DeliberativeEvalState
             {
-                if (IsActionRejected(act0) && act0 != EmergentActionId.HoldAndFight && act0 != EmergentActionId.EvadeGrenade)
-                {
-                    if (act0 == EmergentActionId.SeekCover ||
-                        act0 == EmergentActionId.FlankManeuver ||
-                        act0 == EmergentActionId.FragFlush ||
-                        act0 == EmergentActionId.PopSmoke ||
-                        act0 == EmergentActionId.AdvanceObjective ||
-                        act0 == EmergentActionId.MedicHeal ||
-                        act0 == EmergentActionId.DragCasualty ||
-                        act0 == EmergentActionId.LiberatePrisoner ||
-                        act0 == EmergentActionId.MaintainRadioLink ||
-                        act0 == EmergentActionId.PushAmmoDrop)
-                    {
-                        return;
-                    }
-                    extraBonus -= 0.65f;
-                }
-
-                float deltaSurvive = curHarm - afterHarm;
-                float swCost = (hasCommit && prevStep0 != act0)
-                    ? 0.30f
-                    : ((hasSoftTail && prevStep0 != act0) ? 0.13f : 0.0f);
-                bool movePeerFlip = (hasCommit || hasSoftTail) &&
-                                    ((prevStep0 == EmergentActionId.AdvanceObjective && act0 == EmergentActionId.FlankManeuver) ||
-                                     (prevStep0 == EmergentActionId.FlankManeuver && act0 == EmergentActionId.AdvanceObjective));
-                if (movePeerFlip)
-                {
-                    swCost += 0.07f;
-                }
-                else if (hasCommit || hasSoftTail)
-                {
-                    bool tacticalPeerFlip =
-                        (prevStep0 == EmergentActionId.SeekCover && act0 == EmergentActionId.AdvanceObjective) ||
-                        (prevStep0 == EmergentActionId.AdvanceObjective && act0 == EmergentActionId.SeekCover) ||
-                        (prevStep0 == EmergentActionId.SeekCover && act0 == EmergentActionId.HoldAndFight) ||
-                        (prevStep0 == EmergentActionId.HoldAndFight && act0 == EmergentActionId.SeekCover) ||
-                        (!cqbImmediate && !ambushFightBack &&
-                         ((prevStep0 == EmergentActionId.AdvanceObjective && act0 == EmergentActionId.HoldAndFight) ||
-                          (prevStep0 == EmergentActionId.HoldAndFight && act0 == EmergentActionId.AdvanceObjective)));
-                    if (tacticalPeerFlip)
-                        swCost += 0.06f;
-                }
-                float score = wSurv * deltaSurvive + wWin * winDelta + wAid * aidDelta + extraBonus - swCost;
-
-                if (score > bestScore)
-                {
-                    if (bestStep0 != EmergentActionId.None && bestStep0 != act0)
-                    {
-                        runnerScore = bestScore;
-                        runnerAct = bestStep0;
-                    }
-                    bestScore = score;
-                    bestStep0 = act0;
-                    bestStep1 = act1;
-                    bestChainHarm = chainHarm;
-                    bestReason = reason;
-                }
-                else if (score > runnerScore && act0 != bestStep0)
-                {
-                    runnerScore = score;
-                    runnerAct = act0;
-                }
-            }
+                EffProjHarm = effProjHarm,
+                CurHarm = curHarm,
+                HasCommit = hasCommit,
+                HasSoftTail = hasSoftTail,
+                PrevStep0 = prevStep0,
+                WSurv = w.WSurvive,
+                WWin = w.WWin,
+                WAid = w.WAid,
+                CqbImmediate = cqbImmediate,
+                AmbushFightBack = ambushFightBack,
+                RejUntil = inp.RejectedActionUntil,
+                RejAct = inp.RejectedAction,
+                Now = now,
+                SafeInCover = safeInCover,
+                SqAff = Mathf.Lerp(1.45f, 1.12f, w.Individualism),
+                PrereqResupplyBlocked = now < inp.PrereqBlockedUntil && inp.PrereqBlockedAction == (byte)EmergentActionId.ResupplyAmmo,
+                PrereqBandageBlocked = now < inp.PrereqBlockedUntil && inp.PrereqBlockedAction == (byte)EmergentActionId.SelfBandage,
+                PrereqMedicBlocked = now < inp.PrereqBlockedUntil && inp.PrereqBlockedAction == (byte)EmergentActionId.MedicHeal,
+                BestScore = -999f,
+                BestStep0 = EmergentActionId.None,
+                BestStep1 = EmergentActionId.None,
+                RunnerScore = -999f,
+                RunnerAct = EmergentActionId.None,
+                BestChainHarm = curHarm,
+                UnsafePrereqRejected = false,
+                RejectedPrereqAction = EmergentActionId.None,
+                BestReason = "idle"
+            };
 
             if (inp.IsVehicle)
             {
@@ -1389,6 +1333,7 @@ namespace EasyRed2HumanAI
                     if (safeFor10s)
                     {
                         ConsiderCandidate(
+                            ref s,
                             EmergentActionId.VehicleFieldRepair,
                             EmergentActionId.VehicleFaceAndFight,
                             curHarm * 0.45f,
@@ -1400,14 +1345,15 @@ namespace EasyRed2HumanAI
                     }
                     else
                     {
-                        unsafePrereqRejected = true;
-                        rejectedPrereqAction = EmergentActionId.VehicleFieldRepair;
+                        s.UnsafePrereqRejected = true;
+                        s.RejectedPrereqAction = EmergentActionId.VehicleFieldRepair;
                     }
                 }
 
                 if (bailRiskHarm >= 0.82f)
                 {
                     ConsiderCandidate(
+                        ref s,
                         EmergentActionId.VehicleBailout,
                         EmergentActionId.None,
                         0.22f,
@@ -1422,6 +1368,7 @@ namespace EasyRed2HumanAI
                 float fightAfterHarm = Mathf.Max(0f, curHarm * 0.55f - inp.CanHarmTarget * 0.25f);
                 float fightWin = (inp.HasVisibleEnemy ? inp.CanHarmTarget * 0.35f : 0f) + (inp.HasObjectiveTask ? 0.22f : 0.08f);
                 ConsiderCandidate(
+                    ref s,
                     EmergentActionId.VehicleFaceAndFight,
                     EmergentActionId.None,
                     fightAfterHarm,
@@ -1434,358 +1381,778 @@ namespace EasyRed2HumanAI
             else
             {
                 // ---- INFANTRY ----
-                bool safeInCover = inp.InCover && !inp.ExposedSideOfWall;
-                bool openFieldMidFireHold = !safeInCover &&
-                                            !ambushFightBack &&
-                                            !inp.AmmoEmpty &&
-                                            !inp.UncounterableArmorClose &&
-                                            !inp.HasImmediateSidestepCover &&
-                                            inp.UnderFireDist > 16.0f &&
-                                            inp.UnderFireDist <= 30.0f &&
-                                            inp.NearestCoverDist > 8.0f;
-                float sqAff = Mathf.Lerp(1.45f, 1.12f, w.Individualism);
-                bool prereqResupplyBlocked = now < inp.PrereqBlockedUntil && inp.PrereqBlockedAction == (byte)EmergentActionId.ResupplyAmmo;
-                bool prereqBandageBlocked = now < inp.PrereqBlockedUntil && inp.PrereqBlockedAction == (byte)EmergentActionId.SelfBandage;
-                bool prereqMedicBlocked = now < inp.PrereqBlockedUntil && inp.PrereqBlockedAction == (byte)EmergentActionId.MedicHeal;
+                s.OpenFieldMidFireHold = !safeInCover &&
+                                         !ambushFightBack &&
+                                         !inp.AmmoEmpty &&
+                                         !inp.UncounterableArmorClose &&
+                                         !inp.HasImmediateSidestepCover &&
+                                         inp.UnderFireDist > 16.0f &&
+                                         inp.UnderFireDist <= 30.0f &&
+                                         inp.NearestCoverDist > 8.0f;
+                ScoreSurvivalActions(in inp, in w, ref s);
+                ScoreSupportAndSquadActions(in inp, in w, ref s);
+                ScoreAttackAndFlankActions(in inp, in w, ref s);
+            }
 
-                // 0. CloseBreach (hold melee/point-blank commitment seamlessly after entry reflex)
-                if (inp.PointBlankThreat && inp.CanHarmTarget > 0.10f)
+            if (s.BestStep0 == EmergentActionId.None)
+            {
+                bool unsafeToMove = curHarm >= w.RiskThreshold * 0.65f || inp.InCover || inp.SquadDirective == Tier2SquadDirective.BalkNeedSupport;
+                bool hasEngageableVis = inp.HasVisibleEnemy && inp.CanHarmTarget > 0.05f;
+                if ((hasCommit || hasSoftTail) && prevStep0 == EmergentActionId.SeekCover && !inp.InCover && inp.CoverAvailable && !hasEngageableVis && !s.IsActionRejected(EmergentActionId.SeekCover))
                 {
-                    float ussrCqbBonus = (inp.NationSpecial == 7 && inp.ObjectiveDist <= 35f) ? 0.08f : 0f;
-                    ConsiderCandidate(
-                        EmergentActionId.CloseBreach,
-                        EmergentActionId.None,
-                        0f,
-                        (0.55f + inp.ObjectiveUrgency * 0.15f) * inp.CanHarmTarget * w.BiasBayonet,
-                        0f,
-                        0f,
-                        1.20f + ussrCqbBonus,
-                        "cqb_melee_breach");
+                    s.BestStep0 = EmergentActionId.SeekCover;
+                    s.BestReason = "default_take_cover";
                 }
+                else if ((hasCommit || hasSoftTail) && prevStep0 == EmergentActionId.HoldAndFight && (inp.InCover || hasEngageableVis || !inp.CoverAvailable))
+                {
+                    s.BestStep0 = EmergentActionId.HoldAndFight;
+                    s.BestReason = "default_hold_cover";
+                }
+                else if ((hasCommit || hasSoftTail) && prevStep0 == EmergentActionId.AdvanceObjective && inp.HasObjectiveTask && !inp.InsideObjectiveZone && !unsafeToMove && !s.IsActionRejected(EmergentActionId.AdvanceObjective))
+                {
+                    s.BestStep0 = EmergentActionId.AdvanceObjective;
+                    s.BestReason = "default_advance";
+                }
+                else if (inp.HasObjectiveTask && !inp.InsideObjectiveZone && !unsafeToMove && !s.IsActionRejected(EmergentActionId.AdvanceObjective))
+                {
+                    s.BestStep0 = EmergentActionId.AdvanceObjective;
+                    s.BestReason = "default_advance";
+                }
+                else if (!inp.InCover && inp.CoverAvailable && !hasEngageableVis &&
+                         !inp.UnderFireCloseAmbush &&
+                         !s.IsActionRejected(EmergentActionId.SeekCover) &&
+                         (inp.InsideObjectiveZone || inp.IsHomeGroundDefender || !inp.HasObjectiveTask))
+                {
+                    s.BestStep0 = EmergentActionId.SeekCover;
+                    s.BestReason = "default_take_cover";
+                }
+                else
+                {
+                    s.BestStep0 = EmergentActionId.HoldAndFight;
+                    s.BestReason = "default_hold_cover";
+                }
+                s.BestScore = 0.05f;
+            }
 
-                // 1. SeekCover / RepositionWallSide
-                if (inp.ExposedSideOfWall && !inp.IsOnBridge && !cqbImmediate)
+            float dwell = (s.BestStep0 == EmergentActionId.SeekCover ||
+                           s.BestStep0 == EmergentActionId.FlankManeuver ||
+                           s.BestStep0 == EmergentActionId.MedicHeal ||
+                           s.BestStep0 == EmergentActionId.DragCasualty ||
+                           s.BestStep0 == EmergentActionId.FallbackRegroup)
+                ? 3.0f
+                : ((s.BestStep0 == EmergentActionId.AdvanceObjective || s.BestStep0 == EmergentActionId.SuppressPin)
+                    ? 2.8f
+                    : (s.BestStep0 == EmergentActionId.SelfBandage || s.BestStep0 == EmergentActionId.VehicleFieldRepair
+                        ? 3.5f
+                        : ((s.BestStep0 == EmergentActionId.HoldAndFight && inp.InCover && !inp.ExposedSideOfWall && (inp.PostKillOrContactHold || inp.CoverSettledHold))
+                            ? 3.0f
+                            : 2.2f)));
+
+            return new EmergentDecision
+            {
+                Step0 = s.BestStep0,
+                Step1 = s.BestStep1,
+                Reflex = EmergentReflexKind.None,
+                Score = s.BestScore,
+                RunnerUp = s.RunnerAct,
+                RunnerUpScore = s.RunnerScore > -900f ? s.RunnerScore : 0f,
+                HarmNow = inp.SmoothedHarmNow,
+                HarmProj = effProjHarm,
+                TotalHarm = curHarm,
+                WinUrgency = inp.ObjectiveUrgency,
+                CanHarm = inp.CanHarmTarget,
+                ChainHarm = s.BestChainHarm,
+                DecideTime = now,
+                CommitUntil = now + dwell,
+                UnsafePrereqRejected = s.UnsafePrereqRejected,
+                RejectedPrereqAction = s.RejectedPrereqAction,
+                Reason = s.BestReason
+            };
+        }
+
+        private struct DeliberativeEvalState
+        {
+            public float EffProjHarm;
+            public float CurHarm;
+            public bool HasCommit;
+            public bool HasSoftTail;
+            public EmergentActionId PrevStep0;
+            public float WSurv;
+            public float WWin;
+            public float WAid;
+            public bool CqbImmediate;
+            public bool AmbushFightBack;
+            public float RejUntil;
+            public byte RejAct;
+            public float Now;
+            public bool SafeInCover;
+            public bool OpenFieldMidFireHold;
+            public float SqAff;
+            public bool PrereqResupplyBlocked;
+            public bool PrereqBandageBlocked;
+            public bool PrereqMedicBlocked;
+            public float BestScore;
+            public EmergentActionId BestStep0;
+            public EmergentActionId BestStep1;
+            public float RunnerScore;
+            public EmergentActionId RunnerAct;
+            public float BestChainHarm;
+            public bool UnsafePrereqRejected;
+            public EmergentActionId RejectedPrereqAction;
+            public string BestReason;
+
+            public readonly bool IsActionRejected(EmergentActionId a)
+                => Now < RejUntil && RejAct == (byte)a;
+        }
+
+        private static void ConsiderCandidate(
+            ref DeliberativeEvalState s,
+            EmergentActionId act0,
+            EmergentActionId act1,
+            float afterHarm,
+            float winDelta,
+            float aidDelta,
+            float chainHarm,
+            float extraBonus,
+            string reason)
+        {
+            if (s.IsActionRejected(act0) && act0 != EmergentActionId.HoldAndFight && act0 != EmergentActionId.EvadeGrenade)
+            {
+                if (act0 == EmergentActionId.SeekCover ||
+                    act0 == EmergentActionId.FlankManeuver ||
+                    act0 == EmergentActionId.FragFlush ||
+                    act0 == EmergentActionId.PopSmoke ||
+                    act0 == EmergentActionId.AdvanceObjective ||
+                    act0 == EmergentActionId.MedicHeal ||
+                    act0 == EmergentActionId.DragCasualty ||
+                    act0 == EmergentActionId.LiberatePrisoner ||
+                    act0 == EmergentActionId.MaintainRadioLink ||
+                    act0 == EmergentActionId.PushAmmoDrop)
+                {
+                    return;
+                }
+                extraBonus -= 0.65f;
+            }
+
+            float deltaSurvive = s.CurHarm - afterHarm;
+            float swCost = (s.HasCommit && s.PrevStep0 != act0)
+                ? 0.30f
+                : ((s.HasSoftTail && s.PrevStep0 != act0) ? 0.13f : 0.0f);
+            bool movePeerFlip = (s.HasCommit || s.HasSoftTail) &&
+                                ((s.PrevStep0 == EmergentActionId.AdvanceObjective && act0 == EmergentActionId.FlankManeuver) ||
+                                 (s.PrevStep0 == EmergentActionId.FlankManeuver && act0 == EmergentActionId.AdvanceObjective));
+            if (movePeerFlip)
+            {
+                swCost += 0.07f;
+            }
+            else if (s.HasCommit || s.HasSoftTail)
+            {
+                bool tacticalPeerFlip =
+                    (s.PrevStep0 == EmergentActionId.SeekCover && act0 == EmergentActionId.AdvanceObjective) ||
+                    (s.PrevStep0 == EmergentActionId.AdvanceObjective && act0 == EmergentActionId.SeekCover) ||
+                    (s.PrevStep0 == EmergentActionId.SeekCover && act0 == EmergentActionId.HoldAndFight) ||
+                    (s.PrevStep0 == EmergentActionId.HoldAndFight && act0 == EmergentActionId.SeekCover) ||
+                    (!s.CqbImmediate && !s.AmbushFightBack &&
+                     ((s.PrevStep0 == EmergentActionId.AdvanceObjective && act0 == EmergentActionId.HoldAndFight) ||
+                      (s.PrevStep0 == EmergentActionId.HoldAndFight && act0 == EmergentActionId.AdvanceObjective)));
+                if (tacticalPeerFlip)
+                    swCost += 0.06f;
+            }
+            float score = s.WSurv * deltaSurvive + s.WWin * winDelta + s.WAid * aidDelta + extraBonus - swCost;
+
+            if (score > s.BestScore)
+            {
+                if (s.BestStep0 != EmergentActionId.None && s.BestStep0 != act0)
+                {
+                    s.RunnerScore = s.BestScore;
+                    s.RunnerAct = s.BestStep0;
+                }
+                s.BestScore = score;
+                s.BestStep0 = act0;
+                s.BestStep1 = act1;
+                s.BestChainHarm = chainHarm;
+                s.BestReason = reason;
+            }
+            else if (score > s.RunnerScore && act0 != s.BestStep0)
+            {
+                s.RunnerScore = score;
+                s.RunnerAct = act0;
+            }
+        }
+
+        private static void ScoreSurvivalActions(
+            in EmergentInput inp,
+            in EmergentWeights w,
+            ref DeliberativeEvalState s)
+        {
+            float curHarm = s.CurHarm;
+            bool safeInCover = s.SafeInCover;
+            bool cqbImmediate = s.CqbImmediate;
+            bool ambushFightBack = s.AmbushFightBack;
+            bool openFieldMidFireHold = s.OpenFieldMidFireHold;
+            float sqAff = s.SqAff;
+
+            // 0. CloseBreach (hold melee/point-blank commitment seamlessly after entry reflex)
+            if (inp.PointBlankThreat && inp.CanHarmTarget > 0.10f)
+            {
+                float ussrCqbBonus = (inp.NationSpecial == 7 && inp.ObjectiveDist <= 35f) ? 0.08f : 0f;
+                ConsiderCandidate(
+                    ref s,
+                    EmergentActionId.CloseBreach,
+                    EmergentActionId.None,
+                    0f,
+                    (0.55f + inp.ObjectiveUrgency * 0.15f) * inp.CanHarmTarget * w.BiasBayonet,
+                    0f,
+                    0f,
+                    1.20f + ussrCqbBonus,
+                    "cqb_melee_breach");
+            }
+
+            // 1. SeekCover / RepositionWallSide
+            if (inp.ExposedSideOfWall && !inp.IsOnBridge && !cqbImmediate)
+            {
+                ConsiderCandidate(
+                    ref s,
+                    EmergentActionId.RepositionWallSide,
+                    EmergentActionId.None,
+                    curHarm * 0.28f,
+                    0.04f,
+                    0f,
+                    curHarm * 0.30f,
+                    curHarm >= 0.22f ? 0.14f : 0.0f,
+                    "shelter_wall_side");
+            }
+            else if (!cqbImmediate && !ambushFightBack && !safeInCover)
+            {
+                float disc = inp.CoverDisciplineMult > 0.01f ? inp.CoverDisciplineMult : 1.0f;
+                float harmMin = disc > 1.05f ? 0.18f : (disc < 0.90f ? 0.42f : 0.28f);
+                if (curHarm >= harmMin)
+                {
+                    float coverHarmDrop = curHarm * (inp.CoverAvailable ? 0.26f : 0.48f);
+                    float midUrgencyMin = disc > 1.05f ? 0.20f : (disc < 0.90f ? 0.44f : 0.32f);
+                    float discUrgency = disc > 1.05f ? 0.16f : (disc < 0.90f ? -0.10f : 0.0f);
+                    float midOpenPenalty = openFieldMidFireHold ? -0.22f : 0f;
+                    float urgency = (inp.SmoothedHarmNow >= 0.62f
+                        ? 0.28f
+                        : ((curHarm >= 0.48f && !inp.SmokeActive && !inp.AllyPinningThreat)
+                            ? 0.18f
+                            : (curHarm >= midUrgencyMin ? 0.10f : -0.05f))) + discUrgency + midOpenPenalty;
+                    ConsiderCandidate(
+                        ref s,
+                        EmergentActionId.SeekCover,
+                        EmergentActionId.None,
+                        coverHarmDrop,
+                        0.02f,
+                        0f,
+                        coverHarmDrop,
+                        urgency,
+                        "seek_cover");
+                }
+            }
+
+            // 2. SelfBandage (+ 2-3 ply SeekCover / Smoke prerequisite chain + open-field urgency)
+            if (inp.IsBleeding && inp.HasBandage && (safeInCover || inp.CoverAvailable || inp.BleedDurationSec >= 5.0f || !s.PrereqBandageBlocked))
+            {
+                float bleedThreat = safeInCover ? curHarm * 0.25f : curHarm;
+                float bleedUrgency = Mathf.Clamp01(inp.BleedDurationSec / 8.0f);
+                bool safeOpenForBandage = !safeInCover &&
+                                          !cqbImmediate &&
+                                          inp.RawHarmNow < 0.20f &&
+                                          inp.SmoothedHarmNow < 0.24f &&
+                                          IsSafeForDuration(bleedThreat, 5.0f, w.RiskThreshold);
+                bool canBandageNow = !inp.PointBlankThreat && (safeInCover ? !cqbImmediate : safeOpenForBandage);
+                if (canBandageNow)
                 {
                     ConsiderCandidate(
-                        EmergentActionId.RepositionWallSide,
+                        ref s,
+                        EmergentActionId.SelfBandage,
                         EmergentActionId.None,
-                        curHarm * 0.28f,
-                        0.04f,
+                        Mathf.Max(0f, bleedThreat - 0.12f),
+                        0.22f + bleedUrgency * 0.10f,
                         0f,
-                        curHarm * 0.30f,
-                        curHarm >= 0.22f ? 0.14f : 0.0f,
-                        "shelter_wall_side");
+                        bleedThreat,
+                        (safeInCover ? 0.72f : 0.62f) + bleedUrgency * 0.36f,
+                        "bandage_safe");
                 }
-                else if (!cqbImmediate && !ambushFightBack && !safeInCover)
+                else if (!safeInCover && !cqbImmediate)
                 {
-                    float disc = inp.CoverDisciplineMult > 0.01f ? inp.CoverDisciplineMult : 1.0f;
-                    float harmMin = disc > 1.05f ? 0.18f : (disc < 0.90f ? 0.42f : 0.28f);
-                    if (curHarm >= harmMin)
+                    float afterCoverHarm = curHarm * (inp.CoverAvailable ? 0.22f : 0.42f);
+                    if (inp.CoverAvailable && IsSafeForDuration(afterCoverHarm, 5.0f, w.RiskThreshold + 0.14f))
                     {
-                        float coverHarmDrop = curHarm * (inp.CoverAvailable ? 0.26f : 0.48f);
-                        float midUrgencyMin = disc > 1.05f ? 0.20f : (disc < 0.90f ? 0.44f : 0.32f);
-                        float discUrgency = disc > 1.05f ? 0.16f : (disc < 0.90f ? -0.10f : 0.0f);
-                        float midOpenPenalty = openFieldMidFireHold ? -0.22f : 0f;
-                        float urgency = (inp.SmoothedHarmNow >= 0.62f
-                            ? 0.28f
-                            : ((curHarm >= 0.48f && !inp.SmokeActive && !inp.AllyPinningThreat)
-                                ? 0.18f
-                                : (curHarm >= midUrgencyMin ? 0.10f : -0.05f))) + discUrgency + midOpenPenalty;
                         ConsiderCandidate(
+                            ref s,
                             EmergentActionId.SeekCover,
-                            EmergentActionId.None,
-                            coverHarmDrop,
-                            0.02f,
+                            EmergentActionId.SelfBandage,
+                            afterCoverHarm,
+                            0.20f + bleedUrgency * 0.12f,
                             0f,
-                            coverHarmDrop,
-                            urgency,
-                            "seek_cover");
+                            afterCoverHarm,
+                            0.56f + bleedUrgency * 0.36f,
+                            "prereq_cover_bandage");
                     }
-                }
-
-                // 2. SelfBandage (+ 2-3 ply SeekCover / Smoke prerequisite chain + open-field urgency)
-                if (inp.IsBleeding && inp.HasBandage && (safeInCover || inp.CoverAvailable || inp.BleedDurationSec >= 5.0f || !prereqBandageBlocked))
-                {
-                    float bleedThreat = safeInCover ? curHarm * 0.25f : curHarm;
-                    float bleedUrgency = Mathf.Clamp01(inp.BleedDurationSec / 8.0f);
-                    bool safeOpenForBandage = !safeInCover &&
-                                              !cqbImmediate &&
-                                              inp.RawHarmNow < 0.20f &&
-                                              inp.SmoothedHarmNow < 0.24f &&
-                                              IsSafeForDuration(bleedThreat, 5.0f, w.RiskThreshold);
-                    bool canBandageNow = !inp.PointBlankThreat && (safeInCover ? !cqbImmediate : safeOpenForBandage);
-                    if (canBandageNow)
+                    else if (inp.HasSmokeGrenade && !inp.SmokeActive &&
+                             IsSafeForDuration(afterCoverHarm * 0.45f, 5.0f, w.RiskThreshold + 0.12f))
                     {
                         ConsiderCandidate(
+                            ref s,
+                            EmergentActionId.PopSmoke,
+                            EmergentActionId.SelfBandage,
+                            afterCoverHarm * 0.45f,
+                            0.16f + bleedUrgency * 0.10f,
+                            0.05f,
+                            afterCoverHarm * 0.45f,
+                            0.44f + bleedUrgency * 0.30f,
+                            "prereq_smoke_bandage");
+                    }
+                    else if (!inp.CoverAvailable && !inp.HasSmokeGrenade && !inp.PointBlankThreat &&
+                             inp.BleedDurationSec >= 6.5f && inp.RawHarmNow < 0.45f && inp.SmoothedHarmNow < 0.45f)
+                    {
+                        ConsiderCandidate(
+                            ref s,
                             EmergentActionId.SelfBandage,
                             EmergentActionId.None,
-                            Mathf.Max(0f, bleedThreat - 0.12f),
+                            curHarm * 0.55f,
                             0.22f + bleedUrgency * 0.10f,
                             0f,
-                            bleedThreat,
-                            (safeInCover ? 0.72f : 0.62f) + bleedUrgency * 0.36f,
-                            "bandage_safe");
+                            curHarm * 0.75f,
+                            0.55f + bleedUrgency * 0.30f,
+                            "bandage_desperate_open");
                     }
-                    else if (!safeInCover && !cqbImmediate)
-                    {
-                        float afterCoverHarm = curHarm * (inp.CoverAvailable ? 0.22f : 0.42f);
-                        if (inp.CoverAvailable && IsSafeForDuration(afterCoverHarm, 5.0f, w.RiskThreshold + 0.14f))
-                        {
-                            ConsiderCandidate(
-                                EmergentActionId.SeekCover,
-                                EmergentActionId.SelfBandage,
-                                afterCoverHarm,
-                                0.20f + bleedUrgency * 0.12f,
-                                0f,
-                                afterCoverHarm,
-                                0.56f + bleedUrgency * 0.36f,
-                                "prereq_cover_bandage");
-                        }
-                        else if (inp.HasSmokeGrenade && !inp.SmokeActive &&
-                                 IsSafeForDuration(afterCoverHarm * 0.45f, 5.0f, w.RiskThreshold + 0.12f))
-                        {
-                            ConsiderCandidate(
-                                EmergentActionId.PopSmoke,
-                                EmergentActionId.SelfBandage,
-                                afterCoverHarm * 0.45f,
-                                0.16f + bleedUrgency * 0.10f,
-                                0.05f,
-                                afterCoverHarm * 0.45f,
-                                0.44f + bleedUrgency * 0.30f,
-                                "prereq_smoke_bandage");
-                        }
-                        else if (!inp.CoverAvailable && !inp.HasSmokeGrenade && !inp.PointBlankThreat &&
-                                 inp.BleedDurationSec >= 6.5f && inp.RawHarmNow < 0.45f && inp.SmoothedHarmNow < 0.45f)
-                        {
-                            ConsiderCandidate(
-                                EmergentActionId.SelfBandage,
-                                EmergentActionId.None,
-                                curHarm * 0.55f,
-                                0.22f + bleedUrgency * 0.10f,
-                                0f,
-                                curHarm * 0.75f,
-                                0.55f + bleedUrgency * 0.30f,
-                                "bandage_desperate_open");
-                        }
-                        else if (inp.CoverAvailable)
-                        {
-                            ConsiderCandidate(
-                                EmergentActionId.SeekCover,
-                                EmergentActionId.SelfBandage,
-                                afterCoverHarm,
-                                0.16f + bleedUrgency * 0.10f,
-                                0f,
-                                afterCoverHarm,
-                                0.48f + bleedUrgency * 0.25f,
-                                "prereq_cover_bandage");
-                        }
-                        else
-                        {
-                            unsafePrereqRejected = true;
-                            rejectedPrereqAction = EmergentActionId.SelfBandage;
-                        }
-                    }
-                }
-                else if (inp.IsBleeding && !inp.HasBandage && inp.NearbyAmmoSource && !prereqResupplyBlocked && !inp.PointBlankThreat)
-                {
-                    float bleedScavHarm = safeInCover ? curHarm * 0.45f : curHarm;
-                    if (inp.RawHarmNow < 0.32f && IsSafeForDuration(bleedScavHarm, 1.5f, w.RiskThreshold))
+                    else if (inp.CoverAvailable)
                     {
                         ConsiderCandidate(
-                            EmergentActionId.ResupplyAmmo,
+                            ref s,
+                            EmergentActionId.SeekCover,
                             EmergentActionId.SelfBandage,
-                            bleedScavHarm * 0.65f,
-                            0.38f,
+                            afterCoverHarm,
+                            0.16f + bleedUrgency * 0.10f,
                             0f,
-                            bleedScavHarm,
-                            0.34f * w.BiasScavenge,
-                            "prereq_bandage_scavenge");
+                            afterCoverHarm,
+                            0.48f + bleedUrgency * 0.25f,
+                            "prereq_cover_bandage");
                     }
                     else
                     {
-                        unsafePrereqRejected = true;
-                        rejectedPrereqAction = EmergentActionId.ResupplyAmmo;
+                        s.UnsafePrereqRejected = true;
+                        s.RejectedPrereqAction = EmergentActionId.SelfBandage;
                     }
                 }
-
-                // 3. HoldAndFight (Lethality strictly gated on CanHarmTarget > 0) + Reload/Resupply prereq
-                if (inp.NeedsPrimaryWeaponUpgrade &&
-                    inp.NearbyAmmoSource &&
-                    !prereqResupplyBlocked &&
-                    !cqbImmediate &&
-                    inp.RawHarmNow < 0.32f &&
-                    !(inp.HasVisibleEnemy && inp.VisibleEnemyDist <= 16.0f))
+            }
+            else if (inp.IsBleeding && !inp.HasBandage && inp.NearbyAmmoSource && !s.PrereqResupplyBlocked && !inp.PointBlankThreat)
+            {
+                float bleedScavHarm = safeInCover ? curHarm * 0.45f : curHarm;
+                if (inp.RawHarmNow < 0.32f && IsSafeForDuration(bleedScavHarm, 1.5f, w.RiskThreshold))
                 {
-                    float upgHarm = safeInCover ? curHarm * 0.50f : curHarm;
-                    if (IsSafeForDuration(upgHarm, 1.5f, w.RiskThreshold))
+                    ConsiderCandidate(
+                        ref s,
+                        EmergentActionId.ResupplyAmmo,
+                        EmergentActionId.SelfBandage,
+                        bleedScavHarm * 0.65f,
+                        0.38f,
+                        0f,
+                        bleedScavHarm,
+                        0.34f * w.BiasScavenge,
+                        "prereq_bandage_scavenge");
+                }
+                else
+                {
+                    s.UnsafePrereqRejected = true;
+                    s.RejectedPrereqAction = EmergentActionId.ResupplyAmmo;
+                }
+            }
+
+            // 6. PopSmoke (Break high lane Harm / Enable Advance & Aid)
+            bool assaultSmoke = inp.HasObjectiveTask && !inp.InsideObjectiveZone && curHarm >= 0.24f;
+            bool exposedHighHarmSmoke = !safeInCover && curHarm >= 0.36f;
+            if (!cqbImmediate && inp.HasSmokeGrenade && !inp.SmokeActive &&
+                (exposedHighHarmSmoke || assaultSmoke || inp.UncounterableArmorClose || inp.SquadDirective == Tier2SquadDirective.SquadSmokePush || inp.InjuredAllyInOpen || inp.DoorwayFreshCasualtyAhead))
+            {
+                float smokeHarm = curHarm * 0.32f;
+                float smokeAid = inp.InjuredAllyInOpen ? (inp.InjuredAllySameSquad ? 0.26f * sqAff : 0.26f) : 0.14f;
+                ConsiderCandidate(
+                    ref s,
+                    EmergentActionId.PopSmoke,
+                    EmergentActionId.None,
+                    smokeHarm,
+                    assaultSmoke ? 0.34f : 0.14f,
+                    smokeAid,
+                    smokeHarm,
+                    (assaultSmoke ? 0.22f : 0.10f) * w.BiasSmoke,
+                    "pop_smoke");
+            }
+
+            // 13. FallbackRegroup (Impossible Harm / Uncounterable Armor)
+            if (inp.Overwhelmed ||
+                (inp.OutnumberedWithoutSupport && !inp.InsideObjectiveZone && curHarm >= 0.22f) ||
+                (inp.UncounterableArmorClose && !inp.IsAtCapable && (curHarm >= 0.15f || !safeInCover)) ||
+                (inp.SquadDirective == Tier2SquadDirective.LocalFallback && curHarm >= 0.35f))
+            {
+                ConsiderCandidate(
+                    ref s,
+                    EmergentActionId.FallbackRegroup,
+                    EmergentActionId.None,
+                    curHarm * 0.22f,
+                    0.0f,
+                    0f,
+                    curHarm * 0.22f,
+                    (inp.UncounterableArmorClose && !inp.IsAtCapable) ? 0.30f : 0.12f,
+                    inp.UncounterableArmorClose ? "evade_armor" : "tactical_fallback");
+            }
+        }
+
+        private static void ScoreSupportAndSquadActions(
+            in EmergentInput inp,
+            in EmergentWeights w,
+            ref DeliberativeEvalState s)
+        {
+            float curHarm = s.CurHarm;
+            bool safeInCover = s.SafeInCover;
+            bool cqbImmediate = s.CqbImmediate;
+            float sqAff = s.SqAff;
+
+            // 4. PushAmmoDrop (Ammo Bearer Push)
+            if (inp.IsAmmoCarrier && inp.AllyNeedsAmmoDropNearby && !inp.PointBlankThreat &&
+                IsSafeForDuration(curHarm, 1.5f, w.RiskThreshold))
+            {
+                ConsiderCandidate(
+                    ref s,
+                    EmergentActionId.PushAmmoDrop,
+                    EmergentActionId.None,
+                    curHarm * 0.85f,
+                    0.22f,
+                    0.32f,
+                    curHarm,
+                    0.12f,
+                    "ammo_carrier_drop");
+            }
+
+            // 9. MedicHeal & DragCasualty (+ 3-ply Smoke -> Drag -> MedicHeal chain)
+            if (inp.IsMedic && inp.HasInjuredAlly && !s.PrereqMedicBlocked)
+            {
+                float medExposure = inp.InjuredAllyInOpen ? Mathf.Max(curHarm, inp.InjuredAllyHarm) : curHarm * 0.55f;
+                float medSqMult = inp.InjuredAllySameSquad ? sqAff : 1.0f;
+                DefensiveMedicTier medTier = EvaluateDefensiveMedicTier(
+                    inp.InjuredAllyInOpen,
+                    inp.SmokeActive,
+                    inp.HasVisibleEnemy && inp.VisibleEnemyDist <= 24.0f,
+                    curHarm,
+                    inp.InjuredAllyHarm,
+                    inp.Suppression,
+                    inp.HasDownedAllyToDrag && !inp.IsBleeding && !inp.PointBlankThreat && !cqbImmediate,
+                    alreadyCarryingBody: false);
+
+                if (medTier == DefensiveMedicTier.DirectReviveInPlace &&
+                    IsSafeForDuration(medExposure, 5.0f, w.RiskThreshold))
+                {
+                    ConsiderCandidate(
+                        ref s,
+                        EmergentActionId.MedicHeal,
+                        EmergentActionId.None,
+                        medExposure * 0.85f,
+                        0.24f,
+                        0.42f * medSqMult,
+                        medExposure,
+                        0.18f,
+                        "medic_heal");
+                }
+                else if (inp.InjuredAllyInOpen)
+                {
+                    float smokeExposure = medExposure * 0.38f;
+                    if (inp.HasSmokeGrenade && !inp.SmokeActive &&
+                        IsSafeForDuration(smokeExposure, 5.0f, w.RiskThreshold))
                     {
                         ConsiderCandidate(
-                            EmergentActionId.ResupplyAmmo,
-                            EmergentActionId.None,
-                            curHarm * 0.65f,
-                            0.62f,
-                            0f,
-                            upgHarm,
-                            0.24f * w.BiasScavenge,
-                            "scavenge_primary_weapon");
+                            ref s,
+                            EmergentActionId.PopSmoke,
+                            EmergentActionId.MedicHeal,
+                            smokeExposure,
+                            0.22f,
+                            0.40f * medSqMult,
+                            smokeExposure,
+                            0.16f,
+                            "prereq_smoke_medic");
                     }
-                }
-
-                if (inp.NeedsAtWeaponScavenge &&
-                    inp.NearbyAmmoSource &&
-                    !prereqResupplyBlocked &&
-                    !cqbImmediate &&
-                    !(inp.HasVisibleEnemy && inp.CanHarmTarget > 0.05f && inp.VisibleEnemyDist <= 16.0f))
-                {
-                    float atScavHarm = safeInCover ? curHarm * 0.40f : curHarm;
-                    if (inp.RawHarmNow < 0.32f && IsSafeForDuration(atScavHarm, 1.5f, w.RiskThreshold))
+                    else if (medTier == DefensiveMedicTier.DragToCoverThenRevive &&
+                             IsSafeForDuration(Mathf.Max(curHarm, smokeExposure), 4.0f, w.RiskThreshold + 0.08f))
                     {
                         ConsiderCandidate(
-                            EmergentActionId.ResupplyAmmo,
-                            EmergentActionId.HoldAndFight,
-                            curHarm * 0.55f,
-                            inp.UncounterableArmorClose ? 0.68f : 0.46f,
-                            0f,
-                            atScavHarm,
-                            (inp.UncounterableArmorClose ? 0.26f : 0.20f) * w.BiasScavenge,
-                            "scavenge_at_weapon");
-                    }
-                    else if (inp.UncounterableArmorClose)
-                    {
-                        unsafePrereqRejected = true;
-                        rejectedPrereqAction = EmergentActionId.ResupplyAmmo;
-                    }
-                }
-
-                if (inp.HasVisibleEnemy && inp.CanHarmTarget > 0.05f)
-                {
-                    if (inp.AmmoEmpty)
-                    {
-                        float resupHarm = safeInCover ? curHarm * 0.40f : curHarm * 0.65f;
-                        if (inp.NearbyAmmoSource && !prereqResupplyBlocked && inp.RawHarmNow < 0.32f && IsSafeForDuration(resupHarm, 1.5f, w.RiskThreshold))
-                        {
-                            ConsiderCandidate(
-                                EmergentActionId.ResupplyAmmo,
-                                EmergentActionId.HoldAndFight,
-                                curHarm * 0.50f,
-                                0.48f,
-                                0f,
-                                resupHarm,
-                                0.18f * w.BiasScavenge,
-                                "prereq_ammo_fight");
-                        }
-                        else if (inp.NearbyAmmoSource)
-                        {
-                            unsafePrereqRejected = true;
-                            rejectedPrereqAction = EmergentActionId.ResupplyAmmo;
-                        }
+                            ref s,
+                            EmergentActionId.DragCasualty,
+                            EmergentActionId.MedicHeal,
+                            smokeExposure,
+                            0.22f,
+                            0.38f * medSqMult,
+                            smokeExposure,
+                            0.14f,
+                            "prereq_drag_medic");
                     }
                     else
                     {
-                        float defReduction = inp.CanHarmTarget * 0.42f;
-                        float afterFightHarm = safeInCover
-                            ? Mathf.Max(0f, curHarm - defReduction * 0.85f)
-                            : Mathf.Max(curHarm * 0.85f, curHarm - defReduction * 0.25f);
-                        if (cqbImmediate)
-                            afterFightHarm = Mathf.Max(0f, afterFightHarm - 0.22f);
-                        float offWin = (0.34f + inp.ObjectiveUrgency * 0.24f) * inp.CanHarmTarget * w.BiasStandoff;
-                        if (!safeInCover && !cqbImmediate && inp.HasObjectiveTask && !inp.InsideObjectiveZone)
-                        {
-                            if (inp.SmokeActive || inp.AllyPinningThreat || inp.EnemyRelief >= 0.15f)
-                                offWin *= 0.72f;
-                            else if (inp.VisibleEnemyDist > 30f)
-                                offWin *= 0.82f;
-                        }
-                        float cqbBonus = cqbImmediate
-                            ? Mathf.Lerp(0.46f, 0.18f, Mathf.Clamp01((inp.VisibleEnemyDist - 2.0f) / 10.0f))
-                            : 0f;
-                        float aidFight = inp.HasAidOverwatchNeed ? (inp.AidOverwatchSameSquad ? 0.16f * sqAff : 0.16f) : 0f;
-                        float cohesionFight = (safeInCover && inp.SquadCohesionBonus > 0f)
-                            ? (0.03f * inp.SquadCohesionBonus * (1.15f - w.Individualism) * (inp.NationSpecial == 3 ? 2.0f : 1.0f))
-                            : 0f;
-                        float franceCoverGrit = (inp.NationSpecial == 6 && safeInCover && inp.IsHomeGroundDefender) ? 0.08f : 0f;
-                        float usBarrageHold = (inp.NationSpecial == 2 && inp.FriendlyPrepBarrageActive && inp.ObjectiveDist <= 85f && !inp.InsideObjectiveZone) ? 0.14f : 0f;
+                        s.UnsafePrereqRejected = true;
+                        s.RejectedPrereqAction = EmergentActionId.MedicHeal;
+                    }
+                }
+                else if (medTier == DefensiveMedicTier.HoldCoverAbort)
+                {
+                    s.UnsafePrereqRejected = true;
+                    s.RejectedPrereqAction = EmergentActionId.MedicHeal;
+                }
+            }
+            else if (inp.HasDownedAllyToDrag &&
+                     !inp.IsLeader &&
+                     !inp.IsRadioman &&
+                     !inp.IsBleeding &&
+                     !inp.PointBlankThreat &&
+                     !cqbImmediate &&
+                     !(inp.HasVisibleEnemy && inp.VisibleEnemyDist <= (safeInCover ? 14.0f : 24.0f)))
+            {
+                float dragHarm = curHarm * (inp.SmokeActive ? 0.38f : 0.68f);
+                if (IsSafeForDuration(dragHarm, 4.0f, w.RiskThreshold))
+                {
+                    ConsiderCandidate(
+                        ref s,
+                        EmergentActionId.DragCasualty,
+                        EmergentActionId.None,
+                        dragHarm * 0.70f,
+                        0.18f,
+                        inp.DownedAllySameSquad ? 0.36f * sqAff : 0.36f,
+                        dragHarm,
+                        0.08f,
+                        "drag_casualty");
+                }
+            }
+
+            // 10. LiberatePrisoner (Exclusive claim + Safe window)
+            if (inp.HasSurrenderedPrisoner && !inp.IsLeader && !inp.IsRadioman && !inp.PointBlankThreat && !cqbImmediate &&
+                IsSafeForDuration(curHarm, 1.5f, w.RiskThreshold))
+            {
+                ConsiderCandidate(
+                    ref s,
+                    EmergentActionId.LiberatePrisoner,
+                    EmergentActionId.None,
+                    curHarm * 0.85f,
+                    0.28f,
+                    inp.PrisonerSameSquad ? 0.24f * sqAff : 0.24f,
+                    curHarm,
+                    0.12f,
+                    "liberate_comrade");
+            }
+
+            // 11. MaintainRadioLink
+            if (inp.IsRadioman && inp.RadioLinkDrifting &&
+                !(inp.HasVisibleEnemy && !inp.AmmoEmpty && inp.CanHarmTarget > 0.20f && inp.VisibleEnemyDist <= 16.0f))
+            {
+                ConsiderCandidate(
+                    ref s,
+                    EmergentActionId.MaintainRadioLink,
+                    EmergentActionId.None,
+                    curHarm * 0.78f,
+                    0.22f,
+                    0.28f,
+                    curHarm * 0.78f,
+                    0.24f,
+                    "preserve_radio_link");
+            }
+        }
+
+        private static void ScoreAttackAndFlankActions(
+            in EmergentInput inp,
+            in EmergentWeights w,
+            ref DeliberativeEvalState s)
+        {
+            float curHarm = s.CurHarm;
+            bool safeInCover = s.SafeInCover;
+            bool cqbImmediate = s.CqbImmediate;
+            bool ambushFightBack = s.AmbushFightBack;
+            bool openFieldMidFireHold = s.OpenFieldMidFireHold;
+            float sqAff = s.SqAff;
+
+            // 3. HoldAndFight (Lethality strictly gated on CanHarmTarget > 0) + Reload/Resupply prereq
+            if (inp.NeedsPrimaryWeaponUpgrade &&
+                inp.NearbyAmmoSource &&
+                !s.PrereqResupplyBlocked &&
+                !cqbImmediate &&
+                inp.RawHarmNow < 0.32f &&
+                !(inp.HasVisibleEnemy && inp.VisibleEnemyDist <= 16.0f))
+            {
+                float upgHarm = safeInCover ? curHarm * 0.50f : curHarm;
+                if (IsSafeForDuration(upgHarm, 1.5f, w.RiskThreshold))
+                {
+                    ConsiderCandidate(
+                        ref s,
+                        EmergentActionId.ResupplyAmmo,
+                        EmergentActionId.None,
+                        curHarm * 0.65f,
+                        0.62f,
+                        0f,
+                        upgHarm,
+                        0.24f * w.BiasScavenge,
+                        "scavenge_primary_weapon");
+                }
+            }
+
+            if (inp.NeedsAtWeaponScavenge &&
+                inp.NearbyAmmoSource &&
+                !s.PrereqResupplyBlocked &&
+                !cqbImmediate &&
+                !(inp.HasVisibleEnemy && inp.CanHarmTarget > 0.05f && inp.VisibleEnemyDist <= 16.0f))
+            {
+                float atScavHarm = safeInCover ? curHarm * 0.40f : curHarm;
+                if (inp.RawHarmNow < 0.32f && IsSafeForDuration(atScavHarm, 1.5f, w.RiskThreshold))
+                {
+                    ConsiderCandidate(
+                        ref s,
+                        EmergentActionId.ResupplyAmmo,
+                        EmergentActionId.HoldAndFight,
+                        curHarm * 0.55f,
+                        inp.UncounterableArmorClose ? 0.68f : 0.46f,
+                        0f,
+                        atScavHarm,
+                        (inp.UncounterableArmorClose ? 0.26f : 0.20f) * w.BiasScavenge,
+                        "scavenge_at_weapon");
+                }
+                else if (inp.UncounterableArmorClose)
+                {
+                    s.UnsafePrereqRejected = true;
+                    s.RejectedPrereqAction = EmergentActionId.ResupplyAmmo;
+                }
+            }
+
+            if (inp.HasVisibleEnemy && inp.CanHarmTarget > 0.05f)
+            {
+                if (inp.AmmoEmpty)
+                {
+                    float resupHarm = safeInCover ? curHarm * 0.40f : curHarm * 0.65f;
+                    if (inp.NearbyAmmoSource && !s.PrereqResupplyBlocked && inp.RawHarmNow < 0.32f && IsSafeForDuration(resupHarm, 1.5f, w.RiskThreshold))
+                    {
                         ConsiderCandidate(
+                            ref s,
+                            EmergentActionId.ResupplyAmmo,
                             EmergentActionId.HoldAndFight,
-                            EmergentActionId.None,
-                            afterFightHarm,
-                            offWin,
-                            aidFight,
-                            afterFightHarm,
-                            (safeInCover ? 0.12f : 0.02f) + cqbBonus + cohesionFight + franceCoverGrit + usBarrageHold,
-                            cqbImmediate ? "cqb_snap_engage" : "direct_engage");
+                            curHarm * 0.50f,
+                            0.48f,
+                            0f,
+                            resupHarm,
+                            0.18f * w.BiasScavenge,
+                            "prereq_ammo_fight");
+                    }
+                    else if (inp.NearbyAmmoSource)
+                    {
+                        s.UnsafePrereqRejected = true;
+                        s.RejectedPrereqAction = EmergentActionId.ResupplyAmmo;
                     }
                 }
                 else
                 {
-                    if (!inp.HasVisibleEnemy && ambushFightBack)
+                    float defReduction = inp.CanHarmTarget * 0.42f;
+                    float afterFightHarm = safeInCover
+                        ? Mathf.Max(0f, curHarm - defReduction * 0.85f)
+                        : Mathf.Max(curHarm * 0.85f, curHarm - defReduction * 0.25f);
+                    if (cqbImmediate)
+                        afterFightHarm = Mathf.Max(0f, afterFightHarm - 0.22f);
+                    float offWin = (0.34f + inp.ObjectiveUrgency * 0.24f) * inp.CanHarmTarget * w.BiasStandoff;
+                    if (!safeInCover && !cqbImmediate && inp.HasObjectiveTask && !inp.InsideObjectiveZone)
                     {
-                        float ambushAfterHarm = Mathf.Max(0f, curHarm * 0.45f);
-                        ConsiderCandidate(
-                            EmergentActionId.HoldAndFight,
-                            EmergentActionId.None,
-                            ambushAfterHarm,
-                            0.42f * w.BiasStandoff,
-                            0f,
-                            ambushAfterHarm,
-                            0.55f,
-                            "close_ambush_fight_back");
+                        if (inp.SmokeActive || inp.AllyPinningThreat || inp.EnemyRelief >= 0.15f)
+                            offWin *= 0.72f;
+                        else if (inp.VisibleEnemyDist > 30f)
+                            offWin *= 0.82f;
                     }
-                    else if (!inp.HasVisibleEnemy && openFieldMidFireHold)
-                    {
-                        float openAfterHarm = Mathf.Max(0f, curHarm * 0.62f);
-                        ConsiderCandidate(
-                            EmergentActionId.HoldAndFight,
-                            EmergentActionId.None,
-                            openAfterHarm,
-                            0.28f * w.BiasStandoff,
-                            0f,
-                            openAfterHarm,
-                            0.18f,
-                            "under_fire_orient_engage");
-                    }
+                    float cqbBonus = cqbImmediate
+                        ? Mathf.Lerp(0.46f, 0.18f, Mathf.Clamp01((inp.VisibleEnemyDist - 2.0f) / 10.0f))
+                        : 0f;
+                    float aidFight = inp.HasAidOverwatchNeed ? (inp.AidOverwatchSameSquad ? 0.16f * sqAff : 0.16f) : 0f;
+                    float cohesionFight = (safeInCover && inp.SquadCohesionBonus > 0f)
+                        ? (0.03f * inp.SquadCohesionBonus * (1.15f - w.Individualism) * (inp.NationSpecial == 3 ? 2.0f : 1.0f))
+                        : 0f;
+                    float franceCoverGrit = (inp.NationSpecial == 6 && safeInCover && inp.IsHomeGroundDefender) ? 0.08f : 0f;
+                    float usBarrageHold = (inp.NationSpecial == 2 && inp.FriendlyPrepBarrageActive && inp.ObjectiveDist <= 85f && !inp.InsideObjectiveZone) ? 0.14f : 0f;
+                    ConsiderCandidate(
+                        ref s,
+                        EmergentActionId.HoldAndFight,
+                        EmergentActionId.None,
+                        afterFightHarm,
+                        offWin,
+                        aidFight,
+                        afterFightHarm,
+                        (safeInCover ? 0.12f : 0.02f) + cqbBonus + cohesionFight + franceCoverGrit + usBarrageHold,
+                        cqbImmediate ? "cqb_snap_engage" : "direct_engage");
+                }
+            }
+            else
+            {
+                if (!inp.HasVisibleEnemy && ambushFightBack)
+                {
+                    float ambushAfterHarm = Mathf.Max(0f, curHarm * 0.45f);
+                    ConsiderCandidate(
+                        ref s,
+                        EmergentActionId.HoldAndFight,
+                        EmergentActionId.None,
+                        ambushAfterHarm,
+                        0.42f * w.BiasStandoff,
+                        0f,
+                        ambushAfterHarm,
+                        0.55f,
+                        "close_ambush_fight_back");
+                }
+                else if (!inp.HasVisibleEnemy && openFieldMidFireHold)
+                {
+                    float openAfterHarm = Mathf.Max(0f, curHarm * 0.62f);
+                    ConsiderCandidate(
+                        ref s,
+                        EmergentActionId.HoldAndFight,
+                        EmergentActionId.None,
+                        openAfterHarm,
+                        0.28f * w.BiasStandoff,
+                        0f,
+                        openAfterHarm,
+                        0.18f,
+                        "under_fire_orient_engage");
+                }
 
-                    if (!inp.HasVisibleEnemy && safeInCover && !inp.AmmoEmpty && !inp.ObjectiveTickingAgainstUs &&
-                        (inp.InsideObjectiveZone ||
-                         inp.CoverSettledHold ||
-                         inp.PostKillOrContactHold ||
-                         inp.IsVantageOrOverwatchSpot ||
-                         inp.OverextendedAheadOfSquad ||
-                         inp.OutnumberedWithoutSupport ||
-                         (inp.HasLastKnownThreat && inp.LastKnownThreatDist <= 65.0f)))
+                if (!inp.HasVisibleEnemy && safeInCover && !inp.AmmoEmpty && !inp.ObjectiveTickingAgainstUs &&
+                    (inp.InsideObjectiveZone ||
+                     inp.CoverSettledHold ||
+                     inp.PostKillOrContactHold ||
+                     inp.IsVantageOrOverwatchSpot ||
+                     inp.OverextendedAheadOfSquad ||
+                     inp.OutnumberedWithoutSupport ||
+                     (inp.HasLastKnownThreat && inp.LastKnownThreatDist <= 65.0f)))
+                {
+                    float overwatchWin = (inp.InsideObjectiveZone ? 0.42f : (inp.IsVantageOrOverwatchSpot ? 0.38f : 0.24f)) * w.BiasStandoff * (inp.IsMachineGunnerOrBipod ? 1.25f : 1.0f);
+                    float overwatchBonus = (inp.HasLastKnownThreat ? 0.14f : 0.06f) + 0.10f * Mathf.Clamp01(1.10f - w.Individualism);
+                    if (inp.IsHomeGroundDefender && (inp.InsideObjectiveZone || inp.CoverSettledHold || inp.IsVantageOrOverwatchSpot))
                     {
-                        float overwatchWin = (inp.InsideObjectiveZone ? 0.42f : (inp.IsVantageOrOverwatchSpot ? 0.38f : 0.24f)) * w.BiasStandoff * (inp.IsMachineGunnerOrBipod ? 1.25f : 1.0f);
-                        float overwatchBonus = (inp.HasLastKnownThreat ? 0.14f : 0.06f) + 0.10f * Mathf.Clamp01(1.10f - w.Individualism);
-                        if (inp.IsHomeGroundDefender && (inp.InsideObjectiveZone || inp.CoverSettledHold || inp.IsVantageOrOverwatchSpot))
-                        {
-                            overwatchWin *= 1.18f;
-                            overwatchBonus += 0.08f;
-                        }
-                        if (inp.PostKillOrContactHold)
-                            overwatchBonus += 0.34f;
-                        else if (inp.CoverSettledHold)
-                            overwatchBonus += (inp.IsVantageOrOverwatchSpot || inp.IsMachineGunnerOrBipod) ? 0.28f : 0.22f;
-                        if (inp.OverextendedAheadOfSquad)
-                            overwatchBonus += 0.22f;
-                        if (inp.OutnumberedWithoutSupport)
-                            overwatchBonus += 0.24f;
-                        ConsiderCandidate(
-                            EmergentActionId.HoldAndFight,
-                            EmergentActionId.None,
-                            curHarm * 0.65f,
-                            overwatchWin,
-                            0f,
-                            curHarm * 0.65f,
-                            overwatchBonus,
-                            "hold_angle_overwatch");
+                        overwatchWin *= 1.18f;
+                        overwatchBonus += 0.08f;
                     }
+                    if (inp.PostKillOrContactHold)
+                        overwatchBonus += 0.34f;
+                    else if (inp.CoverSettledHold)
+                        overwatchBonus += (inp.IsVantageOrOverwatchSpot || inp.IsMachineGunnerOrBipod) ? 0.28f : 0.22f;
+                    if (inp.OverextendedAheadOfSquad)
+                        overwatchBonus += 0.22f;
+                    if (inp.OutnumberedWithoutSupport)
+                        overwatchBonus += 0.24f;
+                    ConsiderCandidate(
+                        ref s,
+                        EmergentActionId.HoldAndFight,
+                        EmergentActionId.None,
+                        curHarm * 0.65f,
+                        overwatchWin,
+                        0f,
+                        curHarm * 0.65f,
+                        overwatchBonus,
+                        "hold_angle_overwatch");
+                }
 
-                    if ((inp.AmmoEmpty || (!inp.HasVisibleEnemy && inp.RawHarmNow < 0.075f && curHarm < 0.20f && !inp.ObjectiveTickingAgainstUs)) && inp.NearbyAmmoSource && !prereqResupplyBlocked)
+                if ((inp.AmmoEmpty || (!inp.HasVisibleEnemy && inp.RawHarmNow < 0.075f && curHarm < 0.20f && !inp.ObjectiveTickingAgainstUs)) && inp.NearbyAmmoSource && !s.PrereqResupplyBlocked)
                 {
                     float resupHarm2 = safeInCover ? curHarm * 0.45f : curHarm;
                     if (IsSafeForDuration(resupHarm2, 1.5f, w.RiskThreshold))
                     {
                         ConsiderCandidate(
+                            ref s,
                             EmergentActionId.ResupplyAmmo,
                             EmergentActionId.None,
                             curHarm * 0.70f,
@@ -1797,433 +2164,189 @@ namespace EasyRed2HumanAI
                     }
                     else if (inp.AmmoEmpty)
                     {
-                        unsafePrereqRejected = true;
-                        rejectedPrereqAction = EmergentActionId.ResupplyAmmo;
+                        s.UnsafePrereqRejected = true;
+                        s.RejectedPrereqAction = EmergentActionId.ResupplyAmmo;
                     }
                 }
-                }
+            }
 
-                // 4. PushAmmoDrop (Ammo Bearer Push)
-                if (inp.IsAmmoCarrier && inp.AllyNeedsAmmoDropNearby && !inp.PointBlankThreat &&
-                    IsSafeForDuration(curHarm, 1.5f, w.RiskThreshold))
+            // 5. SuppressPin (MG & Base of Fire + Overwatch CanAid)
+            float suppressRange = inp.HasVisibleEnemy ? inp.VisibleEnemyDist : inp.LastKnownThreatDist;
+            float maxSuppressDist = inp.IsMachineGunnerOrBipod ? 185f : 115f;
+            if ((inp.IsMachineGunnerOrBipod || inp.SquadDirective == Tier2SquadDirective.AnvilPin || inp.HasAidOverwatchNeed) &&
+                !inp.AmmoEmpty && !inp.ExposedSideOfWall &&
+                (inp.HasLastKnownThreat || inp.HasVisibleEnemy) &&
+                inp.CanHarmTarget > 0.05f &&
+                suppressRange > 0f && suppressRange <= maxSuppressDist)
+            {
+                float supAid = inp.HasAidOverwatchNeed ? (inp.AidOverwatchSameSquad ? 0.34f * sqAff : 0.34f) : 0.22f;
+                float supHarmAfter = Mathf.Max(0f, curHarm - (safeInCover ? 0.28f : 0.10f));
+                ConsiderCandidate(
+                    ref s,
+                    EmergentActionId.SuppressPin,
+                    EmergentActionId.None,
+                    supHarmAfter,
+                    0.18f * w.BiasSuppress,
+                    supAid,
+                    supHarmAfter,
+                    inp.IsMachineGunnerOrBipod ? 0.14f : 0.04f,
+                    "suppress_pin");
+            }
+
+            // 7. FragFlush (Entrenched, doorway killzones, OR clustered enemies blocking advance)
+            float fragRangeDist = inp.HasVisibleEnemy ? inp.VisibleEnemyDist : inp.LastKnownThreatDist;
+            bool roomOrCluster = inp.ClusteredEnemiesAtThreat >= 2 || inp.DoorwayFreshCasualtyAhead;
+            float minFragDist = safeInCover ? 6.5f : 8.5f;
+            if (inp.HasFragGrenade &&
+                (inp.TargetBehindCover || roomOrCluster) &&
+                fragRangeDist >= minFragDist &&
+                fragRangeDist <= 31.0f &&
+                IsSafeForDuration(curHarm * 0.78f, 1.5f, w.RiskThreshold))
+            {
+                float clusterWin = inp.ClusteredEnemiesAtThreat >= 2
+                    ? (0.26f + 0.08f * Mathf.Min(2, inp.ClusteredEnemiesAtThreat - 2))
+                    : (inp.DoorwayFreshCasualtyAhead ? 0.24f : 0f);
+                float clusterBonus = roomOrCluster ? 0.18f : 0.08f;
+                ConsiderCandidate(
+                    ref s,
+                    EmergentActionId.FragFlush,
+                    EmergentActionId.None,
+                    Mathf.Max(0f, curHarm - 0.30f),
+                    (0.38f + clusterWin) * w.BiasFrag,
+                    0.10f,
+                    curHarm * 0.78f,
+                    clusterBonus,
+                    inp.ClusteredEnemiesAtThreat >= 2 ? "frag_cluster" : (inp.DoorwayFreshCasualtyAhead ? "frag_doorway_clear" : "frag_flush"));
+            }
+
+            // 8. FlankManeuver (Low Harm approach when enemy pinned/smoked, HammerFlank ordered, or High Individualism)
+            bool blockFlankConsolidate =
+                (inp.OutnumberedWithoutSupport ||
+                 inp.OverextendedAheadOfSquad ||
+                 (safeInCover && inp.PostKillOrContactHold)) &&
+                inp.SectorDesperationBias < 0.30f;
+            if (!blockFlankConsolidate &&
+                !cqbImmediate && !inp.IsLeader && !inp.IsRadioman && !inp.IsMachineGunnerOrBipod && !inp.IsOnBridge && !inp.InsideObjectiveZone && inp.FlankCoverAvailable &&
+                (!inp.UncounterableArmorClose || inp.IsAtCapable) &&
+                !(safeInCover && inp.HasVisibleEnemy && inp.CanHarmTarget >= 0.70f) &&
+                (inp.AllyPinningThreat || inp.SmokeActive || inp.SquadDirective == Tier2SquadDirective.HammerFlank || w.Individualism >= 0.55f))
+            {
+                bool hammerOrdered = inp.SquadDirective == Tier2SquadDirective.HammerFlank;
+                bool suppressFlankRelief = safeInCover && (inp.PostKillOrContactHold || inp.IsHomeGroundDefender || inp.IsMachineGunnerOrBipod || inp.IsVantageOrOverwatchSpot);
+                float effFlankRelief = suppressFlankRelief ? 0f : inp.EnemyRelief;
+                float flankHarm = safeInCover
+                    ? Mathf.Max(curHarm * 0.72f, 0.16f)
+                    : curHarm * ((inp.AllyPinningThreat || inp.SmokeActive) ? 0.46f : 0.66f);
+                if (flankHarm <= w.RiskThreshold + 0.12f)
                 {
+                    float flankWin = hammerOrdered
+                        ? (0.40f + inp.ObjectiveUrgency * 0.14f + effFlankRelief * 0.20f) * w.BiasFlank
+                        : (0.34f + effFlankRelief * 0.20f) * w.BiasFlank;
+                    float gerBlitzFlank = (inp.NationSpecial == 1 && inp.FriendlyArmorNearby) ? 0.08f : 0f;
                     ConsiderCandidate(
-                        EmergentActionId.PushAmmoDrop,
+                        ref s,
+                        EmergentActionId.FlankManeuver,
                         EmergentActionId.None,
-                        curHarm * 0.85f,
-                        0.22f,
-                        0.32f,
-                        curHarm,
-                        0.12f,
-                        "ammo_carrier_drop");
+                        flankHarm,
+                        flankWin,
+                        0.08f,
+                        flankHarm,
+                        (hammerOrdered ? 0.20f : 0.08f) + gerBlitzFlank,
+                        "flank_maneuver");
                 }
+            }
 
-                // 5. SuppressPin (MG & Base of Fire + Overwatch CanAid)
-                float suppressRange = inp.HasVisibleEnemy ? inp.VisibleEnemyDist : inp.LastKnownThreatDist;
-                float maxSuppressDist = inp.IsMachineGunnerOrBipod ? 185f : 115f;
-                if ((inp.IsMachineGunnerOrBipod || inp.SquadDirective == Tier2SquadDirective.AnvilPin || inp.HasAidOverwatchNeed) &&
-                    !inp.AmmoEmpty && !inp.ExposedSideOfWall &&
-                    (inp.HasLastKnownThreat || inp.HasVisibleEnemy) &&
-                    inp.CanHarmTarget > 0.05f &&
-                    suppressRange > 0f && suppressRange <= maxSuppressDist)
+            // 12. AdvanceObjective (Bounded by Safe/Harm, or Sweep Contesters when objective is ticking against us)
+            float effObjUrgency = inp.ObjectiveTickingAgainstUs ? Mathf.Max(inp.ObjectiveUrgency, 0.85f) : inp.ObjectiveUrgency;
+            if (inp.HasObjectiveTask &&
+                (!inp.InsideObjectiveZone || (inp.ObjectiveTickingAgainstUs && !inp.HasVisibleEnemy && !cqbImmediate)) &&
+                inp.SquadDirective != Tier2SquadDirective.BalkNeedSupport)
+            {
+                float coverFactor = (inp.SmokeActive || inp.AllyPinningThreat) ? 0.45f : 0.92f;
+                if (inp.InsideObjectiveZone && inp.ObjectiveTickingAgainstUs)
                 {
-                    float supAid = inp.HasAidOverwatchNeed ? (inp.AidOverwatchSameSquad ? 0.34f * sqAff : 0.34f) : 0.22f;
-                    float supHarmAfter = Mathf.Max(0f, curHarm - (safeInCover ? 0.28f : 0.10f));
-                    ConsiderCandidate(
-                        EmergentActionId.SuppressPin,
-                        EmergentActionId.None,
-                        supHarmAfter,
-                        0.18f * w.BiasSuppress,
-                        supAid,
-                        supHarmAfter,
-                        inp.IsMachineGunnerOrBipod ? 0.14f : 0.04f,
-                        "suppress_pin");
-                }
-
-                // 6. PopSmoke (Break high lane Harm / Enable Advance & Aid)
-                bool assaultSmoke = inp.HasObjectiveTask && !inp.InsideObjectiveZone && curHarm >= 0.24f;
-                bool exposedHighHarmSmoke = !safeInCover && curHarm >= 0.36f;
-                if (!cqbImmediate && inp.HasSmokeGrenade && !inp.SmokeActive &&
-                    (exposedHighHarmSmoke || assaultSmoke || inp.UncounterableArmorClose || inp.SquadDirective == Tier2SquadDirective.SquadSmokePush || inp.InjuredAllyInOpen || inp.DoorwayFreshCasualtyAhead))
-                {
-                    float smokeHarm = curHarm * 0.32f;
-                    float smokeAid = inp.InjuredAllyInOpen ? (inp.InjuredAllySameSquad ? 0.26f * sqAff : 0.26f) : 0.14f;
-                    ConsiderCandidate(
-                        EmergentActionId.PopSmoke,
-                        EmergentActionId.None,
-                        smokeHarm,
-                        assaultSmoke ? 0.34f : 0.14f,
-                        smokeAid,
-                        smokeHarm,
-                        (assaultSmoke ? 0.22f : 0.10f) * w.BiasSmoke,
-                        "pop_smoke");
-                }
-
-                // 7. FragFlush (Entrenched, doorway killzones, OR clustered enemies blocking advance)
-                float fragRangeDist = inp.HasVisibleEnemy ? inp.VisibleEnemyDist : inp.LastKnownThreatDist;
-                bool roomOrCluster = inp.ClusteredEnemiesAtThreat >= 2 || inp.DoorwayFreshCasualtyAhead;
-                float minFragDist = safeInCover ? 6.5f : 8.5f;
-                if (inp.HasFragGrenade &&
-                    (inp.TargetBehindCover || roomOrCluster) &&
-                    fragRangeDist >= minFragDist &&
-                    fragRangeDist <= 31.0f &&
-                    IsSafeForDuration(curHarm * 0.78f, 1.5f, w.RiskThreshold))
-                {
-                    float clusterWin = inp.ClusteredEnemiesAtThreat >= 2
-                        ? (0.26f + 0.08f * Mathf.Min(2, inp.ClusteredEnemiesAtThreat - 2))
-                        : (inp.DoorwayFreshCasualtyAhead ? 0.24f : 0f);
-                    float clusterBonus = roomOrCluster ? 0.18f : 0.08f;
-                    ConsiderCandidate(
-                        EmergentActionId.FragFlush,
-                        EmergentActionId.None,
-                        Mathf.Max(0f, curHarm - 0.30f),
-                        (0.38f + clusterWin) * w.BiasFrag,
-                        0.10f,
-                        curHarm * 0.78f,
-                        clusterBonus,
-                        inp.ClusteredEnemiesAtThreat >= 2 ? "frag_cluster" : (inp.DoorwayFreshCasualtyAhead ? "frag_doorway_clear" : "frag_flush"));
-                }
-
-                // 8. FlankManeuver (Low Harm approach when enemy pinned/smoked, HammerFlank ordered, or High Individualism)
-                bool blockFlankConsolidate =
-                    (inp.OutnumberedWithoutSupport ||
-                     inp.OverextendedAheadOfSquad ||
-                     (safeInCover && inp.PostKillOrContactHold)) &&
-                    inp.SectorDesperationBias < 0.30f;
-                if (!blockFlankConsolidate &&
-                    !cqbImmediate && !inp.IsLeader && !inp.IsRadioman && !inp.IsMachineGunnerOrBipod && !inp.IsOnBridge && !inp.InsideObjectiveZone && inp.FlankCoverAvailable &&
-                    (!inp.UncounterableArmorClose || inp.IsAtCapable) &&
-                    !(safeInCover && inp.HasVisibleEnemy && inp.CanHarmTarget >= 0.70f) &&
-                    (inp.AllyPinningThreat || inp.SmokeActive || inp.SquadDirective == Tier2SquadDirective.HammerFlank || w.Individualism >= 0.55f))
-                {
-                    bool hammerOrdered = inp.SquadDirective == Tier2SquadDirective.HammerFlank;
-                    bool suppressFlankRelief = safeInCover && (inp.PostKillOrContactHold || inp.IsHomeGroundDefender || inp.IsMachineGunnerOrBipod || inp.IsVantageOrOverwatchSpot);
-                    float effFlankRelief = suppressFlankRelief ? 0f : inp.EnemyRelief;
-                    float flankHarm = safeInCover
-                        ? Mathf.Max(curHarm * 0.72f, 0.16f)
-                        : curHarm * ((inp.AllyPinningThreat || inp.SmokeActive) ? 0.46f : 0.66f);
-                    if (flankHarm <= w.RiskThreshold + 0.12f)
+                    if (!inp.UncounterableArmorClose && inp.SmoothedHarmNow < 0.68f)
                     {
-                        float flankWin = hammerOrdered
-                            ? (0.40f + inp.ObjectiveUrgency * 0.14f + effFlankRelief * 0.20f) * w.BiasFlank
-                            : (0.34f + effFlankRelief * 0.20f) * w.BiasFlank;
-                        float gerBlitzFlank = (inp.NationSpecial == 1 && inp.FriendlyArmorNearby) ? 0.08f : 0f;
-                        ConsiderCandidate(
-                            EmergentActionId.FlankManeuver,
-                            EmergentActionId.None,
-                            flankHarm,
-                            flankWin,
-                            0.08f,
-                            flankHarm,
-                            (hammerOrdered ? 0.20f : 0.08f) + gerBlitzFlank,
-                            "flank_maneuver");
-                    }
-                }
-
-                // 9. MedicHeal & DragCasualty (+ 3-ply Smoke -> Drag -> MedicHeal chain)
-                if (inp.IsMedic && inp.HasInjuredAlly && !prereqMedicBlocked)
-                {
-                    float medExposure = inp.InjuredAllyInOpen ? Mathf.Max(curHarm, inp.InjuredAllyHarm) : curHarm * 0.55f;
-                    float medSqMult = inp.InjuredAllySameSquad ? sqAff : 1.0f;
-                    DefensiveMedicTier medTier = EvaluateDefensiveMedicTier(
-                        inp.InjuredAllyInOpen,
-                        inp.SmokeActive,
-                        inp.HasVisibleEnemy && inp.VisibleEnemyDist <= 24.0f,
-                        curHarm,
-                        inp.InjuredAllyHarm,
-                        inp.Suppression,
-                        inp.HasDownedAllyToDrag && !inp.IsBleeding && !inp.PointBlankThreat && !cqbImmediate,
-                        alreadyCarryingBody: false);
-
-                    if (medTier == DefensiveMedicTier.DirectReviveInPlace &&
-                        IsSafeForDuration(medExposure, 5.0f, w.RiskThreshold))
-                    {
-                        ConsiderCandidate(
-                            EmergentActionId.MedicHeal,
-                            EmergentActionId.None,
-                            medExposure * 0.85f,
-                            0.24f,
-                            0.42f * medSqMult,
-                            medExposure,
-                            0.18f,
-                            "medic_heal");
-                    }
-                    else if (inp.InjuredAllyInOpen)
-                    {
-                        float smokeExposure = medExposure * 0.38f;
-                        if (inp.HasSmokeGrenade && !inp.SmokeActive &&
-                            IsSafeForDuration(smokeExposure, 5.0f, w.RiskThreshold))
+                        bool smokeEffectiveForSweep = inp.SmokeActive && inp.SmoothedHarmNow < 0.45f;
+                        float sweepCoverFactor = (smokeEffectiveForSweep || inp.AllyPinningThreat) ? 0.45f : 0.92f;
+                        float sweepHarm = Mathf.Clamp01(curHarm * sweepCoverFactor - inp.EnemyRelief * 0.20f);
+                        if (sweepHarm <= w.RiskThreshold + 0.22f || smokeEffectiveForSweep || inp.AllyPinningThreat || inp.SectorDesperationBias >= 0.15f)
                         {
                             ConsiderCandidate(
-                                EmergentActionId.PopSmoke,
-                                EmergentActionId.MedicHeal,
-                                smokeExposure,
-                                0.22f,
-                                0.40f * medSqMult,
-                                smokeExposure,
-                                0.16f,
-                                "prereq_smoke_medic");
-                        }
-                        else if (medTier == DefensiveMedicTier.DragToCoverThenRevive &&
-                                 IsSafeForDuration(Mathf.Max(curHarm, smokeExposure), 4.0f, w.RiskThreshold + 0.08f))
-                        {
-                            ConsiderCandidate(
-                                EmergentActionId.DragCasualty,
-                                EmergentActionId.MedicHeal,
-                                smokeExposure,
-                                0.22f,
-                                0.38f * medSqMult,
-                                smokeExposure,
-                                0.14f,
-                                "prereq_drag_medic");
-                        }
-                        else
-                        {
-                            unsafePrereqRejected = true;
-                            rejectedPrereqAction = EmergentActionId.MedicHeal;
-                        }
-                    }
-                    else if (medTier == DefensiveMedicTier.HoldCoverAbort)
-                    {
-                        unsafePrereqRejected = true;
-                        rejectedPrereqAction = EmergentActionId.MedicHeal;
-                    }
-                }
-                else if (inp.HasDownedAllyToDrag &&
-                         !inp.IsLeader &&
-                         !inp.IsRadioman &&
-                         !inp.IsBleeding &&
-                         !inp.PointBlankThreat &&
-                         !cqbImmediate &&
-                         !(inp.HasVisibleEnemy && inp.VisibleEnemyDist <= (safeInCover ? 14.0f : 24.0f)))
-                {
-                    float dragHarm = curHarm * (inp.SmokeActive ? 0.38f : 0.68f);
-                    if (IsSafeForDuration(dragHarm, 4.0f, w.RiskThreshold))
-                    {
-                        ConsiderCandidate(
-                            EmergentActionId.DragCasualty,
-                            EmergentActionId.None,
-                            dragHarm * 0.70f,
-                            0.18f,
-                            inp.DownedAllySameSquad ? 0.36f * sqAff : 0.36f,
-                            dragHarm,
-                            0.08f,
-                            "drag_casualty");
-                    }
-                }
-
-                // 10. LiberatePrisoner (Exclusive claim + Safe window)
-                if (inp.HasSurrenderedPrisoner && !inp.IsLeader && !inp.IsRadioman && !inp.PointBlankThreat && !cqbImmediate &&
-                    IsSafeForDuration(curHarm, 1.5f, w.RiskThreshold))
-                {
-                    ConsiderCandidate(
-                        EmergentActionId.LiberatePrisoner,
-                        EmergentActionId.None,
-                        curHarm * 0.85f,
-                        0.28f,
-                        inp.PrisonerSameSquad ? 0.24f * sqAff : 0.24f,
-                        curHarm,
-                        0.12f,
-                        "liberate_comrade");
-                }
-
-                // 11. MaintainRadioLink
-                if (inp.IsRadioman && inp.RadioLinkDrifting &&
-                    !(inp.HasVisibleEnemy && !inp.AmmoEmpty && inp.CanHarmTarget > 0.20f && inp.VisibleEnemyDist <= 16.0f))
-                {
-                    ConsiderCandidate(
-                        EmergentActionId.MaintainRadioLink,
-                        EmergentActionId.None,
-                        curHarm * 0.78f,
-                        0.22f,
-                        0.28f,
-                        curHarm * 0.78f,
-                        0.24f,
-                        "preserve_radio_link");
-                }
-
-                // 12. AdvanceObjective (Bounded by Safe/Harm, or Sweep Contesters when objective is ticking against us)
-                float effObjUrgency = inp.ObjectiveTickingAgainstUs ? Mathf.Max(inp.ObjectiveUrgency, 0.85f) : inp.ObjectiveUrgency;
-                if (inp.HasObjectiveTask &&
-                    (!inp.InsideObjectiveZone || (inp.ObjectiveTickingAgainstUs && !inp.HasVisibleEnemy && !cqbImmediate)) &&
-                    inp.SquadDirective != Tier2SquadDirective.BalkNeedSupport)
-                {
-                    float coverFactor = (inp.SmokeActive || inp.AllyPinningThreat) ? 0.45f : 0.92f;
-                    if (inp.InsideObjectiveZone && inp.ObjectiveTickingAgainstUs)
-                    {
-                        if (!inp.UncounterableArmorClose && inp.SmoothedHarmNow < 0.68f)
-                        {
-                            bool smokeEffectiveForSweep = inp.SmokeActive && inp.SmoothedHarmNow < 0.45f;
-                            float sweepCoverFactor = (smokeEffectiveForSweep || inp.AllyPinningThreat) ? 0.45f : 0.92f;
-                            float sweepHarm = Mathf.Clamp01(curHarm * sweepCoverFactor - inp.EnemyRelief * 0.20f);
-                            if (sweepHarm <= w.RiskThreshold + 0.22f || smokeEffectiveForSweep || inp.AllyPinningThreat || inp.SectorDesperationBias >= 0.15f)
-                            {
-                                ConsiderCandidate(
-                                    EmergentActionId.AdvanceObjective,
-                                    EmergentActionId.None,
-                                    sweepHarm,
-                                    0.56f + effObjUrgency * 0.36f,
-                                    0.10f,
-                                    sweepHarm,
-                                    0.14f,
-                                    "sweep_cap_contesters");
-                            }
-                        }
-                    }
-                    else if ((!inp.UncounterableArmorClose || inp.IsAtCapable || inp.SectorDesperationBias >= 0.35f) &&
-                             !(inp.OutnumberedWithoutSupport && !inp.ObjectiveTickingAgainstUs && !inp.SmokeActive && !inp.AllyPinningThreat && inp.SectorDesperationBias < 0.30f))
-                    {
-                        bool blockReliefSurge = safeInCover &&
-                                                (inp.PostKillOrContactHold ||
-                                                 inp.IsHomeGroundDefender ||
-                                                 inp.IsMachineGunnerOrBipod ||
-                                                 inp.IsVantageOrOverwatchSpot);
-                        float effRelief = blockReliefSurge ? 0f : inp.EnemyRelief;
-                        float visPen = cqbImmediate
-                            ? 0.36f
-                            : ((inp.HasVisibleEnemy && !inp.SmokeActive && !inp.AllyPinningThreat)
-                                ? Mathf.Lerp(0.28f, 0.08f, Mathf.Clamp01((inp.VisibleEnemyDist - 12.0f) / 38.0f))
-                                : 0f);
-                        float openAdvHarmPen = (!safeInCover && curHarm >= 0.52f && !inp.SmokeActive && !inp.AllyPinningThreat && inp.SectorDesperationBias < 0.20f)
-                            ? 0.10f
-                            : 0f;
-                        float postKillHarmPen = (safeInCover && inp.PostKillOrContactHold && !inp.ObjectiveTickingAgainstUs && inp.SectorDesperationBias < 0.25f)
-                            ? 0.12f
-                            : 0f;
-                        float overextHarmPen = (inp.OverextendedAheadOfSquad && !inp.ObjectiveTickingAgainstUs && inp.SectorDesperationBias < 0.25f)
-                            ? 0.16f
-                            : 0f;
-                        float advHarm = Mathf.Clamp01(curHarm * coverFactor + visPen + openAdvHarmPen + postKillHarmPen + overextHarmPen - effRelief * 0.25f);
-                        bool underHeavyDirectFire = inp.SmoothedHarmNow >= (safeInCover ? 0.68f : 0.62f);
-                        if ((!underHeavyDirectFire && (advHarm <= w.RiskThreshold + 0.14f || inp.SmokeActive || inp.AllyPinningThreat)) ||
-                            inp.SectorDesperationBias >= (underHeavyDirectFire ? 0.30f : 0.20f))
-                        {
-                            float timeFactor = 1.0f / (1.0f + inp.ObjectiveDist * 0.006f);
-                            float winGain = (0.42f + effObjUrgency * 0.50f) * timeFactor + effRelief * 0.25f + (inp.ObjectiveTickingAgainstUs ? 0.14f : 0f);
-                            if (safeInCover && inp.PostKillOrContactHold && !inp.ObjectiveTickingAgainstUs && inp.SectorDesperationBias < 0.25f)
-                                winGain *= 0.52f;
-                            else if (safeInCover && inp.CoverSettledHold && !inp.ObjectiveTickingAgainstUs && !inp.SmokeActive && !inp.AllyPinningThreat && inp.SectorDesperationBias < 0.20f)
-                                winGain *= (inp.IsVantageOrOverwatchSpot || inp.IsMachineGunnerOrBipod || inp.IsHomeGroundDefender) ? 0.50f : 0.64f;
-                            if (inp.OverextendedAheadOfSquad && !inp.ObjectiveTickingAgainstUs && inp.SectorDesperationBias < 0.25f)
-                                winGain *= 0.42f;
-                            if (inp.SquadDirective == Tier2SquadDirective.HammerFlank &&
-                                inp.AllyPinningThreat &&
-                                inp.FlankCoverAvailable &&
-                                !inp.IsLeader && !inp.IsRadioman && !inp.IsMachineGunnerOrBipod && !inp.IsOnBridge)
-                            {
-                                winGain *= 0.90f;
-                            }
-                            float advCohesion = inp.SquadCohesionBonus > 0f
-                                ? (0.03f * inp.SquadCohesionBonus * (1.15f - w.Individualism) * (inp.NationSpecial == 3 ? 2.0f : 1.0f))
-                                : 0f;
-                            float nationAdvMod = (inp.NationSpecial == 1 && inp.FriendlyArmorNearby ? 0.08f : 0f)
-                                               + (inp.NationSpecial == 2 && inp.FriendlyPrepBarrageActive && inp.ObjectiveDist <= 85f && !inp.InsideObjectiveZone ? -0.12f : 0f)
-                                               + (inp.NationSpecial == 7 && inp.ObjectiveDist <= 35f ? 0.08f : 0f);
-                            ConsiderCandidate(
+                                ref s,
                                 EmergentActionId.AdvanceObjective,
                                 EmergentActionId.None,
-                                advHarm,
-                                winGain,
-                                0f,
-                                advHarm,
-                                ((effRelief > 0.20f || inp.SmokeActive || inp.AllyPinningThreat || inp.ObjectiveTickingAgainstUs) ? 0.14f : 0.06f) + advCohesion + nationAdvMod,
-                                effRelief > 0.20f ? "surge_enemy_relief" : "advance_objective");
+                                sweepHarm,
+                                0.56f + effObjUrgency * 0.36f,
+                                0.10f,
+                                sweepHarm,
+                                0.14f,
+                                "sweep_cap_contesters");
                         }
                     }
                 }
-
-                // 13. FallbackRegroup (Impossible Harm / Uncounterable Armor)
-                if (inp.Overwhelmed ||
-                    (inp.OutnumberedWithoutSupport && !inp.InsideObjectiveZone && curHarm >= 0.22f) ||
-                    (inp.UncounterableArmorClose && !inp.IsAtCapable && (curHarm >= 0.15f || !safeInCover)) ||
-                    (inp.SquadDirective == Tier2SquadDirective.LocalFallback && curHarm >= 0.35f))
+                else if ((!inp.UncounterableArmorClose || inp.IsAtCapable || inp.SectorDesperationBias >= 0.35f) &&
+                         !(inp.OutnumberedWithoutSupport && !inp.ObjectiveTickingAgainstUs && !inp.SmokeActive && !inp.AllyPinningThreat && inp.SectorDesperationBias < 0.30f))
                 {
-                    ConsiderCandidate(
-                        EmergentActionId.FallbackRegroup,
-                        EmergentActionId.None,
-                        curHarm * 0.22f,
-                        0.0f,
-                        0f,
-                        curHarm * 0.22f,
-                        (inp.UncounterableArmorClose && !inp.IsAtCapable) ? 0.30f : 0.12f,
-                        inp.UncounterableArmorClose ? "evade_armor" : "tactical_fallback");
+                    bool blockReliefSurge = safeInCover &&
+                                            (inp.PostKillOrContactHold ||
+                                             inp.IsHomeGroundDefender ||
+                                             inp.IsMachineGunnerOrBipod ||
+                                             inp.IsVantageOrOverwatchSpot);
+                    float effRelief = blockReliefSurge ? 0f : inp.EnemyRelief;
+                    float visPen = cqbImmediate
+                        ? 0.36f
+                        : ((inp.HasVisibleEnemy && !inp.SmokeActive && !inp.AllyPinningThreat)
+                            ? Mathf.Lerp(0.28f, 0.08f, Mathf.Clamp01((inp.VisibleEnemyDist - 12.0f) / 38.0f))
+                            : 0f);
+                    float openAdvHarmPen = (!safeInCover && curHarm >= 0.52f && !inp.SmokeActive && !inp.AllyPinningThreat && inp.SectorDesperationBias < 0.20f)
+                        ? 0.10f
+                        : 0f;
+                    float postKillHarmPen = (safeInCover && inp.PostKillOrContactHold && !inp.ObjectiveTickingAgainstUs && inp.SectorDesperationBias < 0.25f)
+                        ? 0.12f
+                        : 0f;
+                    float overextHarmPen = (inp.OverextendedAheadOfSquad && !inp.ObjectiveTickingAgainstUs && inp.SectorDesperationBias < 0.25f)
+                        ? 0.16f
+                        : 0f;
+                    float advHarm = Mathf.Clamp01(curHarm * coverFactor + visPen + openAdvHarmPen + postKillHarmPen + overextHarmPen - effRelief * 0.25f);
+                    bool underHeavyDirectFire = inp.SmoothedHarmNow >= (safeInCover ? 0.68f : 0.62f);
+                    if ((!underHeavyDirectFire && (advHarm <= w.RiskThreshold + 0.14f || inp.SmokeActive || inp.AllyPinningThreat)) ||
+                        inp.SectorDesperationBias >= (underHeavyDirectFire ? 0.30f : 0.20f))
+                    {
+                        float timeFactor = 1.0f / (1.0f + inp.ObjectiveDist * 0.006f);
+                        float winGain = (0.42f + effObjUrgency * 0.50f) * timeFactor + effRelief * 0.25f + (inp.ObjectiveTickingAgainstUs ? 0.14f : 0f);
+                        if (safeInCover && inp.PostKillOrContactHold && !inp.ObjectiveTickingAgainstUs && inp.SectorDesperationBias < 0.25f)
+                            winGain *= 0.52f;
+                        else if (safeInCover && inp.CoverSettledHold && !inp.ObjectiveTickingAgainstUs && !inp.SmokeActive && !inp.AllyPinningThreat && inp.SectorDesperationBias < 0.20f)
+                            winGain *= (inp.IsVantageOrOverwatchSpot || inp.IsMachineGunnerOrBipod || inp.IsHomeGroundDefender) ? 0.50f : 0.64f;
+                        if (inp.OverextendedAheadOfSquad && !inp.ObjectiveTickingAgainstUs && inp.SectorDesperationBias < 0.25f)
+                            winGain *= 0.42f;
+                        if (inp.SquadDirective == Tier2SquadDirective.HammerFlank &&
+                            inp.AllyPinningThreat &&
+                            inp.FlankCoverAvailable &&
+                            !inp.IsLeader && !inp.IsRadioman && !inp.IsMachineGunnerOrBipod && !inp.IsOnBridge)
+                        {
+                            winGain *= 0.90f;
+                        }
+                        float advCohesion = inp.SquadCohesionBonus > 0f
+                            ? (0.03f * inp.SquadCohesionBonus * (1.15f - w.Individualism) * (inp.NationSpecial == 3 ? 2.0f : 1.0f))
+                            : 0f;
+                        float nationAdvMod = (inp.NationSpecial == 1 && inp.FriendlyArmorNearby ? 0.08f : 0f)
+                                           + (inp.NationSpecial == 2 && inp.FriendlyPrepBarrageActive && inp.ObjectiveDist <= 85f && !inp.InsideObjectiveZone ? -0.12f : 0f)
+                                           + (inp.NationSpecial == 7 && inp.ObjectiveDist <= 35f ? 0.08f : 0f);
+                        ConsiderCandidate(
+                            ref s,
+                            EmergentActionId.AdvanceObjective,
+                            EmergentActionId.None,
+                            advHarm,
+                            winGain,
+                            0f,
+                            advHarm,
+                            ((effRelief > 0.20f || inp.SmokeActive || inp.AllyPinningThreat || inp.ObjectiveTickingAgainstUs) ? 0.14f : 0.06f) + advCohesion + nationAdvMod,
+                            effRelief > 0.20f ? "surge_enemy_relief" : "advance_objective");
+                    }
                 }
             }
-
-            if (bestStep0 == EmergentActionId.None)
-            {
-                bool unsafeToMove = curHarm >= w.RiskThreshold * 0.65f || inp.InCover || inp.SquadDirective == Tier2SquadDirective.BalkNeedSupport;
-                bool hasEngageableVis = inp.HasVisibleEnemy && inp.CanHarmTarget > 0.05f;
-                if ((hasCommit || hasSoftTail) && prevStep0 == EmergentActionId.SeekCover && !inp.InCover && inp.CoverAvailable && !hasEngageableVis && !IsActionRejected(EmergentActionId.SeekCover))
-                {
-                    bestStep0 = EmergentActionId.SeekCover;
-                    bestReason = "default_take_cover";
-                }
-                else if ((hasCommit || hasSoftTail) && prevStep0 == EmergentActionId.HoldAndFight && (inp.InCover || hasEngageableVis || !inp.CoverAvailable))
-                {
-                    bestStep0 = EmergentActionId.HoldAndFight;
-                    bestReason = "default_hold_cover";
-                }
-                else if ((hasCommit || hasSoftTail) && prevStep0 == EmergentActionId.AdvanceObjective && inp.HasObjectiveTask && !inp.InsideObjectiveZone && !unsafeToMove && !IsActionRejected(EmergentActionId.AdvanceObjective))
-                {
-                    bestStep0 = EmergentActionId.AdvanceObjective;
-                    bestReason = "default_advance";
-                }
-                else if (inp.HasObjectiveTask && !inp.InsideObjectiveZone && !unsafeToMove && !IsActionRejected(EmergentActionId.AdvanceObjective))
-                {
-                    bestStep0 = EmergentActionId.AdvanceObjective;
-                    bestReason = "default_advance";
-                }
-                else if (!inp.InCover && inp.CoverAvailable && !hasEngageableVis &&
-                         !inp.UnderFireCloseAmbush &&
-                         !IsActionRejected(EmergentActionId.SeekCover) &&
-                         (inp.InsideObjectiveZone || inp.IsHomeGroundDefender || !inp.HasObjectiveTask))
-                {
-                    bestStep0 = EmergentActionId.SeekCover;
-                    bestReason = "default_take_cover";
-                }
-                else
-                {
-                    bestStep0 = EmergentActionId.HoldAndFight;
-                    bestReason = "default_hold_cover";
-                }
-                bestScore = 0.05f;
-            }
-
-            float dwell = (bestStep0 == EmergentActionId.SeekCover ||
-                           bestStep0 == EmergentActionId.FlankManeuver ||
-                           bestStep0 == EmergentActionId.MedicHeal ||
-                           bestStep0 == EmergentActionId.DragCasualty ||
-                           bestStep0 == EmergentActionId.FallbackRegroup)
-                ? 3.0f
-                : ((bestStep0 == EmergentActionId.AdvanceObjective || bestStep0 == EmergentActionId.SuppressPin)
-                    ? 2.8f
-                    : (bestStep0 == EmergentActionId.SelfBandage || bestStep0 == EmergentActionId.VehicleFieldRepair
-                        ? 3.5f
-                        : ((bestStep0 == EmergentActionId.HoldAndFight && inp.InCover && !inp.ExposedSideOfWall && (inp.PostKillOrContactHold || inp.CoverSettledHold))
-                            ? 3.0f
-                            : 2.2f)));
-
-            return new EmergentDecision
-            {
-                Step0 = bestStep0,
-                Step1 = bestStep1,
-                Reflex = EmergentReflexKind.None,
-                Score = bestScore,
-                RunnerUp = runnerAct,
-                RunnerUpScore = runnerScore > -900f ? runnerScore : 0f,
-                HarmNow = inp.SmoothedHarmNow,
-                HarmProj = effProjHarm,
-                TotalHarm = curHarm,
-                WinUrgency = inp.ObjectiveUrgency,
-                CanHarm = inp.CanHarmTarget,
-                ChainHarm = bestChainHarm,
-                DecideTime = now,
-                CommitUntil = now + dwell,
-                UnsafePrereqRejected = unsafePrereqRejected,
-                RejectedPrereqAction = rejectedPrereqAction,
-                Reason = bestReason
-            };
         }
 
         private static void ComputeTier2HarmAndTolerance(
@@ -2549,7 +2672,7 @@ namespace EasyRed2HumanAI
             out float netHarm,
             out float netWinUrgency)
         {
-            // Tier 3: Win first, bounded by Force Preservation (Survive) — Never sits idle!
+            // Tier 3: Win first, bounded by Force Preservation (Survive) â€” Never sits idle!
             float attritionScale = prof.AttritionPivotThreshold > 1f ? (7.5f / prof.AttritionPivotThreshold) : 1.0f;
             netHarm = Mathf.Clamp01(
                 inp.LaneHarmHeat * 0.65f * attritionScale +

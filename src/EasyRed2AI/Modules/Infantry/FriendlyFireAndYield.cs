@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using HarmonyLib;
 using UnityEngine;
+using EasyRed2HumanAI.Logic;
+
 
 namespace EasyRed2HumanAI
 {
@@ -105,6 +107,17 @@ namespace EasyRed2HumanAI
             _nextPlayerCrosshairYieldPassTime = 0f;
         }
 
+        internal static void ClearInfantryTacticsCaches()
+        {
+            _coverExposureCache.Clear();
+            _medicPatientClaims.Clear();
+            _reusableDeadPatientPtrs.Clear();
+            _barbedWireColliderCache.Clear();
+            _reusableMoveOrderObjectives.Clear();
+            _meleeTargetSlots.Clear();
+            _staticCoverMetaCache.Clear();
+        }
+
         // =====================================================================
         // Muzzle Obstruction, Friendly Fire & Anti-Stacking Helpers
         // =====================================================================
@@ -137,7 +150,7 @@ namespace EasyRed2HumanAI
                 return false;
             Transform myRoot = (sh != null && !ReferenceEquals(sh.RootTr, null) && sh.RootTr != null) ? sh.RootTr : tr.root;
             Vector3 basePos = tr.position;
-            Vector3 unleanedTorso = basePos + Vector3.up * AiCore.GetBarrelHeightForPose(shooter.m_pose);
+            Vector3 unleanedTorso = basePos + Vector3.up * CoverAndStancePolicy.GetBarrelHeightForPose(AiCore.ToInfantryPose(shooter.m_pose));
             Vector3 facePos = shooter.FacePosition();
             Vector3 leanedTorso = new Vector3(facePos.x, unleanedTorso.y, facePos.z);
 
@@ -171,7 +184,7 @@ namespace EasyRed2HumanAI
                 return false;
 
             Vector3 basePos = AiCore.IsUnityAlive(shooterTr) ? AiCore.FastGetPosition(shooterTr) : eyePos;
-            Vector3 barrelPos = AiCore.Vec3(basePos.x, basePos.y + AiCore.GetBarrelHeightForPose(shooter.m_pose), basePos.z);
+            Vector3 barrelPos = AiCore.Vec3(basePos.x, basePos.y + CoverAndStancePolicy.GetBarrelHeightForPose(AiCore.ToInfantryPose(shooter.m_pose)), basePos.z);
             if (!AiCore.LinecastEnvironment(barrelPos, targetCenterPos, myRoot, out _, targetIsVehicle))
                 return false;
 
@@ -200,7 +213,7 @@ namespace EasyRed2HumanAI
             if (IsBotGunClippedThroughWall(shooter, targetIsVehicle, heldGun, sh))
                 return true;
 
-            float barrelH = AiCore.GetBarrelHeightForPose(shooter.m_pose);
+            float barrelH = CoverAndStancePolicy.GetBarrelHeightForPose(AiCore.ToInfantryPose(shooter.m_pose));
 
             float midLowWallDist = distToTarget > 3.5f ? AiCore.Min(12.0f, distToTarget * 0.45f) : (distToTarget - 0.35f);
             Vector3 spineAtBarrel = AiCore.VecAddScaled(in soldierPos, in AiCore.VecUp, barrelH);
@@ -286,7 +299,7 @@ namespace EasyRed2HumanAI
                 return false;
 
             Vector3 shooterPos = AiCore.FastGetPosition(shooterTr);
-            Vector3 shoulderedOrigin = AiCore.Vec3(shooterPos.x, shooterPos.y + AiCore.GetBarrelHeightForPose(shooter.m_pose), shooterPos.z);
+            Vector3 shoulderedOrigin = AiCore.Vec3(shooterPos.x, shooterPos.y + CoverAndStancePolicy.GetBarrelHeightForPose(AiCore.ToInfantryPose(shooter.m_pose)), shooterPos.z);
             float leanAngle = shooter.LeanAngle;
             if (AiCore.Abs(leanAngle) > 0.15f)
             {

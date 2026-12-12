@@ -7,6 +7,8 @@ using BepInEx;
 using Corvostudio.EasyRed2.Characters;
 using HarmonyLib;
 using UnityEngine;
+using EasyRed2HumanAI.Logic;
+
 
 namespace EasyRed2HumanAI
 {
@@ -78,8 +80,11 @@ namespace EasyRed2HumanAI
         private const string ArchiveFileName = "BattleHardened_DogTags.jsonl";
         private const int ArchiveRowsPerPage = 11;
 
+        [PersistentAcrossScenes("Cross-battle persistent player Dog Tag archive loaded from disk")]
         private static readonly List<DogTagRecord> _dogTagRecords = new List<DogTagRecord>(256);
+        [PersistentAcrossScenes("Cross-battle persistent player Dog Tag archive loaded from disk")]
         private static readonly List<int> _filteredDogTagIndices = new List<int>(256);
+        [PersistentAcrossScenes("Cross-battle persistent player Dog Tag archive loaded from disk")]
         private static readonly HashSet<string> _archivedUniqueIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         private static bool _dogTagArchiveLoaded;
@@ -95,7 +100,7 @@ namespace EasyRed2HumanAI
         private static int _countUnique;
         private static int _youngestAge;
         private static int _oldestAge;
-        private static string _cachedSummaryLine = "No dogtags archived yet — open a fallen soldier's inventory to recover their tag.";
+        private static string _cachedSummaryLine = "No dogtags archived yet â€” open a fallen soldier's inventory to recover their tag.";
 
         // UI state
         private static string _archiveSearchQuery = string.Empty;
@@ -409,7 +414,7 @@ namespace EasyRed2HumanAI
             int total = _dogTagRecords.Count;
             if (total == 0)
             {
-                _cachedSummaryLine = "No dogtags archived yet — open a fallen soldier's inventory to recover their tag.";
+                _cachedSummaryLine = "No dogtags archived yet â€” open a fallen soldier's inventory to recover their tag.";
                 return;
             }
 

@@ -8,6 +8,8 @@ using Il2CppInterop.Runtime;
 using Il2CppInterop.Runtime.InteropTypes;
 using UnityEngine;
 using UnityEngine.UI;
+using EasyRed2HumanAI.Logic;
+
 
 namespace EasyRed2HumanAI
 {
@@ -40,6 +42,8 @@ namespace EasyRed2HumanAI
                 _lastDamageByVictim.Clear();
                 _pendingRemoteDeathByViewId.Clear();
                 _lastRemoteAttrSendTimeByPtr.Clear();
+                _reusableExpiredAttrKeys.Clear();
+                _reusableExpiredViewIds.Clear();
                 if (_expPreStateTop > 0)
                     Array.Clear(_expPreStates, 0, _expPreStateTop);
                 _expPreStateTop = 0;
@@ -382,7 +386,7 @@ namespace EasyRed2HumanAI
                     || (bulletData != null && bulletData.caliber >= 12f);
 
                 // Vehicle crewmen still carry their personal sidearm (e.g. Colt 1911) in GetHeldItem()
-                // while operating a turret or vehicle weapon — never report the holstered sidearm.
+                // while operating a turret or vehicle weapon â€” never report the holstered sidearm.
                 if (usingVehicleWeapon)
                 {
                     return FormatVehicleWeaponName(vehName, veh, bulletData);
@@ -1306,7 +1310,7 @@ namespace EasyRed2HumanAI
             if (s == null || s.Pointer == IntPtr.Zero)
                 return false;
 
-            if (s.IsPlayer() || PlayerController.CharacterIsPlayer(s))
+            if (AiCore.IsLocalPlayerSoldier(s) || PlayerController.CharacterIsPlayer(s))
                 return true;
 
             Soldier cur = Soldier.CurrentControlledSoldierOrNull();
@@ -1681,6 +1685,7 @@ namespace EasyRed2HumanAI
         }
 
         [HarmonyPatch(typeof(Bullet), nameof(Bullet.BulletDamage))]
+        [CompatDomain(CompatYieldFlags.RealisticVehicleArmor)]
         public static class Bullet_BulletDamage_Patch
         {
             public static bool Prefix(
@@ -1880,7 +1885,7 @@ namespace EasyRed2HumanAI
                         }
                     }
 
-                    // Track pre-hit alive enemy victim for AI Bot Kill Callouts (VoiceClip.enemyDown — "I got him!")
+                    // Track pre-hit alive enemy victim for AI Bot Kill Callouts (VoiceClip.enemyDown â€” "I got him!")
                     if (isDirectBodyOrHelmetHit &&
                         VisionConfig.EnableTacticalVoiceCallouts.Value &&
                         hasVictim &&
@@ -2942,18 +2947,6 @@ namespace EasyRed2HumanAI
             DisableDeathPanelRaycasts(dp);
         }
 
-        internal static bool ShouldDismissDeathPanelForLightsOutEnd(
-            bool sawLightsOut,
-            bool lightsOutActive,
-            float elapsed,
-            bool respawnPanelEnabled,
-            bool isSelectingSquad,
-            bool hasNewLivingPlayer)
-        {
-            return sawLightsOut && !lightsOutActive &&
-                   (respawnPanelEnabled || isSelectingSquad || hasNewLivingPlayer || elapsed >= 2.8f);
-        }
-
         public static void MaintainInstantDeathPanel()
         {
             if (_deathPanelCleanupUntilUnscaledTime <= 0f)
@@ -3022,7 +3015,7 @@ namespace EasyRed2HumanAI
             }
             else if (_deathPanelSawLightsOut)
             {
-                if (ShouldDismissDeathPanelForLightsOutEnd(_deathPanelSawLightsOut, lightsOutActive, elapsed, respawnOpen, selectingSquad, hasNewLivingPlayer))
+                if (Logic.DeathScreenAndHotkeyPolicy.ShouldDismissDeathPanelForLightsOutEnd(_deathPanelSawLightsOut, lightsOutActive, elapsed, respawnOpen, selectingSquad, hasNewLivingPlayer))
                 {
                     ActiveDeathAttributionExpireTime = 0f;
                     FinishInstantDeathPanel(dp);
@@ -3066,7 +3059,7 @@ namespace EasyRed2HumanAI
                     bool selectingSquad = false;
                     try { selectingSquad = PlayerGUI.IsSelectingSquad(); } catch { }
                     ModCompat.SetSuppressLightsOutNullSetPlayer(
-                        ModCompat.ShouldSuppressLightsOutHideOnSetPlayer(hasLiving, respawnOpen, selectingSquad));
+                        Logic.DeathScreenAndHotkeyPolicy.ShouldSuppressLightsOutHideOnSetPlayer(hasLiving, respawnOpen, selectingSquad));
                 }
                 catch
                 {

@@ -10,6 +10,8 @@ using System.Text;
 using HarmonyLib;
 using Il2CppInterop.Runtime;
 using UnityEngine;
+using EasyRed2HumanAI.Logic;
+
 
 namespace EasyRed2HumanAI
 {
@@ -1065,87 +1067,14 @@ namespace EasyRed2HumanAI
         // =====================================================================
         // PILLAR 2 (#8): RADIO-GATED M-MAP HQ COMMAND NET OVERLAY
         // =====================================================================
-        internal const int HqMapNetMaxSquads = 12;
-        internal const int HqMapNetMaxZones = 4;
-        internal const int HqMapNetMaxContacts = 3;
-
-        internal enum HqMapNetRoleCode : byte
-        {
-            Advance = 0,
-            Anvil = 1,
-            Flank = 2,
-            Garrison = 3,
-            Building = 4,
-            Withdraw = 5
-        }
-
-        internal enum HqMapZoneKind : byte
-        {
-            DangerHotspot = 0,
-            ArtilleryBarrage = 1,
-            SmokeScreen = 2
-        }
-
-        internal struct HqMapZoneEntry
-        {
-            public HqMapZoneKind Kind;
-            public float X;
-            public float Z;
-            public float Radius;
-        }
-
-        internal struct HqMapContactEntry
-        {
-            public float X;
-            public float Z;
-        }
-
-        internal struct HqMapNetSquadEntry
-        {
-            public string Callsign;
-            public HqMapNetRoleCode Role;
-            public float X;
-            public float Z;
-            public float TargetX;
-            public float TargetZ;
-            public bool IsPinned;
-        }
-
-        internal struct HqMapNetSnapshot
-        {
-            public bool HasData;
-            public int SideIdx;
-            public EmergentEngine.Tier3NetLever ActiveLever;
-            public float UpdatedAt;
-            public int SquadCount;
-            public HqMapNetSquadEntry[] Squads;
-            public bool HasFrontLine;
-            public float FrontX0;
-            public float FrontZ0;
-            public float FrontX1;
-            public float FrontZ1;
-            public float FrontDirX;
-            public float FrontDirZ;
-            public bool HasDefLine;
-            public float DefX0;
-            public float DefZ0;
-            public float DefX1;
-            public float DefZ1;
-            public float DefDirX;
-            public float DefDirZ;
-            public bool DefBreached;
-            public int ZoneCount;
-            public HqMapZoneEntry[] Zones;
-            public int ContactCount;
-            public HqMapContactEntry[] Contacts;
-        }
-
         private static HqMapNetSnapshot _hqNetSide0;
-        private static readonly Vector3[] _hqScratchFriendlyPos = new Vector3[HqMapNetMaxSquads];
+        private static readonly Vector3[] _hqScratchFriendlyPos = new Vector3[CommandAndHqPolicy.HqMapNetMaxSquads];
         private static readonly Vector3[] _hqScratchEnemyPos = new Vector3[24];
+        private static readonly PointXZ[] _hqScratchFriendlyXZ = new PointXZ[CommandAndHqPolicy.HqMapNetMaxSquads];
+        private static readonly PointXZ[] _hqScratchEnemyXZ = new PointXZ[24];
         private static readonly Vector3[] _hqScratchZonePos = new Vector3[8];
         private static readonly float[] _hqScratchZoneRad = new float[8];
-        private static readonly Vector3[] _hqScratchContactPos = new Vector3[HqMapNetMaxContacts];
+        private static readonly Vector3[] _hqScratchContactPos = new Vector3[CommandAndHqPolicy.HqMapNetMaxContacts];
         private static HqMapNetSnapshot _hqNetSide1;
         private static readonly StringBuilder _hqNetSb = new StringBuilder(512);
         private static readonly string[] _hqCardCache = new string[4];
@@ -1185,7 +1114,7 @@ namespace EasyRed2HumanAI
         private static Color32[] _reusableSlicePixels;
         private static readonly int[] _hqAtlasIconCols = { 0, 1, 0, 1, 2, 3, 1, 1 };
         private static readonly int[] _hqAtlasIconRows = { 1, 1, 2, 2, 2, 2, 3, 4 };
-        private static readonly HqMacroCluster[] _hqMacroClusters = new HqMacroCluster[HqMapNetMaxSquads];
+        private static readonly HqMacroCluster[] _hqMacroClusters = new HqMacroCluster[CommandAndHqPolicy.HqMapNetMaxSquads];
         private static float _hqCardLastBuildTime = -99f;
         private static int _hqCardLastSide = -1;
         private static EmergentEngine.Tier3NetLever _hqCardLastLever = EmergentEngine.Tier3NetLever.None;
@@ -1197,7 +1126,7 @@ namespace EasyRed2HumanAI
         private static PlayerHqMapLinkMode _hqCardLastLinkMode = PlayerHqMapLinkMode.NoSignal;
         private static string _hqCardLastRelayTag = string.Empty;
         private static string _hqCardLastCallsign = string.Empty;
-        private static AiCore.BattleAtmosphereArchetype _hqCardLastAtmo = AiCore.BattleAtmosphereArchetype.None;
+        private static BattleAtmosphereArchetype _hqCardLastAtmo = BattleAtmosphereArchetype.None;
 
         // WWII grease-pencil tactical map inks (navy, ochre, crimson, slate, olive, charcoal) + soft backing halo
         private static readonly Color HqColAdvance = new Color(0.08f, 0.24f, 0.58f, 0.96f);
@@ -1228,39 +1157,6 @@ namespace EasyRed2HumanAI
         private const int TexIdxDangerHatched = 6;
         private const int TexIdxDashedCircle = 7;
         internal const float HqMapZoomInScaleThreshold = 1.65f;
-
-        internal static string CleanHqCallsign(string raw)
-        {
-            if (string.IsNullOrWhiteSpace(raw))
-                return "SQ";
-
-            string s = raw.Trim();
-            string[] suffixes = { " Squad", " Platoon", " Section", " Team" };
-            for (int i = 0; i < suffixes.Length; i++)
-            {
-                if (s.Length > suffixes[i].Length && s.EndsWith(suffixes[i], StringComparison.OrdinalIgnoreCase))
-                {
-                    s = s.Substring(0, s.Length - suffixes[i].Length).TrimEnd();
-                    break;
-                }
-            }
-
-            if (s.Length == 0)
-                return "SQ";
-            return s.Length > 10 ? s.Substring(0, 10) : s;
-        }
-
-        internal struct HqMacroCluster
-        {
-            public HqMapNetRoleCode Role;
-            public int MemberCount;
-            public string Callsign;
-            public float AvgX;
-            public float AvgZ;
-            public float AvgTargetX;
-            public float AvgTargetZ;
-            public bool HasPinned;
-        }
 
         internal static void ClearHqMapNetCache()
         {
@@ -1310,265 +1206,22 @@ namespace EasyRed2HumanAI
         private static void EnsureHqSnapshotBuffer(ref HqMapNetSnapshot snap, int sideIdx)
         {
             snap.SideIdx = sideIdx;
-            if (snap.Squads == null || snap.Squads.Length < HqMapNetMaxSquads)
-                snap.Squads = new HqMapNetSquadEntry[HqMapNetMaxSquads];
-            if (snap.Zones == null || snap.Zones.Length < HqMapNetMaxZones)
-                snap.Zones = new HqMapZoneEntry[HqMapNetMaxZones];
-            if (snap.Contacts == null || snap.Contacts.Length < HqMapNetMaxContacts)
-                snap.Contacts = new HqMapContactEntry[HqMapNetMaxContacts];
-        }
-
-        internal static string SerializeHqSnapshotPayload(in HqMapNetSnapshot snap)
-        {
-            _hqNetSb.Length = 0;
-            int count = snap.Squads != null ? Math.Min(snap.SquadCount, Math.Min(snap.Squads.Length, HqMapNetMaxSquads)) : 0;
-            _hqNetSb.Append("v1|")
-                    .Append(snap.SideIdx)
-                    .Append('|')
-                    .Append((int)snap.ActiveLever)
-                    .Append('|')
-                    .Append(count)
-                    .Append('|');
-
-            for (int i = 0; i < count; i++)
-            {
-                ref readonly HqMapNetSquadEntry e = ref snap.Squads[i];
-                if (i > 0)
-                    _hqNetSb.Append(';');
-
-                string cs = string.IsNullOrEmpty(e.Callsign) ? "?" : e.Callsign;
-                for (int c = 0; c < cs.Length; c++)
-                {
-                    char ch = cs[c];
-                    _hqNetSb.Append((ch == '|' || ch == ',' || ch == ';') ? ' ' : ch);
-                }
-
-                _hqNetSb.Append(',')
-                        .Append((int)e.Role)
-                        .Append(',')
-                        .Append(Mathf.RoundToInt(e.X).ToString(CultureInfo.InvariantCulture))
-                        .Append(',')
-                        .Append(Mathf.RoundToInt(e.Z).ToString(CultureInfo.InvariantCulture))
-                        .Append(',')
-                        .Append(Mathf.RoundToInt(e.TargetX).ToString(CultureInfo.InvariantCulture))
-                        .Append(',')
-                        .Append(Mathf.RoundToInt(e.TargetZ).ToString(CultureInfo.InvariantCulture));
-                if (e.IsPinned)
-                    _hqNetSb.Append(",1");
-            }
-
-            int zCount = snap.Zones != null ? Math.Min(snap.ZoneCount, Math.Min(snap.Zones.Length, HqMapNetMaxZones)) : 0;
-            int cCount = snap.Contacts != null ? Math.Min(snap.ContactCount, Math.Min(snap.Contacts.Length, HqMapNetMaxContacts)) : 0;
-            if (snap.HasFrontLine || zCount > 0 || cCount > 0 || snap.HasDefLine)
-            {
-                _hqNetSb.Append('|');
-                if (snap.HasFrontLine)
-                {
-                    _hqNetSb.Append(Mathf.RoundToInt(snap.FrontX0).ToString(CultureInfo.InvariantCulture)).Append(',')
-                            .Append(Mathf.RoundToInt(snap.FrontZ0).ToString(CultureInfo.InvariantCulture)).Append(',')
-                            .Append(Mathf.RoundToInt(snap.FrontX1).ToString(CultureInfo.InvariantCulture)).Append(',')
-                            .Append(Mathf.RoundToInt(snap.FrontZ1).ToString(CultureInfo.InvariantCulture)).Append(',')
-                            .Append(Mathf.RoundToInt(snap.FrontDirX * 100f).ToString(CultureInfo.InvariantCulture)).Append(',')
-                            .Append(Mathf.RoundToInt(snap.FrontDirZ * 100f).ToString(CultureInfo.InvariantCulture));
-                }
-
-                _hqNetSb.Append('|');
-                for (int i = 0; i < zCount; i++)
-                {
-                    ref readonly HqMapZoneEntry z = ref snap.Zones[i];
-                    if (i > 0)
-                        _hqNetSb.Append(';');
-                    _hqNetSb.Append((int)z.Kind).Append(',')
-                            .Append(Mathf.RoundToInt(z.X).ToString(CultureInfo.InvariantCulture)).Append(',')
-                            .Append(Mathf.RoundToInt(z.Z).ToString(CultureInfo.InvariantCulture)).Append(',')
-                            .Append(Mathf.RoundToInt(z.Radius).ToString(CultureInfo.InvariantCulture));
-                }
-
-                _hqNetSb.Append('|');
-                for (int i = 0; i < cCount; i++)
-                {
-                    ref readonly HqMapContactEntry ct = ref snap.Contacts[i];
-                    if (i > 0)
-                        _hqNetSb.Append(';');
-                    _hqNetSb.Append(Mathf.RoundToInt(ct.X).ToString(CultureInfo.InvariantCulture)).Append(',')
-                            .Append(Mathf.RoundToInt(ct.Z).ToString(CultureInfo.InvariantCulture));
-                }
-
-                if (snap.HasDefLine)
-                {
-                    _hqNetSb.Append('|')
-                            .Append(Mathf.RoundToInt(snap.DefX0).ToString(CultureInfo.InvariantCulture)).Append(',')
-                            .Append(Mathf.RoundToInt(snap.DefZ0).ToString(CultureInfo.InvariantCulture)).Append(',')
-                            .Append(Mathf.RoundToInt(snap.DefX1).ToString(CultureInfo.InvariantCulture)).Append(',')
-                            .Append(Mathf.RoundToInt(snap.DefZ1).ToString(CultureInfo.InvariantCulture)).Append(',')
-                            .Append(Mathf.RoundToInt(snap.DefDirX * 100f).ToString(CultureInfo.InvariantCulture)).Append(',')
-                            .Append(Mathf.RoundToInt(snap.DefDirZ * 100f).ToString(CultureInfo.InvariantCulture)).Append(',')
-                            .Append(snap.DefBreached ? '1' : '0');
-                }
-            }
-            return _hqNetSb.ToString();
-        }
-
-        internal static bool TryParseHqSnapshotPayload(string raw, out HqMapNetSnapshot snap)
-        {
-            snap = default;
-            if (string.IsNullOrEmpty(raw) || !raw.StartsWith("v1|", StringComparison.Ordinal))
-                return false;
-
-            string[] header = raw.Split('|');
-            if (header.Length < 5)
-                return false;
-
-            if (!int.TryParse(header[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int sideIdx) ||
-                !int.TryParse(header[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int leverInt) ||
-                !int.TryParse(header[3], NumberStyles.Integer, CultureInfo.InvariantCulture, out int declaredCount))
-            {
-                return false;
-            }
-
-            snap.SideIdx = sideIdx;
-            snap.ActiveLever = (leverInt >= 0 && leverInt <= (int)EmergentEngine.Tier3NetLever.AnvilAssign)
-                ? (EmergentEngine.Tier3NetLever)(byte)leverInt
-                : EmergentEngine.Tier3NetLever.None;
-            snap.Squads = new HqMapNetSquadEntry[HqMapNetMaxSquads];
-            snap.Zones = new HqMapZoneEntry[HqMapNetMaxZones];
-            snap.Contacts = new HqMapContactEntry[HqMapNetMaxContacts];
-
-            int parsedCount = 0;
-            string body = header[4];
-            if (!string.IsNullOrEmpty(body) && declaredCount > 0)
-            {
-                string[] rows = body.Split(';');
-                int limit = Math.Min(rows.Length, Math.Min(declaredCount, HqMapNetMaxSquads));
-                for (int i = 0; i < limit; i++)
-                {
-                    string[] cols = rows[i].Split(',');
-                    if (cols.Length < 6)
-                        continue;
-                    if (!int.TryParse(cols[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int roleInt) ||
-                        !float.TryParse(cols[2], NumberStyles.Float, CultureInfo.InvariantCulture, out float x) ||
-                        !float.TryParse(cols[3], NumberStyles.Float, CultureInfo.InvariantCulture, out float z) ||
-                        !float.TryParse(cols[4], NumberStyles.Float, CultureInfo.InvariantCulture, out float tx) ||
-                        !float.TryParse(cols[5], NumberStyles.Float, CultureInfo.InvariantCulture, out float tz))
-                    {
-                        continue;
-                    }
-
-                    snap.Squads[parsedCount++] = new HqMapNetSquadEntry
-                    {
-                        Callsign = CleanHqCallsign(cols[0]),
-                        Role = (roleInt >= 0 && roleInt <= (int)HqMapNetRoleCode.Withdraw)
-                            ? (HqMapNetRoleCode)(byte)roleInt
-                            : HqMapNetRoleCode.Advance,
-                        X = x,
-                        Z = z,
-                        TargetX = tx,
-                        TargetZ = tz,
-                        IsPinned = cols.Length >= 7 && cols[6] == "1"
-                    };
-                }
-            }
-
-            if (header.Length > 5 && !string.IsNullOrEmpty(header[5]))
-            {
-                string[] fc = header[5].Split(',');
-                if (fc.Length >= 6 &&
-                    float.TryParse(fc[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float fx0) &&
-                    float.TryParse(fc[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float fz0) &&
-                    float.TryParse(fc[2], NumberStyles.Float, CultureInfo.InvariantCulture, out float fx1) &&
-                    float.TryParse(fc[3], NumberStyles.Float, CultureInfo.InvariantCulture, out float fz1) &&
-                    float.TryParse(fc[4], NumberStyles.Float, CultureInfo.InvariantCulture, out float dx100) &&
-                    float.TryParse(fc[5], NumberStyles.Float, CultureInfo.InvariantCulture, out float dz100))
-                {
-                    snap.HasFrontLine = true;
-                    snap.FrontX0 = fx0;
-                    snap.FrontZ0 = fz0;
-                    snap.FrontX1 = fx1;
-                    snap.FrontZ1 = fz1;
-                    snap.FrontDirX = dx100 * 0.01f;
-                    snap.FrontDirZ = dz100 * 0.01f;
-                }
-            }
-
-            if (header.Length > 6 && !string.IsNullOrEmpty(header[6]))
-            {
-                string[] zRows = header[6].Split(';');
-                int zLim = Math.Min(zRows.Length, HqMapNetMaxZones);
-                for (int i = 0; i < zLim; i++)
-                {
-                    string[] zc = zRows[i].Split(',');
-                    if (zc.Length < 4 ||
-                        !int.TryParse(zc[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int kInt) ||
-                        !float.TryParse(zc[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float zx) ||
-                        !float.TryParse(zc[2], NumberStyles.Float, CultureInfo.InvariantCulture, out float zz) ||
-                        !float.TryParse(zc[3], NumberStyles.Float, CultureInfo.InvariantCulture, out float zrad))
-                    {
-                        continue;
-                    }
-
-                    snap.Zones[snap.ZoneCount++] = new HqMapZoneEntry
-                    {
-                        Kind = (kInt >= 0 && kInt <= (int)HqMapZoneKind.SmokeScreen) ? (HqMapZoneKind)(byte)kInt : HqMapZoneKind.DangerHotspot,
-                        X = zx,
-                        Z = zz,
-                        Radius = Mathf.Clamp(zrad, 10f, 65f)
-                    };
-                }
-            }
-
-            if (header.Length > 7 && !string.IsNullOrEmpty(header[7]))
-            {
-                string[] cRows = header[7].Split(';');
-                int cLim = Math.Min(cRows.Length, HqMapNetMaxContacts);
-                for (int i = 0; i < cLim; i++)
-                {
-                    string[] cc = cRows[i].Split(',');
-                    if (cc.Length < 2 ||
-                        !float.TryParse(cc[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float cx) ||
-                        !float.TryParse(cc[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float cz))
-                    {
-                        continue;
-                    }
-
-                    snap.Contacts[snap.ContactCount++] = new HqMapContactEntry { X = cx, Z = cz };
-                }
-            }
-
-            if (header.Length > 8 && !string.IsNullOrEmpty(header[8]))
-            {
-                string[] dc = header[8].Split(',');
-                if (dc.Length >= 6 &&
-                    float.TryParse(dc[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float dx0) &&
-                    float.TryParse(dc[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float dz0) &&
-                    float.TryParse(dc[2], NumberStyles.Float, CultureInfo.InvariantCulture, out float dx1) &&
-                    float.TryParse(dc[3], NumberStyles.Float, CultureInfo.InvariantCulture, out float dz1) &&
-                    float.TryParse(dc[4], NumberStyles.Float, CultureInfo.InvariantCulture, out float ddx100) &&
-                    float.TryParse(dc[5], NumberStyles.Float, CultureInfo.InvariantCulture, out float ddz100))
-                {
-                    snap.HasDefLine = true;
-                    snap.DefX0 = dx0;
-                    snap.DefZ0 = dz0;
-                    snap.DefX1 = dx1;
-                    snap.DefZ1 = dz1;
-                    snap.DefDirX = ddx100 * 0.01f;
-                    snap.DefDirZ = ddz100 * 0.01f;
-                    snap.DefBreached = dc.Length >= 7 && dc[6] == "1";
-                }
-            }
-
-            snap.SquadCount = parsedCount;
-            snap.HasData = true;
-            return true;
+            if (snap.Squads == null || snap.Squads.Length < CommandAndHqPolicy.HqMapNetMaxSquads)
+                snap.Squads = new HqMapNetSquadEntry[CommandAndHqPolicy.HqMapNetMaxSquads];
+            if (snap.Zones == null || snap.Zones.Length < CommandAndHqPolicy.HqMapNetMaxZones)
+                snap.Zones = new HqMapZoneEntry[CommandAndHqPolicy.HqMapNetMaxZones];
+            if (snap.Contacts == null || snap.Contacts.Length < CommandAndHqPolicy.HqMapNetMaxContacts)
+                snap.Contacts = new HqMapContactEntry[CommandAndHqPolicy.HqMapNetMaxContacts];
         }
 
         private static bool TryParseIntoExistingHqSnapshot(string raw, ref HqMapNetSnapshot target, float now)
         {
-            if (!TryParseHqSnapshotPayload(raw, out HqMapNetSnapshot parsed))
+            if (!CommandAndHqPolicy.TryParseHqSnapshotPayload(raw, out HqMapNetSnapshot parsed))
                 return false;
 
             EnsureHqSnapshotBuffer(ref target, parsed.SideIdx);
             target.HasData = true;
-            target.ActiveLever = parsed.ActiveLever;
+            target.ActiveLeverCode = parsed.ActiveLeverCode;
             target.UpdatedAt = now;
             target.SquadCount = parsed.SquadCount;
             if (parsed.Squads != null)
@@ -1622,7 +1275,7 @@ namespace EasyRed2HumanAI
         {
             EnsureHqSnapshotBuffer(ref snap, sideIdx);
             snap.HasData = true;
-            snap.ActiveLever = EmergentRuntimeBridge.GetActiveTier3LeverForSide(sideIdx);
+            snap.ActiveLeverCode = (byte)EmergentRuntimeBridge.GetActiveTier3LeverForSide(sideIdx);
             snap.UpdatedAt = now;
             snap.SquadCount = 0;
             snap.HasFrontLine = false;
@@ -1637,7 +1290,7 @@ namespace EasyRed2HumanAI
             var worldSoldiers = AiCore.WorldSoldiers;
             int enemyPtCount = 0;
 
-            for (int i = 0; i < sqTotal && snap.SquadCount < HqMapNetMaxSquads; i++)
+            for (int i = 0; i < sqTotal && snap.SquadCount < CommandAndHqPolicy.HqMapNetMaxSquads; i++)
             {
                 ref AiCore.SquadSnapshot sqSnap = ref worldSquads[i];
                 if (sqSnap.UnitCount <= 0 ||
@@ -1649,7 +1302,7 @@ namespace EasyRed2HumanAI
                 }
                 if (EmergentRuntimeBridge.ResolveSideIndex(sqSnap.Faction) != sideIdx)
                     continue;
-                if (!ShouldIncludeSquadInHqMapSnapshot(
+                if (!CommandAndHqPolicy.ShouldIncludeSquadInHqMapSnapshot(
                         VisionConfig.EnableRadiomanIntelNet.Value,
                         IsNoRadiomanMissionFallbackActiveForFaction(sqSnap.Faction),
                         sqSnap.IsPlayerInSquad,
@@ -1739,13 +1392,13 @@ namespace EasyRed2HumanAI
                     suppN++;
                 }
                 float avgSupp = suppN > 0 ? (suppSum / suppN) : 0f;
-                bool isPinned = EvaluateSquadPinnedAlert(
+                bool isPinned = CommandAndHqPolicy.EvaluateSquadPinnedAlert(
                     avgSupp,
                     hasBoard ? b.DecayedRecentDeaths : 0f,
                     hasBoard && now < b.LeaderShockUntil,
                     hasBoard && b.WasHoldingForFriendlyBarrage);
 
-                string cs = CleanHqCallsign(AiCore.FormatSquadPhoneticCallsign(sqSnap.Ref));
+                string cs = CommandAndHqPolicy.CleanHqCallsign(AiCore.FormatSquadPhoneticCallsign(sqSnap.Ref));
                 int sqIdx = snap.SquadCount++;
                 snap.Squads[sqIdx] = new HqMapNetSquadEntry
                 {
@@ -1770,7 +1423,7 @@ namespace EasyRed2HumanAI
             }
 
             // 1. Active Artillery & Shelling Pockets (Crosshatched danger circles)
-            for (int i = 0; i < _friendlyArtilleryZoneCount && snap.ZoneCount < HqMapNetMaxZones; i++)
+            for (int i = 0; i < _friendlyArtilleryZoneCount && snap.ZoneCount < CommandAndHqPolicy.HqMapNetMaxZones; i++)
             {
                 ref ActiveBarragePocket az = ref _friendlyArtilleryZones[i];
                 if (now >= az.ExpireTime || (!string.IsNullOrEmpty(az.Faction) && EmergentRuntimeBridge.ResolveSideIndex(az.Faction) != sideIdx))
@@ -1786,7 +1439,7 @@ namespace EasyRed2HumanAI
                     };
                 }
             }
-            for (int i = 0; i < _activeShellingPockets.Length && snap.ZoneCount < HqMapNetMaxZones; i++)
+            for (int i = 0; i < _activeShellingPockets.Length && snap.ZoneCount < CommandAndHqPolicy.HqMapNetMaxZones; i++)
             {
                 ref ActiveBarragePocket sp = ref _activeShellingPockets[i];
                 if (now >= sp.ExpireTime || sp.Radius <= 1f || (!string.IsNullOrEmpty(sp.Faction) && EmergentRuntimeBridge.ResolveSideIndex(sp.Faction) != sideIdx))
@@ -1804,10 +1457,10 @@ namespace EasyRed2HumanAI
             }
 
             // 2. Danger Memory Hotspots (Hatched danger circles)
-            if (snap.ZoneCount < HqMapNetMaxZones)
+            if (snap.ZoneCount < CommandAndHqPolicy.HqMapNetMaxZones)
             {
-                int dzCount = EmergentRuntimeBridge.CopyTopActiveDangerZones(sideIdx, now, _hqScratchZonePos, _hqScratchZoneRad, HqMapNetMaxZones);
-                for (int i = 0; i < dzCount && snap.ZoneCount < HqMapNetMaxZones; i++)
+                int dzCount = EmergentRuntimeBridge.CopyTopActiveDangerZones(sideIdx, now, _hqScratchZonePos, _hqScratchZoneRad, CommandAndHqPolicy.HqMapNetMaxZones);
+                for (int i = 0; i < dzCount && snap.ZoneCount < CommandAndHqPolicy.HqMapNetMaxZones; i++)
                 {
                     if (!HasZoneNear(ref snap, _hqScratchZonePos[i].x, _hqScratchZonePos[i].z, 28f * 28f))
                     {
@@ -1823,18 +1476,18 @@ namespace EasyRed2HumanAI
             }
 
             // 3. Active Smoke Screens (Dashed grey circles)
-            if (snap.ZoneCount < HqMapNetMaxZones)
+            if (snap.ZoneCount < CommandAndHqPolicy.HqMapNetMaxZones)
             {
-                int smkCount = AiCore.CopyActiveSmokeZones(sideIdx, now, _hqScratchZonePos, 3);
-                for (int i = 0; i < smkCount && snap.ZoneCount < HqMapNetMaxZones; i++)
+                int smkCount = CoverAndStancePolicy.SmokeThrows.CopyActiveZonesXZ(sideIdx, now, _hqScratchFriendlyXZ, 3);
+                for (int i = 0; i < smkCount && snap.ZoneCount < CommandAndHqPolicy.HqMapNetMaxZones; i++)
                 {
-                    if (!HasZoneNear(ref snap, _hqScratchZonePos[i].x, _hqScratchZonePos[i].z, 28f * 28f))
+                    if (!HasZoneNear(ref snap, _hqScratchFriendlyXZ[i].X, _hqScratchFriendlyXZ[i].Z, 28f * 28f))
                     {
                         snap.Zones[snap.ZoneCount++] = new HqMapZoneEntry
                         {
                             Kind = HqMapZoneKind.SmokeScreen,
-                            X = _hqScratchZonePos[i].x,
-                            Z = _hqScratchZonePos[i].z,
+                            X = _hqScratchFriendlyXZ[i].X,
+                            Z = _hqScratchFriendlyXZ[i].Z,
                             Radius = 18f
                         };
                     }
@@ -1844,8 +1497,8 @@ namespace EasyRed2HumanAI
             // 4. Unconfirmed Acoustic Contacts (? markers within friendly hearing radius)
             if (snap.SquadCount > 0)
             {
-                int acCount = VisionPatches.CopyRecentEnemyAcousticContacts(sideIdx, now, _hqScratchFriendlyPos, snap.SquadCount, _hqScratchContactPos, HqMapNetMaxContacts);
-                for (int i = 0; i < acCount && snap.ContactCount < HqMapNetMaxContacts; i++)
+                int acCount = VisionPatches.CopyRecentEnemyAcousticContacts(sideIdx, now, _hqScratchFriendlyPos, snap.SquadCount, _hqScratchContactPos, CommandAndHqPolicy.HqMapNetMaxContacts);
+                for (int i = 0; i < acCount && snap.ContactCount < CommandAndHqPolicy.HqMapNetMaxContacts; i++)
                 {
                     if (!HasZoneNear(ref snap, _hqScratchContactPos[i].x, _hqScratchContactPos[i].z, 28f * 28f))
                     {
@@ -1869,26 +1522,32 @@ namespace EasyRed2HumanAI
             for (int i = 0; i < snap.ContactCount && enemyPtCount < _hqScratchEnemyPos.Length; i++)
                 _hqScratchEnemyPos[enemyPtCount++] = new Vector3(snap.Contacts[i].X, 0f, snap.Contacts[i].Z);
 
-            if (snap.SquadCount > 0 && enemyPtCount > 0 &&
-                TryComputeFrontLineSeam(
-                    _hqScratchFriendlyPos,
-                    snap.SquadCount,
-                    _hqScratchEnemyPos,
-                    enemyPtCount,
-                    out float fx0,
-                    out float fz0,
-                    out float fx1,
-                    out float fz1,
-                    out float fdx,
-                    out float fdz))
+            if (snap.SquadCount > 0 && enemyPtCount > 0)
             {
-                snap.HasFrontLine = true;
-                snap.FrontX0 = fx0;
-                snap.FrontZ0 = fz0;
-                snap.FrontX1 = fx1;
-                snap.FrontZ1 = fz1;
-                snap.FrontDirX = fdx;
-                snap.FrontDirZ = fdz;
+                for (int i = 0; i < snap.SquadCount && i < _hqScratchFriendlyXZ.Length; i++)
+                    _hqScratchFriendlyXZ[i] = new PointXZ(_hqScratchFriendlyPos[i].x, _hqScratchFriendlyPos[i].z);
+                for (int i = 0; i < enemyPtCount && i < _hqScratchEnemyXZ.Length; i++)
+                    _hqScratchEnemyXZ[i] = new PointXZ(_hqScratchEnemyPos[i].x, _hqScratchEnemyPos[i].z);
+                if (CommandAndHqPolicy.TryComputeFrontLineSeam(
+                        _hqScratchFriendlyXZ,
+                        snap.SquadCount,
+                        _hqScratchEnemyXZ,
+                        enemyPtCount,
+                        out float fx0,
+                        out float fz0,
+                        out float fx1,
+                        out float fz1,
+                        out float fdx,
+                        out float fdz))
+                {
+                    snap.HasFrontLine = true;
+                    snap.FrontX0 = fx0;
+                    snap.FrontZ0 = fz0;
+                    snap.FrontX1 = fx1;
+                    snap.FrontZ1 = fz1;
+                    snap.FrontDirX = fdx;
+                    snap.FrontDirZ = fdz;
+                }
             }
 
             if (TryGetHqDefensiveLineForSide(sideIdx, out float dlx0, out float dlz0, out float dlx1, out float dlz1, out float dldx, out float dldz, out bool dlBreach))
@@ -1969,8 +1628,8 @@ namespace EasyRed2HumanAI
 
                 if (inOnlineRoom && Photon.Pun.PhotonNetwork.IsMasterClient && uNow >= _nextHqNetPhotonPublishTime)
                 {
-                    string p0 = SerializeHqSnapshotPayload(in _hqNetSide0);
-                    string p1 = SerializeHqSnapshotPayload(in _hqNetSide1);
+                    string p0 = CommandAndHqPolicy.SerializeHqSnapshotPayload(in _hqNetSide0, _hqNetSb);
+                    string p1 = CommandAndHqPolicy.SerializeHqSnapshotPayload(in _hqNetSide1, _hqNetSb);
                     bool ch0 = !string.Equals(p0, _hqNetLastPublished0, StringComparison.Ordinal);
                     bool ch1 = !string.Equals(p1, _hqNetLastPublished1, StringComparison.Ordinal);
                     if (ch0 || ch1)
@@ -1994,19 +1653,19 @@ namespace EasyRed2HumanAI
             catch { }
         }
 
-        private static string GetHqAtmosphereShortName(AiCore.BattleAtmosphereArchetype atmo)
+        private static string GetHqAtmosphereShortName(BattleAtmosphereArchetype atmo)
         {
             switch (atmo)
             {
-                case AiCore.BattleAtmosphereArchetype.Order227NotOneStepBack: return "Order No. 227";
-                case AiCore.BattleAtmosphereArchetype.KesselEncircledPocket: return "Kessel Pocket";
-                case AiCore.BattleAtmosphereArchetype.UrbanFortress: return "Urban Fortress";
-                case AiCore.BattleAtmosphereArchetype.AmphibiousBeachhead: return "Beachhead Assault";
-                case AiCore.BattleAtmosphereArchetype.SiegeOfBastogne: return "Siege of Bastogne";
-                case AiCore.BattleAtmosphereArchetype.PacificBunkerAndNightGyokusai: return "Pacific Defense";
-                case AiCore.BattleAtmosphereArchetype.MountainRidgeGrind: return "Mountain Grind";
-                case AiCore.BattleAtmosphereArchetype.BlitzkriegSchwerpunkt: return "Schwerpunkt";
-                case AiCore.BattleAtmosphereArchetype.NightAirborneCoupDeMain: return "Night Airborne";
+                case BattleAtmosphereArchetype.Order227NotOneStepBack: return "Order No. 227";
+                case BattleAtmosphereArchetype.KesselEncircledPocket: return "Kessel Pocket";
+                case BattleAtmosphereArchetype.UrbanFortress: return "Urban Fortress";
+                case BattleAtmosphereArchetype.AmphibiousBeachhead: return "Beachhead Assault";
+                case BattleAtmosphereArchetype.SiegeOfBastogne: return "Siege of Bastogne";
+                case BattleAtmosphereArchetype.PacificBunkerAndNightGyokusai: return "Pacific Defense";
+                case BattleAtmosphereArchetype.MountainRidgeGrind: return "Mountain Grind";
+                case BattleAtmosphereArchetype.BlitzkriegSchwerpunkt: return "Schwerpunkt";
+                case BattleAtmosphereArchetype.NightAirborneCoupDeMain: return "Night Airborne";
                 default: return "Standard Theater";
             }
         }
@@ -2037,29 +1696,6 @@ namespace EasyRed2HumanAI
             }
         }
 
-        internal static bool ComputeImmersiveHudContentLocalPos(
-            float worldX,
-            float worldZ,
-            float originX,
-            float originZ,
-            float sizeX,
-            float sizeZ,
-            float contentW,
-            float contentH,
-            out float localX,
-            out float localY)
-        {
-            localX = 0f;
-            localY = 0f;
-            if (sizeX <= 0.001f || sizeZ <= 0.001f || contentW <= 1f || contentH <= 1f)
-                return false;
-
-            // Matches ImmersiveHUD.TacticalMap.FullMap.W(MapData d, float wx, float wz, float cw, float ch)
-            localX = (((worldX - originX) / sizeX) - 0.5f) * contentW;
-            localY = (((worldZ - originZ) / sizeZ) - 0.5f) * contentH;
-            return !float.IsNaN(localX) && !float.IsNaN(localY);
-        }
-
         private static bool TryProjectWorldPosToImmersiveHudMap(
             RectTransform contentRt,
             Camera uiCam,
@@ -2073,7 +1709,7 @@ namespace EasyRed2HumanAI
                 return false;
 
             Rect r = contentRt.rect;
-            if (!ComputeImmersiveHudContentLocalPos(
+            if (!CommandAndHqPolicy.ComputeImmersiveHudContentLocalPos(
                 worldPos.x,
                 worldPos.z,
                 mapRect.x,
@@ -2137,295 +1773,6 @@ namespace EasyRed2HumanAI
             float invScale = uiScale > 0.001f ? (1f / uiScale) : 1f;
             guiPos = new Vector2(screenPt.x * invScale, (Screen.height - screenPt.y) * invScale);
             return !float.IsNaN(guiPos.x) && !float.IsNaN(guiPos.y);
-        }
-
-        internal static bool IsOffensiveMapRole(HqMapNetRoleCode role)
-            => role == HqMapNetRoleCode.Advance || role == HqMapNetRoleCode.Flank;
-
-        internal static bool EvaluateSquadPinnedAlert(
-            float avgSuppression,
-            float decayedRecentDeaths,
-            bool leaderShocked,
-            bool holdingForBarrage)
-        {
-            return avgSuppression >= 42.0f ||
-                   decayedRecentDeaths >= 1.4f ||
-                   leaderShocked ||
-                   holdingForBarrage;
-        }
-
-        internal static bool TryComputeFrontLineSeam(
-            Vector3[] friendlyPts,
-            int friendlyCount,
-            Vector3[] enemyPts,
-            int enemyCount,
-            out float x0,
-            out float z0,
-            out float x1,
-            out float z1,
-            out float dirX,
-            out float dirZ)
-        {
-            x0 = 0f;
-            z0 = 0f;
-            x1 = 0f;
-            z1 = 0f;
-            dirX = 0f;
-            dirZ = 1f;
-            if (friendlyPts == null || enemyPts == null || friendlyCount <= 0 || enemyCount <= 0)
-                return false;
-
-            int fN = Math.Min(friendlyCount, friendlyPts.Length);
-            int eN = Math.Min(enemyCount, enemyPts.Length);
-            const float maxContactRangeSq = 320f * 320f;
-            float fWx = 0f, fWz = 0f, eWx = 0f, eWz = 0f, wSum = 0f;
-
-            for (int i = 0; i < fN; i++)
-            {
-                float fx = friendlyPts[i].x;
-                float fz = friendlyPts[i].z;
-                for (int j = 0; j < eN; j++)
-                {
-                    float ex = enemyPts[j].x;
-                    float ez = enemyPts[j].z;
-                    float dx = ex - fx;
-                    float dz = ez - fz;
-                    float dSq = dx * dx + dz * dz;
-                    if (dSq > maxContactRangeSq)
-                        continue;
-
-                    float dist = Mathf.Sqrt(dSq);
-                    float w = 1f / (30f + dist);
-                    fWx += fx * w;
-                    fWz += fz * w;
-                    eWx += ex * w;
-                    eWz += ez * w;
-                    wSum += w;
-                }
-            }
-
-            if (wSum <= 1e-5f)
-                return false;
-
-            float fcX = fWx / wSum;
-            float fcZ = fWz / wSum;
-            float ecX = eWx / wSum;
-            float ecZ = eWz / wSum;
-            float ax = ecX - fcX;
-            float az = ecZ - fcZ;
-            float axisLen = Mathf.Sqrt(ax * ax + az * az);
-            if (axisLen < 1f)
-                return false;
-
-            dirX = ax / axisLen;
-            dirZ = az / axisLen;
-            float tanX = -dirZ;
-            float tanZ = dirX;
-            float midX = (fcX + ecX) * 0.5f;
-            float midZ = (fcZ + ecZ) * 0.5f;
-
-            float minProj = 0f;
-            float maxProj = 0f;
-            const float lateralRangeSq = 220f * 220f;
-            for (int i = 0; i < fN; i++)
-            {
-                float rx = friendlyPts[i].x - midX;
-                float rz = friendlyPts[i].z - midZ;
-                if (rx * rx + rz * rz <= lateralRangeSq)
-                {
-                    float p = rx * tanX + rz * tanZ;
-                    if (p < minProj) minProj = p;
-                    if (p > maxProj) maxProj = p;
-                }
-            }
-            for (int j = 0; j < eN; j++)
-            {
-                float rx = enemyPts[j].x - midX;
-                float rz = enemyPts[j].z - midZ;
-                if (rx * rx + rz * rz <= lateralRangeSq)
-                {
-                    float p = rx * tanX + rz * tanZ;
-                    if (p < minProj) minProj = p;
-                    if (p > maxProj) maxProj = p;
-                }
-            }
-
-            float halfL = Mathf.Clamp(-minProj + 24f, 38f, 140f);
-            float halfR = Mathf.Clamp(maxProj + 24f, 38f, 140f);
-            x0 = midX - tanX * halfL;
-            z0 = midZ - tanZ * halfL;
-            x1 = midX + tanX * halfR;
-            z1 = midZ + tanZ * halfR;
-            return true;
-        }
-
-        internal static int BuildMacroCommanderClusters(
-            HqMapNetSquadEntry[] squads,
-            int squadCount,
-            HqMacroCluster[] outClusters,
-            float targetRadius = 55f,
-            float originRadius = 120f)
-        {
-            if (squads == null || outClusters == null || squadCount <= 0)
-                return 0;
-
-            int maxOut = outClusters.Length;
-            int count = Math.Min(squadCount, squads.Length);
-            int outCount = 0;
-            float tgtRadSq = targetRadius * targetRadius;
-            float orgRadSq = originRadius * originRadius;
-
-            for (int i = 0; i < count; i++)
-            {
-                ref readonly HqMapNetSquadEntry e = ref squads[i];
-                bool offRole = IsOffensiveMapRole(e.Role);
-                int bestCluster = -1;
-                float bestScore = float.MaxValue;
-
-                for (int c = 0; c < outCount; c++)
-                {
-                    ref readonly HqMacroCluster mc = ref outClusters[c];
-                    if (mc.Role != e.Role)
-                        continue;
-
-                    float odx = e.X - mc.AvgX;
-                    float odz = e.Z - mc.AvgZ;
-                    float origDistSq = odx * odx + odz * odz;
-                    if (origDistSq > orgRadSq)
-                        continue;
-
-                    if (offRole)
-                    {
-                        float tdx = e.TargetX - mc.AvgTargetX;
-                        float tdz = e.TargetZ - mc.AvgTargetZ;
-                        float tgtDistSq = tdx * tdx + tdz * tdz;
-                        if (tgtDistSq > tgtRadSq)
-                            continue;
-                        if (tgtDistSq + origDistSq * 0.25f < bestScore)
-                        {
-                            bestScore = tgtDistSq + origDistSq * 0.25f;
-                            bestCluster = c;
-                        }
-                    }
-                    else
-                    {
-                        if (origDistSq <= tgtRadSq && origDistSq < bestScore)
-                        {
-                            bestScore = origDistSq;
-                            bestCluster = c;
-                        }
-                    }
-                }
-
-                if (bestCluster >= 0)
-                {
-                    ref HqMacroCluster mc = ref outClusters[bestCluster];
-                    int prevN = mc.MemberCount;
-                    int nextN = prevN + 1;
-                    float invN = 1f / nextN;
-                    mc.AvgX = (mc.AvgX * prevN + e.X) * invN;
-                    mc.AvgZ = (mc.AvgZ * prevN + e.Z) * invN;
-                    mc.AvgTargetX = (mc.AvgTargetX * prevN + e.TargetX) * invN;
-                    mc.AvgTargetZ = (mc.AvgTargetZ * prevN + e.TargetZ) * invN;
-                    mc.MemberCount = nextN;
-                    mc.HasPinned |= e.IsPinned;
-                }
-                else if (outCount < maxOut)
-                {
-                    outClusters[outCount++] = new HqMacroCluster
-                    {
-                        Role = e.Role,
-                        MemberCount = 1,
-                        Callsign = e.Callsign,
-                        AvgX = e.X,
-                        AvgZ = e.Z,
-                        AvgTargetX = e.TargetX,
-                        AvgTargetZ = e.TargetZ,
-                        HasPinned = e.IsPinned
-                    };
-                }
-            }
-
-            return outCount;
-        }
-
-        internal static bool ClipSegmentToRect(ref Vector2 a, ref Vector2 b, Rect rect)
-        {
-            const int INSIDE = 0;
-            const int LEFT = 1;
-            const int RIGHT = 2;
-            const int BOTTOM = 4;
-            const int TOP = 8;
-
-            float xmin = rect.xMin;
-            float xmax = rect.xMax;
-            float ymin = rect.yMin;
-            float ymax = rect.yMax;
-
-            int OutCode(Vector2 p)
-            {
-                int code = INSIDE;
-                if (p.x < xmin) code |= LEFT;
-                else if (p.x > xmax) code |= RIGHT;
-                if (p.y < ymin) code |= BOTTOM;
-                else if (p.y > ymax) code |= TOP;
-                return code;
-            }
-
-            int c0 = OutCode(a);
-            int c1 = OutCode(b);
-
-            for (int iter = 0; iter < 8; iter++)
-            {
-                if ((c0 | c1) == 0)
-                    return true;
-                if ((c0 & c1) != 0)
-                    return false;
-
-                int cOut = c0 != 0 ? c0 : c1;
-                float x = 0f;
-                float y = 0f;
-                float dx = b.x - a.x;
-                float dy = b.y - a.y;
-
-                if ((cOut & TOP) != 0)
-                {
-                    if (Mathf.Abs(dy) < 1e-5f) return false;
-                    x = a.x + dx * (ymax - a.y) / dy;
-                    y = ymax;
-                }
-                else if ((cOut & BOTTOM) != 0)
-                {
-                    if (Mathf.Abs(dy) < 1e-5f) return false;
-                    x = a.x + dx * (ymin - a.y) / dy;
-                    y = ymin;
-                }
-                else if ((cOut & RIGHT) != 0)
-                {
-                    if (Mathf.Abs(dx) < 1e-5f) return false;
-                    y = a.y + dy * (xmax - a.x) / dx;
-                    x = xmax;
-                }
-                else
-                {
-                    if (Mathf.Abs(dx) < 1e-5f) return false;
-                    y = a.y + dy * (xmin - a.x) / dx;
-                    x = xmin;
-                }
-
-                if (cOut == c0)
-                {
-                    a = new Vector2(x, y);
-                    c0 = OutCode(a);
-                }
-                else
-                {
-                    b = new Vector2(x, y);
-                    c1 = OutCode(b);
-                }
-            }
-
-            return false;
         }
 
         private static Texture2D SliceAlphaTexture(byte[] atlasRaw, int srcX, int srcUnityY, int w, int h)
@@ -2547,29 +1894,10 @@ namespace EasyRed2HumanAI
             return _mapIconTextures;
         }
 
-        internal static void ComputeScaledGuiRotationParams(
-            float uiScale,
-            float prevTx,
-            float prevTy,
-            float unclippedPivotX,
-            float unclippedPivotY,
-            float angleDeg,
-            out float outTx,
-            out float outTy)
-        {
-            // Keep rotated IMGUI primitives anchored at (uiScale * P) when GUI.matrix scales the 1080p canvas (e.g. 2.0x at 4K).
-            double rad = angleDeg * (Math.PI / 180.0);
-            float c = (float)Math.Cos(rad);
-            float sn = (float)Math.Sin(rad);
-            float s = uiScale > 0.001f ? uiScale : 1.0f;
-            outTx = prevTx + s * (unclippedPivotX - c * unclippedPivotX + sn * unclippedPivotY);
-            outTy = prevTy + s * (unclippedPivotY - sn * unclippedPivotX - c * unclippedPivotY);
-        }
-
         private static void ApplyScaledGuiRotation(Vector2 localPivot, float angleDeg)
         {
             float s = _activeGuiScale > 0.001f ? _activeGuiScale : 1.0f;
-            ComputeScaledGuiRotationParams(
+            CommandAndHqPolicy.ComputeScaledGuiRotationParams(
                 s,
                 0f,
                 0f,
@@ -2630,7 +1958,7 @@ namespace EasyRed2HumanAI
         {
             Vector2 p0 = localA;
             Vector2 p1 = localB;
-            if (!ClipSegmentToRect(ref p0, ref p1, localBounds))
+            if (!CommandAndHqPolicy.ClipSegmentToRect(ref p0.x, ref p0.y, ref p1.x, ref p1.y, localBounds.xMin, localBounds.yMin, localBounds.xMax, localBounds.yMax))
                 return;
 
             Vector2 d = p1 - p0;
@@ -2673,14 +2001,14 @@ namespace EasyRed2HumanAI
             Color haloCol = new Color(HqColHalo.r, HqColHalo.g, HqColHalo.b, HqColHalo.a * color.a);
 
             Vector2 hA0 = tip; Vector2 hA1 = wingA;
-            if (ClipSegmentToRect(ref hA0, ref hA1, localBounds))
+            if (CommandAndHqPolicy.ClipSegmentToRect(ref hA0.x, ref hA0.y, ref hA1.x, ref hA1.y, localBounds.xMin, localBounds.yMin, localBounds.xMax, localBounds.yMax))
             {
                 DrawScreenLine(hA0, hA1, width + 1.7f, haloCol);
                 DrawScreenLine(hA0, hA1, width + 0.2f, color);
             }
 
             Vector2 hB0 = tip; Vector2 hB1 = wingB;
-            if (ClipSegmentToRect(ref hB0, ref hB1, localBounds))
+            if (CommandAndHqPolicy.ClipSegmentToRect(ref hB0.x, ref hB0.y, ref hB1.x, ref hB1.y, localBounds.xMin, localBounds.yMin, localBounds.xMax, localBounds.yMax))
             {
                 DrawScreenLine(hB0, hB1, width + 1.7f, haloCol);
                 DrawScreenLine(hB0, hB1, width + 0.2f, color);
@@ -2699,7 +2027,7 @@ namespace EasyRed2HumanAI
         {
             Vector2 cp0 = localFrom;
             Vector2 cp1 = localTo;
-            if (!ClipSegmentToRect(ref cp0, ref cp1, localBounds))
+            if (!CommandAndHqPolicy.ClipSegmentToRect(ref cp0.x, ref cp0.y, ref cp1.x, ref cp1.y, localBounds.xMin, localBounds.yMin, localBounds.xMax, localBounds.yMax))
                 return;
 
             Vector2 cDelta = cp1 - cp0;
@@ -2848,7 +2176,7 @@ namespace EasyRed2HumanAI
                 float a1 = (i + 1) * step;
                 Vector2 c0 = playerLocal + new Vector2(Mathf.Cos(a0), Mathf.Sin(a0)) * radius;
                 Vector2 c1 = playerLocal + new Vector2(Mathf.Cos(a1), Mathf.Sin(a1)) * radius;
-                if (ClipSegmentToRect(ref c0, ref c1, localBounds))
+                if (CommandAndHqPolicy.ClipSegmentToRect(ref c0.x, ref c0.y, ref c1.x, ref c1.y, localBounds.xMin, localBounds.yMin, localBounds.xMax, localBounds.yMax))
                 {
                     DrawScreenLine(c0, c1, 3.4f, ringHalo);
                     DrawScreenLine(c0, c1, 1.8f, ringCore);
@@ -2938,7 +2266,7 @@ namespace EasyRed2HumanAI
 
                 Vector2 c0 = prev;
                 Vector2 c1 = pt;
-                if (ClipSegmentToRect(ref c0, ref c1, localBounds))
+                if (CommandAndHqPolicy.ClipSegmentToRect(ref c0.x, ref c0.y, ref c1.x, ref c1.y, localBounds.xMin, localBounds.yMin, localBounds.xMax, localBounds.yMax))
                 {
                     Vector2 segVec = c1 - c0;
                     float segLen = segVec.magnitude;
@@ -2954,7 +2282,7 @@ namespace EasyRed2HumanAI
                         {
                             Vector2 tp0 = c0 + segDir * d;
                             Vector2 tp1 = tp0 + nrm * tickLen;
-                            if (ClipSegmentToRect(ref tp0, ref tp1, localBounds))
+                            if (CommandAndHqPolicy.ClipSegmentToRect(ref tp0.x, ref tp0.y, ref tp1.x, ref tp1.y, localBounds.xMin, localBounds.yMin, localBounds.xMax, localBounds.yMax))
                             {
                                 DrawScreenLine(tp0, tp1, lineW + 1.1f, haloCol);
                                 DrawScreenLine(tp0, tp1, lineW * 0.85f, lineColor);
@@ -2964,47 +2292,6 @@ namespace EasyRed2HumanAI
                 }
                 prev = pt;
             }
-        }
-
-        internal enum PlayerHqMapLinkMode : byte
-        {
-            NoSignal = 0,
-            Linked = 1,
-            Relayed = 2,
-            RunnerNet = 3,
-            Spectator = 4
-        }
-
-        internal static PlayerHqMapLinkMode EvaluatePlayerHqMapLinkMode(
-            bool radioNetEnabled,
-            bool playerAlive,
-            bool runnerNetFallback,
-            bool playerIsRadiomanOrInRadioVehicle,
-            bool ownSquadHasAliveRadiomanWithin60m,
-            bool nearbyLinkedRelayWithin22m)
-        {
-            if (!playerAlive)
-                return PlayerHqMapLinkMode.Spectator;
-            if (!radioNetEnabled)
-                return PlayerHqMapLinkMode.Linked;
-            if (runnerNetFallback)
-                return PlayerHqMapLinkMode.RunnerNet;
-            if (playerIsRadiomanOrInRadioVehicle || ownSquadHasAliveRadiomanWithin60m)
-                return PlayerHqMapLinkMode.Linked;
-            if (nearbyLinkedRelayWithin22m)
-                return PlayerHqMapLinkMode.Relayed;
-            return PlayerHqMapLinkMode.NoSignal;
-        }
-
-        internal static bool ShouldIncludeSquadInHqMapSnapshot(
-            bool radioNetEnabled,
-            bool runnerNetFallback,
-            bool isPlayerSquad,
-            bool squadHasRadioOrRelay)
-        {
-            if (!radioNetEnabled || runnerNetFallback || isPlayerSquad)
-                return true;
-            return squadHasRadioOrRelay;
         }
 
         private static PlayerHqMapLinkMode ResolveLocalPlayerHqMapLinkMode(
@@ -3017,11 +2304,11 @@ namespace EasyRed2HumanAI
             bool playerAlive = lpSol != null && lpSol.Pointer != IntPtr.Zero && lpSol.IsAlive && lpSol.transform != null;
             bool radioNetEnabled = VisionConfig.EnableRadiomanIntelNet.Value;
             if (!playerAlive)
-                return EvaluatePlayerHqMapLinkMode(radioNetEnabled, false, false, false, false, false);
+                return CommandAndHqPolicy.EvaluatePlayerHqMapLinkMode(radioNetEnabled, false, false, false, false, false);
 
             bool runnerNet = !string.IsNullOrEmpty(lpFac) && IsNoRadiomanMissionFallbackActiveForFaction(lpFac);
             if (!radioNetEnabled || runnerNet)
-                return EvaluatePlayerHqMapLinkMode(radioNetEnabled, true, runnerNet, false, false, false);
+                return CommandAndHqPolicy.EvaluatePlayerHqMapLinkMode(radioNetEnabled, true, runnerNet, false, false, false);
 
             bool selfHasRadio = lpSol.IsRadioman() && !lpSol.HasSurrended();
             if (!selfHasRadio && lpSol.IsOnVehicle())
@@ -3031,7 +2318,7 @@ namespace EasyRed2HumanAI
                     selfHasRadio = true;
             }
             if (selfHasRadio)
-                return EvaluatePlayerHqMapLinkMode(radioNetEnabled, true, false, true, false, false);
+                return CommandAndHqPolicy.EvaluatePlayerHqMapLinkMode(radioNetEnabled, true, false, true, false, false);
 
             Vector3 lpPos = lpSol.transform.position;
             IntPtr lpPtr = lpSol.Pointer;
@@ -3109,50 +2396,13 @@ namespace EasyRed2HumanAI
                 }
             }
 
-            return EvaluatePlayerHqMapLinkMode(
+            return CommandAndHqPolicy.EvaluatePlayerHqMapLinkMode(
                 radioNetEnabled,
                 true,
                 false,
                 false,
                 ownSqRadiomanWithin60,
                 nearbyRelayWithin22);
-        }
-
-        internal static string FormatArtilleryStatusLine(
-            int readyGuns,
-            int totalArtilleryGuns,
-            bool anyBusy,
-            bool hasHe,
-            bool hasSmoke,
-            out Color textColor)
-        {
-            if (readyGuns <= 0)
-            {
-                textColor = new Color(1.0f, 0.45f, 0.40f, 1.0f);
-                return totalArtilleryGuns <= 0
-                    ? "Artillery: UNAVAILABLE (no friendly artillery in sector)"
-                    : "Artillery: UNAVAILABLE (no crewed gun near a live radio)";
-            }
-
-            string ammoTag;
-            if (hasHe && hasSmoke)
-                ammoTag = " | HE + Smoke";
-            else if (hasHe)
-                ammoTag = " | HE";
-            else if (hasSmoke)
-                ammoTag = " | Smoke";
-            else
-                ammoTag = string.Empty;
-
-            if (anyBusy)
-            {
-                textColor = new Color(1.0f, 0.78f, 0.30f, 1.0f);
-                return $"Artillery: BUSY (fire mission active | {readyGuns} crewed{ammoTag})";
-            }
-
-            textColor = new Color(0.45f, 0.96f, 0.56f, 1.0f);
-            string unitWord = readyGuns == 1 ? "battery" : "batteries";
-            return $"Artillery: READY ({readyGuns} {unitWord} on radio{ammoTag})";
         }
 
         private static string GetCachedArtilleryStatus(int sideIdx, out Color statusColor)
@@ -3255,13 +2505,17 @@ namespace EasyRed2HumanAI
             }
             catch { }
 
-            _artyCacheLine = FormatArtilleryStatusLine(
+            _artyCacheLine = CommandAndHqPolicy.FormatArtilleryStatusLine(
                 _artyCacheReadyGuns,
                 _artyCacheTotalGuns,
                 _artyCacheBusy,
                 _artyCacheHasHe,
                 _artyCacheHasSmoke,
-                out _artyCacheColor);
+                out float artyR,
+                out float artyG,
+                out float artyB,
+                out float artyA);
+            _artyCacheColor = new Color(artyR, artyG, artyB, artyA);
             statusColor = _artyCacheColor;
             return _artyCacheLine;
         }
@@ -3382,7 +2636,7 @@ namespace EasyRed2HumanAI
                     GUI.color = new Color(0.03f, 0.05f, 0.07f, 0.92f);
                     GUI.Box(rmRect, "");
                     GUI.color = new Color(0.98f, 0.88f, 0.42f, 1.0f);
-                    GUI.Label(new Rect(rmRect.x + 10f, rmRect.y + 5f, rmW - 20f, 20f), "RADIO COORDINATES — FRIENDLY ARTILLERY STATUS");
+                    GUI.Label(new Rect(rmRect.x + 10f, rmRect.y + 5f, rmW - 20f, 20f), "RADIO COORDINATES â€” FRIENDLY ARTILLERY STATUS");
                     GUI.color = rmArtyCol;
                     GUI.Label(new Rect(rmRect.x + 10f, rmRect.y + 25f, rmW - 20f, 20f), rmArtyLine);
                     GUI.color = Color.white;
@@ -3414,7 +2668,7 @@ namespace EasyRed2HumanAI
                     GUI.color = new Color(0.05f, 0.05f, 0.06f, 0.92f);
                     GUI.Box(noSigRect, "");
                     GUI.color = new Color(1.0f, 0.45f, 0.40f, 1.0f);
-                    GUI.Label(new Rect(noSigRect.x + 10f, noSigRect.y + 7f, noSigW - 20f, 22f), "HQ RADIO NET: NO SIGNAL — Radioman down / out of range");
+                    GUI.Label(new Rect(noSigRect.x + 10f, noSigRect.y + 7f, noSigW - 20f, 22f), "HQ RADIO NET: NO SIGNAL â€” Radioman down / out of range");
                     GUI.color = Color.white;
                     return;
                 }
@@ -3437,7 +2691,7 @@ namespace EasyRed2HumanAI
 
                 if (uNow >= _hqCardLastBuildTime + 0.5f ||
                     _hqCardLastSide != sideIdx ||
-                    _hqCardLastLever != snap.ActiveLever ||
+                    _hqCardLastLever != (EmergentEngine.Tier3NetLever)snap.ActiveLeverCode ||
                     _hqCardLastSquadCount != snap.SquadCount ||
                     _hqCardLastSpectator != isSpectator ||
                     _hqCardLastZoomedIn != isZoomedIn ||
@@ -3451,7 +2705,7 @@ namespace EasyRed2HumanAI
                 {
                     _hqCardLastBuildTime = uNow;
                     _hqCardLastSide = sideIdx;
-                    _hqCardLastLever = snap.ActiveLever;
+                    _hqCardLastLever = (EmergentEngine.Tier3NetLever)snap.ActiveLeverCode;
                     _hqCardLastSquadCount = snap.SquadCount;
                     _hqCardLastSpectator = isSpectator;
                     _hqCardLastZoomedIn = isZoomedIn;
@@ -3473,8 +2727,8 @@ namespace EasyRed2HumanAI
                         signalTag = $"LINKED ({callsign})";
                     string viewTag = isZoomedIn ? "SQUAD VIEW" : "CMD VIEW (Zoom in)";
                     string defTag = snap.HasDefLine ? (snap.DefBreached ? " | BREACH REPLAN" : " | DEF LINE") : string.Empty;
-                    _hqCardCache[0] = $"HQ RADIO NET  •  {signalTag}  •  {GetHqAtmosphereShortName(theater.Atmosphere)}";
-                    _hqCardCache[1] = $"Tier-3 Directive: {DescribeTier3LeverForRadio(snap.ActiveLever)}";
+                    _hqCardCache[0] = $"HQ RADIO NET  â€¢  {signalTag}  â€¢  {GetHqAtmosphereShortName(theater.Atmosphere)}";
+                    _hqCardCache[1] = $"Tier-3 Directive: {DescribeTier3LeverForRadio((EmergentEngine.Tier3NetLever)snap.ActiveLeverCode)}";
                     _hqCardCache[2] = $"{viewTag} ({snap.SquadCount}) | Push/Anvil/Flank/Garr/Bldg | Hatch=Hazard ?=Sound !=Pin{defTag}";
                     _hqCardCache[3] = artyStatusLine;
                     _hqCardArtyColor = artyStatusCol;
@@ -3578,16 +2832,16 @@ namespace EasyRed2HumanAI
                     float fx0 = snap.FrontX0, fz0 = snap.FrontZ0, fx1 = snap.FrontX1, fz1 = snap.FrontZ1, fdx = snap.FrontDirX, fdz = snap.FrontDirZ;
                     if (!hasFront && isSpectator && _hqNetSide0.HasData && _hqNetSide1.HasData && _hqNetSide0.SquadCount > 0 && _hqNetSide1.SquadCount > 0)
                     {
-                        int n0 = Math.Min(_hqNetSide0.SquadCount, _hqScratchFriendlyPos.Length);
+                        int n0 = Math.Min(_hqNetSide0.SquadCount, _hqScratchFriendlyXZ.Length);
                         for (int i = 0; i < n0; i++)
-                            _hqScratchFriendlyPos[i] = new Vector3(_hqNetSide0.Squads[i].X, 0f, _hqNetSide0.Squads[i].Z);
-                        int n1 = Math.Min(_hqNetSide1.SquadCount, _hqScratchEnemyPos.Length);
+                            _hqScratchFriendlyXZ[i] = new PointXZ(_hqNetSide0.Squads[i].X, _hqNetSide0.Squads[i].Z);
+                        int n1 = Math.Min(_hqNetSide1.SquadCount, _hqScratchEnemyXZ.Length);
                         for (int i = 0; i < n1; i++)
-                            _hqScratchEnemyPos[i] = new Vector3(_hqNetSide1.Squads[i].X, 0f, _hqNetSide1.Squads[i].Z);
+                            _hqScratchEnemyXZ[i] = new PointXZ(_hqNetSide1.Squads[i].X, _hqNetSide1.Squads[i].Z);
                         if (sideIdx != 0)
-                            hasFront = TryComputeFrontLineSeam(_hqScratchEnemyPos, n1, _hqScratchFriendlyPos, n0, out fx0, out fz0, out fx1, out fz1, out fdx, out fdz);
+                            hasFront = CommandAndHqPolicy.TryComputeFrontLineSeam(_hqScratchEnemyXZ, n1, _hqScratchFriendlyXZ, n0, out fx0, out fz0, out fx1, out fz1, out fdx, out fdz);
                         else
-                            hasFront = TryComputeFrontLineSeam(_hqScratchFriendlyPos, n0, _hqScratchEnemyPos, n1, out fx0, out fz0, out fx1, out fz1, out fdx, out fdz);
+                            hasFront = CommandAndHqPolicy.TryComputeFrontLineSeam(_hqScratchFriendlyXZ, n0, _hqScratchEnemyXZ, n1, out fx0, out fz0, out fx1, out fz1, out fdx, out fdz);
                     }
                     if (hasFront)
                     {
@@ -3683,7 +2937,7 @@ namespace EasyRed2HumanAI
 
                     if (!isZoomedIn)
                     {
-                        int clusterCount = BuildMacroCommanderClusters(snap.Squads, snap.SquadCount, _hqMacroClusters);
+                        int clusterCount = CommandAndHqPolicy.BuildMacroCommanderClusters(snap.Squads, snap.SquadCount, _hqMacroClusters);
                         for (int i = 0; i < clusterCount; i++)
                         {
                             ref readonly HqMacroCluster mc = ref _hqMacroClusters[i];

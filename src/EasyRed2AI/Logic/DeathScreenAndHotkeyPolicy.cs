@@ -75,5 +75,29 @@ namespace EasyRed2HumanAI.Logic
         {
             return savedRevision < currentRevision;
         }
+
+        /// <summary>
+        /// Suppresses Lights-Out Death Effect Hide() during transient null SetPlayer calls while still dead/bleeding.
+        /// </summary>
+        public static bool ShouldSuppressLightsOutHideOnSetPlayer(
+            bool hasLivingTargetUnit,
+            bool respawnPanelEnabled,
+            bool isSelectingSquad)
+            => !hasLivingTargetUnit && !respawnPanelEnabled && !isSelectingSquad;
+
+        /// <summary>
+        /// Releases instant-alpha DeathPanel hold once Lights-Out finishes or a respawn/squad transition is active.
+        /// </summary>
+        public static bool ShouldDismissDeathPanelForLightsOutEnd(
+            bool sawLightsOut,
+            bool lightsOutActive,
+            float elapsed,
+            bool respawnPanelEnabled,
+            bool isSelectingSquad,
+            bool hasNewLivingPlayer)
+        {
+            return sawLightsOut && !lightsOutActive &&
+                   (respawnPanelEnabled || isSelectingSquad || hasNewLivingPlayer || elapsed >= 2.8f);
+        }
     }
 }

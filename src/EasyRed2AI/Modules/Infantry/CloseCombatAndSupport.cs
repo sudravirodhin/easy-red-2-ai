@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using EasyRed2HumanAI.Logic;
 using HarmonyLib;
 using Il2CppInterop.Runtime.InteropTypes;
 using UnityEngine;
@@ -14,47 +15,6 @@ namespace EasyRed2HumanAI
         // =====================================================================
         // Point-Blank Bayonet, Melee & Butt-Stroke CQB Combat
         // =====================================================================
-        internal enum SituationalBayonetAction : byte
-        {
-            None = 0,
-            Mount = 1,
-            Stow = 2
-        }
-
-        internal static SituationalBayonetAction EvaluateSituationalBayonetState(
-            bool isCharging,
-            bool hasTarget,
-            float enemyDist,
-            bool underCloseFire,
-            bool isDryPrimary,
-            bool inMelee,
-            bool isMountedNow,
-            float now,
-            float holdUntil)
-        {
-            // Situational bayonet doctrine (vros): fix bayonets only on active charge orders,
-            // close-quarters / melee threats, or emergency dry-gun self-defense; stow once calm.
-            bool shouldFixNow =
-                isCharging ||
-                inMelee ||
-                (hasTarget && enemyDist > 0.01f && enemyDist <= 12.0f) ||
-                underCloseFire ||
-                (isDryPrimary && hasTarget && enemyDist > 0.01f && enemyDist <= 20.0f);
-
-            if (shouldFixNow)
-                return SituationalBayonetAction.Mount;
-
-            if (!isMountedNow)
-                return SituationalBayonetAction.None;
-
-            bool calmEnoughToStow =
-                now >= holdUntil &&
-                (!hasTarget || enemyDist >= 26.0f) &&
-                !underCloseFire;
-
-            return calmEnoughToStow ? SituationalBayonetAction.Stow : SituationalBayonetAction.None;
-        }
-
         private static bool HasMountedBayonet(GenericGun heldGun)
         {
             if (heldGun == null || heldGun.Pointer == IntPtr.Zero)
@@ -647,6 +607,38 @@ namespace EasyRed2HumanAI
             return true;
         }
 
+        internal static CloseAmbushSuppressionResponse GetCloseAmbushSuppressionResponse(Soldier soldier, float distMeters)
+        {
+            if (soldier == null || soldier.Pointer == IntPtr.Zero || distMeters <= 0f || distMeters > 8.0f)
+                return CloseAmbushSuppressionResponse.None;
+
+            GenericGun gun = soldier.GetHeldGun();
+            if (!AiCore.IsUnityAlive(gun))
+                return CloseAmbushSuppressionResponse.None;
+
+            bool isSmg = gun.automaticFire && !soldier.hasMg && !soldier.IsGunner();
+            bool emptyOrReload = AiCore.IsHeldGunEmptyOrReloading(soldier, gun);
+            return CoverAndStancePolicy.EvaluateCloseAmbushSuppressionExemption(
+                distMeters,
+                isSmg,
+                AiCore.UsingBipodFast(soldier),
+                emptyOrReload);
+        }
+
+        internal static bool ShouldDeferBandageForShortCoverHop(Soldier soldier, AiCore.SoldierFastHandles h, float now)
+        {
+            if (soldier == null || h == null || !AiCore.IsUnityAlive(h.Tr) || AiCore.IsOnCoverFast(h))
+                return false;
+
+            AiCore.ResolveTargetDestination(h);
+            bool hasCovDest = (h.DestKind == AiCore.CachedDestKind.CombatCover || h.DestKind == AiCore.CachedDestKind.DestinationWithoutCover) &&
+                              !ReferenceEquals(h.CachedDest, null) &&
+                              h.CachedDest.Pointer != IntPtr.Zero;
+            float destDist = hasCovDest ? AiCore.VecDist(h.Tr.position, h.CachedDest.GetCoverPosition()) : 999f;
+            bool critBleed = soldier.isBleeding && h.Combat.BleedingSince > 0f && (now - h.Combat.BleedingSince) >= 7.0f;
+            return CoverAndStancePolicy.ShouldFinishShortCoverHopBeforeBandageOrReload(false, hasCovDest, destDist, critBleed);
+        }
+
         private static void CountBandageBlocked(IntPtr ptr, float now)
         {
             if (AiCore.TryGetSoldierHandles(ptr, out var h) && now >= h.Combat.NextBandageBlockCountTime)
@@ -685,6 +677,13 @@ namespace EasyRed2HumanAI
                             return false;
                         }
 
+                        if (ShouldDeferBandageForShortCoverHop(soldier, h, now))
+                        {
+                            CountBandageBlocked(h.Ptr, now);
+                            BotActionTrace.RecordEvent(soldier, BotTraceEventKind.BandageBlocked, "short_cover_hop", __instance.distFromTarget);
+                            return false;
+                        }
+
                         BotActionTrace.RecordEvent(
                             soldier,
                             BotTraceEventKind.BandageStart,
@@ -699,6 +698,13 @@ namespace EasyRed2HumanAI
                     {
                         CountBandageBlocked(h.Ptr, now);
                         BotActionTrace.RecordEvent(soldier, BotTraceEventKind.BandageBlocked, blockReason, __instance.distFromTarget, gfDist);
+                        return false;
+                    }
+
+                    if (ShouldDeferBandageForShortCoverHop(soldier, h, now))
+                    {
+                        CountBandageBlocked(h.Ptr, now);
+                        BotActionTrace.RecordEvent(soldier, BotTraceEventKind.BandageBlocked, "short_cover_hop", __instance.distFromTarget, gfDist);
                         return false;
                     }
 
@@ -838,8 +844,19 @@ namespace EasyRed2HumanAI
                     return false;
 
                 Soldier cachedEnemy = meleeEvalH.Combat.CachedMeleeEnemy;
-                if (!AiCore.IsUnityAlive(cachedEnemy) || !AiCore.IsAliveFast(cachedEnemy) || cachedEnemy.HasSurrended())
+                AiCore.SoldierFastHandles cachedEnemyH = AiCore.IsUnityAlive(cachedEnemy) ? AiCore.GetOrCreateSoldierHandles(cachedEnemy) : null;
+                if (!AiCore.IsUnityAlive(cachedEnemy) ||
+                    !AiCore.IsAliveFast(cachedEnemy) ||
+                    CombatAndSupportPolicy.ShouldCancelAttackOnSurrenderingEnemy(
+                        cachedEnemy.HasSurrended(),
+                        AiCore.FastTime,
+                        cachedEnemyH != null ? cachedEnemyH.SurrenderedSinceTime : 0f,
+                        0.35f))
+                {
+                    if (ai.knifeCharge)
+                        ai.knifeCharge = false;
                     return false;
+                }
 
                 enemySoldier = cachedEnemy;
                 lungeRange = meleeEvalH.Combat.CachedMeleeLungeRange;
@@ -871,6 +888,16 @@ namespace EasyRed2HumanAI
                 return false;
 
             float now = AiCore.FastTime;
+            if (CombatAndSupportPolicy.ShouldCancelAttackOnSurrenderingEnemy(
+                    enemySoldier.HasSurrended(),
+                    now,
+                    enemyH != null ? enemyH.SurrenderedSinceTime : 0f,
+                    0.35f))
+            {
+                if (ai.knifeCharge)
+                    ai.knifeCharge = false;
+                return false;
+            }
             bool hasBayonet = soldier.HasBayonetReady;
             bool holdsMelee = soldier.HoldsMeleeWeapon;
             bool isChargingOrder = soldier.IsCharging();
@@ -1205,6 +1232,19 @@ namespace EasyRed2HumanAI
                         TryResolvePointBlankTargetSoldier(s.aiController, out Soldier target, out isEmpGunner) &&
                         target != null)
                     {
+                        AiCore.SoldierFastHandles tgtH = AiCore.GetOrCreateSoldierHandles(target);
+                        if (CombatAndSupportPolicy.ShouldCancelAttackOnSurrenderingEnemy(
+                                target.HasSurrended(),
+                                AiCore.FastTime,
+                                tgtH != null ? tgtH.SurrenderedSinceTime : 0f,
+                                0.35f))
+                        {
+                            s.aiController.knifeCharge = false;
+                            s.aiController.visibleTarget = null;
+                            _propDist.SetValue(__instance, 0f);
+                            return;
+                        }
+
                         Vector3 toTarget = target.transform.position - s.transform.position;
                         toTarget.y = 0f;
                         if (toTarget.sqrMagnitude > 0.01f &&
@@ -1335,8 +1375,13 @@ namespace EasyRed2HumanAI
                                    isCompletelyOutOfAmmo ||
                                    (heldGun.GetCurrentAmmoCount() <= 0 && soldier.MustReload());
 
-            // Fanatic doctrines (Japan, Gurkha, Finland) never surrender unless critically wounded/bleeding under extreme suppression
-            if (isFanaticDoctrine && !isBleeding)
+            // Fanatic doctrines (Japan, Gurkha, Finland) never surrender unless critically wounded/bleeding under extreme suppression.
+            // Pre-1945 non-bleeding Japan with AllowGyokusaiDesperation may still evaluate the close-range last-stand bayonet swap.
+            bool canJapanLastStandSwapOnly = !isBleeding &&
+                                             doc.NationSpecial == NationSpecialKind.JapanLastStandBanzai &&
+                                             doc.AllowGyokusaiDesperation &&
+                                             suppression >= 74f;
+            if (isFanaticDoctrine && !isBleeding && !canJapanLastStandSwapOnly)
             {
                 return false;
             }
@@ -1344,7 +1389,7 @@ namespace EasyRed2HumanAI
             bool isGreenRookie = !isSkittish && vet01 < 0.20f;
             bool isDryRegular = !isSkittish && !isGreenRookie && isCompletelyOutOfAmmo && vet01 < 0.45f;
             bool isEncircledRegular = !isSkittish && !isGreenRookie && !isDryRegular && vet01 < 0.60f && !isFanaticDoctrine;
-            if (!isSkittish && !isGreenRookie && !isDryRegular && !isEncircledRegular)
+            if (!isSkittish && !isGreenRookie && !isDryRegular && !isEncircledRegular && !canJapanLastStandSwapOnly)
             {
                 return false;
             }
@@ -1374,19 +1419,24 @@ namespace EasyRed2HumanAI
             }
 
             reqSupp += doc.SurrenderSuppDelta;
-            if (isCompletelyOutOfAmmo)
-            {
-                AiCore.BattleTheaterSnapshot surTheater = AiCore.GetBattleTheaterSnapshot();
-                if (surTheater.Atmosphere == AiCore.BattleAtmosphereArchetype.KesselEncircledPocket &&
-                    !string.IsNullOrEmpty(surTheater.DefendersFactionId) &&
-                    AiCore.AreSameSideFactions(soldier.faction, surTheater.DefendersFactionId))
-                {
-                    reqSupp -= 10f;
-                }
-            }
-            reqSupp = Mathf.Clamp(reqSupp, 42f, 98f);
+            string myFaction = AiCore.GetCachedFaction(soldier);
+            AiCore.BattleTheaterSnapshot surTheater = AiCore.GetBattleTheaterSnapshot();
+            bool isKesselDefender = surTheater.Atmosphere == BattleAtmosphereArchetype.KesselEncircledPocket &&
+                                    !string.IsNullOrEmpty(surTheater.DefendersFactionId) &&
+                                    AiCore.AreSameSideFactions(myFaction, surTheater.DefendersFactionId);
+            string theaterOppFaction = string.Empty;
+            if (!string.IsNullOrEmpty(surTheater.DefendersFactionId) && AiCore.AreSameSideFactions(myFaction, surTheater.DefendersFactionId))
+                theaterOppFaction = surTheater.InvadersFactionId ?? string.Empty;
+            else if (!string.IsNullOrEmpty(surTheater.InvadersFactionId) && AiCore.AreSameSideFactions(myFaction, surTheater.InvadersFactionId))
+                theaterOppFaction = surTheater.DefendersFactionId ?? string.Empty;
 
-            if (suppression < reqSupp)
+            if (isCompletelyOutOfAmmo && isKesselDefender)
+            {
+                reqSupp -= 10f;
+            }
+            float baseReqSupp = Mathf.Clamp(reqSupp, 42f, 98f);
+
+            if (!canJapanLastStandSwapOnly && suppression < baseReqSupp)
             {
                 return false;
             }
@@ -1394,7 +1444,7 @@ namespace EasyRed2HumanAI
             AiCore.SoldierFastHandles surH = AiCore.GetOrCreateSoldierHandles(soldier);
             IntPtr ptr = soldier.Pointer;
             float now = Time.time;
-            if (surH == null || now < surH.Combat.NextSurrenderCheckTime)
+            if (surH == null || now < surH.Combat.NextSurrenderCheckTime || now < surH.SectorOverrunLastStandUntil)
             {
                 return false;
             }
@@ -1408,11 +1458,11 @@ namespace EasyRed2HumanAI
             }
 
             Vector3 myPos = soldier.transform.position;
-            string myFaction = soldier.faction;
             int enemyCloseCount = 0;
             int friendlyCloseCount = 0;
             float closestEnemyDistSq = 9999f;
             Vector3 closestEnemyPos = myPos;
+            string closestEnemyFaction = null;
             var squads = AiCore.WorldSquads;
             var soldiers = AiCore.WorldSoldiers;
 
@@ -1430,7 +1480,7 @@ namespace EasyRed2HumanAI
                         continue;
 
                     float dSq = (uSnap.Pos - myPos).sqrMagnitude;
-                    if (uSnap.Faction == myFaction)
+                    if (AiCore.AreSameSideFactions(myFaction, uSnap.Faction))
                     {
                         if (dSq <= 22f * 22f)
                         {
@@ -1455,13 +1505,18 @@ namespace EasyRed2HumanAI
                                 return false;
                         }
                     }
-                    else if (dSq <= 18f * 18f && Mathf.Abs(uSnap.Pos.y - myPos.y) <= 6.5f)
+                    else if (!uSnap.IsInjured &&
+                             !string.IsNullOrEmpty(uSnap.Faction) &&
+                             AiCore.AreEnemyFactions(myFaction, uSnap.Faction) &&
+                             dSq <= 18f * 18f &&
+                             Mathf.Abs(uSnap.Pos.y - myPos.y) <= 6.5f)
                     {
                         enemyCloseCount++;
                         if (dSq < closestEnemyDistSq)
                         {
                             closestEnemyDistSq = dSq;
                             closestEnemyPos = uSnap.Pos;
+                            closestEnemyFaction = uSnap.Faction;
                         }
                     }
                 }
@@ -1471,18 +1526,20 @@ namespace EasyRed2HumanAI
             if (player != null && player.IsAlive && player.Pointer != ptr && !player.HasSurrended() && player.transform != null)
             {
                 float pDistSq = (player.transform.position - myPos).sqrMagnitude;
-                if (AiCore.AreSameSideFactions(myFaction, player.faction))
+                string playerFaction = AiCore.GetCachedFaction(player);
+                if (AiCore.AreSameSideFactions(myFaction, playerFaction))
                 {
                     if (pDistSq <= 18f * 18f)
                         return false;
                 }
-                else if (pDistSq <= 18f * 18f)
+                else if (pDistSq <= 18f * 18f && AiCore.AreEnemyFactions(myFaction, playerFaction))
                 {
                     enemyCloseCount++;
                     if (pDistSq < closestEnemyDistSq)
                     {
                         closestEnemyDistSq = pDistSq;
                         closestEnemyPos = player.transform.position;
+                        closestEnemyFaction = playerFaction;
                     }
                 }
             }
@@ -1517,12 +1574,36 @@ namespace EasyRed2HumanAI
                 SoldierAI banzaiAi = soldier.aiController;
                 if (banzaiAi != null)
                 {
+                    banzaiAi.moveDirectlyToward_end = 0f;
                     banzaiAi.knifeCharge = soldier.HoldsMeleeWeapon || soldier.HasBayonetReady;
                     banzaiAi.moveLookingTarget = true;
                     AiCore.SetBotMoveOverride(surH, AiCore.BotMoveOverrideKind.GoapAction, closestEnemyPos, now + 4.0f);
                     SetBotPose(banzaiAi, soldier, SoldierPose.Idle, true);
                     soldier.SetAlertedFor(5.0f);
                     return true;
+                }
+            }
+
+            if (canJapanLastStandSwapOnly)
+            {
+                return false;
+            }
+
+            if (VisionConfig.EnableFactionNetDoctrines.Value)
+            {
+                string oppFaction = !string.IsNullOrEmpty(closestEnemyFaction) ? closestEnemyFaction : theaterOppFaction;
+                float matchupReqSupp = Mathf.Clamp(
+                    reqSupp + SurrenderPolicy.ComputeMatchupSurrenderSuppDelta(
+                        myFaction,
+                        oppFaction,
+                        isBleeding,
+                        isCompletelyOutOfAmmo,
+                        isKesselDefender),
+                    42f,
+                    98f);
+                if (suppression < matchupReqSupp)
+                {
+                    return false;
                 }
             }
 
@@ -1536,13 +1617,20 @@ namespace EasyRed2HumanAI
                 return true;
             }
 
+            float detRoll01 = (AiCore.GetDeterministicHash(ptr, 731) & 0xFFFF) / 65535.0f;
+            if (VisionConfig.EnableFactionNetDoctrines.Value &&
+                !SurrenderPolicy.ShouldAllowDynamicJapanSurrender(myFaction, isBleeding, isCompletelyOutOfAmmo, detRoll01))
+            {
+                return false;
+            }
+
             if (!AiCore.TryConsumeBotRpcBudget(0.60f))
             {
                 return false;
             }
 
             soldier.SetGunTriggerPressed(false);
-            soldier.SurrenderSynched();
+            InvokeInternalBypassSurrender(soldier);
             ShellShockSurrendersCount++;
 
             if (VisionConfig.DebugLogging.Value)
@@ -1550,7 +1638,7 @@ namespace EasyRed2HumanAI
                 string reason = isEncircledRegular
                     ? "Encircled Regular"
                     : (isSkittish ? "Skittish/Shell-Shocked" : "Green Rookie Overrun");
-                AiCore.LogDebug("Surrender", $"{soldier.faction} soldier surrendered ({reason}, supp={suppression:F0}, enemiesWithin18m={enemyCloseCount}).");
+                AiCore.LogDebug("Surrender", $"{myFaction} soldier surrendered ({reason}, supp={suppression:F0}, enemiesWithin18m={enemyCloseCount}).");
             }
 
             return true;
@@ -1758,6 +1846,288 @@ namespace EasyRed2HumanAI
             ClearAllFriendlyTargetLocksOnSoldier(s);
         }
 
+        private static bool _inMatchEndWinSurrender;
+        private static bool _inInternalSurrenderCall;
+
+        internal static void ResetSurrenderPolicyFlags()
+        {
+            _inMatchEndWinSurrender = false;
+            _inInternalSurrenderCall = false;
+            SectorLastStandsTriggeredCount = 0;
+        }
+
+        internal static void SetMatchEndWinSurrenderActive(bool active)
+        {
+            _inMatchEndWinSurrender = active;
+        }
+
+        internal static void InvokeInternalBypassSurrender(Soldier soldier)
+        {
+            if (soldier == null || soldier.Pointer == IntPtr.Zero)
+                return;
+
+            _inInternalSurrenderCall = true;
+            try
+            {
+                soldier.SurrenderSynched();
+            }
+            finally
+            {
+                _inInternalSurrenderCall = false;
+            }
+        }
+
+        private static bool TryFindNearestEnemyForSurrenderCheck(
+            Soldier soldier,
+            Vector3 myPos,
+            string myFaction,
+            float maxRangeMeters,
+            out float nearestDist,
+            out Vector3 nearestPos,
+            out string nearestFaction)
+        {
+            nearestDist = -1f;
+            nearestPos = myPos;
+            nearestFaction = null;
+            if (string.IsNullOrEmpty(myFaction))
+                return false;
+
+            float maxRangeSq = maxRangeMeters * maxRangeMeters;
+            float bestDistSq = float.MaxValue;
+            IntPtr selfPtr = soldier.Pointer;
+
+            AiCore.EnsureWorldSnapshot();
+            int sCount = AiCore.WorldSoldierCount;
+            var soldiers = AiCore.WorldSoldiers;
+            for (int i = 0; i < sCount; i++)
+            {
+                ref AiCore.SoldierSnapshot snap = ref soldiers[i];
+                if (snap.Ptr == IntPtr.Zero ||
+                    snap.Ptr == selfPtr ||
+                    snap.IsInjured ||
+                    snap.HasSurrendered ||
+                    string.IsNullOrEmpty(snap.Faction) ||
+                    !AiCore.AreEnemyFactions(myFaction, snap.Faction))
+                {
+                    continue;
+                }
+
+                Vector3 ePos = (snap.Handles != null && snap.Handles.Tr != null) ? snap.Handles.Tr.position : snap.Pos;
+                float dSq = (ePos - myPos).sqrMagnitude;
+                if (dSq <= maxRangeSq && dSq < bestDistSq)
+                {
+                    bestDistSq = dSq;
+                    nearestPos = ePos;
+                    nearestFaction = snap.Faction;
+                }
+            }
+
+            Soldier player = Soldier.CurrentControlledSoldierOrNull();
+            if (player != null &&
+                player.Pointer != IntPtr.Zero &&
+                player.Pointer != selfPtr &&
+                player.IsAlive &&
+                !player.IsInjured &&
+                !player.HasSurrended() &&
+                player.transform != null)
+            {
+                string playerFaction = AiCore.GetCachedFaction(player);
+                if (!string.IsNullOrEmpty(playerFaction) && AiCore.AreEnemyFactions(myFaction, playerFaction))
+                {
+                    Vector3 pPos = player.transform.position;
+                    float pSq = (pPos - myPos).sqrMagnitude;
+                    if (pSq <= maxRangeSq && pSq < bestDistSq)
+                    {
+                        bestDistSq = pSq;
+                        nearestPos = pPos;
+                        nearestFaction = playerFaction;
+                    }
+                }
+            }
+
+            if (bestDistSq < float.MaxValue)
+            {
+                nearestDist = Mathf.Sqrt(bestDistSq);
+                return true;
+            }
+            return false;
+        }
+
+        private static bool TryHandleSectorOverrunLastStand(Soldier soldier, AiCore.SoldierFastHandles h, float now)
+        {
+            if (h == null || h.SectorOverrunLastStandUsed)
+                return false;
+
+            Transform tr = (h.Tr != null) ? h.Tr : soldier.transform;
+            if (tr == null)
+                return false;
+
+            Vector3 myPos = tr.position;
+            string myFaction = AiCore.GetCachedFaction(h, now);
+            if (string.IsNullOrEmpty(myFaction))
+                return false;
+
+            if (!TryFindNearestEnemyForSurrenderCheck(
+                    soldier,
+                    myPos,
+                    myFaction,
+                    SurrenderPolicy.MaxLastStandEnemyRangeMeters,
+                    out float nearestEnemyDist,
+                    out Vector3 nearestEnemyPos,
+                    out string nearestEnemyFaction))
+            {
+                return false;
+            }
+
+            AiCore.BattleTheaterSnapshot theater = AiCore.GetBattleTheaterSnapshot();
+            bool isKesselDefender = theater.Atmosphere == BattleAtmosphereArchetype.KesselEncircledPocket &&
+                                    !string.IsNullOrEmpty(theater.DefendersFactionId) &&
+                                    AiCore.AreSameSideFactions(myFaction, theater.DefendersFactionId);
+            if (string.IsNullOrEmpty(nearestEnemyFaction))
+            {
+                if (!string.IsNullOrEmpty(theater.DefendersFactionId) && AiCore.AreSameSideFactions(myFaction, theater.DefendersFactionId))
+                    nearestEnemyFaction = theater.InvadersFactionId ?? string.Empty;
+                else if (!string.IsNullOrEmpty(theater.InvadersFactionId) && AiCore.AreSameSideFactions(myFaction, theater.InvadersFactionId))
+                    nearestEnemyFaction = theater.DefendersFactionId ?? string.Empty;
+            }
+
+            GenericGun heldGun = soldier.GetHeldGun();
+            bool isCompletelyOutOfAmmo = heldGun == null ||
+                                         (heldGun.GetCurrentAmmoCount() <= 0 && soldier.IsOutOfAmmosFor(heldGun));
+            bool isBleeding = soldier.isBleeding || soldier.GetBleedValue() > 0.01f;
+            bool hasMeleeOrWeapon = (heldGun != null && !isCompletelyOutOfAmmo) ||
+                                    soldier.HoldsMeleeWeapon ||
+                                    soldier.HasBayonetReady;
+            bool isSquadLeader = soldier.IsSquadLeader();
+            float vet01 = GetVeterancy01(soldier);
+            FactionCommandProfile doc = GetFactionCommandProfile(myFaction);
+            float deterministicRoll01 = (AiCore.GetDeterministicHash(soldier.Pointer, 733) & 0xFFFF) / 65535.0f;
+
+            SectorOverrunSurrenderDecision decision = SurrenderPolicy.EvaluateSectorOverrunSurrender(
+                myFaction,
+                nearestEnemyFaction,
+                isBleeding,
+                isCompletelyOutOfAmmo,
+                hasMeleeOrWeapon,
+                isSquadLeader,
+                vet01,
+                doc.AllowGyokusaiDesperation,
+                isKesselDefender,
+                nearestEnemyDist,
+                deterministicRoll01,
+                h.SectorOverrunLastStandUsed);
+
+            if (decision == SectorOverrunSurrenderDecision.AllowSurrender)
+                return false;
+
+            bool isCharge = decision == SectorOverrunSurrenderDecision.LastStandCountercharge;
+            h.SectorOverrunLastStandUsed = true;
+            h.SectorOverrunLastStandUntil = now + SurrenderPolicy.DefaultLastStandDurationSeconds;
+            h.SectorOverrunLastStandTargetPos = nearestEnemyPos;
+            h.SectorOverrunLastStandCharge = isCharge;
+
+            SoldierAI ai = h.Ai != null ? h.Ai : soldier.aiController;
+            if (ai != null)
+            {
+                ai.moveDirectlyToward_end = 0f;
+                ai.moveLookingTarget = true;
+                if (isCharge)
+                {
+                    ai.knifeCharge = soldier.HoldsMeleeWeapon || soldier.HasBayonetReady;
+                    AiCore.SetBotMoveOverride(h, AiCore.BotMoveOverrideKind.GoapAction, nearestEnemyPos, now + 8.0f);
+                    SetBotPose(ai, soldier, SoldierPose.Idle, true);
+                    TrySayTacticalVoice(soldier, soldier.joinedSquad, VoiceManager.VoiceClip.imCharging, 0.25f);
+                }
+                else
+                {
+                    ai.knifeCharge = false;
+                    if (!AiCore.IsOnCoverFast(h) && nearestEnemyDist > 22.0f)
+                    {
+                        AiCore.SetBotMoveOverride(h, AiCore.BotMoveOverrideKind.GoapAction, nearestEnemyPos, now + 6.0f);
+                    }
+                }
+            }
+            soldier.SetAlertedFor(10.0f);
+
+            SectorLastStandsTriggeredCount++;
+            float prob = SurrenderPolicy.ComputeSectorOverrunSurrenderProbability(
+                myFaction,
+                nearestEnemyFaction,
+                isBleeding,
+                isCompletelyOutOfAmmo,
+                isSquadLeader,
+                vet01,
+                isKesselDefender);
+            BotActionTrace.RecordEvent(
+                soldier,
+                BotTraceEventKind.Surrender,
+                isCharge ? "last_stand_charge" : "last_stand_hold",
+                nearestEnemyDist,
+                prob);
+
+            if (VisionConfig.DebugLogging.Value)
+            {
+                AiCore.LogDebug(
+                    "Surrender",
+                    $"{myFaction} defender refused sector surrender vs {nearestEnemyFaction} ({decision}, dist={nearestEnemyDist:F1}m, p={prob:F2}).");
+            }
+
+            return true;
+        }
+
+        internal static bool TryTickSectorOverrunLastStandExpiry(
+            SoldierAI ai,
+            Soldier soldier,
+            AiCore.SoldierFastHandles h,
+            float now)
+        {
+            if (h == null || h.SectorOverrunLastStandUntil <= 0f)
+                return false;
+
+            if (ai == null || soldier == null || !soldier.IsAlive || soldier.IsDead || soldier.HasSurrended())
+            {
+                h.SectorOverrunLastStandUntil = 0f;
+                return false;
+            }
+
+            if (now < h.SectorOverrunLastStandUntil)
+            {
+                soldier.SetAlertedFor(4.0f);
+                return false;
+            }
+
+            bool hasVis = AiCore.GetRawVisibleTargetPtr(ai) != IntPtr.Zero;
+            float nearestEnemyDist = -1f;
+            if (!hasVis)
+            {
+                Transform tr = (h.Tr != null) ? h.Tr : soldier.transform;
+                if (tr != null)
+                {
+                    string myFaction = AiCore.GetCachedFaction(h, now);
+                    TryFindNearestEnemyForSurrenderCheck(
+                        soldier,
+                        tr.position,
+                        myFaction,
+                        50.0f,
+                        out nearestEnemyDist,
+                        out _,
+                        out _);
+                }
+            }
+
+            if (!SurrenderPolicy.ShouldExpireSectorLastStand(now, h.SectorOverrunLastStandUntil, nearestEnemyDist, hasVis))
+                return false;
+
+            if (!AiCore.TryConsumeBotRpcBudget(0.60f))
+                return false;
+
+            h.SectorOverrunLastStandUntil = 0f;
+            soldier.SetGunTriggerPressed(false);
+            InvokeInternalBypassSurrender(soldier);
+            BotActionTrace.RecordEvent(soldier, BotTraceEventKind.Surrender, "last_stand_expired", nearestEnemyDist, 0f);
+            return true;
+        }
+
         [HarmonyPatch(typeof(Soldier), nameof(Soldier.SurrenderSynched))]
         public static class Soldier_SurrenderSynched_Patch
         {
@@ -1790,6 +2160,25 @@ namespace EasyRed2HumanAI
                         // Block BattleManager.SurrenderUnitsOnMissionAreas / OnWin from surrendering downed casualties!
                         return false;
                     }
+
+                    if (__instance.HasSurrended() ||
+                        _inMatchEndWinSurrender ||
+                        _inInternalSurrenderCall ||
+                        !VisionConfig.EnableFactionNetDoctrines.Value ||
+                        !__instance.IsAI() ||
+                        AiCore.IsAnyHumanPlayerSoldier(__instance) ||
+                        !AiCore.IsLocallyOwnedBot(__instance))
+                    {
+                        return true;
+                    }
+
+                    AiCore.SoldierFastHandles surH = AiCore.GetOrCreateSoldierHandles(__instance);
+                    float now = Time.time;
+                    if (surH != null && now < surH.SectorOverrunLastStandUntil)
+                        return false;
+
+                    if (TryHandleSectorOverrunLastStand(__instance, surH, now))
+                        return false;
                 }
                 catch { }
                 return true;
@@ -1840,7 +2229,12 @@ namespace EasyRed2HumanAI
 
                     if (__instance.HasSurrended())
                     {
-                        NotifySquadLeaderLost(__instance, Time.time);
+                        float surNow = Time.time;
+                        AiCore.SoldierFastHandles surH = AiCore.GetOrCreateSoldierHandles(__instance);
+                        if (surH != null && surH.SurrenderedSinceTime <= 0f)
+                            surH.SurrenderedSinceTime = surNow;
+                        ClearAllFriendlyTargetLocksOnSoldier(__instance);
+                        NotifySquadLeaderLost(__instance, surNow);
                         BotActionTrace.RecordEvent(
                             __instance,
                             BotTraceEventKind.Surrender,
@@ -2362,6 +2756,12 @@ namespace EasyRed2HumanAI
                 if (!TryPrepareBotSmokeThrowAim(soldier, h, item, threatPos, isDefensive, now, checkRpcBudget: false))
                     return false;
 
+                CoverAndStancePolicy.SmokeThrows.RecordThrow(
+                    h.Combat.PendingSmokeAimPoint.x,
+                    h.Combat.PendingSmokeAimPoint.y,
+                    h.Combat.PendingSmokeAimPoint.z,
+                    EmergentRuntimeBridge.ResolveSideIndex(soldier.faction),
+                    now);
                 aimTarget = resolvedTarget ?? soldier.Cast<Spottable>();
                 return true;
             }
@@ -2443,9 +2843,15 @@ namespace EasyRed2HumanAI
                     {
                         Vector3 effectivePos = h.Combat.PendingLethalAimPoint;
                         bool isVeh = h.Combat.PendingLethalIsVehicle;
+                        bool fixedBlindPoint = h.Combat.PendingLethalFixedBlindPoint;
                         bool useCallerTarget = false;
                         Spottable aimTarget = _propAimTarget.GetValue(__instance) as Spottable;
-                        if (aimTarget != null && AiCore.IsValidAliveSpottable(aimTarget))
+                        if (fixedBlindPoint)
+                        {
+                            if (aimTarget == null || !AiCore.IsValidAliveSpottable(aimTarget))
+                                _propAimTarget.SetValue(__instance, thrower.Cast<Spottable>());
+                        }
+                        else if (aimTarget != null && AiCore.IsValidAliveSpottable(aimTarget))
                         {
                             if (isVeh)
                             {
@@ -2483,6 +2889,7 @@ namespace EasyRed2HumanAI
 
                         h.Combat.PendingLethalAimUntil = 0f;
                         h.Combat.PendingLethalPrefabPtr = IntPtr.Zero;
+                        h.Combat.PendingLethalFixedBlindPoint = false;
                     }
                 }
                 catch { }
@@ -2709,6 +3116,8 @@ namespace EasyRed2HumanAI
         }
 
         [HarmonyPatch(typeof(Squad), nameof(Squad.MedicRoutine))]
+        [CompatDomain(CompatYieldFlags.AntiDogpileMedicTriage)]
+        [CompatDomain(CompatYieldFlags.BuddyCasualtyDragging)]
         public static class Squad_MedicRoutine_Patch
         {
             public static bool Prefix(SoldierAI ai, Soldier character, out long __state)
@@ -3125,59 +3534,6 @@ namespace EasyRed2HumanAI
             }
         }
 
-        internal enum KneeMortarFireSafety : byte
-        {
-            Safe = 0,
-            TooCloseSelf = 1,
-            TooCloseFriendly = 2
-        }
-
-        internal static KneeMortarFireSafety EvaluateKneeMortarFollowUpSafety(
-            float impactDistFromShooter,
-            float closestFriendlyDistToImpact,
-            float minSafeSelfDist = 26.0f,
-            float minSafeFriendlyDist = 18.0f)
-        {
-            if (impactDistFromShooter < minSafeSelfDist)
-                return KneeMortarFireSafety.TooCloseSelf;
-            if (closestFriendlyDistToImpact >= 0f && closestFriendlyDistToImpact < minSafeFriendlyDist)
-                return KneeMortarFireSafety.TooCloseFriendly;
-            return KneeMortarFireSafety.Safe;
-        }
-
-        internal enum GrenadeReevalDecision : byte
-        {
-            None = 0,
-            WaitRetryCooldown = 1,
-            RetryThrowNow = 2,
-            ExpirePending = 3
-        }
-
-        internal static GrenadeReevalDecision EvaluateAbortedGrenadeReeval(
-            bool hasPendingAbortedTarget,
-            float now,
-            float reevalUntil,
-            float nextRetryTime,
-            float lastCompletedThrowTime,
-            bool targetStillValidInRange,
-            bool laneAndArcClear)
-        {
-            if (!hasPendingAbortedTarget)
-                return GrenadeReevalDecision.None;
-
-            if ((lastCompletedThrowTime > 0f && now - lastCompletedThrowTime < 1.25f) ||
-                now >= reevalUntil ||
-                !targetStillValidInRange)
-            {
-                return GrenadeReevalDecision.ExpirePending;
-            }
-
-            if (now < nextRetryTime || !laneAndArcClear)
-                return GrenadeReevalDecision.WaitRetryCooldown;
-
-            return GrenadeReevalDecision.RetryThrowNow;
-        }
-
         private static float FindClosestFriendlyDistToPointForMortar(string myFaction, IntPtr shooterPtr, Vector3 impactPos)
         {
             AiCore.EnsureWorldSnapshot();
@@ -3240,7 +3596,7 @@ namespace EasyRed2HumanAI
                 float sampleDist = range * mult;
                 Vector3 predictedImpact = shooterPos + flatFwd * sampleDist;
                 float closestFriend = FindClosestFriendlyDistToPointForMortar(myFac, shooterPtr, predictedImpact);
-                if (EvaluateKneeMortarFollowUpSafety(sampleDist, closestFriend) != KneeMortarFireSafety.Safe ||
+                if (CombatAndSupportPolicy.EvaluateKneeMortarFollowUpSafety(sampleDist, closestFriend) != KneeMortarFireSafety.Safe ||
                     AiCore.IsIndirectFireImpactDangerClose(myFac, predictedImpact, shooterPtr, 27.0f, 34.0f))
                 {
                     return true;
@@ -3253,7 +3609,7 @@ namespace EasyRed2HumanAI
                 Vector3 visPos = vis.GetCenterOfUnit();
                 float visDist = Vector3.Distance(shooterPos, visPos);
                 float visClosestFriend = FindClosestFriendlyDistToPointForMortar(myFac, shooterPtr, visPos);
-                if (EvaluateKneeMortarFollowUpSafety(visDist, visClosestFriend) != KneeMortarFireSafety.Safe ||
+                if (CombatAndSupportPolicy.EvaluateKneeMortarFollowUpSafety(visDist, visClosestFriend) != KneeMortarFireSafety.Safe ||
                     AiCore.IsIndirectFireImpactDangerClose(myFac, visPos, shooterPtr, 27.0f, 34.0f))
                 {
                     return true;
@@ -3362,6 +3718,7 @@ namespace EasyRed2HumanAI
         internal static void RegisterCloseCombatSceneResets()
         {
             BattleStateRegistry.RegisterSceneReset("LiveGrenades", ClearActiveLiveGrenades);
+            BattleStateRegistry.RegisterSceneReset("SurrenderPolicyFlags", ResetSurrenderPolicyFlags);
         }
 
         [HarmonyPatch(typeof(ItemGrenade), nameof(ItemGrenade.ActivateGrenade))]
@@ -3544,11 +3901,6 @@ namespace EasyRed2HumanAI
             }
 
             WakeThreatenedBotsForLiveGrenades(now);
-        }
-
-        internal static float EvaluateGrenadeReflexReactionDelay(float vet01, float distMeters)
-        {
-            return Logic.GrenadeAvoidancePolicy.EvaluateGrenadeReflexReactionDelay(vet01, distMeters);
         }
 
         private static void WakeThreatenedBotsForLiveGrenades(float now)
@@ -3771,21 +4123,6 @@ namespace EasyRed2HumanAI
             return TryFindSafeGrenadeKickDirection(g.Pos, myPos, g.ThrowOrigin, myFaction, h.Tr.root, out kickDir);
         }
 
-        internal static float ScoreGrenadeEscapeCandidate(
-            bool segmentClear,
-            bool shieldedFromBlast,
-            float distFromGrenadeSq,
-            int dirIndex,
-            bool isTwoLegCorner)
-        {
-            if (!segmentClear)
-                return -9999.0f;
-            return (shieldedFromBlast ? 35.0f : 0f) +
-                   distFromGrenadeSq * 0.15f -
-                   dirIndex * 1.2f -
-                   (isTwoLegCorner ? 3.5f : 0f);
-        }
-
         private static bool TryFindGrenadeEscapePosition(
             Vector3 myPos,
             Vector3 grenPos,
@@ -3853,7 +4190,7 @@ namespace EasyRed2HumanAI
                 float gDist = toGren.magnitude;
                 bool shielded = gDist > 0.5f && AiCore.RaycastEnvironment(shieldOrigin, toGren / gDist, gDist, ignoreRoot, out _);
 
-                float score = ScoreGrenadeEscapeCandidate(true, shielded, (snappedEsc - grenPos).sqrMagnitude, a, isTwoLegCorner: false);
+                float score = CombatAndSupportPolicy.ScoreGrenadeEscapeCandidate(true, shielded, (snappedEsc - grenPos).sqrMagnitude, a, isTwoLegCorner: false);
                 if (score > bestScore)
                 {
                     bestScore = score;
@@ -3911,7 +4248,7 @@ namespace EasyRed2HumanAI
                     float gDist = toGren.magnitude;
                     bool shielded = gDist > 0.5f && AiCore.RaycastEnvironment(shieldOrigin, toGren / gDist, gDist, ignoreRoot, out _);
 
-                    float score = ScoreGrenadeEscapeCandidate(true, shielded, (snappedShort - grenPos).sqrMagnitude, a, isTwoLegCorner: false) - 4.0f;
+                    float score = CombatAndSupportPolicy.ScoreGrenadeEscapeCandidate(true, shielded, (snappedShort - grenPos).sqrMagnitude, a, isTwoLegCorner: false) - 4.0f;
                     if (score > bestScore)
                     {
                         bestScore = score;
@@ -3960,7 +4297,7 @@ namespace EasyRed2HumanAI
                         float gDist = toGren.magnitude;
                         bool shielded = gDist > 0.5f && AiCore.RaycastEnvironment(shieldOrigin, toGren / gDist, gDist, ignoreRoot, out _);
 
-                        float score = ScoreGrenadeEscapeCandidate(true, shielded, (leg2Snapped - grenPos).sqrMagnitude, side, isTwoLegCorner: true);
+                        float score = CombatAndSupportPolicy.ScoreGrenadeEscapeCandidate(true, shielded, (leg2Snapped - grenPos).sqrMagnitude, side, isTwoLegCorner: true);
                         if (score > bestScore)
                         {
                             bestScore = score;
@@ -4197,7 +4534,7 @@ namespace EasyRed2HumanAI
                     continue;
 
                 float distNow = Mathf.Sqrt(dSq);
-                float reactDelay = EvaluateGrenadeReflexReactionDelay(vet01, distNow);
+                float reactDelay = Logic.GrenadeAvoidancePolicy.EvaluateGrenadeReflexReactionDelay(vet01, distNow);
                 if (now < entry.ActivatedTime + reactDelay)
                     continue;
 

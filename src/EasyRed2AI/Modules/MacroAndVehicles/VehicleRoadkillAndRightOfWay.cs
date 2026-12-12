@@ -7,6 +7,8 @@ using BepInEx.Unity.IL2CPP.Hook;
 using HarmonyLib;
 using Il2CppInterop.Runtime;
 using UnityEngine;
+using EasyRed2HumanAI.Logic;
+
 
 namespace EasyRed2HumanAI
 {
@@ -16,6 +18,13 @@ namespace EasyRed2HumanAI
         // Friendly Infantry Right-of-Way & Anti-Roadkill
         // =====================================================================
         private static readonly HashSet<IntPtr> _nonSoldierTriggerColliders = new HashSet<IntPtr>(256);
+        private static readonly Dictionary<IntPtr, Soldier> _soldierTriggerColliders = new Dictionary<IntPtr, Soldier>(256);
+
+        internal static void ClearVehicleRoadkillCaches()
+        {
+            _nonSoldierTriggerColliders.Clear();
+            _soldierTriggerColliders.Clear();
+        }
 
         private static bool TryGetColliderLocalBox(Collider c, out Vector3 center, out Vector3 ext)
         {
@@ -1000,17 +1009,27 @@ namespace EasyRed2HumanAI
             if (_nonSoldierTriggerColliders.Contains(colPtr))
                 return true;
 
-            GameObject go = col.gameObject;
-            if (!AiCore.IsUnityAlive(go))
-                return true;
-
-            Soldier soldier = go.GetComponent<Soldier>() ?? go.GetComponentInParent<Soldier>();
-            if (!AiCore.IsUnityAlive(soldier))
+            if (!_soldierTriggerColliders.TryGetValue(colPtr, out Soldier soldier) || !AiCore.IsUnityAlive(soldier))
             {
-                if (_nonSoldierTriggerColliders.Count >= 2048)
-                    _nonSoldierTriggerColliders.Clear();
-                _nonSoldierTriggerColliders.Add(colPtr);
-                return true;
+                if (soldier != null)
+                    _soldierTriggerColliders.Remove(colPtr);
+
+                GameObject go = col.gameObject;
+                if (!AiCore.IsUnityAlive(go))
+                    return true;
+
+                soldier = go.GetComponent<Soldier>() ?? go.GetComponentInParent<Soldier>();
+                if (!AiCore.IsUnityAlive(soldier))
+                {
+                    if (_nonSoldierTriggerColliders.Count >= 2048)
+                        _nonSoldierTriggerColliders.Clear();
+                    _nonSoldierTriggerColliders.Add(colPtr);
+                    return true;
+                }
+
+                if (_soldierTriggerColliders.Count >= 1024)
+                    _soldierTriggerColliders.Clear();
+                _soldierTriggerColliders[colPtr] = soldier;
             }
 
             if (!AiCore.IsAliveFast(soldier))
@@ -1065,6 +1084,7 @@ namespace EasyRed2HumanAI
 
         [HarmonyPatch(typeof(VehicleWithWheels), nameof(VehicleWithWheels.OnTriggerEnter))]
         [NativeDetourTarget(typeof(VehicleWithWheels), nameof(VehicleWithWheels.OnTriggerEnter), typeof(Collider))]
+        [CompatDomain(CompatYieldFlags.FriendlyVehicleRightOfWay)]
         public static class VehicleWithWheels_OnTriggerEnter_Patch
         {
             [UnmanagedFunctionPointer(CallingConvention.Cdecl)]

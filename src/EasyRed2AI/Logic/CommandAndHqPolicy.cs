@@ -1,0 +1,2031 @@
+using System;
+using System.Globalization;
+using System.Text;
+
+namespace EasyRed2HumanAI.Logic
+{
+    /// <summary>
+    /// Engine-free math helpers shared by pure policy classes in <see cref="EasyRed2HumanAI.Logic"/>.
+    /// </summary>
+    internal static class LogicMath
+    {
+        public static float Abs(float v) => v < 0f ? -v : v;
+        public static float Min(float a, float b) => a < b ? a : b;
+        public static float Max(float a, float b) => a > b ? a : b;
+        public static int MinInt(int a, int b) => a < b ? a : b;
+        public static int MaxInt(int a, int b) => a > b ? a : b;
+        public static float Sqrt(float v) => v <= 0f ? 0f : (float)Math.Sqrt(v);
+        public static float Clamp(float v, float min, float max) => v < min ? min : (v > max ? max : v);
+        public static int ClampInt(int v, int min, int max) => v < min ? min : (v > max ? max : v);
+        public static float Clamp01(float v) => v < 0f ? 0f : (v > 1f ? 1f : v);
+        public static float Lerp(float a, float b, float t) => a + (b - a) * Clamp01(t);
+        public static float InverseLerp(float a, float b, float v) => Math.Abs(b - a) < 1e-6f ? 0f : Clamp01((v - a) / (b - a));
+        public static int RoundToInt(float v) => (int)Math.Round(v);
+
+        public static float HorizAngleDeg(float ax, float az, float bx, float bz)
+        {
+            float lenSq = (ax * ax + az * az) * (bx * bx + bz * bz);
+            if (lenSq < 1e-8f)
+                return 0f;
+            float cos = Clamp((ax * bx + az * bz) / Sqrt(lenSq), -1f, 1f);
+            return (float)(Math.Acos(cos) * (180.0 / Math.PI));
+        }
+    }
+
+    [Flags]
+    public enum CompatYieldFlags : uint
+    {
+        None = 0u,
+        NativeDetours = 1u << 0,
+        BuddyCasualtyDragging = 1u << 1,
+        AntiDogpileMedicTriage = 1u << 2,
+        RealisticVehicleArmor = 1u << 3,
+        FriendlyVehicleRightOfWay = 1u << 4,
+        SmartTankCrewRepair = 1u << 5,
+        LiveGrenadeReflexes = 1u << 6,
+        TacticalReloadAndBipodCancel = 1u << 7,
+        QuickTapSpot = 1u << 8,
+        VehicleRoadAndClearPathing = 1u << 9,
+        UrgentVehicleCruiseSpeed = 1u << 10,
+        CombinedArmsPrioritySupport = 1u << 11,
+        SmartVehicleAmmoSelection = 1u << 12,
+        ProactiveEmplacementStaffing = 1u << 13,
+        AdaptiveAiTickScaling = 1u << 14,
+        MacroObjectiveDirector = 1u << 15,
+        AntiStacking = 1u << 16,
+        TacticalRetreatsAndRegroup = 1u << 17,
+        PlaneAudioSmoothing = 1u << 18,
+        AiArtilleryFactionCooldown = 1u << 19,
+        BoundingOverwatch = 1u << 20,
+        ThinCoverPenetration = 1u << 21,
+        SmartApcDismount = 1u << 22,
+        ParachuteWindDrift = 1u << 23,
+        SpectatorHudRetention = 1u << 24,
+        ProceduralMicroCover = 1u << 25,
+        AutoPeekOverCover = 1u << 26
+    }
+
+    public enum CompatModTier
+    {
+        CleanCompanion,
+        GameplayCompanion,
+        HeavyOverhaul,
+        UnknownThirdParty
+    }
+
+    public enum BattleAtmosphereArchetype : byte
+    {
+        None = 0,
+        Order227NotOneStepBack = 1,
+        KesselEncircledPocket = 2,
+        UrbanFortress = 3,
+        AmphibiousBeachhead = 4,
+        SiegeOfBastogne = 5,
+        PacificBunkerAndNightGyokusai = 6,
+        MountainRidgeGrind = 7,
+        BlitzkriegSchwerpunkt = 8,
+        NightAirborneCoupDeMain = 9
+    }
+
+    public struct MissionAiOverrides
+    {
+        public bool HasOverride;
+        public string SourcePath;
+        public bool HasAtmosphereOverride;
+        public BattleAtmosphereArchetype AtmosphereOverride;
+        public bool NoRadiomanHqFallback;
+        public bool AllowRadioCommandNet;
+        public float DefenderFrontlineBias;
+        public bool DefenderCounterPush;
+        public float InvaderObjectiveGuardRatio;
+        public bool InvaderCounterFlank;
+        public float FlankRatio;
+        public float Aggression;
+        public float CoverDiscipline;
+        public float TankStandoffMeters;
+        public float ArtilleryStandoffMeters;
+
+        public static MissionAiOverrides Default => new MissionAiOverrides
+        {
+            HasOverride = false,
+            SourcePath = string.Empty,
+            HasAtmosphereOverride = false,
+            AtmosphereOverride = BattleAtmosphereArchetype.None,
+            NoRadiomanHqFallback = true,
+            AllowRadioCommandNet = true,
+            DefenderFrontlineBias = 1.0f,
+            DefenderCounterPush = true,
+            InvaderObjectiveGuardRatio = -1.0f,
+            InvaderCounterFlank = true,
+            FlankRatio = 1.0f,
+            Aggression = 1.0f,
+            CoverDiscipline = 1.0f,
+            TankStandoffMeters = 0f,
+            ArtilleryStandoffMeters = 0f
+        };
+    }
+
+    public struct PointXZ
+    {
+        public float X;
+        public float Z;
+
+        public PointXZ(float x, float z)
+        {
+            X = x;
+            Z = z;
+        }
+    }
+
+    public enum HqMapNetRoleCode : byte
+    {
+        Advance = 0,
+        Anvil = 1,
+        Flank = 2,
+        Garrison = 3,
+        Building = 4,
+        Withdraw = 5
+    }
+
+    public enum HqMapZoneKind : byte
+    {
+        DangerHotspot = 0,
+        ArtilleryBarrage = 1,
+        SmokeScreen = 2
+    }
+
+    public struct HqMapZoneEntry
+    {
+        public HqMapZoneKind Kind;
+        public float X;
+        public float Z;
+        public float Radius;
+    }
+
+    public struct HqMapContactEntry
+    {
+        public float X;
+        public float Z;
+    }
+
+    public struct HqMapNetSquadEntry
+    {
+        public string Callsign;
+        public HqMapNetRoleCode Role;
+        public float X;
+        public float Z;
+        public float TargetX;
+        public float TargetZ;
+        public bool IsPinned;
+    }
+
+    public struct HqMapNetSnapshot
+    {
+        public bool HasData;
+        public int SideIdx;
+        public byte ActiveLeverCode;
+        public float UpdatedAt;
+        public int SquadCount;
+        public HqMapNetSquadEntry[] Squads;
+        public bool HasFrontLine;
+        public float FrontX0;
+        public float FrontZ0;
+        public float FrontX1;
+        public float FrontZ1;
+        public float FrontDirX;
+        public float FrontDirZ;
+        public bool HasDefLine;
+        public float DefX0;
+        public float DefZ0;
+        public float DefX1;
+        public float DefZ1;
+        public float DefDirX;
+        public float DefDirZ;
+        public bool DefBreached;
+        public int ZoneCount;
+        public HqMapZoneEntry[] Zones;
+        public int ContactCount;
+        public HqMapContactEntry[] Contacts;
+    }
+
+    public struct HqMacroCluster
+    {
+        public HqMapNetRoleCode Role;
+        public int MemberCount;
+        public string Callsign;
+        public float AvgX;
+        public float AvgZ;
+        public float AvgTargetX;
+        public float AvgTargetZ;
+        public bool HasPinned;
+    }
+
+    public enum PlayerHqMapLinkMode : byte
+    {
+        NoSignal = 0,
+        Linked = 1,
+        Relayed = 2,
+        RunnerNet = 3,
+        Spectator = 4
+    }
+
+    public enum CoordinatedCounterattackAction : byte
+    {
+        DirectPush = 0,
+        StageForReinforcements = 1,
+        ReleaseLaunch = 2
+    }
+
+    public enum PendingHqOrderKind
+    {
+        None = 0,
+        ObjectiveTask = 1,
+        TacticalFlank = 2
+    }
+
+    public enum PlayerHqOrderPostDecision
+    {
+        AllowNew = 0,
+        RefreshSameTarget = 1,
+        SuppressCooldown = 2,
+        SuppressActiveOrder = 3,
+        SuppressCommitted = 4
+    }
+
+    public enum StrongpointLeapfrogRole : byte
+    {
+        None = 0,
+        HoldStrongpointOverwatch = 1,
+        BoundToNextCrossing = 2
+    }
+
+    public enum WitnessedCasualtyReaction : byte
+    {
+        HoldOrders = 0,
+        FlinchAndReplan = 1,
+        HesitateAndSeekAlternateRoute = 2
+    }
+
+    /// <summary>
+    /// Pure, engine-free policies for mission overrides, battle atmosphere classification,
+    /// macro HQ directives, artillery safety gates, HQ map serialization/geometry, and instant-action selection.
+    /// </summary>
+    public static class CommandAndHqPolicy
+    {
+        public const int HqMapNetMaxSquads = 12;
+        public const int HqMapNetMaxZones = 4;
+        public const int HqMapNetMaxContacts = 3;
+        public const byte HqMapMaxValidLeverCode = 10;
+
+        public static float ComputeRelativeSpikeThreshold(float baselineDt, float minFloor, float spikeScale)
+        {
+            float safeBase = baselineDt > 0.004f ? baselineDt : 0.0167f;
+            float scaled = safeBase * spikeScale;
+            return scaled > minFloor ? scaled : minFloor;
+        }
+
+        public static float ComputeDesiredSeqUpdateHz(
+            int aliveCount,
+            int playerCount,
+            float dt,
+            float baselineDt,
+            int targetFrameRate)
+        {
+            if (playerCount >= 4 || aliveCount <= 75)
+                return 0f;
+
+            if (playerCount > 1)
+            {
+                if (dt < 0.0185f)
+                    return LogicMath.Min(120f, aliveCount * 1.15f);
+                if (targetFrameRate > 0 && targetFrameRate <= 45 &&
+                    baselineDt > 0.020f && dt <= 0.0365f && dt <= baselineDt * 1.12f)
+                    return LogicMath.Min(50f, aliveCount * 0.50f);
+                return 0f;
+            }
+
+            if (dt < 0.0175f)
+                return LogicMath.Min(145f, aliveCount * 1.35f);
+            if (targetFrameRate > 0 && targetFrameRate <= 45 &&
+                baselineDt > 0.020f && dt <= 0.0365f && dt <= baselineDt * 1.12f)
+                return LogicMath.Min(60f, aliveCount * 0.60f);
+            return 0f;
+        }
+
+        private static string StripJsonComments(string raw)
+        {
+            if (string.IsNullOrEmpty(raw))
+                return string.Empty;
+            var sb = new StringBuilder(raw.Length);
+            bool inStr = false;
+            bool esc = false;
+            for (int i = 0; i < raw.Length; i++)
+            {
+                char c = raw[i];
+                if (inStr)
+                {
+                    sb.Append(c);
+                    if (esc) esc = false;
+                    else if (c == '\\') esc = true;
+                    else if (c == '"') inStr = false;
+                    continue;
+                }
+                if (c == '"')
+                {
+                    inStr = true;
+                    sb.Append(c);
+                    continue;
+                }
+                if (c == '/' && i + 1 < raw.Length)
+                {
+                    char next = raw[i + 1];
+                    if (next == '/')
+                    {
+                        i += 2;
+                        while (i < raw.Length && raw[i] != '\n' && raw[i] != '\r')
+                            i++;
+                        i--;
+                        continue;
+                    }
+                    if (next == '*')
+                    {
+                        i += 2;
+                        while (i + 1 < raw.Length && !(raw[i] == '*' && raw[i + 1] == '/'))
+                            i++;
+                        i++;
+                        continue;
+                    }
+                }
+                sb.Append(c);
+            }
+            return sb.ToString();
+        }
+
+        private static string NormalizeJsonKey(string rawKey)
+        {
+            if (string.IsNullOrEmpty(rawKey))
+                return string.Empty;
+            var sb = new StringBuilder(rawKey.Length);
+            for (int i = 0; i < rawKey.Length; i++)
+            {
+                char c = rawKey[i];
+                if (char.IsLetterOrDigit(c))
+                    sb.Append(char.ToLowerInvariant(c));
+            }
+            return sb.ToString();
+        }
+
+        private static bool TryParseJsonAtmosphere(string val, out BattleAtmosphereArchetype atmo)
+        {
+            atmo = BattleAtmosphereArchetype.None;
+            if (string.IsNullOrWhiteSpace(val))
+                return false;
+            string s = val.Trim();
+            if (int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out int num) &&
+                num >= 0 && num <= (int)BattleAtmosphereArchetype.NightAirborneCoupDeMain)
+            {
+                atmo = (BattleAtmosphereArchetype)num;
+                return true;
+            }
+            switch (NormalizeJsonKey(s))
+            {
+                case "none":
+                case "default":
+                    atmo = BattleAtmosphereArchetype.None;
+                    return true;
+                case "order227":
+                case "order227notonestepback":
+                    atmo = BattleAtmosphereArchetype.Order227NotOneStepBack;
+                    return true;
+                case "kessel":
+                case "kesselencircledpocket":
+                case "encircledpocket":
+                    atmo = BattleAtmosphereArchetype.KesselEncircledPocket;
+                    return true;
+                case "urban":
+                case "urbanfortress":
+                    atmo = BattleAtmosphereArchetype.UrbanFortress;
+                    return true;
+                case "amphibious":
+                case "amphibiousbeachhead":
+                case "beachhead":
+                    atmo = BattleAtmosphereArchetype.AmphibiousBeachhead;
+                    return true;
+                case "bastogne":
+                case "siegeofbastogne":
+                    atmo = BattleAtmosphereArchetype.SiegeOfBastogne;
+                    return true;
+                case "pacific":
+                case "pacificbunker":
+                case "pacificbunkerandnightgyokusai":
+                    atmo = BattleAtmosphereArchetype.PacificBunkerAndNightGyokusai;
+                    return true;
+                case "mountain":
+                case "mountainridgegrind":
+                case "ridge":
+                    atmo = BattleAtmosphereArchetype.MountainRidgeGrind;
+                    return true;
+                case "blitzkrieg":
+                case "blitzkriegschwerpunkt":
+                case "schwerpunkt":
+                    atmo = BattleAtmosphereArchetype.BlitzkriegSchwerpunkt;
+                    return true;
+                case "nightairborne":
+                case "nightairbornecoupdemain":
+                    atmo = BattleAtmosphereArchetype.NightAirborneCoupDeMain;
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        private static bool TryParseJsonBool(string rawVal, out bool bVal)
+        {
+            bVal = false;
+            if (string.IsNullOrWhiteSpace(rawVal))
+                return false;
+            string t = rawVal.Trim();
+            if (bool.TryParse(t, out bVal))
+                return true;
+            if (t == "1") { bVal = true; return true; }
+            if (t == "0") { bVal = false; return true; }
+            return false;
+        }
+
+        private static bool TryParseJsonFloat(string rawVal, out float fVal)
+        {
+            fVal = 0f;
+            if (string.IsNullOrWhiteSpace(rawVal))
+                return false;
+            return float.TryParse(rawVal.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out fVal) &&
+                   !float.IsNaN(fVal) && !float.IsInfinity(fVal);
+        }
+
+        public static MissionAiOverrides ParseMissionOverridesJson(string json, MissionAiOverrides? baseOverrides = null)
+        {
+            MissionAiOverrides ov = baseOverrides ?? MissionAiOverrides.Default;
+            if (string.IsNullOrWhiteSpace(json))
+                return ov;
+
+            string clean = StripJsonComments(json);
+            int idx = 0;
+            int len = clean.Length;
+            while (idx < len && char.IsWhiteSpace(clean[idx]))
+                idx++;
+            if (idx >= len || clean[idx] != '{')
+                return ov;
+            idx++;
+
+            bool parsedAnyValidField = false;
+            while (idx < len)
+            {
+                while (idx < len && (char.IsWhiteSpace(clean[idx]) || clean[idx] == ','))
+                    idx++;
+                if (idx >= len || clean[idx] == '}')
+                    break;
+
+                if (clean[idx] != '"')
+                    return baseOverrides ?? MissionAiOverrides.Default;
+
+                idx++;
+                var keySb = new StringBuilder(32);
+                while (idx < len)
+                {
+                    char kc = clean[idx++];
+                    if (kc == '\\' && idx < len)
+                    {
+                        keySb.Append(clean[idx++]);
+                        continue;
+                    }
+                    if (kc == '"')
+                        break;
+                    keySb.Append(kc);
+                }
+
+                while (idx < len && char.IsWhiteSpace(clean[idx]))
+                    idx++;
+                if (idx >= len || clean[idx] != ':')
+                    return baseOverrides ?? MissionAiOverrides.Default;
+                idx++;
+
+                while (idx < len && char.IsWhiteSpace(clean[idx]))
+                    idx++;
+                if (idx >= len)
+                    break;
+
+                string rawVal;
+                if (clean[idx] == '"')
+                {
+                    idx++;
+                    var valSb = new StringBuilder(32);
+                    while (idx < len)
+                    {
+                        char vc = clean[idx++];
+                        if (vc == '\\' && idx < len)
+                        {
+                            valSb.Append(clean[idx++]);
+                            continue;
+                        }
+                        if (vc == '"')
+                            break;
+                        valSb.Append(vc);
+                    }
+                    rawVal = valSb.ToString();
+                }
+                else
+                {
+                    int vStart = idx;
+                    int depth = 0;
+                    while (idx < len)
+                    {
+                        char vc = clean[idx];
+                        if (vc == '{' || vc == '[') depth++;
+                        else if ((vc == '}' || vc == ']') && depth > 0) depth--;
+                        else if (depth == 0 && (vc == ',' || vc == '}')) break;
+                        idx++;
+                    }
+                    rawVal = clean.Substring(vStart, idx - vStart).Trim();
+                }
+
+                switch (NormalizeJsonKey(keySb.ToString()))
+                {
+                    case "atmosphere":
+                    case "atmosphereoverride":
+                        parsedAnyValidField = true;
+                        if (TryParseJsonAtmosphere(rawVal, out BattleAtmosphereArchetype atmo))
+                        {
+                            ov.HasAtmosphereOverride = true;
+                            ov.AtmosphereOverride = atmo;
+                        }
+                        break;
+                    case "noradiomanhqfallback":
+                    case "noradiomanfallback":
+                        if (TryParseJsonBool(rawVal, out bool nr))
+                        {
+                            ov.NoRadiomanHqFallback = nr;
+                            parsedAnyValidField = true;
+                        }
+                        break;
+                    case "allowradiocommandnet":
+                    case "radionet":
+                        if (TryParseJsonBool(rawVal, out bool ar))
+                        {
+                            ov.AllowRadioCommandNet = ar;
+                            parsedAnyValidField = true;
+                        }
+                        break;
+                    case "defenderfrontlinebias":
+                    case "frontlinebias":
+                        if (TryParseJsonFloat(rawVal, out float dfb))
+                        {
+                            ov.DefenderFrontlineBias = Math.Min(2.0f, Math.Max(0.5f, dfb));
+                            parsedAnyValidField = true;
+                        }
+                        break;
+                    case "defendercounterpush":
+                    case "counterpush":
+                        if (TryParseJsonBool(rawVal, out bool dcp))
+                        {
+                            ov.DefenderCounterPush = dcp;
+                            parsedAnyValidField = true;
+                        }
+                        break;
+                    case "invaderobjectiveguardratio":
+                    case "objectiveguardratio":
+                        if (TryParseJsonFloat(rawVal, out float iog))
+                        {
+                            ov.InvaderObjectiveGuardRatio = iog < 0f ? -1.0f : Math.Min(0.65f, Math.Max(0f, iog));
+                            parsedAnyValidField = true;
+                        }
+                        break;
+                    case "invadercounterflank":
+                    case "counterflank":
+                        if (TryParseJsonBool(rawVal, out bool icf))
+                        {
+                            ov.InvaderCounterFlank = icf;
+                            parsedAnyValidField = true;
+                        }
+                        break;
+                    case "flankratio":
+                    case "flanking":
+                        if (TryParseJsonFloat(rawVal, out float fr))
+                        {
+                            ov.FlankRatio = Math.Min(1.8f, Math.Max(0.4f, fr));
+                            parsedAnyValidField = true;
+                        }
+                        break;
+                    case "aggression":
+                        if (TryParseJsonFloat(rawVal, out float ag))
+                        {
+                            ov.Aggression = Math.Min(1.6f, Math.Max(0.5f, ag));
+                            parsedAnyValidField = true;
+                        }
+                        break;
+                    case "coverdiscipline":
+                    case "coverhold":
+                        if (TryParseJsonFloat(rawVal, out float cd))
+                        {
+                            ov.CoverDiscipline = Math.Min(1.6f, Math.Max(0.5f, cd));
+                            parsedAnyValidField = true;
+                        }
+                        break;
+                    case "tankstandoffmeters":
+                    case "tankstandoff":
+                        if (TryParseJsonFloat(rawVal, out float ts))
+                        {
+                            ov.TankStandoffMeters = ts <= 0f ? 0f : Math.Min(130.0f, Math.Max(45.0f, ts));
+                            parsedAnyValidField = true;
+                        }
+                        break;
+                    case "artillerystandoffmeters":
+                    case "artillerystandoff":
+                    case "spastandoffmeters":
+                        if (TryParseJsonFloat(rawVal, out float ars))
+                        {
+                            ov.ArtilleryStandoffMeters = ars <= 0f ? 0f : Math.Min(320.0f, Math.Max(110.0f, ars));
+                            parsedAnyValidField = true;
+                        }
+                        break;
+                }
+            }
+
+            if (parsedAnyValidField)
+                ov.HasOverride = true;
+            return ov;
+        }
+
+        public static BattleAtmosphereArchetype ResolveBattleAtmosphere(
+            string mapLower,
+            string locationLower,
+            string invFac,
+            string defFac,
+            string invBatLower,
+            string defBatLower,
+            int year,
+            bool isNightStart,
+            bool isBeach,
+            bool isUrban,
+            bool isJungleAtoll,
+            bool isSteepRidge)
+        {
+            mapLower ??= string.Empty;
+            locationLower ??= string.Empty;
+            invFac ??= string.Empty;
+            defFac ??= string.Empty;
+            invBatLower ??= string.Empty;
+            defBatLower ??= string.Empty;
+
+            if (locationLower.Contains("gumrak") ||
+                locationLower.Contains("pocket") ||
+                locationLower.Contains("noose") ||
+                locationLower.Contains("kessel") ||
+                locationLower.Contains("budapest has fallen") ||
+                locationLower.Contains("encircl") ||
+                locationLower.Contains("trapped") ||
+                (mapLower.Contains("stalingrad") && year >= 1943 && defFac.StartsWith("Germany", StringComparison.OrdinalIgnoreCase)))
+            {
+                return BattleAtmosphereArchetype.KesselEncircledPocket;
+            }
+
+            if ((mapLower.Contains("stalingrad") ||
+                 locationLower.Contains("volga") ||
+                 locationLower.Contains("mamayev") ||
+                 locationLower.Contains("red october") ||
+                 locationLower.Contains("pavlov") ||
+                 locationLower.Contains("univermag") ||
+                 locationLower.Contains("barrikady") ||
+                 locationLower.Contains("tractor") ||
+                 locationLower.Contains("grain elevator")) &&
+                (defFac.StartsWith("Ussr", StringComparison.OrdinalIgnoreCase) ||
+                 invFac.StartsWith("Ussr", StringComparison.OrdinalIgnoreCase)))
+            {
+                return BattleAtmosphereArchetype.Order227NotOneStepBack;
+            }
+
+            if (locationLower.Contains("bastogne") ||
+                locationLower.Contains("foy") ||
+                locationLower.Contains("noville") ||
+                locationLower.Contains("marvie") ||
+                locationLower.Contains("nuts") ||
+                ((mapLower.Contains("bulge") || mapLower.Contains("ardennes")) &&
+                 (defBatLower.Contains("101") || defBatLower.Contains("airborne") || locationLower.Contains("siege"))))
+            {
+                return BattleAtmosphereArchetype.SiegeOfBastogne;
+            }
+
+            if (locationLower.Contains("pegasus") ||
+                locationLower.Contains("sainte-m") ||
+                locationLower.Contains("sainte m") ||
+                locationLower.Contains("st mere") ||
+                locationLower.Contains("advance by darkness") ||
+                locationLower.Contains("airfield drop") ||
+                locationLower.Contains("paradrop") ||
+                locationLower.Contains("drop zone") ||
+                (isNightStart && !isJungleAtoll &&
+                 (invBatLower.Contains("airborne") ||
+                  invBatLower.Contains("parachut") ||
+                  invBatLower.Contains("fallschirm") ||
+                  invBatLower.Contains("glider"))))
+            {
+                return BattleAtmosphereArchetype.NightAirborneCoupDeMain;
+            }
+
+            bool hasJapan = defFac.StartsWith("Japan", StringComparison.OrdinalIgnoreCase) ||
+                            invFac.StartsWith("Japan", StringComparison.OrdinalIgnoreCase);
+            bool pacificIsland = isJungleAtoll ||
+                                 mapLower.Contains("kwajalein") ||
+                                 mapLower.Contains("makin") ||
+                                 mapLower.Contains("roinamur") ||
+                                 mapLower.Contains("iwo") ||
+                                 locationLower.Contains("iwo") ||
+                                 locationLower.Contains("suribachi") ||
+                                 locationLower.Contains("motoyama") ||
+                                 locationLower.Contains("blackest sands") ||
+                                 locationLower.Contains("hill 362");
+            if (pacificIsland && hasJapan &&
+                (isNightStart ||
+                 locationLower.Contains("midnight") ||
+                 locationLower.Contains("last of") ||
+                 locationLower.Contains("bunker") ||
+                 locationLower.Contains("pillbox")))
+            {
+                return BattleAtmosphereArchetype.PacificBunkerAndNightGyokusai;
+            }
+
+            if (locationLower.Contains("omaha") ||
+                locationLower.Contains("utah") ||
+                locationLower.Contains("gold") ||
+                locationLower.Contains("juno") ||
+                locationLower.Contains("sword") ||
+                (locationLower.Contains("pointe du hoc") && !locationLower.Contains("counterattack")) ||
+                locationLower.Contains("beach") ||
+                locationLower.Contains("landing") ||
+                locationLower.Contains("amphib") ||
+                locationLower.Contains("shore") ||
+                locationLower.Contains("anzio") ||
+                locationLower.Contains("d-day") ||
+                locationLower.Contains("red 1") ||
+                locationLower.Contains("red 2") ||
+                locationLower.Contains("blue 1") ||
+                locationLower.Contains("blackest sands") ||
+                (isBeach && (locationLower.Contains("invasion") || locationLower.Contains("harbor") || locationLower.Contains("harbour"))))
+            {
+                return BattleAtmosphereArchetype.AmphibiousBeachhead;
+            }
+
+            if (pacificIsland && hasJapan)
+            {
+                return BattleAtmosphereArchetype.PacificBunkerAndNightGyokusai;
+            }
+
+            if ((locationLower.Contains("cassino") && !locationLower.Contains("streets") && !locationLower.Contains("town")) ||
+                locationLower.Contains("snakeshead") ||
+                locationLower.Contains("castle hill") ||
+                locationLower.Contains("takrouna") ||
+                locationLower.Contains("longstop") ||
+                locationLower.Contains("monte") ||
+                locationLower.Contains("ridge") ||
+                locationLower.Contains("summit") ||
+                locationLower.Contains("monastery") ||
+                locationLower.Contains("abbey") ||
+                (isSteepRidge && !isUrban))
+            {
+                return BattleAtmosphereArchetype.MountainRidgeGrind;
+            }
+
+            if (mapLower.Contains("stonne") ||
+                mapLower.Contains("balaton") ||
+                locationLower.Contains("sedan") ||
+                locationLower.Contains("stonne") ||
+                locationLower.Contains("kasserine") ||
+                locationLower.Contains("sidi-bou-zid") ||
+                locationLower.Contains("sidi bou zid") ||
+                locationLower.Contains("frühlingswind") ||
+                locationLower.Contains("fruhlingswind") ||
+                locationLower.Contains("wiking") ||
+                locationLower.Contains("blitz") ||
+                locationLower.Contains("spearhead") ||
+                locationLower.Contains("breakthrough"))
+            {
+                return BattleAtmosphereArchetype.BlitzkriegSchwerpunkt;
+            }
+
+            if (isUrban ||
+                locationLower.Contains("sihang") ||
+                locationLower.Contains("warehouse") ||
+                locationLower.Contains("guanghua") ||
+                locationLower.Contains("house to house") ||
+                locationLower.Contains("house-to-house") ||
+                locationLower.Contains("streets") ||
+                locationLower.Contains("block by block") ||
+                locationLower.Contains("factory") ||
+                locationLower.Contains("citadel") ||
+                locationLower.Contains("fortress"))
+            {
+                return BattleAtmosphereArchetype.UrbanFortress;
+            }
+
+            return BattleAtmosphereArchetype.None;
+        }
+
+        public static string GetBattleAtmosphereDispatchText(BattleAtmosphereArchetype arch)
+        {
+            switch (arch)
+            {
+                case BattleAtmosphereArchetype.Order227NotOneStepBack:
+                    return "[HQ Dispatch] ORDER NO. 227: 'Not one step back!' - Soviet squads hold firm around officers; storm-group CQB active.";
+                case BattleAtmosphereArchetype.KesselEncircledPocket:
+                    return "[HQ Dispatch] ENCIRCLED POCKET: Supply lines severed - defenders scavenge aggressively and hold fortified strongpoints.";
+                case BattleAtmosphereArchetype.UrbanFortress:
+                    return "[HQ Dispatch] URBAN FORTRESS: House-to-house doctrine - heavy grenade clearing and dogged strongpoint defense.";
+                case BattleAtmosphereArchetype.AmphibiousBeachhead:
+                    return "[HQ Dispatch] AMPHIBIOUS ASSAULT: Push off the beach under smoke - coastal strongpoints heavily manned.";
+                case BattleAtmosphereArchetype.SiegeOfBastogne:
+                    return "[HQ Dispatch] SIEGE OF BASTOGNE ('NUTS!'): Perimeter hold - defenders dig in tight with heightened squad cohesion.";
+                case BattleAtmosphereArchetype.PacificBunkerAndNightGyokusai:
+                    return "[HQ Dispatch] ISLAND GARRISON: Defenders dug deep into bunkers - stay alert for close-quarters night counterattacks.";
+                case BattleAtmosphereArchetype.MountainRidgeGrind:
+                    return "[HQ Dispatch] RIDGE ASSAULT: Uphill fire lanes covered - smoke screens and fire-base suppression emphasized.";
+                case BattleAtmosphereArchetype.BlitzkriegSchwerpunkt:
+                    return "[HQ Dispatch] SCHWERPUNKT: Rapid armored spearhead - attackers press aggressive breakthroughs; AT strongpoints on alert.";
+                case BattleAtmosphereArchetype.NightAirborneCoupDeMain:
+                    return "[HQ Dispatch] NIGHT AIRBORNE OP: Low visibility - autonomous small-unit flanking and close-quarters shock active.";
+                default:
+                    return string.Empty;
+            }
+        }
+
+        public static float ComputeDefenderFrontlineExposureScore(
+            float distToEnemyFrontSq,
+            float closestEnemySq,
+            float captureUrgency,
+            float defenderFrontlineBias)
+        {
+            float frontBias = LogicMath.Clamp(defenderFrontlineBias, 0.5f, 2.0f);
+            float weightedFrontSq = distToEnemyFrontSq / frontBias;
+            float score = LogicMath.Min(weightedFrontSq, closestEnemySq * 1.15f);
+            if (captureUrgency > 0.05f)
+            {
+                float clampU = LogicMath.Clamp01(captureUrgency);
+                float capVirtualDistSq = LogicMath.Lerp(45.0f * 45.0f, 6.0f * 6.0f, clampU);
+                score = LogicMath.Min(score * LogicMath.Lerp(0.30f, 0.05f, clampU), capVirtualDistSq);
+            }
+            return score;
+        }
+
+        public static bool EvaluateDefensiveLineBreach(
+            float lineMidX,
+            float lineMidZ,
+            float faceDirX,
+            float faceDirZ,
+            float halfWidth,
+            float enemyX,
+            float enemyZ,
+            bool anchorObjectiveLost,
+            float maxAnchorCapDrain)
+        {
+            if (anchorObjectiveLost || maxAnchorCapDrain >= 0.55f)
+                return true;
+
+            float faceLenSq = faceDirX * faceDirX + faceDirZ * faceDirZ;
+            if (faceLenSq < 0.01f)
+                return false;
+
+            float inv = 1.0f / LogicMath.Sqrt(faceLenSq);
+            float fx = faceDirX * inv;
+            float fz = faceDirZ * inv;
+            float dx = enemyX - lineMidX;
+            float dz = enemyZ - lineMidZ;
+            float signedFwd = dx * fx + dz * fz;
+            if (signedFwd > -18.0f)
+                return false;
+
+            float latAbs = LogicMath.Abs(dx * (-fz) + dz * fx);
+            return latAbs <= LogicMath.Max(45.0f, halfWidth) + 25.0f;
+        }
+
+        public static bool IsPointNearOrPastFrontLine(
+            float lineX0,
+            float lineZ0,
+            float lineX1,
+            float lineZ1,
+            float towardEnemyDirX,
+            float towardEnemyDirZ,
+            float px,
+            float pz,
+            float alertBandMeters)
+        {
+            float sx = lineX1 - lineX0;
+            float sz = lineZ1 - lineZ0;
+            float segLenSq = sx * sx + sz * sz;
+            float dirLenSq = towardEnemyDirX * towardEnemyDirX + towardEnemyDirZ * towardEnemyDirZ;
+            if (segLenSq < 25.0f || dirLenSq < 0.01f)
+                return false;
+
+            float dirInv = 1.0f / LogicMath.Sqrt(dirLenSq);
+            float nx = towardEnemyDirX * dirInv;
+            float nz = towardEnemyDirZ * dirInv;
+            float midX = (lineX0 + lineX1) * 0.5f;
+            float midZ = (lineZ0 + lineZ1) * 0.5f;
+            float dx = px - midX;
+            float dz = pz - midZ;
+            float signedTowardEnemy = dx * nx + dz * nz;
+            if (signedTowardEnemy < -LogicMath.Max(5.0f, alertBandMeters))
+                return false;
+
+            float segInv = 1.0f / LogicMath.Sqrt(segLenSq);
+            float tx = sx * segInv;
+            float tz = sz * segInv;
+            float latDist = LogicMath.Abs(dx * tx + dz * tz);
+            return latDist <= (LogicMath.Sqrt(segLenSq) * 0.5f + 45.0f);
+        }
+
+        public static CoordinatedCounterattackAction EvaluateCoordinatedCounterattackStaging(
+            bool objectiveKnownDefended,
+            bool hasInboundReinforcementEnRoute,
+            float distToObjective,
+            float reinforcementGapMeters,
+            bool isAlreadyStaging,
+            float now,
+            float stageUntil,
+            bool urgentOrOvertime)
+        {
+            if (urgentOrOvertime)
+                return isAlreadyStaging ? CoordinatedCounterattackAction.ReleaseLaunch : CoordinatedCounterattackAction.DirectPush;
+
+            if (isAlreadyStaging)
+            {
+                if (!objectiveKnownDefended ||
+                    now >= stageUntil ||
+                    !hasInboundReinforcementEnRoute ||
+                    reinforcementGapMeters <= 45.0f ||
+                    distToObjective <= 55.0f)
+                {
+                    return CoordinatedCounterattackAction.ReleaseLaunch;
+                }
+                return CoordinatedCounterattackAction.StageForReinforcements;
+            }
+
+            if (!objectiveKnownDefended)
+                return CoordinatedCounterattackAction.DirectPush;
+
+            if (hasInboundReinforcementEnRoute &&
+                distToObjective >= 68.0f &&
+                distToObjective <= 135.0f &&
+                reinforcementGapMeters > 45.0f &&
+                reinforcementGapMeters <= 170.0f)
+            {
+                return CoordinatedCounterattackAction.StageForReinforcements;
+            }
+
+            return CoordinatedCounterattackAction.DirectPush;
+        }
+
+        public static bool ShouldReleaseStaleSectorCoverLocks(
+            bool taskChanged,
+            bool hasHumanPlayerInSquad,
+            bool explicitReleaseRequested)
+        {
+            return !hasHumanPlayerInSquad && (taskChanged || explicitReleaseRequested);
+        }
+
+        public static bool EvaluateStagedCounterattackReassessment(
+            bool isConnectedToRadioNet,
+            bool supportStillAssignedToTarget,
+            int supportAliveCount,
+            int supportInitialAlive,
+            bool supportRecalledToGarrison,
+            float now,
+            float stageUntil)
+        {
+            if (now >= stageUntil)
+                return true;
+            if (!isConnectedToRadioNet)
+                return false;
+            if (!supportStillAssignedToTarget || supportRecalledToGarrison)
+                return true;
+            if (supportAliveCount <= 2)
+                return true;
+            if (supportInitialAlive >= 4 && supportAliveCount * 2 <= supportInitialAlive)
+                return true;
+            return false;
+        }
+
+        public static bool ShouldKeepLastTwoSquadsRoleSticky(
+            int eligibleSquadCount,
+            bool candAlreadyGarrisoningTarget,
+            float currentGarrisonDistSq,
+            float challengerDistSq)
+        {
+            if (eligibleSquadCount > 2 || !candAlreadyGarrisoningTarget)
+                return false;
+            return !(challengerDistSq < 18.0f * 18.0f && currentGarrisonDistSq > 110.0f * 110.0f);
+        }
+
+        public static bool IsTaskPtrRetiredFromPhase(
+            IntPtr taskPtr,
+            IntPtr[] activeTaskPtrs,
+            int activeCount)
+        {
+            if (taskPtr == IntPtr.Zero || activeTaskPtrs == null || activeCount <= 0)
+                return true;
+            for (int i = 0; i < activeCount; i++)
+            {
+                if (activeTaskPtrs[i] == taskPtr)
+                    return false;
+            }
+            return true;
+        }
+
+        public static bool IsSquadUnavailableForHqReinforcement(
+            bool fullySpawned,
+            bool anyMemberInTransportOrTransition,
+            bool leaderCannotGiveOrdersOrMove,
+            bool hasScriptedHoldFire,
+            bool isPlayerSquad,
+            bool isVehicleCrew)
+        {
+            return !fullySpawned ||
+                   anyMemberInTransportOrTransition ||
+                   leaderCannotGiveOrdersOrMove ||
+                   hasScriptedHoldFire ||
+                   isPlayerSquad ||
+                   isVehicleCrew;
+        }
+
+        public static bool ShouldUseAllLostRallyFocus(
+            int heldObjectivesCount,
+            int unheldObjectivesCount,
+            int eligibleAiSquadCount,
+            bool enabled)
+        {
+            return enabled &&
+                   heldObjectivesCount == 0 &&
+                   unheldObjectivesCount >= 2 &&
+                   eligibleAiSquadCount >= 2;
+        }
+
+        public static bool ShouldAllowMacroTaskAssignment(bool isSquadRetreating)
+        {
+            return !isSquadRetreating;
+        }
+
+        public static PlayerHqOrderPostDecision EvaluatePlayerHqOrderPostGate(
+            float now,
+            bool hasActivePending,
+            PendingHqOrderKind activeKind,
+            bool activeIsUrgentDefend,
+            bool sameTarget,
+            PendingHqOrderKind incomingKind,
+            bool isUrgentDefend,
+            float nextNormalAllowedTime,
+            float nextUrgentAllowedTime,
+            float taskCommittedUntil)
+        {
+            if (hasActivePending && activeKind == incomingKind && sameTarget)
+                return PlayerHqOrderPostDecision.RefreshSameTarget;
+
+            if (hasActivePending)
+            {
+                if (isUrgentDefend &&
+                    incomingKind == PendingHqOrderKind.ObjectiveTask &&
+                    !activeIsUrgentDefend &&
+                    now >= nextUrgentAllowedTime)
+                {
+                    return PlayerHqOrderPostDecision.AllowNew;
+                }
+                return PlayerHqOrderPostDecision.SuppressActiveOrder;
+            }
+
+            if (isUrgentDefend)
+            {
+                return now < nextUrgentAllowedTime
+                    ? PlayerHqOrderPostDecision.SuppressCooldown
+                    : PlayerHqOrderPostDecision.AllowNew;
+            }
+
+            if (now < nextNormalAllowedTime)
+                return PlayerHqOrderPostDecision.SuppressCooldown;
+
+            if (now < taskCommittedUntil)
+                return PlayerHqOrderPostDecision.SuppressCommitted;
+
+            return PlayerHqOrderPostDecision.AllowNew;
+        }
+
+        public static void ComputeProjectedArtilleryTarget(
+            float callerX,
+            float callerY,
+            float callerZ,
+            float enemyX,
+            float enemyY,
+            float enemyZ,
+            out float outX,
+            out float outY,
+            out float outZ)
+        {
+            float dx = enemyX - callerX;
+            float dy = enemyY - callerY;
+            float dz = enemyZ - callerZ;
+            float d = LogicMath.Sqrt(dx * dx + dy * dy + dz * dz);
+            if (d > 30.0f && d < 70.0f)
+            {
+                outX = enemyX + dx * 1.8f;
+                outY = enemyY + dy * 1.8f;
+                outZ = enemyZ + dz * 1.8f;
+                return;
+            }
+            outX = enemyX;
+            outY = enemyY;
+            outZ = enemyZ;
+        }
+
+        public static bool EvaluateAiExplosiveArtilleryGate(
+            bool isHumanSquad,
+            bool isExplosiveArtillery,
+            float now,
+            float lastSideArtyTime,
+            float factionCooldownSec,
+            bool isDangerClose,
+            bool meetsTargetValueGate)
+        {
+            if (isHumanSquad || !isExplosiveArtillery)
+                return true;
+            if (factionCooldownSec > 0f && lastSideArtyTime > 0f && (now - lastSideArtyTime) < factionCooldownSec)
+                return false;
+            if (isDangerClose || !meetsTargetValueGate)
+                return false;
+            return true;
+        }
+
+        public static bool ShouldRetainFriendlyBarrageZone(
+            float now,
+            float radioRequestEnd,
+            bool isActiveOrWaiting,
+            float graceTailSec = 8.0f)
+        {
+            return isActiveOrWaiting || (radioRequestEnd > 0f && now < radioRequestEnd + graceTailSec);
+        }
+
+        public static bool DoesAdvanceSegmentIntersectBarrage(
+            float startX,
+            float startY,
+            float startZ,
+            float destX,
+            float destZ,
+            float barrageX,
+            float barrageY,
+            float barrageZ,
+            float barrageRadius,
+            float maxLookaheadMeters = 65.0f)
+        {
+            if (LogicMath.Abs(startY - barrageY) > 35.0f)
+                return false;
+
+            float radSq = barrageRadius * barrageRadius;
+            float sdx = startX - barrageX;
+            float sdz = startZ - barrageZ;
+            if (sdx * sdx + sdz * sdz <= radSq)
+                return true;
+
+            float vx = destX - startX;
+            float vz = destZ - startZ;
+            float lenSq = vx * vx + vz * vz;
+            if (lenSq < 0.25f)
+                return false;
+
+            float len = LogicMath.Sqrt(lenSq);
+            float dx = vx / len;
+            float dz = vz / len;
+            float lookahead = LogicMath.Min(len, maxLookaheadMeters);
+            float toCx = barrageX - startX;
+            float toCz = barrageZ - startZ;
+            float proj = toCx * dx + toCz * dz;
+            if (proj <= 0f)
+                return false;
+
+            float t = LogicMath.Clamp(proj, 0f, lookahead);
+            float cx = startX + dx * t - barrageX;
+            float cz = startZ + dz * t - barrageZ;
+            return (cx * cx + cz * cz) <= radSq;
+        }
+
+        public static string CleanHqCallsign(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+                return "SQ";
+
+            string s = raw.Trim();
+            string[] suffixes = { " Squad", " Platoon", " Section", " Team" };
+            for (int i = 0; i < suffixes.Length; i++)
+            {
+                if (s.Length > suffixes[i].Length && s.EndsWith(suffixes[i], StringComparison.OrdinalIgnoreCase))
+                {
+                    s = s.Substring(0, s.Length - suffixes[i].Length).TrimEnd();
+                    break;
+                }
+            }
+
+            if (s.Length == 0)
+                return "SQ";
+            return s.Length > 10 ? s.Substring(0, 10) : s;
+        }
+
+        public static string SerializeHqSnapshotPayload(in HqMapNetSnapshot snap, StringBuilder reusableSb = null)
+        {
+            StringBuilder sb = reusableSb ?? new StringBuilder(512);
+            sb.Length = 0;
+            int count = snap.Squads != null ? Math.Min(snap.SquadCount, Math.Min(snap.Squads.Length, HqMapNetMaxSquads)) : 0;
+            sb.Append("v1|")
+              .Append(snap.SideIdx)
+              .Append('|')
+              .Append((int)snap.ActiveLeverCode)
+              .Append('|')
+              .Append(count)
+              .Append('|');
+
+            for (int i = 0; i < count; i++)
+            {
+                ref readonly HqMapNetSquadEntry e = ref snap.Squads[i];
+                if (i > 0)
+                    sb.Append(';');
+
+                string cs = string.IsNullOrEmpty(e.Callsign) ? "?" : e.Callsign;
+                for (int c = 0; c < cs.Length; c++)
+                {
+                    char ch = cs[c];
+                    sb.Append((ch == '|' || ch == ',' || ch == ';') ? ' ' : ch);
+                }
+
+                sb.Append(',')
+                  .Append((int)e.Role)
+                  .Append(',')
+                  .Append(LogicMath.RoundToInt(e.X).ToString(CultureInfo.InvariantCulture))
+                  .Append(',')
+                  .Append(LogicMath.RoundToInt(e.Z).ToString(CultureInfo.InvariantCulture))
+                  .Append(',')
+                  .Append(LogicMath.RoundToInt(e.TargetX).ToString(CultureInfo.InvariantCulture))
+                  .Append(',')
+                  .Append(LogicMath.RoundToInt(e.TargetZ).ToString(CultureInfo.InvariantCulture));
+                if (e.IsPinned)
+                    sb.Append(",1");
+            }
+
+            int zCount = snap.Zones != null ? Math.Min(snap.ZoneCount, Math.Min(snap.Zones.Length, HqMapNetMaxZones)) : 0;
+            int cCount = snap.Contacts != null ? Math.Min(snap.ContactCount, Math.Min(snap.Contacts.Length, HqMapNetMaxContacts)) : 0;
+            if (snap.HasFrontLine || zCount > 0 || cCount > 0 || snap.HasDefLine)
+            {
+                sb.Append('|');
+                if (snap.HasFrontLine)
+                {
+                    sb.Append(LogicMath.RoundToInt(snap.FrontX0).ToString(CultureInfo.InvariantCulture)).Append(',')
+                      .Append(LogicMath.RoundToInt(snap.FrontZ0).ToString(CultureInfo.InvariantCulture)).Append(',')
+                      .Append(LogicMath.RoundToInt(snap.FrontX1).ToString(CultureInfo.InvariantCulture)).Append(',')
+                      .Append(LogicMath.RoundToInt(snap.FrontZ1).ToString(CultureInfo.InvariantCulture)).Append(',')
+                      .Append(LogicMath.RoundToInt(snap.FrontDirX * 100f).ToString(CultureInfo.InvariantCulture)).Append(',')
+                      .Append(LogicMath.RoundToInt(snap.FrontDirZ * 100f).ToString(CultureInfo.InvariantCulture));
+                }
+
+                sb.Append('|');
+                for (int i = 0; i < zCount; i++)
+                {
+                    ref readonly HqMapZoneEntry z = ref snap.Zones[i];
+                    if (i > 0)
+                        sb.Append(';');
+                    sb.Append((int)z.Kind).Append(',')
+                      .Append(LogicMath.RoundToInt(z.X).ToString(CultureInfo.InvariantCulture)).Append(',')
+                      .Append(LogicMath.RoundToInt(z.Z).ToString(CultureInfo.InvariantCulture)).Append(',')
+                      .Append(LogicMath.RoundToInt(z.Radius).ToString(CultureInfo.InvariantCulture));
+                }
+
+                sb.Append('|');
+                for (int i = 0; i < cCount; i++)
+                {
+                    ref readonly HqMapContactEntry ct = ref snap.Contacts[i];
+                    if (i > 0)
+                        sb.Append(';');
+                    sb.Append(LogicMath.RoundToInt(ct.X).ToString(CultureInfo.InvariantCulture)).Append(',')
+                      .Append(LogicMath.RoundToInt(ct.Z).ToString(CultureInfo.InvariantCulture));
+                }
+
+                if (snap.HasDefLine)
+                {
+                    sb.Append('|')
+                      .Append(LogicMath.RoundToInt(snap.DefX0).ToString(CultureInfo.InvariantCulture)).Append(',')
+                      .Append(LogicMath.RoundToInt(snap.DefZ0).ToString(CultureInfo.InvariantCulture)).Append(',')
+                      .Append(LogicMath.RoundToInt(snap.DefX1).ToString(CultureInfo.InvariantCulture)).Append(',')
+                      .Append(LogicMath.RoundToInt(snap.DefZ1).ToString(CultureInfo.InvariantCulture)).Append(',')
+                      .Append(LogicMath.RoundToInt(snap.DefDirX * 100f).ToString(CultureInfo.InvariantCulture)).Append(',')
+                      .Append(LogicMath.RoundToInt(snap.DefDirZ * 100f).ToString(CultureInfo.InvariantCulture)).Append(',')
+                      .Append(snap.DefBreached ? '1' : '0');
+                }
+            }
+            return sb.ToString();
+        }
+
+        public static bool TryParseHqSnapshotPayload(string raw, out HqMapNetSnapshot snap)
+        {
+            snap = default;
+            if (string.IsNullOrEmpty(raw) || !raw.StartsWith("v1|", StringComparison.Ordinal))
+                return false;
+
+            string[] header = raw.Split('|');
+            if (header.Length < 5)
+                return false;
+
+            if (!int.TryParse(header[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int sideIdx) ||
+                !int.TryParse(header[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int leverInt) ||
+                !int.TryParse(header[3], NumberStyles.Integer, CultureInfo.InvariantCulture, out int declaredCount))
+            {
+                return false;
+            }
+
+            snap.SideIdx = sideIdx;
+            snap.ActiveLeverCode = (leverInt >= 0 && leverInt <= HqMapMaxValidLeverCode)
+                ? (byte)leverInt
+                : (byte)0;
+            snap.Squads = new HqMapNetSquadEntry[HqMapNetMaxSquads];
+            snap.Zones = new HqMapZoneEntry[HqMapNetMaxZones];
+            snap.Contacts = new HqMapContactEntry[HqMapNetMaxContacts];
+
+            int parsedCount = 0;
+            string body = header[4];
+            if (!string.IsNullOrEmpty(body) && declaredCount > 0)
+            {
+                string[] rows = body.Split(';');
+                int limit = Math.Min(rows.Length, Math.Min(declaredCount, HqMapNetMaxSquads));
+                for (int i = 0; i < limit; i++)
+                {
+                    string[] cols = rows[i].Split(',');
+                    if (cols.Length < 6)
+                        continue;
+                    if (!int.TryParse(cols[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int roleInt) ||
+                        !float.TryParse(cols[2], NumberStyles.Float, CultureInfo.InvariantCulture, out float x) ||
+                        !float.TryParse(cols[3], NumberStyles.Float, CultureInfo.InvariantCulture, out float z) ||
+                        !float.TryParse(cols[4], NumberStyles.Float, CultureInfo.InvariantCulture, out float tx) ||
+                        !float.TryParse(cols[5], NumberStyles.Float, CultureInfo.InvariantCulture, out float tz))
+                    {
+                        continue;
+                    }
+
+                    snap.Squads[parsedCount++] = new HqMapNetSquadEntry
+                    {
+                        Callsign = CleanHqCallsign(cols[0]),
+                        Role = (roleInt >= 0 && roleInt <= (int)HqMapNetRoleCode.Withdraw)
+                            ? (HqMapNetRoleCode)(byte)roleInt
+                            : HqMapNetRoleCode.Advance,
+                        X = x,
+                        Z = z,
+                        TargetX = tx,
+                        TargetZ = tz,
+                        IsPinned = cols.Length >= 7 && cols[6] == "1"
+                    };
+                }
+            }
+
+            if (header.Length > 5 && !string.IsNullOrEmpty(header[5]))
+            {
+                string[] fc = header[5].Split(',');
+                if (fc.Length >= 6 &&
+                    float.TryParse(fc[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float fx0) &&
+                    float.TryParse(fc[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float fz0) &&
+                    float.TryParse(fc[2], NumberStyles.Float, CultureInfo.InvariantCulture, out float fx1) &&
+                    float.TryParse(fc[3], NumberStyles.Float, CultureInfo.InvariantCulture, out float fz1) &&
+                    float.TryParse(fc[4], NumberStyles.Float, CultureInfo.InvariantCulture, out float dx100) &&
+                    float.TryParse(fc[5], NumberStyles.Float, CultureInfo.InvariantCulture, out float dz100))
+                {
+                    snap.HasFrontLine = true;
+                    snap.FrontX0 = fx0;
+                    snap.FrontZ0 = fz0;
+                    snap.FrontX1 = fx1;
+                    snap.FrontZ1 = fz1;
+                    snap.FrontDirX = dx100 * 0.01f;
+                    snap.FrontDirZ = dz100 * 0.01f;
+                }
+            }
+
+            if (header.Length > 6 && !string.IsNullOrEmpty(header[6]))
+            {
+                string[] zRows = header[6].Split(';');
+                int zLim = Math.Min(zRows.Length, HqMapNetMaxZones);
+                for (int i = 0; i < zLim; i++)
+                {
+                    string[] zc = zRows[i].Split(',');
+                    if (zc.Length < 4 ||
+                        !int.TryParse(zc[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int kInt) ||
+                        !float.TryParse(zc[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float zx) ||
+                        !float.TryParse(zc[2], NumberStyles.Float, CultureInfo.InvariantCulture, out float zz) ||
+                        !float.TryParse(zc[3], NumberStyles.Float, CultureInfo.InvariantCulture, out float zrad))
+                    {
+                        continue;
+                    }
+
+                    snap.Zones[snap.ZoneCount++] = new HqMapZoneEntry
+                    {
+                        Kind = (kInt >= 0 && kInt <= (int)HqMapZoneKind.SmokeScreen) ? (HqMapZoneKind)(byte)kInt : HqMapZoneKind.DangerHotspot,
+                        X = zx,
+                        Z = zz,
+                        Radius = LogicMath.Clamp(zrad, 10f, 65f)
+                    };
+                }
+            }
+
+            if (header.Length > 7 && !string.IsNullOrEmpty(header[7]))
+            {
+                string[] cRows = header[7].Split(';');
+                int cLim = Math.Min(cRows.Length, HqMapNetMaxContacts);
+                for (int i = 0; i < cLim; i++)
+                {
+                    string[] cc = cRows[i].Split(',');
+                    if (cc.Length < 2 ||
+                        !float.TryParse(cc[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float cx) ||
+                        !float.TryParse(cc[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float cz))
+                    {
+                        continue;
+                    }
+
+                    snap.Contacts[snap.ContactCount++] = new HqMapContactEntry { X = cx, Z = cz };
+                }
+            }
+
+            if (header.Length > 8 && !string.IsNullOrEmpty(header[8]))
+            {
+                string[] dc = header[8].Split(',');
+                if (dc.Length >= 6 &&
+                    float.TryParse(dc[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float dx0) &&
+                    float.TryParse(dc[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float dz0) &&
+                    float.TryParse(dc[2], NumberStyles.Float, CultureInfo.InvariantCulture, out float dx1) &&
+                    float.TryParse(dc[3], NumberStyles.Float, CultureInfo.InvariantCulture, out float dz1) &&
+                    float.TryParse(dc[4], NumberStyles.Float, CultureInfo.InvariantCulture, out float ddx100) &&
+                    float.TryParse(dc[5], NumberStyles.Float, CultureInfo.InvariantCulture, out float ddz100))
+                {
+                    snap.HasDefLine = true;
+                    snap.DefX0 = dx0;
+                    snap.DefZ0 = dz0;
+                    snap.DefX1 = dx1;
+                    snap.DefZ1 = dz1;
+                    snap.DefDirX = ddx100 * 0.01f;
+                    snap.DefDirZ = ddz100 * 0.01f;
+                    snap.DefBreached = dc.Length >= 7 && dc[6] == "1";
+                }
+            }
+
+            snap.SquadCount = parsedCount;
+            snap.HasData = true;
+            return true;
+        }
+
+        public static bool ComputeImmersiveHudContentLocalPos(
+            float worldX,
+            float worldZ,
+            float originX,
+            float originZ,
+            float sizeX,
+            float sizeZ,
+            float contentW,
+            float contentH,
+            out float localX,
+            out float localY)
+        {
+            localX = 0f;
+            localY = 0f;
+            if (sizeX <= 0.001f || sizeZ <= 0.001f || contentW <= 1f || contentH <= 1f)
+                return false;
+
+            localX = (((worldX - originX) / sizeX) - 0.5f) * contentW;
+            localY = (((worldZ - originZ) / sizeZ) - 0.5f) * contentH;
+            return !float.IsNaN(localX) && !float.IsNaN(localY);
+        }
+
+        public static bool IsOffensiveMapRole(HqMapNetRoleCode role)
+            => role == HqMapNetRoleCode.Advance || role == HqMapNetRoleCode.Flank;
+
+        public static bool EvaluateSquadPinnedAlert(
+            float avgSuppression,
+            float decayedRecentDeaths,
+            bool leaderShocked,
+            bool holdingForBarrage)
+        {
+            return avgSuppression >= 42.0f ||
+                   decayedRecentDeaths >= 1.4f ||
+                   leaderShocked ||
+                   holdingForBarrage;
+        }
+
+        public static bool TryComputeFrontLineSeam(
+            PointXZ[] friendlyPts,
+            int friendlyCount,
+            PointXZ[] enemyPts,
+            int enemyCount,
+            out float x0,
+            out float z0,
+            out float x1,
+            out float z1,
+            out float dirX,
+            out float dirZ)
+        {
+            x0 = 0f;
+            z0 = 0f;
+            x1 = 0f;
+            z1 = 0f;
+            dirX = 0f;
+            dirZ = 1f;
+            if (friendlyPts == null || enemyPts == null || friendlyCount <= 0 || enemyCount <= 0)
+                return false;
+
+            int fN = Math.Min(friendlyCount, friendlyPts.Length);
+            int eN = Math.Min(enemyCount, enemyPts.Length);
+            const float maxContactRangeSq = 320f * 320f;
+            float fWx = 0f, fWz = 0f, eWx = 0f, eWz = 0f, wSum = 0f;
+
+            for (int i = 0; i < fN; i++)
+            {
+                float fx = friendlyPts[i].X;
+                float fz = friendlyPts[i].Z;
+                for (int j = 0; j < eN; j++)
+                {
+                    float ex = enemyPts[j].X;
+                    float ez = enemyPts[j].Z;
+                    float dx = ex - fx;
+                    float dz = ez - fz;
+                    float dSq = dx * dx + dz * dz;
+                    if (dSq > maxContactRangeSq)
+                        continue;
+
+                    float dist = LogicMath.Sqrt(dSq);
+                    float w = 1f / (30f + dist);
+                    fWx += fx * w;
+                    fWz += fz * w;
+                    eWx += ex * w;
+                    eWz += ez * w;
+                    wSum += w;
+                }
+            }
+
+            if (wSum <= 1e-5f)
+                return false;
+
+            float fcX = fWx / wSum;
+            float fcZ = fWz / wSum;
+            float ecX = eWx / wSum;
+            float ecZ = eWz / wSum;
+            float ax = ecX - fcX;
+            float az = ecZ - fcZ;
+            float axisLen = LogicMath.Sqrt(ax * ax + az * az);
+            if (axisLen < 1f)
+                return false;
+
+            dirX = ax / axisLen;
+            dirZ = az / axisLen;
+            float tanX = -dirZ;
+            float tanZ = dirX;
+            float midX = (fcX + ecX) * 0.5f;
+            float midZ = (fcZ + ecZ) * 0.5f;
+
+            float minProj = 0f;
+            float maxProj = 0f;
+            const float lateralRangeSq = 220f * 220f;
+            for (int i = 0; i < fN; i++)
+            {
+                float rx = friendlyPts[i].X - midX;
+                float rz = friendlyPts[i].Z - midZ;
+                if (rx * rx + rz * rz <= lateralRangeSq)
+                {
+                    float p = rx * tanX + rz * tanZ;
+                    if (p < minProj) minProj = p;
+                    if (p > maxProj) maxProj = p;
+                }
+            }
+            for (int j = 0; j < eN; j++)
+            {
+                float rx = enemyPts[j].X - midX;
+                float rz = enemyPts[j].Z - midZ;
+                if (rx * rx + rz * rz <= lateralRangeSq)
+                {
+                    float p = rx * tanX + rz * tanZ;
+                    if (p < minProj) minProj = p;
+                    if (p > maxProj) maxProj = p;
+                }
+            }
+
+            float halfL = LogicMath.Clamp(-minProj + 24f, 38f, 140f);
+            float halfR = LogicMath.Clamp(maxProj + 24f, 38f, 140f);
+            x0 = midX - tanX * halfL;
+            z0 = midZ - tanZ * halfL;
+            x1 = midX + tanX * halfR;
+            z1 = midZ + tanZ * halfR;
+            return true;
+        }
+
+        public static int BuildMacroCommanderClusters(
+            HqMapNetSquadEntry[] squads,
+            int squadCount,
+            HqMacroCluster[] outClusters,
+            float targetRadius = 55f,
+            float originRadius = 120f)
+        {
+            if (squads == null || outClusters == null || squadCount <= 0)
+                return 0;
+
+            int maxOut = outClusters.Length;
+            int count = Math.Min(squadCount, squads.Length);
+            int outCount = 0;
+            float tgtRadSq = targetRadius * targetRadius;
+            float orgRadSq = originRadius * originRadius;
+
+            for (int i = 0; i < count; i++)
+            {
+                ref readonly HqMapNetSquadEntry e = ref squads[i];
+                bool offRole = IsOffensiveMapRole(e.Role);
+                int bestCluster = -1;
+                float bestScore = float.MaxValue;
+
+                for (int c = 0; c < outCount; c++)
+                {
+                    ref readonly HqMacroCluster mc = ref outClusters[c];
+                    if (mc.Role != e.Role)
+                        continue;
+
+                    float odx = e.X - mc.AvgX;
+                    float odz = e.Z - mc.AvgZ;
+                    float origDistSq = odx * odx + odz * odz;
+                    if (origDistSq > orgRadSq)
+                        continue;
+
+                    if (offRole)
+                    {
+                        float tdx = e.TargetX - mc.AvgTargetX;
+                        float tdz = e.TargetZ - mc.AvgTargetZ;
+                        float tgtDistSq = tdx * tdx + tdz * tdz;
+                        if (tgtDistSq > tgtRadSq)
+                            continue;
+                        if (tgtDistSq + origDistSq * 0.25f < bestScore)
+                        {
+                            bestScore = tgtDistSq + origDistSq * 0.25f;
+                            bestCluster = c;
+                        }
+                    }
+                    else
+                    {
+                        if (origDistSq <= tgtRadSq && origDistSq < bestScore)
+                        {
+                            bestScore = origDistSq;
+                            bestCluster = c;
+                        }
+                    }
+                }
+
+                if (bestCluster >= 0)
+                {
+                    ref HqMacroCluster mc = ref outClusters[bestCluster];
+                    int prevN = mc.MemberCount;
+                    int nextN = prevN + 1;
+                    float invN = 1f / nextN;
+                    mc.AvgX = (mc.AvgX * prevN + e.X) * invN;
+                    mc.AvgZ = (mc.AvgZ * prevN + e.Z) * invN;
+                    mc.AvgTargetX = (mc.AvgTargetX * prevN + e.TargetX) * invN;
+                    mc.AvgTargetZ = (mc.AvgTargetZ * prevN + e.TargetZ) * invN;
+                    mc.MemberCount = nextN;
+                    mc.HasPinned |= e.IsPinned;
+                }
+                else if (outCount < maxOut)
+                {
+                    outClusters[outCount++] = new HqMacroCluster
+                    {
+                        Role = e.Role,
+                        MemberCount = 1,
+                        Callsign = e.Callsign,
+                        AvgX = e.X,
+                        AvgZ = e.Z,
+                        AvgTargetX = e.TargetX,
+                        AvgTargetZ = e.TargetZ,
+                        HasPinned = e.IsPinned
+                    };
+                }
+            }
+
+            return outCount;
+        }
+
+        public static bool ClipSegmentToRect(
+            ref float ax,
+            ref float ay,
+            ref float bx,
+            ref float by,
+            float xmin,
+            float ymin,
+            float xmax,
+            float ymax)
+        {
+            const int INSIDE = 0;
+            const int LEFT = 1;
+            const int RIGHT = 2;
+            const int BOTTOM = 4;
+            const int TOP = 8;
+
+            int OutCode(float px, float py)
+            {
+                int code = INSIDE;
+                if (px < xmin) code |= LEFT;
+                else if (px > xmax) code |= RIGHT;
+                if (py < ymin) code |= BOTTOM;
+                else if (py > ymax) code |= TOP;
+                return code;
+            }
+
+            int c0 = OutCode(ax, ay);
+            int c1 = OutCode(bx, by);
+
+            for (int iter = 0; iter < 8; iter++)
+            {
+                if ((c0 | c1) == 0)
+                    return true;
+                if ((c0 & c1) != 0)
+                    return false;
+
+                int cOut = c0 != 0 ? c0 : c1;
+                float x = 0f;
+                float y = 0f;
+                float dx = bx - ax;
+                float dy = by - ay;
+
+                if ((cOut & TOP) != 0)
+                {
+                    if (LogicMath.Abs(dy) < 1e-5f) return false;
+                    x = ax + dx * (ymax - ay) / dy;
+                    y = ymax;
+                }
+                else if ((cOut & BOTTOM) != 0)
+                {
+                    if (LogicMath.Abs(dy) < 1e-5f) return false;
+                    x = ax + dx * (ymin - ay) / dy;
+                    y = ymin;
+                }
+                else if ((cOut & RIGHT) != 0)
+                {
+                    if (LogicMath.Abs(dx) < 1e-5f) return false;
+                    y = ay + dy * (xmax - ax) / dx;
+                    x = xmax;
+                }
+                else
+                {
+                    if (LogicMath.Abs(dx) < 1e-5f) return false;
+                    y = ay + dy * (xmin - ax) / dx;
+                    x = xmin;
+                }
+
+                if (cOut == c0)
+                {
+                    ax = x;
+                    ay = y;
+                    c0 = OutCode(ax, ay);
+                }
+                else
+                {
+                    bx = x;
+                    by = y;
+                    c1 = OutCode(bx, by);
+                }
+            }
+
+            return false;
+        }
+
+        public static string FormatArtilleryStatusLine(
+            int readyGuns,
+            int totalArtilleryGuns,
+            bool anyBusy,
+            bool hasHe,
+            bool hasSmoke,
+            out float colorR,
+            out float colorG,
+            out float colorB,
+            out float colorA)
+        {
+            if (readyGuns <= 0)
+            {
+                colorR = 1.0f;
+                colorG = 0.45f;
+                colorB = 0.40f;
+                colorA = 1.0f;
+                return totalArtilleryGuns <= 0
+                    ? "Artillery: UNAVAILABLE (no friendly artillery in sector)"
+                    : "Artillery: UNAVAILABLE (no crewed gun near a live radio)";
+            }
+
+            string ammoTag;
+            if (hasHe && hasSmoke)
+                ammoTag = " | HE + Smoke";
+            else if (hasHe)
+                ammoTag = " | HE";
+            else if (hasSmoke)
+                ammoTag = " | Smoke";
+            else
+                ammoTag = string.Empty;
+
+            if (anyBusy)
+            {
+                colorR = 1.0f;
+                colorG = 0.78f;
+                colorB = 0.30f;
+                colorA = 1.0f;
+                return $"Artillery: BUSY (fire mission active | {readyGuns} crewed{ammoTag})";
+            }
+
+            colorR = 0.45f;
+            colorG = 0.96f;
+            colorB = 0.56f;
+            colorA = 1.0f;
+            string unitWord = readyGuns == 1 ? "battery" : "batteries";
+            return $"Artillery: READY ({readyGuns} {unitWord} on radio{ammoTag})";
+        }
+
+        public static void ComputeScaledGuiRotationParams(
+            float uiScale,
+            float prevTx,
+            float prevTy,
+            float unclippedPivotX,
+            float unclippedPivotY,
+            float angleDeg,
+            out float outTx,
+            out float outTy)
+        {
+            double rad = angleDeg * (Math.PI / 180.0);
+            float c = (float)Math.Cos(rad);
+            float sn = (float)Math.Sin(rad);
+            float s = uiScale > 0.001f ? uiScale : 1.0f;
+            outTx = prevTx + s * (unclippedPivotX - c * unclippedPivotX + sn * unclippedPivotY);
+            outTy = prevTy + s * (unclippedPivotY - sn * unclippedPivotX - c * unclippedPivotY);
+        }
+
+        public static PlayerHqMapLinkMode EvaluatePlayerHqMapLinkMode(
+            bool radioNetEnabled,
+            bool playerAlive,
+            bool runnerNetFallback,
+            bool playerIsRadiomanOrInRadioVehicle,
+            bool ownSquadHasAliveRadiomanWithin60m,
+            bool nearbyLinkedRelayWithin22m)
+        {
+            if (!playerAlive)
+                return PlayerHqMapLinkMode.Spectator;
+            if (!radioNetEnabled)
+                return PlayerHqMapLinkMode.Linked;
+            if (runnerNetFallback)
+                return PlayerHqMapLinkMode.RunnerNet;
+            if (playerIsRadiomanOrInRadioVehicle || ownSquadHasAliveRadiomanWithin60m)
+                return PlayerHqMapLinkMode.Linked;
+            if (nearbyLinkedRelayWithin22m)
+                return PlayerHqMapLinkMode.Relayed;
+            return PlayerHqMapLinkMode.NoSignal;
+        }
+
+        public static bool ShouldIncludeSquadInHqMapSnapshot(
+            bool radioNetEnabled,
+            bool runnerNetFallback,
+            bool isPlayerSquad,
+            bool squadHasRadioOrRelay)
+        {
+            if (!radioNetEnabled || runnerNetFallback || isPlayerSquad)
+                return true;
+            return squadHasRadioOrRelay;
+        }
+
+        public static float ComputeSquadHeaderAnchoredY(
+            int activeRowCount,
+            float rowHeight,
+            float labelStartY,
+            bool hasMeasuredTopRow,
+            float measuredTopRowY)
+        {
+            float safeRowH = rowHeight > 1f ? rowHeight : 25.0f;
+            float formulaY = (activeRowCount + 1) * safeRowH + labelStartY;
+            if (!hasMeasuredTopRow)
+                return formulaY;
+            return LogicMath.Max(formulaY, measuredTopRowY + safeRowH);
+        }
+
+        public static bool IsEligibleInstantActionCampaign(bool isVanilla, bool isOwned, string campaignId, string campaignName)
+        {
+            if (!isVanilla || !isOwned)
+                return false;
+
+            if (!string.IsNullOrEmpty(campaignId) &&
+                (string.Equals(campaignId, "conquest_gamemodes", StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(campaignId, "aberdeen_training", StringComparison.OrdinalIgnoreCase)))
+            {
+                return false;
+            }
+
+            if (!string.IsNullOrEmpty(campaignName) &&
+                (campaignName.IndexOf("Dynamic Operation", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 campaignName.IndexOf("Training", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 campaignName.IndexOf("Shooting Range", StringComparison.OrdinalIgnoreCase) >= 0))
+            {
+                return false;
+            }
+
+            return true;
+        }
+
+        public static bool IsEligibleInstantActionBattle(string uniqueId, bool allowFullCampaignMode)
+        {
+            if (!allowFullCampaignMode || string.IsNullOrWhiteSpace(uniqueId))
+                return false;
+
+            if (uniqueId.StartsWith("VirtualTraining_", StringComparison.OrdinalIgnoreCase) ||
+                uniqueId.StartsWith("VirtualShootingRange_", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            return true;
+        }
+
+        public static int SelectInstantActionCandidate(int candidateCount, int currentActiveIndex, int randomRoll)
+        {
+            if (candidateCount <= 0)
+                return -1;
+            if (candidateCount == 1)
+                return 0;
+
+            if (currentActiveIndex >= 0 && currentActiveIndex < candidateCount)
+            {
+                int span = candidateCount - 1;
+                int pick = ((randomRoll % span) + span) % span;
+                return pick >= currentActiveIndex ? pick + 1 : pick;
+            }
+
+            return ((randomRoll % candidateCount) + candidateCount) % candidateCount;
+        }
+
+        public static StrongpointLeapfrogRole EvaluateStrongpointLeapfrogRole(
+            bool hasBuildingStrongpoint,
+            bool isDefendingObjective,
+            bool isBunkerDown,
+            bool isChargeOrdered,
+            bool isRetreating,
+            int aliveSquadCount,
+            float distToObjectiveMeters,
+            bool memberIsEvenElement,
+            bool overwatchIsEvenElement,
+            bool isDedicatedSupportOrMg)
+        {
+            if (!hasBuildingStrongpoint ||
+                isDefendingObjective ||
+                isBunkerDown ||
+                isChargeOrdered ||
+                isRetreating ||
+                aliveSquadCount < 4 ||
+                distToObjectiveMeters <= 18.0f)
+            {
+                return StrongpointLeapfrogRole.None;
+            }
+
+            if (isDedicatedSupportOrMg)
+                return StrongpointLeapfrogRole.HoldStrongpointOverwatch;
+
+            return memberIsEvenElement == overwatchIsEvenElement
+                ? StrongpointLeapfrogRole.HoldStrongpointOverwatch
+                : StrongpointLeapfrogRole.BoundToNextCrossing;
+        }
+
+        public static WitnessedCasualtyReaction EvaluateWitnessedCasualtyReaction(
+            bool sameSquad,
+            float distMeters,
+            bool hasVisualLos,
+            bool isMovingOrExposed,
+            bool isShelteredInCover)
+        {
+            float maxDist = sameSquad ? 25.0f : 14.0f;
+            if (distMeters < 0f || distMeters > maxDist)
+                return WitnessedCasualtyReaction.HoldOrders;
+
+            if (!hasVisualLos && isShelteredInCover && distMeters > 12.0f)
+                return WitnessedCasualtyReaction.HoldOrders;
+
+            if (isMovingOrExposed && (hasVisualLos || (sameSquad && distMeters <= 14.0f)))
+                return WitnessedCasualtyReaction.HesitateAndSeekAlternateRoute;
+
+            if (hasVisualLos || distMeters <= (sameSquad ? 14.0f : 12.0f))
+                return WitnessedCasualtyReaction.FlinchAndReplan;
+
+            return WitnessedCasualtyReaction.HoldOrders;
+        }
+
+        public static bool ShouldEmitVehicleContactCallout(
+            float now,
+            float lastReportedTime,
+            float movedDistSqSinceReport,
+            float relocateThresholdMeters = 25.0f,
+            float reannounceCooldownSec = 30.0f)
+        {
+            if (lastReportedTime <= 0f || now < lastReportedTime)
+                return true;
+
+            if ((now - lastReportedTime) >= reannounceCooldownSec)
+                return true;
+
+            return movedDistSqSinceReport >= relocateThresholdMeters * relocateThresholdMeters;
+        }
+    }
+}

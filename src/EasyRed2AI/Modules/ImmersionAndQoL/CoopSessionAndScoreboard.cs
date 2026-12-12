@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using HarmonyLib;
 using UnityEngine;
 using UnityEngine.UI;
+using EasyRed2HumanAI.Logic;
+
 
 namespace EasyRed2HumanAI
 {
@@ -233,6 +235,11 @@ namespace EasyRed2HumanAI
             _nextBattleStatFlushUnscaledTime = 0f;
             _nextEndBattleUiRefreshUnscaledTime = 0f;
             ResetLocalPlayerScoreboardLedger();
+            ClearReusableScoreboardGroups();
+            _reusableParentGroups.Clear();
+            _ptfoScratchObjectives.Clear();
+            _reusableScoreboardPruneKeys.Clear();
+            _pendingJoinMotdQueue.Clear();
         }
 
         private static bool IsOnlineMasterForStatSync()
@@ -560,6 +567,7 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
+                    VeteranAndTacticsPatches.SetMatchEndWinSurrenderActive(true);
                     // Pre-surrender surviving losing-side AI soldiers BEFORE native BattleManager.OnWin sends its
                     // SyncWin RPC so final prisoner counts are captured in our pre-OnWin Lua_Globals.set flush and
                     // arrive on remote clients in the exact same Photon outgoing batch as SyncWin!
@@ -577,7 +585,7 @@ namespace EasyRed2HumanAI
                                 Soldier s = c.TryCast<Soldier>();
                                 if (s == null ||
                                     s.Pointer == IntPtr.Zero ||
-                                    s.IsPlayer() ||
+                                    AiCore.IsAnyHumanPlayerSoldier(s) ||
                                     s.HasSurrended() ||
                                     AiCore.AreSameSideFactions(s.faction, __0))
                                 {
@@ -603,6 +611,10 @@ namespace EasyRed2HumanAI
                     FlushDirtyLocalPlayerScoreboardStats(sendImmediate: true);
                 }
                 catch { }
+                finally
+                {
+                    VeteranAndTacticsPatches.SetMatchEndWinSurrenderActive(false);
+                }
             }
         }
 
@@ -640,7 +652,7 @@ namespace EasyRed2HumanAI
         //     at 0x180886665 whenever !target.IsAlive is false (every bleed-out / burning
         //     finish, vehicle explosion crew kill, and roadkill awards 0 kills & 0 score!).
         //  2) Soldier.Kill (0x180751974) gates CustomProperties["deaths"] behind
-        //     gameObject.activeInHierarchy — skipping every death inside an enclosed
+        //     gameObject.activeInHierarchy â€” skipping every death inside an enclosed
         //     tank/armored car/plane (!seat.showUnitSet), as well as abandoning a
         //     mortally downed (isBleeding) soldier via squad-switch or Respawn.
         //  3) ResourcesManager.SetPlayerCustomProperty read-modifies Photon LocalPlayer
@@ -1518,7 +1530,7 @@ namespace EasyRed2HumanAI
                     victim == null ||
                     veh.Pointer == IntPtr.Zero ||
                     victim.Pointer == IntPtr.Zero ||
-                    !veh.PlayerIsDriving())
+                    !AiCore.IsLocalPlayerDriving(veh))
                 {
                     return;
                 }
@@ -1630,6 +1642,7 @@ namespace EasyRed2HumanAI
 
         private static readonly Il2CppSystem.Object _propKeyFactionObj = (Il2CppSystem.String)"faction";
         private static readonly List<PendingJoinMotdEntry> _pendingJoinMotdQueue = new List<PendingJoinMotdEntry>(8);
+        [PersistentAcrossScenes("Tracks Photon players already welcomed in the active lobby session across map transitions")]
         private static readonly HashSet<string> _welcomedMotdPlayerKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private static IntPtr _lastAtmosphereBroadcastBattlePtr;
         private static float _atmosphereBroadcastReadyAtUnscaled;
@@ -1668,7 +1681,7 @@ namespace EasyRed2HumanAI
                 return;
 
             AiCore.BattleTheaterSnapshot theater = AiCore.GetBattleTheaterSnapshot();
-            if (theater.BattleDataPtr == IntPtr.Zero || theater.Atmosphere == AiCore.BattleAtmosphereArchetype.None)
+            if (theater.BattleDataPtr == IntPtr.Zero || theater.Atmosphere == BattleAtmosphereArchetype.None)
                 return;
 
             if (theater.BattleDataPtr != _lastAtmosphereBroadcastBattlePtr)
@@ -1684,7 +1697,7 @@ namespace EasyRed2HumanAI
 
             _atmosphereBroadcastSentForBattle = true;
             _nextAtmosphereBroadcastPollTime = unscaledNow + 0.50f;
-            string msg = AiCore.GetBattleAtmosphereDispatchText(theater.Atmosphere);
+            string msg = CommandAndHqPolicy.GetBattleAtmosphereDispatchText(theater.Atmosphere);
             if (string.IsNullOrEmpty(msg))
                 return;
 
@@ -2100,7 +2113,7 @@ namespace EasyRed2HumanAI
                     }
 
                     SyncSoldier syn = s.soldierSyncher;
-                    if (syn != null && syn.OwnSyncher && s.IsAlive && !s.IsInjured && !s.HasSurrended() && !s.IsPlayer() && syn.controlled_by_player)
+                    if (syn != null && syn.OwnSyncher && s.IsAlive && !s.IsInjured && !s.HasSurrended() && !AiCore.IsLocalPlayerSoldier(s) && syn.controlled_by_player)
                     {
                         syn.UnsetAsControlledByPlayer();
                         if (VisionConfig.DebugLogging.Value)
@@ -2152,12 +2165,12 @@ namespace EasyRed2HumanAI
                             s.HasSurrended() ||
                             syn == null ||
                             !syn.OwnSyncher ||
-                            s.IsPlayer() ||
+                            AiCore.IsLocalPlayerSoldier(s) ||
                             syn.controlled_by_player)
                         {
                             AiCore.LogDebug(
                                 "CoopSpawn",
-                                $"RequestOwnershipAndSpawnOn from '{__0?.NickName ?? "?"}' will be rejected for '{s.name_surname}' (viewID={__1}): alive={s.IsAlive}, inj={s.IsInjured}, surr={s.HasSurrended()}, own={syn != null && syn.OwnSyncher}, isLocalPlayer={s.IsPlayer()}, ctrlByPlayer={syn != null && syn.controlled_by_player}, reqVeh={__2}, reqSeat={__3}, seatOk={seatOk}.");
+                                $"RequestOwnershipAndSpawnOn from '{__0?.NickName ?? "?"}' will be rejected for '{s.name_surname}' (viewID={__1}): alive={s.IsAlive}, inj={s.IsInjured}, surr={s.HasSurrended()}, own={syn != null && syn.OwnSyncher}, isLocalPlayer={AiCore.IsLocalPlayerSoldier(s)}, ctrlByPlayer={syn != null && syn.controlled_by_player}, reqVeh={__2}, reqSeat={__3}, seatOk={seatOk}.");
                         }
                     }
                 }
@@ -2619,7 +2632,7 @@ namespace EasyRed2HumanAI
                 return;
 
             float yaw = Mathf.Atan2(dir.x, dir.z) * Mathf.Rad2Deg;
-            bool isHuman = isPreSetPlayerHook || s.IsPlayer();
+            bool isHuman = isPreSetPlayerHook || AiCore.IsAnyHumanPlayerSoldier(s);
             if (!isHuman && aiJitterDegrees > 0.05f)
             {
                 float u = ((AiCore.GetDeterministicHash(s.Pointer, 441) & 1023) / 511.5f) - 1.0f;
@@ -2834,7 +2847,7 @@ namespace EasyRed2HumanAI
                         if (drvVeh != null &&
                             drvVeh.Pointer != IntPtr.Zero &&
                             !drvVeh.IsAirVehicle() &&
-                            drvVeh.PlayerIsDriving() &&
+                            AiCore.IsLocalPlayerDriving(drvVeh) &&
                             drvVeh.transform != null &&
                             !AiCore.AreSameSideFactions(AiCore.GetCachedFaction(curLocal), AiCore.GetCachedFaction(__instance)))
                         {

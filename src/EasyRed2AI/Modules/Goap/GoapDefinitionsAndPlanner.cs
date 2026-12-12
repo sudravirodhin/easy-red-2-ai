@@ -1,7 +1,9 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using HarmonyLib;
 using UnityEngine;
+using EasyRed2HumanAI.Logic;
+
 
 namespace EasyRed2HumanAI
 {
@@ -182,6 +184,11 @@ namespace EasyRed2HumanAI
             public Vector3 ShellEscapeLastPos;
             public bool DefenderShiftedForShelling;
             public bool PlayerFlankWaypointReached;
+
+            // Stage 6 (#3, #18): Strongpoint leapfrog phase & 1-thrower-per-squad blind-room frag cooldown
+            public float NextSquadBlindFragTime;
+            public bool LeapfrogOverwatchIsEven;
+            public float LeapfrogPhaseUntil;
 
             public bool IsThreatBeingPinned(float now)
             {
@@ -413,7 +420,7 @@ namespace EasyRed2HumanAI
 
         private static FactionCommandProfile ApplyMissionOverridesToProfile(FactionCommandProfile p)
         {
-            AiCore.MissionAiOverrides ov = AiCore.ActiveMissionOverrides;
+            Logic.MissionAiOverrides ov = AiCore.ActiveMissionOverrides;
             if (!ov.HasOverride)
                 return p;
 
@@ -878,7 +885,7 @@ namespace EasyRed2HumanAI
 
             // 9 Historical Battle Atmosphere Archetypes (bounded +/-10-25% theater modifiers)
             if ((VisionConfig.EnableBattleAtmosphereDirectives == null || VisionConfig.EnableBattleAtmosphereDirectives.Value) &&
-                theater.Atmosphere != AiCore.BattleAtmosphereArchetype.None)
+                theater.Atmosphere != Logic.BattleAtmosphereArchetype.None)
             {
                 bool isInv = !string.IsNullOrEmpty(theater.InvadersFactionId) &&
                              AiCore.AreSameSideFactions(faction, theater.InvadersFactionId);
@@ -887,7 +894,7 @@ namespace EasyRed2HumanAI
 
                 switch (theater.Atmosphere)
                 {
-                    case AiCore.BattleAtmosphereArchetype.Order227NotOneStepBack:
+                    case Logic.BattleAtmosphereArchetype.Order227NotOneStepBack:
                         if (f == "Ussr")
                         {
                             p.LeaderAuraMult *= 1.35f;
@@ -900,7 +907,7 @@ namespace EasyRed2HumanAI
                         }
                         break;
 
-                    case AiCore.BattleAtmosphereArchetype.KesselEncircledPocket:
+                    case Logic.BattleAtmosphereArchetype.KesselEncircledPocket:
                         if (isDef)
                         {
                             p.ScavengeAndResupplyMult *= 0.78f;
@@ -911,7 +918,7 @@ namespace EasyRed2HumanAI
                         }
                         break;
 
-                    case AiCore.BattleAtmosphereArchetype.UrbanFortress:
+                    case Logic.BattleAtmosphereArchetype.UrbanFortress:
                         p.GarrisonSquadRatio = AiCore.Min(0.38f, p.GarrisonSquadRatio + (isDef ? 0.08f : 0.04f));
                         p.FragFlushCostMult *= 0.82f;
                         p.BayonetBreachCostMult *= 0.88f;
@@ -923,7 +930,7 @@ namespace EasyRed2HumanAI
                         }
                         break;
 
-                    case AiCore.BattleAtmosphereArchetype.AmphibiousBeachhead:
+                    case Logic.BattleAtmosphereArchetype.AmphibiousBeachhead:
                         if (isInv)
                         {
                             p.SmokeCostMult *= 0.76f;
@@ -938,7 +945,7 @@ namespace EasyRed2HumanAI
                         }
                         break;
 
-                    case AiCore.BattleAtmosphereArchetype.SiegeOfBastogne:
+                    case Logic.BattleAtmosphereArchetype.SiegeOfBastogne:
                         if (isDef)
                         {
                             p.GarrisonSquadRatio = AiCore.Min(0.38f, p.GarrisonSquadRatio + 0.08f);
@@ -955,7 +962,7 @@ namespace EasyRed2HumanAI
                         }
                         break;
 
-                    case AiCore.BattleAtmosphereArchetype.PacificBunkerAndNightGyokusai:
+                    case Logic.BattleAtmosphereArchetype.PacificBunkerAndNightGyokusai:
                         if (f == "Japan" || isDef)
                         {
                             p.EmplacementSearchMult *= 1.22f;
@@ -976,14 +983,14 @@ namespace EasyRed2HumanAI
                         }
                         break;
 
-                    case AiCore.BattleAtmosphereArchetype.MountainRidgeGrind:
+                    case Logic.BattleAtmosphereArchetype.MountainRidgeGrind:
                         p.SuppressCostMult *= 0.84f;
                         p.OverwatchHoldCostMult *= 0.84f;
                         p.SmokeCostMult *= 0.78f;
                         p.EmergencyCoverCostMult *= 0.88f;
                         break;
 
-                    case AiCore.BattleAtmosphereArchetype.BlitzkriegSchwerpunkt:
+                    case Logic.BattleAtmosphereArchetype.BlitzkriegSchwerpunkt:
                         if (isInv)
                         {
                             p.FlankMoveCostMult *= 0.84f;
@@ -998,7 +1005,7 @@ namespace EasyRed2HumanAI
                         }
                         break;
 
-                    case AiCore.BattleAtmosphereArchetype.NightAirborneCoupDeMain:
+                    case Logic.BattleAtmosphereArchetype.NightAirborneCoupDeMain:
                         p.AllowDisconnectedLocalFlank = true;
                         p.PreferAmbushWhenAlone = true;
                         p.FlankMoveCostMult *= 0.84f;
@@ -1104,6 +1111,11 @@ namespace EasyRed2HumanAI
             _initialHqSpawnBriefingConsumed.Clear();
             _nextSquadVoiceTime.Clear();
             _nextSquadRadioScavengeTime.Clear();
+            _activeAmmoRefillCrates.Clear();
+            _hadMultiMemberPlayerSquads.Clear();
+            _warnedWipedSquadByPlayerSoldier.Clear();
+            _factionProfileCache.Clear();
+            _lastFactionProfileTheaterGen = -1;
             ClearBarrageCoordinationCaches();
             ClearHqMapNetCache();
             _hqBattlePlans[0] = default;

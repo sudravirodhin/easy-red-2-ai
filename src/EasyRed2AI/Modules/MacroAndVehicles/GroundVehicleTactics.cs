@@ -7,6 +7,8 @@ using BepInEx.Unity.IL2CPP.Hook;
 using HarmonyLib;
 using Il2CppInterop.Runtime;
 using UnityEngine;
+using EasyRed2HumanAI.Logic;
+
 
 namespace EasyRed2HumanAI
 {
@@ -376,32 +378,6 @@ namespace EasyRed2HumanAI
             return false;
         }
 
-        internal static bool ShouldInterruptForOpportunisticAtGrenade(
-            bool hasDedicatedAtGrenade,
-            float vehicleDist,
-            float maxThrowRange,
-            bool hasPersonalLosToVehicle,
-            bool hasCloseEnemyInfantryShootingMe,
-            float closestThreatInfantryDist,
-            bool hasSafeFriendlyClearance,
-            bool hasClearThrowArc,
-            float now,
-            float nextAllowedCheckTime)
-        {
-            if (!hasDedicatedAtGrenade || now < nextAllowedCheckTime)
-                return false;
-
-            if (hasCloseEnemyInfantryShootingMe && closestThreatInfantryDist < 12.0f)
-                return false;
-
-            if (vehicleDist < 5.5f || vehicleDist > maxThrowRange)
-                return false;
-
-            return hasPersonalLosToVehicle &&
-                   hasSafeFriendlyClearance &&
-                   hasClearThrowArc;
-        }
-
         internal static bool TryOpportunisticAtGrenadeAgainstPassingVehicle(
             Soldier soldier,
             AiCore.SoldierFastHandles h,
@@ -536,7 +512,7 @@ namespace EasyRed2HumanAI
                 Vector3 vehPos = cand.transform.position;
                 bool safeClearance = hasLos && IsSafeToThrowGrenadeAt(soldier, vehPos, candDist, 8.5f);
                 bool arcClear = safeClearance && HasClearBallisticThrowArc(soldier, atGren, cand.GetCenterOfUnit(), ignoreVehicles: true);
-                if (!ShouldInterruptForOpportunisticAtGrenade(
+                if (!VehicleAndTurretPolicy.ShouldInterruptForOpportunisticAtGrenade(
                         hasDedicatedAtGrenade: true,
                         candDist,
                         maxThrowRange,
@@ -556,11 +532,13 @@ namespace EasyRed2HumanAI
 
                 soldier.Throw(atGren, vSpot);
                 AiCore.InvalidateSoldierInventoryCache(soldier);
-                bool isTank = cand.TryCast<VehicleTank>() != null;
-                TrySayTacticalVoice(
+                AiCore.VehicleFastHandles candVehH = AiCore.GetOrCreateVehicleHandles(cand);
+                TryEmitVehicleContactCallout(
                     soldier,
                     soldier.joinedSquad,
-                    isTank ? VoiceManager.VoiceClip.attackThatTank : VoiceManager.VoiceClip.attackThatVehicle,
+                    candVehH,
+                    vehPos,
+                    now,
                     0.08f);
                 return true;
             }
@@ -597,11 +575,13 @@ namespace EasyRed2HumanAI
                 {
                     soldier.Throw(grenadeItem, targetVeh.Cast<Spottable>());
                     AiCore.InvalidateSoldierInventoryCache(soldier);
-                    bool isTank = targetVeh.TryCast<VehicleTank>() != null;
-                    TrySayTacticalVoice(
+                    AiCore.VehicleFastHandles tVehH = AiCore.GetOrCreateVehicleHandles(targetVeh);
+                    TryEmitVehicleContactCallout(
                         soldier,
                         soldier.joinedSquad,
-                        isTank ? VoiceManager.VoiceClip.attackThatTank : VoiceManager.VoiceClip.attackThatVehicle,
+                        tVehH,
+                        targetVeh.transform.position,
+                        Time.time,
                         0.08f);
                 }
             }
@@ -699,120 +679,6 @@ namespace EasyRed2HumanAI
             }
 
             return false;
-        }
-
-        internal enum AtWeaponSwitchAction : byte
-        {
-            FallthroughToVanilla = 0,
-            HoldSlot0AndFinalize = 1,
-            SwitchToSlotAndFinalize = 2
-        }
-
-        internal struct AtWeaponSelectionDecision
-        {
-            public AtWeaponSwitchAction Action;
-            public int TargetSlot;
-            public bool ShouldRefillSlot0;
-            public bool EnemyIsInRange;
-        }
-
-        internal static AtWeaponSelectionDecision DecideAtWeaponSelection(
-            bool hasTarget,
-            bool targetIsArmoredVehicle,
-            float dist,
-            bool g0IsAt,
-            bool g0HasAmmo,
-            float g0DamageRange,
-            int stowedAtSlot,
-            float stowedAtDamageRange,
-            int stowedNonAtSlot,
-            float stowedNonAtDamageRange,
-            bool hasCloseInfantryThreat = false,
-            float closeInfantryDist = 999f)
-        {
-            if (hasTarget && targetIsArmoredVehicle)
-            {
-                float activeAtRange = (g0IsAt && g0HasAmmo) ? g0DamageRange : stowedAtDamageRange;
-                float optimalAtRange = activeAtRange > 0.5f ? Mathf.Clamp(activeAtRange * 0.72f, 24.0f, 52.0f) : 35.0f;
-                if (hasCloseInfantryThreat && closeInfantryDist <= 18.0f && dist > optimalAtRange)
-                {
-                    if (g0IsAt && stowedNonAtSlot >= 1)
-                    {
-                        return new AtWeaponSelectionDecision
-                        {
-                            Action = AtWeaponSwitchAction.SwitchToSlotAndFinalize,
-                            TargetSlot = stowedNonAtSlot,
-                            ShouldRefillSlot0 = false,
-                            EnemyIsInRange = dist <= stowedNonAtDamageRange
-                        };
-                    }
-
-                    if (!g0IsAt && g0HasAmmo)
-                    {
-                        return new AtWeaponSelectionDecision
-                        {
-                            Action = AtWeaponSwitchAction.HoldSlot0AndFinalize,
-                            TargetSlot = 0,
-                            ShouldRefillSlot0 = true,
-                            EnemyIsInRange = dist <= g0DamageRange
-                        };
-                    }
-                }
-
-                if (dist <= 95.0f)
-                {
-                    if (g0IsAt && g0HasAmmo)
-                    {
-                        return new AtWeaponSelectionDecision
-                        {
-                            Action = AtWeaponSwitchAction.HoldSlot0AndFinalize,
-                            TargetSlot = 0,
-                            ShouldRefillSlot0 = true,
-                            EnemyIsInRange = dist <= g0DamageRange
-                        };
-                    }
-
-                    if (stowedAtSlot >= 1 && dist <= Mathf.Max(55.0f, stowedAtDamageRange + 18.0f))
-                    {
-                        return new AtWeaponSelectionDecision
-                        {
-                            Action = AtWeaponSwitchAction.SwitchToSlotAndFinalize,
-                            TargetSlot = stowedAtSlot,
-                            ShouldRefillSlot0 = false,
-                            EnemyIsInRange = dist <= stowedAtDamageRange
-                        };
-                    }
-                }
-
-                return new AtWeaponSelectionDecision { Action = AtWeaponSwitchAction.FallthroughToVanilla };
-            }
-
-            if (g0IsAt)
-            {
-                if (stowedNonAtSlot >= 1)
-                {
-                    return new AtWeaponSelectionDecision
-                    {
-                        Action = AtWeaponSwitchAction.SwitchToSlotAndFinalize,
-                        TargetSlot = stowedNonAtSlot,
-                        ShouldRefillSlot0 = false,
-                        EnemyIsInRange = hasTarget && dist <= stowedNonAtDamageRange
-                    };
-                }
-
-                if (g0HasAmmo)
-                {
-                    return new AtWeaponSelectionDecision
-                    {
-                        Action = AtWeaponSwitchAction.HoldSlot0AndFinalize,
-                        TargetSlot = 0,
-                        ShouldRefillSlot0 = hasTarget,
-                        EnemyIsInRange = hasTarget && dist <= g0DamageRange
-                    };
-                }
-            }
-
-            return new AtWeaponSelectionDecision { Action = AtWeaponSwitchAction.FallthroughToVanilla };
         }
 
         // =====================================================================
@@ -922,7 +788,7 @@ namespace EasyRed2HumanAI
                         }
                     }
 
-                    AtWeaponSelectionDecision decision = DecideAtWeaponSelection(
+                    AtWeaponSelectionDecision decision = VehicleAndTurretPolicy.DecideAtWeaponSelection(
                         hasTarget,
                         targetIsArmoredVeh,
                         dist,
@@ -1240,30 +1106,6 @@ namespace EasyRed2HumanAI
             }
         }
 
-        /// <summary>
-        /// Decides whether a movable vehicle needs crew/station mobility repair from vanilla status plus wheel/track state.
-        /// </summary>
-        internal static bool ShouldTriggerWheelOrTrackRepair(
-            bool vanillaCanBeRepaired,
-            bool vehicleIsActive,
-            bool hasFlatWheel,
-            bool hasBrokenTrack)
-        {
-            if (vanillaCanBeRepaired)
-                return true;
-            if (!vehicleIsActive)
-                return false;
-            return hasFlatWheel || hasBrokenTrack;
-        }
-
-        internal static bool ShouldRestoreBrokenTracksAfterPartRepair(
-            bool isTrackPart,
-            short tracksLifeAfter,
-            bool anyTrackPartBroken)
-        {
-            return isTrackPart && tracksLifeAfter > 0 && anyTrackPartBroken;
-        }
-
         private static void CheckBrokenWheelsOrTracks(
             Vehicle veh,
             AiCore.VehicleFastHandles vh,
@@ -1346,6 +1188,7 @@ namespace EasyRed2HumanAI
         /// even though <c>VehicleDamageableWheelPart.OnRepaired</c> restores them when repaired.
         /// </summary>
         [HarmonyPatch(typeof(MovableVehicle), nameof(MovableVehicle.CanBeRepaired))]
+        [CompatDomain(CompatYieldFlags.SmartTankCrewRepair)]
         public static class MovableVehicle_CanBeRepaired_Patch
         {
             public static void Postfix(MovableVehicle __instance, ref bool __result)
@@ -1373,13 +1216,14 @@ namespace EasyRed2HumanAI
                         return;
 
                     CheckBrokenWheelsOrTracks(__instance, vh, out bool flatWheel, out bool brokenTrack);
-                    __result = ShouldTriggerWheelOrTrackRepair(__result, true, flatWheel, brokenTrack);
+                    __result = VehicleAndTurretPolicy.ShouldTriggerWheelOrTrackRepair(__result, true, flatWheel, brokenTrack);
                 }
                 catch { }
             }
         }
 
         [HarmonyPatch(typeof(MovableVehicle), nameof(MovableVehicle.RepairPart))]
+        [CompatDomain(CompatYieldFlags.SmartTankCrewRepair)]
         public static class MovableVehicle_RepairPart_Patch
         {
             public static void Postfix(MovableVehicle __instance, VehicleInternalPart __0)
@@ -1401,7 +1245,7 @@ namespace EasyRed2HumanAI
 
                     short tracksLifeAfter = __instance.GetDamageFor(VehicleInternalPart.tracks);
                     CheckBrokenWheelsOrTracks(__instance, vh, out _, out bool brokenTrack);
-                    if (ShouldRestoreBrokenTracksAfterPartRepair(true, tracksLifeAfter, brokenTrack))
+                    if (VehicleAndTurretPolicy.ShouldRestoreBrokenTracksAfterPartRepair(true, tracksLifeAfter, brokenTrack))
                     {
                         __instance.SetTracksMeshDestroyed(false);
                     }
@@ -1513,7 +1357,7 @@ namespace EasyRed2HumanAI
                         SetBotPose(__0.aiController, __0, SoldierPose.Crouch);
                         __0.SetGunTriggerPressed(false);
 
-                        // Tank repair is absolute priority for dismounted crews—only abort for point-blank self-defense (< 6.0m)
+                        // Tank repair is absolute priority for dismounted crewsâ€”only abort for point-blank self-defense (< 6.0m)
                         if (__0.aiController.HasEnemyAndCanFireAtHim &&
                             __0.aiController.distFromTarget > 0.1f &&
                             __0.aiController.distFromTarget < 6.0f)
@@ -2065,6 +1909,8 @@ namespace EasyRed2HumanAI
 
             vh.ObjectiveStandoffActive = false;
             vh.ObjectiveStandoffHoldUntil = 0f;
+            vh.StandoffReverseStartTime = 0f;
+            VehicleMotionArbiter.Release(ref vh.MotionLease, VehicleMotionPriority.StandoffHold);
             if (crewSq != null && !AiCore.HasAnyHumanPlayerInSquad(crewSq))
             {
                 crewSq.timed_order_end = 0f;
@@ -2112,179 +1958,6 @@ namespace EasyRed2HumanAI
                 vh.IsIndirectArtyVehicle = isArty;
             }
             return isArty;
-        }
-
-        internal static void ComputeVehicleStandoffBand(
-            bool isIndirectArty,
-            bool hasFriendlyInfantry,
-            bool hasEnemyNearCap,
-            bool isAmphibious,
-            int nearbyFriendlyCombatVehs,
-            float objRadius,
-            float missionTankStandoffOverride,
-            float missionArtyStandoffOverride,
-            out bool shouldHoldStandoff,
-            out float minStandoff,
-            out float idealBaseStandoff,
-            out float maxStandoff,
-            out bool requireDirectLos)
-        {
-            if (isIndirectArty)
-            {
-                shouldHoldStandoff = true;
-                requireDirectLos = false;
-                if (missionArtyStandoffOverride > 1.0f)
-                {
-                    float center = Mathf.Clamp(missionArtyStandoffOverride, 110.0f, 320.0f);
-                    minStandoff = Mathf.Clamp(center - 25.0f, 95.0f, 290.0f);
-                    idealBaseStandoff = center;
-                    maxStandoff = Mathf.Clamp(center + 45.0f, 140.0f, 340.0f);
-                }
-                else
-                {
-                    minStandoff = 150.0f;
-                    idealBaseStandoff = 185.0f;
-                    maxStandoff = 255.0f;
-                }
-                return;
-            }
-
-            shouldHoldStandoff = hasEnemyNearCap;
-            requireDirectLos = true;
-
-            if (!hasFriendlyInfantry)
-            {
-                minStandoff = Mathf.Clamp(Mathf.Max(74.0f, objRadius + 36.0f), 74.0f, 102.0f);
-                idealBaseStandoff = Mathf.Clamp(minStandoff + 14.0f, 84.0f, 114.0f);
-                maxStandoff = 122.0f;
-            }
-            else
-            {
-                minStandoff = Mathf.Clamp(Mathf.Max(48.0f, objRadius + 20.0f), 48.0f, 76.0f);
-                idealBaseStandoff = Mathf.Clamp(minStandoff + 10.0f, 56.0f, 84.0f);
-                maxStandoff = 92.0f;
-            }
-
-            if (missionTankStandoffOverride > 1.0f)
-            {
-                float center = Mathf.Clamp(missionTankStandoffOverride, 45.0f, 130.0f) + (hasFriendlyInfantry ? 0f : 18.0f);
-                minStandoff = Mathf.Clamp(center - 12.0f, 40.0f, 125.0f);
-                idealBaseStandoff = Mathf.Clamp(center, 48.0f, 138.0f);
-                maxStandoff = Mathf.Clamp(center + 18.0f, 65.0f, 155.0f);
-            }
-
-            if (isAmphibious || nearbyFriendlyCombatVehs >= 4)
-            {
-                minStandoff = Mathf.Max(isAmphibious ? 42.0f : 44.0f, minStandoff - 6.0f);
-                maxStandoff += 12.0f;
-            }
-        }
-
-        internal static bool ShouldHoldArmorStandoffForApproachingInfantry(
-            bool isIndirectArty,
-            bool isDefendingObj,
-            bool isDespOvertime,
-            bool hasEnemyNearCap,
-            bool hasFriendlyInfantryScreen,
-            bool hasApproachingFriendlyInfantry)
-        {
-            if (isIndirectArty)
-                return true;
-            if (isDespOvertime)
-                return false;
-            if (hasEnemyNearCap)
-                return true;
-            return !isDefendingObj && !hasFriendlyInfantryScreen && hasApproachingFriendlyInfantry;
-        }
-
-        internal static bool EvaluateTrackedTankHullFacing(
-            bool isTrackedTank,
-            bool isIndirectArty,
-            bool isReversing,
-            bool isUnstucking,
-            bool isSeekingRepair,
-            bool isStoppedOrEngaging,
-            bool hasThreatDir,
-            out int desiredMaxYAngle)
-        {
-            return Logic.ArmorFacingAndBailoutPolicy.EvaluateTrackedTankHullFacing(
-                isTrackedTank,
-                isIndirectArty,
-                isReversing,
-                isUnstucking,
-                isSeekingRepair,
-                isStoppedOrEngaging,
-                hasThreatDir,
-                out desiredMaxYAngle);
-        }
-
-        internal static bool ComputeBroadsideFlankHeading(
-            float threatDirX,
-            float threatDirZ,
-            float hullFwdX,
-            float hullFwdZ,
-            out float flankDirX,
-            out float flankDirZ)
-        {
-            float sq = threatDirX * threatDirX + threatDirZ * threatDirZ;
-            if (sq <= 1e-4f)
-            {
-                flankDirX = 0f;
-                flankDirZ = 0f;
-                return false;
-            }
-
-            float invLen = 1f / (float)Math.Sqrt(sq);
-            float tx = threatDirX * invLen;
-            float tz = threatDirZ * invLen;
-
-            // Present left (-tz, tx) or right (tz, -tx) broadside, picking whichever is closer to
-            // current hullFwd so rear-mounted AA/autocannons clear front cab dead zones without 270 deg spins.
-            float leftX = -tz;
-            float leftZ = tx;
-            float rightX = tz;
-            float rightZ = -tx;
-            float dotLeft = leftX * hullFwdX + leftZ * hullFwdZ;
-            float dotRight = rightX * hullFwdX + rightZ * hullFwdZ;
-
-            if (dotLeft >= dotRight)
-            {
-                flankDirX = leftX;
-                flankDirZ = leftZ;
-            }
-            else
-            {
-                flankDirX = rightX;
-                flankDirZ = rightZ;
-            }
-
-            return true;
-        }
-
-        internal static bool EvaluateBroadsideFlankHullFacing(
-            bool hasForwardDeadZone,
-            bool isIndirectArty,
-            bool isReversing,
-            bool isUnstucking,
-            bool isSeekingRepair,
-            bool isStoppedOrEngaging,
-            bool hasGroundThreatDir,
-            out int desiredMaxYAngle)
-        {
-            if (hasForwardDeadZone &&
-                !isIndirectArty &&
-                !isReversing &&
-                !isUnstucking &&
-                !isSeekingRepair &&
-                isStoppedOrEngaging &&
-                hasGroundThreatDir)
-            {
-                desiredMaxYAngle = 28;
-                return true;
-            }
-
-            desiredMaxYAngle = 90;
-            return false;
         }
 
         internal static void TryUpdateTrackedTankArmorFacing(
@@ -2395,7 +2068,7 @@ namespace EasyRed2HumanAI
                         if (isBroadsideWheeled)
                         {
                             Vector3 hullFwd = AiCore.GetCachedVehicleForward(vh, AiCore.FastFrameCount);
-                            vh.ArmorFacingDir = ComputeBroadsideFlankHeading(unitDir.x, unitDir.z, hullFwd.x, hullFwd.z, out float fx, out float fz)
+                            vh.ArmorFacingDir = Logic.ArmorFacingAndBailoutPolicy.ComputeBroadsideFlankHeading(unitDir.x, unitDir.z, hullFwd.x, hullFwd.z, out float fx, out float fz)
                                 ? new Vector3(fx, 0f, fz)
                                 : AiCore.VecZero;
                         }
@@ -2460,7 +2133,7 @@ namespace EasyRed2HumanAI
                                        pauseAdvanceForArmor;
 
             bool apply = isTrackedTank
-                ? EvaluateTrackedTankHullFacing(
+                ? Logic.ArmorFacingAndBailoutPolicy.EvaluateTrackedTankHullFacing(
                     isTrackedTank: true,
                     isIndirectArty: isIndirectArty,
                     isReversing: isReversing,
@@ -2469,7 +2142,7 @@ namespace EasyRed2HumanAI
                     isStoppedOrEngaging: isStoppedOrEngaging,
                     hasThreatDir: hasThreatDir,
                     out int desiredMaxYAngle)
-                : EvaluateBroadsideFlankHullFacing(
+                : Logic.ArmorFacingAndBailoutPolicy.EvaluateBroadsideFlankHullFacing(
                     hasForwardDeadZone: true,
                     isIndirectArty: isIndirectArty,
                     isReversing: isReversing,
@@ -2599,37 +2272,6 @@ namespace EasyRed2HumanAI
             return hasDeadZone;
         }
 
-        internal static float ScoreMultiVehicleStandoffSlot(
-            float angleDeg,
-            float preferredSign,
-            float travelDist,
-            float minLiveVehicleSep,
-            float minClaimedSep,
-            bool hasLosClear,
-            bool requireDirectLos = true,
-            bool isShallowWaterFallback = false)
-        {
-            float losBonus = hasLosClear ? (requireDirectLos ? 120.0f : 12.0f) : 0f;
-            float score = losBonus - travelDist * 0.22f + (isShallowWaterFallback ? -35.0f : 0f);
-
-            float effSep = Mathf.Min(minLiveVehicleSep, minClaimedSep);
-            if (effSep < 22.0f)
-                score -= 80.0f + (22.0f - effSep) * 3.0f;
-            else if (effSep < 34.0f)
-                score -= 28.0f * (1.0f - Mathf.Clamp01((effSep - 22.0f) / 12.0f));
-            else if (effSep < 900.0f)
-                score += 18.0f;
-
-            if (Mathf.Abs(angleDeg) > 1.0f)
-            {
-                if (angleDeg * preferredSign > 0f)
-                    score += 6.0f;
-                score -= Mathf.Abs(angleDeg) * 0.08f;
-            }
-
-            return score;
-        }
-
         private static void TryApplyArmorObjectiveStandoff(
             AIVehicle aiVeh,
             Vehicle veh,
@@ -2748,16 +2390,32 @@ namespace EasyRed2HumanAI
                 }
             }
 
-            if (!hasEnemyNearCap && mainTurret != null && mainTurret.autoPilot != null)
+            if (aiVeh.hasEnemyTank && vh != null)
+                vh.LastEngagedTargetSeenTime = now;
+
+            if (mainTurret != null && mainTurret.autoPilot != null)
             {
                 Spottable visTgt = mainTurret.autoPilot.CurrentVisibleTarget;
-                if (AiCore.IsValidAliveSpottable(visTgt) &&
-                    AiCore.TryGetSpottableCenter(visTgt, out Vector3 visCenter) &&
-                    (Vector3.Distance(objCenter, visCenter) <= 85.0f ||
-                     Vector3.Distance(vehPos, visCenter) <= (isIndirectArty ? 140.0f : 95.0f)))
+                if (AiCore.IsValidAliveSpottable(visTgt))
                 {
-                    hasEnemyNearCap = true;
+                    if (vh != null)
+                        vh.LastEngagedTargetSeenTime = now;
+                    if (!hasEnemyNearCap &&
+                        AiCore.TryGetSpottableCenter(visTgt, out Vector3 visCenter) &&
+                        (Vector3.Distance(objCenter, visCenter) <= 85.0f ||
+                         Vector3.Distance(vehPos, visCenter) <= (isIndirectArty ? 140.0f : 95.0f)))
+                    {
+                        hasEnemyNearCap = true;
+                    }
                 }
+            }
+
+            if (!hasEnemyNearCap &&
+                vh != null &&
+                VehicleAndTurretPolicy.ShouldHoldStandoffForDuckingTarget(vh.ObjectiveStandoffActive, now, vh.LastEngagedTargetSeenTime, 3.5f))
+            {
+                hasEnemyNearCap = true;
+                vh.ObjectiveStandoffHoldUntil = Mathf.Max(vh.ObjectiveStandoffHoldUntil, vh.LastEngagedTargetSeenTime + 3.5f);
             }
 
             bool isAmphibious = AiCore.IsAmphibiousVehicle(veh, vh);
@@ -2774,7 +2432,7 @@ namespace EasyRed2HumanAI
                 }
             }
 
-            bool effectiveHold = ShouldHoldArmorStandoffForApproachingInfantry(
+            bool effectiveHold = VehicleAndTurretPolicy.ShouldHoldArmorStandoffForApproachingInfantry(
                 isIndirectArty: isIndirectArty,
                 isDefendingObj: isDefendingObj,
                 isDespOvertime: isDespOvertime,
@@ -2782,7 +2440,7 @@ namespace EasyRed2HumanAI
                 hasFriendlyInfantryScreen: hasFriendlyInfantry,
                 hasApproachingFriendlyInfantry: hasApproachingFriendlyInfantry);
 
-            ComputeVehicleStandoffBand(
+            VehicleAndTurretPolicy.ComputeVehicleStandoffBand(
                 isIndirectArty: isIndirectArty,
                 hasFriendlyInfantry: hasFriendlyInfantry,
                 hasEnemyNearCap: effectiveHold,
@@ -2817,6 +2475,9 @@ namespace EasyRed2HumanAI
                     ClearObjectiveStandoffState(aiVeh, vh, crewSq);
                 return;
             }
+
+            if (vh != null && now < vh.StandoffReverseCooldownUntil)
+                return;
 
             if (vh != null &&
                 vh.ObjectiveStandoffActive &&
@@ -2933,7 +2594,7 @@ namespace EasyRed2HumanAI
                         minClaimedSep = dClaim;
                 }
 
-                float score = ScoreMultiVehicleStandoffSlot(
+                float score = VehicleAndTurretPolicy.ScoreMultiVehicleStandoffSlot(
                     candAngle,
                     preferredSign,
                     Vector3.Distance(vehPos, cand),
@@ -2960,6 +2621,7 @@ namespace EasyRed2HumanAI
                 vh.ObjectiveStandoffActive = true;
                 vh.ObjectiveStandoffHoldUntil = now + 8.0f;
                 vh.ObjectiveStandoffAnchor = bestOverwatch;
+                VehicleMotionArbiter.TryAcquire(ref vh.MotionLease, VehicleMotionPriority.StandoffHold, now, 2.0f);
             }
 
             if (crewSq.order == Order.follow)
@@ -2990,31 +2652,6 @@ namespace EasyRed2HumanAI
         // =====================================================================
         // Smart APC / Transport Dismounting Under Fire
         // =====================================================================
-        internal static bool ShouldTransportEarlyUnloadForArmor(
-            bool isLocalAiTransport,
-            bool hasPassengers,
-            bool inWaterOrAfloat,
-            bool hasRadioOrLocalComms,
-            bool hasKnownArmorAhead,
-            float armorDistMeters,
-            float directDamage)
-        {
-            if (!isLocalAiTransport || !hasPassengers || inWaterOrAfloat)
-                return false;
-            if (directDamage > 0f)
-                return true;
-            if (!hasRadioOrLocalComms)
-                return false;
-            return hasKnownArmorAhead && armorDistMeters <= 125.0f;
-        }
-
-        internal static bool ShouldSwapPriorityRoleBeforeTransportUnload(
-            bool occupantIsLeaderOrRadioman,
-            bool passengerIsEligibleRifleman)
-        {
-            return occupantIsLeaderOrRadioman && passengerIsEligibleRifleman;
-        }
-
         private static bool IsTransportShoreUsableForDismount(Vehicle veh, Vector3 vehPos)
         {
             if (veh == null || veh.Pointer == IntPtr.Zero)
@@ -3171,11 +2808,6 @@ namespace EasyRed2HumanAI
             return anySwappedOrClean;
         }
 
-        private static void TrySwapPriorityRolesBeforeTransportUnload(Vehicle veh, Squad sqInside, Seats[] seats)
-        {
-            TrySwapTransportCrewSeats(veh, seats);
-        }
-
         private static void TryDismountTransportUnderThreat(Vehicle veh, AIVehicle aiVeh, bool forcedBySuppression)
         {
             if (!AiCore.IsUnityAlive(veh))
@@ -3193,7 +2825,7 @@ namespace EasyRed2HumanAI
             Vector3 vehFwd = AiCore.QuaternionForward(in vehRot);
             bool hullDoomed = veh.IsDisabled() || veh.life <= 0 || veh.GetDamage() >= 90;
             bool shoreUsable = IsTransportShoreUsableForDismount(veh, vehPos);
-            if (ShouldHoldAmphibiousDismountInWater(false, false, !shoreUsable, hullDoomed))
+            if (VehicleAndTurretPolicy.ShouldHoldAmphibiousDismountInWater(false, false, !shoreUsable, hullDoomed))
                 return;
 
             float now = AiCore.FastTime;
@@ -3286,7 +2918,7 @@ namespace EasyRed2HumanAI
                 }
             }
 
-            bool earlyArmorUnload = ShouldTransportEarlyUnloadForArmor(
+            bool earlyArmorUnload = VehicleAndTurretPolicy.ShouldTransportEarlyUnloadForArmor(
                 isLocalAiTransport: true,
                 hasPassengers: true,
                 inWaterOrAfloat: !shoreUsable,
@@ -3579,6 +3211,7 @@ namespace EasyRed2HumanAI
         // =====================================================================
         [HarmonyPatch(typeof(AIVehicle), nameof(AIVehicle.MoveTowardCurrentNodeWheeledVehicle))]
         [NativeDetourTarget(typeof(AIVehicle), nameof(AIVehicle.MoveTowardCurrentNodeWheeledVehicle))]
+        [CompatDomain(CompatYieldFlags.UrgentVehicleCruiseSpeed)]
         public static class AIVehicle_MoveTowardCurrentNodeWheeledVehicle_Patch
         {
             [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -3677,39 +3310,68 @@ namespace EasyRed2HumanAI
             }
         }
 
-        internal static float ComputeInfantryEscortTankSpeedCapKmh(
-            int trailingFriendlyCount,
-            bool hasEnemyNearby,
-            NationSpecialKind doctrine)
+        private static EscortDoctrineKind ToEscortDoctrineKind(NationSpecialKind doctrine)
         {
-            if (trailingFriendlyCount < 2)
-                return 0f;
-            if (doctrine == NationSpecialKind.JapanLastStandBanzai)
-                return 0f;
             if (doctrine == NationSpecialKind.GermanyBlitzkrieg)
-                return trailingFriendlyCount >= 3 ? (hasEnemyNearby ? 11.0f : 13.5f) : 0f;
+                return EscortDoctrineKind.GermanyBlitzkrieg;
             if (doctrine == NationSpecialKind.UssrRelentlessSmg)
-                return hasEnemyNearby ? 10.0f : 12.5f;
-            return hasEnemyNearby ? 7.5f : 9.5f;
+                return EscortDoctrineKind.UssrRelentlessSmg;
+            if (doctrine == NationSpecialKind.JapanLastStandBanzai)
+                return EscortDoctrineKind.JapanLastStandBanzai;
+            return EscortDoctrineKind.Standard;
         }
 
-        internal static float ComputeCombinedArmsCatchupTankSpeedCapKmh(
-            int closeTrailingCount,
-            int midTrailingCount,
-            bool hasEnemyNearby,
-            bool approachingUnheldObjective,
-            NationSpecialKind doctrine)
+        private static void TryCheckAndAbortStalledStandoffReverse(AIVehicle ai, AiCore.VehicleFastHandles vh)
         {
-            float closeCap = ComputeInfantryEscortTankSpeedCapKmh(closeTrailingCount, hasEnemyNearby, doctrine);
-            if (closeCap > 0f)
-                return closeCap;
-            if (doctrine == NationSpecialKind.JapanLastStandBanzai || !approachingUnheldObjective)
-                return 0f;
-            if (closeTrailingCount + midTrailingCount < 2)
-                return 0f;
-            if (doctrine == NationSpecialKind.GermanyBlitzkrieg)
-                return hasEnemyNearby ? 12.0f : 14.5f;
-            return hasEnemyNearby ? 10.5f : 13.0f;
+            if (vh == null ||
+                !AiCore.IsUnityAlive(ai) ||
+                !AiCore.IsUnityAlive(vh.Ref) ||
+                !AiCore.IsUnityAlive(vh.Tr) ||
+                vh.IsAir ||
+                AiCore.IsAnyHumanPlayerDriving(vh.Ref) ||
+                !AiCore.IsLocallyOwnedVehicle(vh.Ref))
+            {
+                return;
+            }
+
+            float now = AiCore.FastTime;
+            if (ai.going_in_retro &&
+                !ai.placingInUnstuck &&
+                (vh.ObjectiveStandoffActive || now < vh.ObjectiveStandoffHoldUntil))
+            {
+                Vector3 curPos = AiCore.FastGetPosition(vh.Tr);
+                if (vh.StandoffReverseStartTime <= 0f)
+                {
+                    vh.StandoffReverseStartTime = now;
+                    vh.StandoffReverseStartPos = curPos;
+                }
+                else
+                {
+                    float moved = AiCore.Sqrt(AiCore.VecDistSq(in curPos, in vh.StandoffReverseStartPos));
+                    if (VehicleAndTurretPolicy.ShouldAbortStalledStandoffReverse(
+                            true,
+                            false,
+                            now,
+                            vh.StandoffReverseStartTime,
+                            moved,
+                            0.6f,
+                            2.5f))
+                    {
+                        ai.going_in_retro = false;
+                        ai.setVehicleDestination = curPos;
+                        ai.rerollDestination = true;
+                        VehicleMotionArbiter.Release(ref vh.MotionLease, VehicleMotionPriority.StandoffHold);
+                        vh.ObjectiveStandoffActive = false;
+                        vh.ObjectiveStandoffHoldUntil = 0f;
+                        vh.StandoffReverseStartTime = 0f;
+                        vh.StandoffReverseCooldownUntil = now + 6.0f;
+                    }
+                }
+            }
+            else if (vh.StandoffReverseStartTime > 0f)
+            {
+                vh.StandoffReverseStartTime = 0f;
+            }
         }
 
         private static void ApplyTankMobilityAndEscortPacing(AIVehicle ai, AiCore.VehicleFastHandles vh)
@@ -3719,6 +3381,8 @@ namespace EasyRed2HumanAI
 
             if (vh == null)
                 vh = AiCore.GetCachedVehicleHandlesForAiVehicle(ai);
+
+            TryCheckAndAbortStalledStandoffReverse(ai, vh);
 
             if (TryApplyInfantryEscortTankPacing(ai, vh))
                 return;
@@ -3830,12 +3494,12 @@ namespace EasyRed2HumanAI
                 }
             }
 
-            float escortCapKmh = ComputeCombinedArmsCatchupTankSpeedCapKmh(
+            float escortCapKmh = VehicleAndTurretPolicy.ComputeCombinedArmsCatchupTankSpeedCapKmh(
                 vh.CachedTrailingEscortCount,
                 vh.CachedMidEscortCount,
                 ai.hasEnemy,
                 approachingUnheldObj,
-                doctrine);
+                ToEscortDoctrineKind(doctrine));
             if (escortCapKmh <= 0f)
                 return false;
 
@@ -4147,6 +3811,11 @@ namespace EasyRed2HumanAI
         internal static void ClearVehiclePathingCaches(bool keepRoadMap = false)
         {
             _nonSoldierTriggerColliders.Clear();
+            _soldierTriggerColliders.Clear();
+            _repairTaskStartTime.Clear();
+            _countedRepairTasks.Clear();
+            _reusableRoadNodes.Clear();
+            _reusableRiverProfileIds.Clear();
             _vehicleCellClearanceActive.Clear();
             _vehicleCellClearancePrevious.Clear();
             if (!keepRoadMap)
@@ -4568,6 +4237,7 @@ namespace EasyRed2HumanAI
 
         [HarmonyPatch(typeof(global::A.f), nameof(global::A.f.A), new[] { typeof(global::A.G), typeof(float) })]
         [NativeDetourTarget(typeof(global::A.f), nameof(global::A.f.A), typeof(global::A.G), typeof(float))]
+        [CompatDomain(CompatYieldFlags.VehicleRoadAndClearPathing)]
         public static class A_f_EnqueueOrUpdateOpenNode_Patch
         {
             [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -4697,6 +4367,7 @@ namespace EasyRed2HumanAI
 
         [HarmonyPatch(typeof(global::A.f), nameof(global::A.f.A), new[] { typeof(global::A.G), typeof(global::A.G), typeof(byte) })]
         [NativeDetourTarget(typeof(global::A.f), nameof(global::A.f.A), typeof(global::A.G), typeof(global::A.G), typeof(byte))]
+        [CompatDomain(CompatYieldFlags.VehicleRoadAndClearPathing)]
         public static class A_f_CanSkipStringPullNode_Patch
         {
             [UnmanagedFunctionPointer(CallingConvention.Cdecl)]

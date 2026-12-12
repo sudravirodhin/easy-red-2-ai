@@ -6,6 +6,8 @@ using System.Runtime.InteropServices;
 using HarmonyLib;
 using Il2CppInterop.Runtime;
 using UnityEngine;
+using EasyRed2HumanAI.Logic;
+
 
 namespace EasyRed2HumanAI
 {
@@ -132,6 +134,7 @@ namespace EasyRed2HumanAI
         }
 
         [HarmonyPatch(typeof(Vehicle), nameof(Vehicle.OnRepaired))]
+        [CompatDomain(CompatYieldFlags.SmartTankCrewRepair)]
         public static class Vehicle_OnRepaired_Patch
         {
             public static void Postfix(Vehicle __instance)
@@ -516,7 +519,7 @@ namespace EasyRed2HumanAI
                 if (string.IsNullOrEmpty(faction) && !AiCore.IsNeutralFaction(u.faction))
                     faction = u.faction;
 
-                bool isLocalPlayer = u.IsPlayer();
+                bool isLocalPlayer = AiCore.IsLocalPlayerSoldier(u);
                 if (u.IsOnVehicle())
                 {
                     Vehicle curVeh = u.GetCurrentVehicle();
@@ -1116,21 +1119,6 @@ namespace EasyRed2HumanAI
             }
         }
 
-        internal static bool ShouldAllowEmptyToolboxVehicleAbandon(
-            bool hullBurningOrDoomed,
-            bool crewHasRepairTool,
-            bool hasWeaponSystem,
-            bool hasUsableWeapon,
-            bool canDrive)
-        {
-            return Logic.ArmorFacingAndBailoutPolicy.ShouldAllowEmptyToolboxVehicleAbandon(
-                hullBurningOrDoomed,
-                crewHasRepairTool,
-                hasWeaponSystem,
-                hasUsableWeapon,
-                canDrive);
-        }
-
         [HarmonyPatch(typeof(AIVehicle), nameof(AIVehicle.RetreatCrew))]
         public static class AIVehicle_RetreatCrew_Patch
         {
@@ -1508,7 +1496,34 @@ namespace EasyRed2HumanAI
             return slot.totalStoredAmmo > 0;
         }
 
+        internal static int GetTurretWeaponAmmoCountInSlot(
+            TurretWeapon w,
+            int aIdx,
+            InventoryManager inv,
+            ref bool refreshedInv)
+        {
+            if (w == null)
+                return 0;
+
+            int count = (w.loadedAmmo_id == aIdx && w.loadedAmmoCount > 0) ? w.loadedAmmoCount : 0;
+            var ammos = w.ammos;
+            if (ammos == null || aIdx < 0 || aIdx >= ammos.Length)
+                return count;
+
+            TurretWeaponBullet slot = ammos[aIdx];
+            if (slot == null)
+                return count;
+
+            if (slot.totalStoredAmmo <= 0 && !refreshedInv && inv != null && inv.inventory != null)
+            {
+                refreshedInv = true;
+                w.RefresStoredAmmoCount(inv.inventory);
+            }
+            return count + Mathf.Max(0, slot.totalStoredAmmo);
+        }
+
         [HarmonyPatch(typeof(TurretGun), nameof(TurretGun.SelectBestAmmo), new Type[] { typeof(Spottable) })]
+        [CompatDomain(CompatYieldFlags.SmartVehicleAmmoSelection)]
         public static class TurretGun_SelectBestAmmo_Patch
         {
             public static void Postfix(TurretGun __instance, Spottable __0, ref bool __result)
@@ -1697,8 +1712,8 @@ namespace EasyRed2HumanAI
                                 float effPen = Mathf.Max(kinPen, bd.explosion_penetration);
                                 if (effPen > bestArmorEffPen)
                                     bestArmorEffPen = effPen;
-                                float score = ScoreTurretShellAgainstArmor(
-                                    bd.shellType,
+                                float score = VehicleAndTurretPolicy.ScoreTurretShellAgainstArmor(
+                                    ToArmorShellKind(bd.shellType),
                                     effPen,
                                     bd.caliber,
                                     IsTrueHeOrAntiInfantryRound(bd),
@@ -1749,6 +1764,12 @@ namespace EasyRed2HumanAI
                         int bestAnyHeW = -1, bestAnyHeA = -1;
                         float bestAnyHeScore = -1f;
 
+                        int bestReadyHeAboveResW = -1, bestReadyHeAboveResA = -1;
+                        float bestReadyHeAboveResScore = -1f;
+
+                        int bestAnyHeAboveResW = -1, bestAnyHeAboveResA = -1;
+                        float bestAnyHeAboveResScore = -1f;
+
                         int bestMgW = -1, bestMgA = -1;
                         float bestMgScore = -1f;
 
@@ -1764,7 +1785,8 @@ namespace EasyRed2HumanAI
                             var ammos = w.ammos;
                             for (int aIdx = 0; aIdx < ammos.Length; aIdx++)
                             {
-                                if (!HasTurretWeaponAmmoInSlot(w, aIdx, inv, ref refreshedInv))
+                                int slotCount = GetTurretWeaponAmmoCountInSlot(w, aIdx, inv, ref refreshedInv);
+                                if (slotCount <= 0)
                                     continue;
 
                                 BulletData bd = w.GetBulletDataFor(aIdx) ?? w.BulletData;
@@ -1780,11 +1802,23 @@ namespace EasyRed2HumanAI
                                         bestAnyHeW = wIdx;
                                         bestAnyHeA = aIdx;
                                     }
+                                    if (slotCount > 1 && heScore > bestAnyHeAboveResScore)
+                                    {
+                                        bestAnyHeAboveResScore = heScore;
+                                        bestAnyHeAboveResW = wIdx;
+                                        bestAnyHeAboveResA = aIdx;
+                                    }
                                     if (isReady && heScore > bestReadyHeScore)
                                     {
                                         bestReadyHeScore = heScore;
                                         bestReadyHeW = wIdx;
                                         bestReadyHeA = aIdx;
+                                    }
+                                    if (isReady && slotCount > 1 && heScore > bestReadyHeAboveResScore)
+                                    {
+                                        bestReadyHeAboveResScore = heScore;
+                                        bestReadyHeAboveResW = wIdx;
+                                        bestReadyHeAboveResA = aIdx;
                                     }
                                 }
                                 else if (isRapidFire && bd.caliber < 20.0f)
@@ -1846,7 +1880,42 @@ namespace EasyRed2HumanAI
                             }
                         }
 
-                        if (preferCoaxMg)
+                        if (rootVeh != null && rootVeh.IsStatic())
+                        {
+                            byte atInfMode = VehicleAndTurretPolicy.SelectAtCrewAntiInfantrySlotMode(
+                                bestReadyHeAboveResW >= 0,
+                                bestMgW >= 0,
+                                bestAnyHeAboveResW >= 0);
+                            if (atInfMode == 1)
+                            {
+                                targetW = bestReadyHeAboveResW;
+                                targetA = bestReadyHeAboveResA;
+                            }
+                            else if (atInfMode == 2)
+                            {
+                                targetW = bestMgW;
+                                targetA = bestMgA;
+                            }
+                            else if (atInfMode == 3)
+                            {
+                                TurretWeapon heWeap = weapons[bestAnyHeAboveResW];
+                                if (heWeap != null && heWeap.loadedAmmo_id != bestAnyHeAboveResA)
+                                    heWeap.Reload((short)bestAnyHeAboveResA, inv, null, false, false);
+                                targetW = bestAnyHeAboveResW;
+                                targetA = bestAnyHeAboveResA;
+                            }
+                            else if (selW >= 0 && selW < weapons.Length && selA >= 0)
+                            {
+                                TurretWeapon selWeap = weapons[selW];
+                                BulletData selBd = selWeap != null ? (selWeap.GetBulletDataFor(selA) ?? selWeap.BulletData) : null;
+                                bool isAtCannon = selBd != null && selBd.caliber >= 25.0f && !IsTrueHeOrAntiInfantryRound(selBd);
+                                bool tmpRef = false;
+                                int remRounds = GetTurretWeaponAmmoCountInSlot(selWeap, selA, inv, ref tmpRef);
+                                if (VehicleAndTurretPolicy.ShouldReserveAtGunApAmmoForArmor(isAtCannon, false, false, remRounds, 3))
+                                    __result = false;
+                            }
+                        }
+                        else if (preferCoaxMg)
                         {
                             bool mgReady = weapons[bestMgW].nextReloadEnd <= now;
                             if (mgReady || softDist > 35.0f || bestReadyHeW < 0)
@@ -1920,34 +1989,15 @@ namespace EasyRed2HumanAI
             }
         }
 
-        internal static float ScoreTurretShellAgainstArmor(
-            ShellType st,
-            float effPen,
-            float caliberMm,
-            bool isTrueHeOrAntiInf,
-            float penThreshold)
+        private static ArmorShellKind ToArmorShellKind(ShellType st)
         {
-            if (effPen >= penThreshold)
-            {
-                // Round can penetrate target at this distance: prefer APHE > HEAT > solid AP/APCR > HE
-                float typeBonus = st == ShellType.APHE
-                    ? 220f
-                    : (st == ShellType.HEAT
-                        ? 175f
-                        : (st == ShellType.AP ? 140f : 80f));
-                return 1000f + typeBonus + Mathf.Min(effPen, 250f) * 0.25f;
-            }
-            if (effPen >= 12f)
-            {
-                // Target armor is thick: rank strictly by effective penetration at distance
-                return effPen * 5.0f + (st == ShellType.APHE ? 8f : 0f);
-            }
-            if (caliberMm >= 37f && isTrueHeOrAntiInf)
-            {
-                // Out of AP/HEAT: heavy HE cannon shell can still track/concuss armor better than small-caliber MG
-                return 25f + caliberMm * 0.15f;
-            }
-            return effPen;
+            if (st == ShellType.APHE)
+                return ArmorShellKind.APHE;
+            if (st == ShellType.HEAT)
+                return ArmorShellKind.HEAT;
+            if (st == ShellType.AP)
+                return ArmorShellKind.AP;
+            return ArmorShellKind.Other;
         }
 
         [HarmonyPatch(typeof(TurretGun), nameof(TurretGun.SetGunTriggerPressed))]

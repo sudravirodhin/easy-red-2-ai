@@ -7,25 +7,12 @@ using BepInEx.Unity.IL2CPP.Hook;
 using HarmonyLib;
 using Il2CppInterop.Runtime;
 using UnityEngine;
+using EasyRed2HumanAI.Logic;
 
 namespace EasyRed2HumanAI
 {
     public static partial class VeteranAndTacticsPatches
     {
-        internal static bool ShouldHaltMovingBotForCloseFlank(
-            float targetDist,
-            float angleDegToTarget,
-            bool isCharging,
-            bool isInCoverDiveUnderFire,
-            bool inHaltHysteresis = false)
-        {
-            return targetDist > 0.1f &&
-                   targetDist <= 12.0f &&
-                   (angleDegToTarget > 35.0f || inHaltHysteresis) &&
-                   !isCharging &&
-                   !isInCoverDiveUnderFire;
-        }
-
         // =====================================================================
         // PATCH 1B: SoldierAI.IsMoveTime (Committed Bounds vs. Firing Halts)
         // Replaces vanilla's 7.0s modulo duty cycle (0x180562080: 2.5s move / 4.5s stop),
@@ -35,6 +22,7 @@ namespace EasyRed2HumanAI
         // =====================================================================
         [HarmonyPatch(typeof(SoldierAI), nameof(SoldierAI.IsMoveTime), MethodType.Getter)]
         [NativeDetourTarget(typeof(SoldierAI), "get_IsMoveTime")]
+        [CompatDomain(CompatYieldFlags.BoundingOverwatch)]
         public static class SoldierAI_IsMoveTime_Patch
         {
             [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -190,7 +178,7 @@ namespace EasyRed2HumanAI
                         float flankAngle = AiCore.VecSqrMag(in fwdRef) > 0.01f && AiCore.VecSqrMag(in toClose) > 0.01f
                             ? AiCore.VecHorizAngle(in fwdRef, in toClose)
                             : 0f;
-                        if (ShouldHaltMovingBotForCloseFlank(liveVisDist, flankAngle, isChargingNow, isInCoverDiveUnderFire, now < h.Combat.CqbHaltUntil))
+                        if (CoverAndStancePolicy.ShouldHaltMovingBotForCloseFlank(liveVisDist, flankAngle, isChargingNow, isInCoverDiveUnderFire, now < h.Combat.CqbHaltUntil))
                         {
                             h.Combat.CqbHaltUntil = now + 0.60f;
                             h.LastMoveTimeFrame = frame;
@@ -253,6 +241,17 @@ namespace EasyRed2HumanAI
                         return false;
                     }
 
+                    if (now < h.Combat.WitnessHesitateUntil &&
+                        !exemptFromFlankHalt &&
+                        !inCoverNow &&
+                        !(destKind == AiCore.CachedDestKind.CombatCover && remDistSq <= 4.0f * 4.0f))
+                    {
+                        h.LastMoveTimeFrame = frame;
+                        h.CachedIsMoveTimeResult = false;
+                        __result = false;
+                        return false;
+                    }
+
                     if (!ModCompat.IsEnabled(VisionConfig.EnableBoundingOverwatch, CompatYieldFlags.BoundingOverwatch))
                         return true;
 
@@ -276,6 +275,48 @@ namespace EasyRed2HumanAI
                         h.CachedIsMoveTimeResult = true;
                         __result = true;
                         return false;
+                    }
+
+                    if (sq != null &&
+                        _squadBlackboards.TryGetValue(sq.Pointer, out SquadBlackboard lfBoard) &&
+                        lfBoard.HasBuildingStrongpoint &&
+                        now < lfBoard.BuildingHoldUntil)
+                    {
+                        float objDistMeters = lfBoard.HasActiveObjectiveTask
+                            ? AiCore.Sqrt(AiCore.VecDistSq(in myPos, in lfBoard.ObjectivePosition))
+                            : 0f;
+                        StrongpointLeapfrogRole lfRole = CommandAndHqPolicy.EvaluateStrongpointLeapfrogRole(
+                            true,
+                            lfBoard.IsDefendingObjective,
+                            lfBoard.BuildingBunkerDown,
+                            lfBoard.IsAiChargeOrdered,
+                            now < lfBoard.AiSquadRetreatUntil,
+                            lfBoard.AliveMemberCount,
+                            objDistMeters,
+                            (botHash & 1) == 0,
+                            lfBoard.LeapfrogOverwatchIsEven,
+                            soldier.hasMg || h.Combat.CachedIsMachineGunner || AiCore.UsingBipodFast(soldier));
+
+                        if (lfRole == StrongpointLeapfrogRole.HoldStrongpointOverwatch &&
+                            inCoverNow &&
+                            AiCore.VecDistSq(in myPos, in lfBoard.BuildingAnchorPos) <= 14.0f * 14.0f &&
+                            (hasEnemyFire || lfBoard.HasActiveThreat))
+                        {
+                            h.LastMoveTimeFrame = frame;
+                            h.CachedIsMoveTimeResult = false;
+                            __result = false;
+                            return false;
+                        }
+                        if (lfRole == StrongpointLeapfrogRole.BoundToNextCrossing &&
+                            !st.InFiringHalt &&
+                            remDistSq > 1.5f * 1.5f &&
+                            (!hasLiveVisCenter || liveVisDist > 14.0f))
+                        {
+                            h.LastMoveTimeFrame = frame;
+                            h.CachedIsMoveTimeResult = true;
+                            __result = true;
+                            return false;
+                        }
                     }
 
                     if (st.InFiringHalt)
@@ -329,6 +370,34 @@ namespace EasyRed2HumanAI
                         h.CachedIsMoveTimeResult = true;
                         __result = true;
                         return false;
+                    }
+
+                    bool hasCoverDest = destKind == AiCore.CachedDestKind.CombatCover || now < h.Stance.LocalCoverProtectedUntil;
+                    bool alreadyOnCover = AiCore.IsOnCoverFast(h);
+                    if (hasCoverDest &&
+                        !alreadyOnCover &&
+                        remDistSq > 0.35f * 0.35f &&
+                        remDistSq <= 2.5f * 2.5f &&
+                        hasEnemyFire)
+                    {
+                        if (h.Stance.ShortCoverDeferStartTime <= 0f || (now - h.Stance.ShortCoverDeferStartTime) > 1.5f)
+                            h.Stance.ShortCoverDeferStartTime = now;
+                        if (CoverAndStancePolicy.ShouldDeferFiringHaltToFinishCoverStep(
+                                true,
+                                false,
+                                AiCore.Sqrt(remDistSq),
+                                __instance.distFromTarget,
+                                now - h.Stance.ShortCoverDeferStartTime))
+                        {
+                            h.LastMoveTimeFrame = frame;
+                            h.CachedIsMoveTimeResult = true;
+                            __result = true;
+                            return false;
+                        }
+                    }
+                    else if ((alreadyOnCover || remDistSq > 2.5f * 2.5f) && h.Stance.ShortCoverDeferStartTime > 0f)
+                    {
+                        h.Stance.ShortCoverDeferStartTime = 0f;
                     }
 
                     // Currently in Committed Dash (!st.InFiringHalt):
@@ -1153,6 +1222,7 @@ namespace EasyRed2HumanAI
         // PATCH 4B: SoldierAI.GetSpacingFromSquad (Bridge Discipline & Player Crosshair Clearance)
         // =====================================================================
         [HarmonyPatch(typeof(SoldierAI), nameof(SoldierAI.GetSpacingFromSquad))]
+        [CompatDomain(CompatYieldFlags.FriendlyVehicleRightOfWay)]
         public static class SoldierAI_GetSpacingFromSquad_Patch
         {
             public static void Postfix(SoldierAI __instance, ref Vector3 __result)
@@ -1839,14 +1909,6 @@ namespace EasyRed2HumanAI
             new Vector3(0.7071f, 0f, -0.7071f)
         };
 
-        internal static bool ShouldRejectAntiClipVerticalPop(Vector3 prevPos, Vector3 newPos)
-        {
-            return Logic.AntiClipPolicy.ShouldRejectAntiClipPop(
-                newPos.x - prevPos.x,
-                newPos.y - prevPos.y,
-                newPos.z - prevPos.z);
-        }
-
         private static bool TryAntiClipValidatedSidestep(
             SoldierAI ai,
             Vector3 myPos,
@@ -1998,7 +2060,10 @@ namespace EasyRed2HumanAI
                     if (__state.HasPrevPos)
                     {
                         Vector3 curPos = h.Tr.position;
-                        if (ShouldRejectAntiClipVerticalPop(__state.PrevPos, curPos))
+                        if (Logic.AntiClipPolicy.ShouldRejectAntiClipPop(
+                                curPos.x - __state.PrevPos.x,
+                                curPos.y - __state.PrevPos.y,
+                                curPos.z - __state.PrevPos.z))
                         {
                             Vector3 awayHint = __state.PrevPos - curPos;
                             awayHint.y = 0f;
