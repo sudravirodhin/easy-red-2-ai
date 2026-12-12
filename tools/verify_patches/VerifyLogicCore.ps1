@@ -771,6 +771,30 @@ internal static class VerifyLogicCoreProgram
             Math.Abs(CombatAndSupportPolicy.EvaluateVeteranBonusXpCap(10f, 20f, 900f) - 30f) < 0.001f &&
             Math.Abs(CombatAndSupportPolicy.EvaluateVeteranBonusXpCap(50f, 30f, 30f) - 15f) < 0.001f);
 
+        Assert("106. CoverAndStancePolicy.ShouldCancelSpacingScatterForWaterOrDrop allows shoreline wading and blocks dry drop-offs",
+            !CoverAndStancePolicy.ShouldCancelSpacingScatterForWaterOrDrop(true, 1.0f, 1.15f, 2.5f, 1.02f) &&
+            CoverAndStancePolicy.ShouldCancelSpacingScatterForWaterOrDrop(true, 1.0f, 1.8f, 3.0f, 0.55f) &&
+            CoverAndStancePolicy.ShouldCancelSpacingScatterForWaterOrDrop(true, 1.0f, 2.5f, 4.0f, 1.05f) &&
+            CoverAndStancePolicy.ShouldCancelSpacingScatterForWaterOrDrop(false, 0.0f, 10.0f, 11.0f, 7.0f) &&
+            !CoverAndStancePolicy.ShouldCancelSpacingScatterForWaterOrDrop(true, 1.0f, 2.0f, 3.0f, 1.8f));
+
+        CoverAndStancePolicy.ComputeLandingCraftFanOutSlot(0, out float lFwd0, out float lLat0);
+        CoverAndStancePolicy.ComputeLandingCraftFanOutSlot(1, out float lFwd1, out float lLat1);
+        CoverAndStancePolicy.ComputeLandingCraftFanOutSlot(6, out float lFwd6, out float lLat6);
+        CoverAndStancePolicy.ComputeLandingCraftFanOutSlot(9, out float lFwd9, out float lLat9);
+        Assert("107. CoverAndStancePolicy.ComputeLandingCraftFanOutSlot alternates diagonal ramp exit lanes cleanly",
+            lFwd0 >= 10f && lFwd0 <= 18f && Math.Abs(lLat0 - 2.5f) < 0.001f &&
+            lFwd1 >= 10f && lFwd1 <= 18f && Math.Abs(lLat1 + 2.5f) < 0.001f &&
+            Math.Abs(lLat6 - 11.5f) < 0.001f &&
+            lFwd9 > lFwd1 && Math.Abs(lLat9 - (-3.5f)) < 0.001f);
+
+        Assert("108. CoverAndStancePolicy.ComputeLaneReservationLateralOffset escalates alternating lateral bands",
+            Math.Abs(CoverAndStancePolicy.ComputeLaneReservationLateralOffset(0, 1, 4.5f) - 4.5f) < 0.001f &&
+            Math.Abs(CoverAndStancePolicy.ComputeLaneReservationLateralOffset(1, 1, 4.5f) + 4.5f) < 0.001f &&
+            Math.Abs(CoverAndStancePolicy.ComputeLaneReservationLateralOffset(2, 1, 4.5f) - 9.0f) < 0.001f &&
+            Math.Abs(CoverAndStancePolicy.ComputeLaneReservationLateralOffset(0, -1, 4.5f) + 4.5f) < 0.001f &&
+            Math.Abs(CoverAndStancePolicy.ComputeLaneReservationLateralOffset(3, -1, 4.5f) - 9.0f) < 0.001f);
+
         Console.WriteLine($"VerifyLogicCore: {_passed} passed, {_failed} failed");
         return _failed == 0 ? 0 : 1;
     }

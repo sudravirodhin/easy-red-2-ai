@@ -1246,18 +1246,20 @@ namespace EasyRed2HumanAI
                     bool bridgeEnabled = VisionConfig.EnableBridgeCrossingDiscipline.Value;
                     bool ffEnabled = VisionConfig.EnableFriendlyFireAvoidance.Value;
                     bool vehRowEnabled = ModCompat.IsEnabled(VisionConfig.EnableFriendlyVehicleRightOfWay, CompatYieldFlags.FriendlyVehicleRightOfWay);
-                    if (!bridgeEnabled && !ffEnabled && !vehRowEnabled)
+                    bool antiStackEnabled = ModCompat.IsEnabled(VisionConfig.EnableAntiStacking, CompatYieldFlags.AntiStacking);
+                    if (!bridgeEnabled && !ffEnabled && !vehRowEnabled && !antiStackEnabled)
                         return;
 
                     Soldier soldier = h.Ref;
                     Vector3 myPos = AiCore.FastGetPosition(h.Tr);
                     Vector3 moveDest = __instance.MoveDestination;
                     bool onBridgeSpan = false;
+                    bool hasWater = AiCore.TryGetActiveWaterLevel(out float scatterWaterY);
 
                     if (bridgeEnabled && AiCore.VecDistSq(in __result, in moveDest) > 1.0f)
                     {
                         // Cancel vanilla's 5m-35m sideways waypoint scatter when on, targeting, or approaching a bridge,
-                        // OR when sideways scatter flings the waypoint into water or down an embankment/ravine below the roadbed.
+                        // OR when sideways scatter flings the waypoint from dry elevated ground into deep water or a ravine.
                         bool isBridge =
                             AiCore.IsApproachingOrOnBridge(__instance, h, myPos, moveDest) ||
                             AiCore.IsOnBridgeOrNarrowCrossing(__result);
@@ -1265,9 +1267,8 @@ namespace EasyRed2HumanAI
                         bool dropOffEmbankment = false;
                         if (!isBridge)
                         {
-                            bool inWater = AiCore.TryGetActiveWaterLevel(out float scatterWaterY) && __result.y <= scatterWaterY + 0.15f;
-                            bool steepRavineDrop = __result.y < myPos.y - 2.6f && moveDest.y >= myPos.y - 1.5f;
-                            dropOffEmbankment = inWater || steepRavineDrop;
+                            dropOffEmbankment = CoverAndStancePolicy.ShouldCancelSpacingScatterForWaterOrDrop(
+                                hasWater, scatterWaterY, myPos.y, moveDest.y, __result.y);
                         }
 
                         if (isBridge || dropOffEmbankment)
@@ -1360,8 +1361,318 @@ namespace EasyRed2HumanAI
                             __result = deflectedVeh;
                         }
                     }
+
+                    // Outdoor Destination & Lane Reservation: prevent same-faction units (including neighboring boats)
+                    // from collapsing onto an identical open-ground destination or single-file beach transit lane.
+                    if (antiStackEnabled && !onBridgeSpan)
+                    {
+                        AiCore.CachedDestKind dk = AiCore.ResolveTargetDestination(h);
+                        bool skipLaneShift =
+                            dk == AiCore.CachedDestKind.CombatCover ||
+                            dk == AiCore.CachedDestKind.VehicleRepair ||
+                            dk == AiCore.CachedDestKind.MedicHeal ||
+                            (dk == AiCore.CachedDestKind.Other && !ReferenceEquals(h.CachedDest, null) && h.CachedDest.IsVehicle()) ||
+                            soldier.isBleeding ||
+                            AiCore.IsCarryingBodyFast(soldier) ||
+                            __instance.knifeCharge ||
+                            AiCore.HasLowCeilingOverhead(__result, 5.5f);
+
+                        if (!skipLaneShift)
+                        {
+                            Vector3 toRes = AiCore.Vec3(__result.x - myPos.x, 0f, __result.z - myPos.z);
+                            float toResSq = AiCore.VecSqrMag(in toRes);
+                            if (toResSq >= 3.0f * 3.0f)
+                            {
+                                string myFaction = AiCore.GetCachedFaction(h, now);
+                                AiCore.EnsureWorldSnapshot();
+                                int wCount = AiCore.WorldSoldierCount;
+
+                                bool vanillaDidNotScatter = AiCore.VecDistSq(in __result, in moveDest) <= 1.0f;
+                                bool checkTransitCrowd = toResSq > 28.0f * 28.0f && vanillaDidNotScatter;
+                                bool destConflict = false;
+                                bool crowdConflict = false;
+                                float bestConflictSq = float.MaxValue;
+                                Vector3 nearestConflictPos = __result;
+                                long myPtrVal = h.Ptr.ToInt64();
+
+                                for (int i = 0; i < wCount; i++)
+                                {
+                                    ref AiCore.SoldierSnapshot s = ref AiCore.WorldSoldiers[i];
+                                    if (s.Ptr == IntPtr.Zero || s.Ptr == h.Ptr || s.IsOnVehicle || s.HasSurrendered)
+                                        continue;
+                                    if (!AiCore.AreSameSideFactions(myFaction, s.Faction))
+                                        continue;
+
+                                    AiCore.SoldierFastHandles otherH = s.Handles;
+                                    if (ReferenceEquals(otherH, null))
+                                        continue;
+
+                                    if (now < otherH.Combat.ReservedPathDestUntil)
+                                    {
+                                        Vector3 oRes = otherH.Combat.ReservedPathDestPos;
+                                        if (AiCore.Abs(oRes.y - __result.y) <= 2.5f)
+                                        {
+                                            float dx = oRes.x - __result.x;
+                                            float dz = oRes.z - __result.z;
+                                            float dSq = dx * dx + dz * dz;
+                                            if (dSq <= 4.5f * 4.5f && (!destConflict || dSq < bestConflictSq))
+                                            {
+                                                destConflict = true;
+                                                bestConflictSq = dSq;
+                                                nearestConflictPos = oRes;
+                                            }
+                                        }
+                                    }
+                                    else if (myPtrVal > s.Ptr.ToInt64() &&
+                                             !ReferenceEquals(otherH.Ai, null) &&
+                                             AiCore.HasPathFast(otherH.Ai))
+                                    {
+                                        Vector3 oDest = AiCore.GetMoveDestinationFast(otherH.Ai);
+                                        if (AiCore.Abs(oDest.y - __result.y) <= 2.5f)
+                                        {
+                                            float dx = oDest.x - __result.x;
+                                            float dz = oDest.z - __result.z;
+                                            float dSq = dx * dx + dz * dz;
+                                            if (dSq <= 4.5f * 4.5f && (!destConflict || dSq < bestConflictSq))
+                                            {
+                                                destConflict = true;
+                                                bestConflictSq = dSq;
+                                                nearestConflictPos = oDest;
+                                            }
+                                        }
+                                    }
+
+                                    if (!destConflict &&
+                                        checkTransitCrowd &&
+                                        myPtrVal > s.Ptr.ToInt64() &&
+                                        AiCore.Abs(s.Pos.y - myPos.y) <= 2.0f)
+                                    {
+                                        float cdx = s.Pos.x - myPos.x;
+                                        float cdz = s.Pos.z - myPos.z;
+                                        float cdSq = cdx * cdx + cdz * cdz;
+                                        if (cdSq <= 5.0f * 5.0f && (!crowdConflict || cdSq < bestConflictSq))
+                                        {
+                                            crowdConflict = true;
+                                            bestConflictSq = cdSq;
+                                            nearestConflictPos = s.Pos;
+                                        }
+                                    }
+                                }
+
+                                bool isLongTransit = toResSq > 28.0f * 28.0f;
+                                if ((destConflict || crowdConflict) &&
+                                    (!isLongTransit || !AiCore.HasLowCeilingOverhead(myPos, 5.5f)))
+                                {
+                                    float toResLen = AiCore.Sqrt(toResSq);
+                                    Vector3 fwd = AiCore.VecScale(in toRes, 1f / toResLen);
+                                    Vector3 right = AiCore.Vec3(-fwd.z, 0f, fwd.x);
+                                    Vector3 anchor = isLongTransit
+                                        ? AiCore.VecAddScaled(in myPos, in fwd, AiCore.Clamp(toResLen * 0.22f, 12.0f, 22.0f))
+                                        : __result;
+
+                                    Vector3 conflictRef = destConflict ? anchor : myPos;
+                                    float sideDot = (nearestConflictPos.x - conflictRef.x) * right.x + (nearestConflictPos.z - conflictRef.z) * right.z;
+                                    int preferredSign = AiCore.Abs(sideDot) > 0.25f
+                                        ? (sideDot >= 0f ? -1 : 1)
+                                        : (((myPtrVal >> 4) & 1) == 0 ? 1 : -1);
+
+                                    int envMask = AiCore.GetSolidEnvironmentMask();
+                                    for (int attempt = 0; attempt < 6; attempt++)
+                                    {
+                                        float lat = CoverAndStancePolicy.ComputeLaneReservationLateralOffset(attempt, preferredSign, 4.5f);
+                                        Vector3 cand = AiCore.VecAddScaled(in anchor, in right, lat);
+                                        if (!Physics.Raycast(
+                                                AiCore.Vec3(cand.x, cand.y + 6.0f, cand.z),
+                                                AiCore.VecDown,
+                                                out RaycastHit gHit,
+                                                14.0f,
+                                                envMask,
+                                                QueryTriggerInteraction.Ignore))
+                                        {
+                                            continue;
+                                        }
+
+                                        Vector3 hitPt = gHit.m_Point;
+                                        if (gHit.m_Normal.y < 0.60f ||
+                                            AiCore.Abs(hitPt.y - anchor.y) > 2.6f ||
+                                            (hasWater && hitPt.y <= scatterWaterY - 0.30f) ||
+                                            AiCore.HasLowCeilingOverhead(hitPt, 5.5f) ||
+                                            AiCore.IsOnBridgeOrNarrowCrossing(hitPt) ||
+                                            AiCore.TryGetNearbyKnownMine(hitPt, 4.2f, false, out _))
+                                        {
+                                            continue;
+                                        }
+
+                                        bool candClaimed = false;
+                                        for (int i = 0; i < wCount; i++)
+                                        {
+                                            ref AiCore.SoldierSnapshot cs = ref AiCore.WorldSoldiers[i];
+                                            if (cs.Ptr == IntPtr.Zero || cs.Ptr == h.Ptr || cs.IsOnVehicle || cs.HasSurrendered)
+                                                continue;
+                                            if (!AiCore.AreSameSideFactions(myFaction, cs.Faction))
+                                                continue;
+
+                                            AiCore.SoldierFastHandles cOther = cs.Handles;
+                                            if (!ReferenceEquals(cOther, null) && now < cOther.Combat.ReservedPathDestUntil)
+                                            {
+                                                float rdx = cOther.Combat.ReservedPathDestPos.x - hitPt.x;
+                                                float rdz = cOther.Combat.ReservedPathDestPos.z - hitPt.z;
+                                                if (rdx * rdx + rdz * rdz <= 4.0f * 4.0f)
+                                                {
+                                                    candClaimed = true;
+                                                    break;
+                                                }
+                                            }
+                                        }
+                                        if (candClaimed)
+                                            continue;
+
+                                        __result = hitPt;
+                                        LaneReservationsShiftedCount++;
+                                        break;
+                                    }
+                                }
+
+                                h.Combat.ReservedPathDestPos = __result;
+                                h.Combat.ReservedPathDestUntil = now + 10.0f;
+                            }
+                        }
+                    }
                 }
                 catch { }
+            }
+        }
+
+        // =====================================================================
+        // PATCH 4C: LandingCraft Disembark Diagonal Fan-Out
+        // Prevents boatloads of AI from funnelling out the ramp in one column.
+        // =====================================================================
+        [HarmonyPatch(typeof(LandingCraft), nameof(LandingCraft.GetOffVehicle))]
+        [CompatDomain(CompatYieldFlags.AntiStacking)]
+        public static class LandingCraft_GetOffVehicle_Patch
+        {
+            public static void Postfix(LandingCraft __instance, Soldier __0)
+            {
+                try
+                {
+                    if (!VisionConfig.EnableMod.Value ||
+                        !ModCompat.IsEnabled(VisionConfig.EnableAntiStacking, CompatYieldFlags.AntiStacking) ||
+                        ReferenceEquals(__instance, null) ||
+                        ReferenceEquals(__0, null) ||
+                        !AiCore.IsLocallyOwnedBot(__0))
+                    {
+                        return;
+                    }
+
+                    SpawnAndEnterVehicleOnExitVehicle nextVehSpawner = __instance.ExitingAllPutsUnitsOnAnotherVehicle();
+                    if (!ReferenceEquals(nextVehSpawner, null) &&
+                        AiCore.IsUnityAlive(nextVehSpawner) &&
+                        nextVehSpawner.enterVehicleImmediatly)
+                    {
+                        return;
+                    }
+
+                    SoldierAI ai = __0.aiController;
+                    Transform soldierTr = __0.transform;
+                    Transform craftTr = __instance.transform;
+                    if (ReferenceEquals(ai, null) || !AiCore.IsUnityAlive(soldierTr) || !AiCore.IsUnityAlive(craftTr))
+                        return;
+
+                    float now = AiCore.FastTime;
+                    AiCore.VehicleFastHandles vh = AiCore.GetOrCreateVehicleHandles(__instance);
+                    AiCore.SoldierFastHandles h = AiCore.GetOrCreateSoldierHandles(__0);
+
+                    int exitIdx = 0;
+                    if (!ReferenceEquals(vh, null))
+                    {
+                        if (now - vh.LastLandingCraftExitTime > 12.0f)
+                            vh.LandingCraftExitCounter = 0;
+                        exitIdx = vh.LandingCraftExitCounter++;
+                        vh.LastLandingCraftExitTime = now;
+                    }
+
+                    Vector3 craftPos = AiCore.FastGetPosition(craftTr);
+                    Vector3 worldRunOut = craftTr.TransformPoint(__instance.runOutsidePosition);
+                    Vector3 toRunOut = AiCore.Vec3(worldRunOut.x - craftPos.x, 0f, worldRunOut.z - craftPos.z);
+                    float toRunSq = AiCore.VecSqrMag(in toRunOut);
+                    Vector3 rampFwd;
+                    if (toRunSq > 0.04f)
+                    {
+                        rampFwd = AiCore.VecScale(in toRunOut, 1f / AiCore.Sqrt(toRunSq));
+                    }
+                    else
+                    {
+                        Vector3 cf = craftTr.forward;
+                        Vector3 cfFlat = AiCore.Vec3(cf.x, 0f, cf.z);
+                        float cfSq = AiCore.VecSqrMag(in cfFlat);
+                        rampFwd = cfSq > 0.04f ? AiCore.VecScale(in cfFlat, 1f / AiCore.Sqrt(cfSq)) : AiCore.Vec3(0f, 0f, 1f);
+                    }
+                    Vector3 rampRight = AiCore.Vec3(-rampFwd.z, 0f, rampFwd.x);
+
+                    CoverAndStancePolicy.ComputeLandingCraftFanOutSlot(exitIdx, out float fwdExtra, out float latOffset);
+                    Vector3 myPos = AiCore.FastGetPosition(soldierTr);
+                    bool hasWater = AiCore.TryGetActiveWaterLevel(out float waterY);
+                    int envMask = AiCore.GetSolidEnvironmentMask();
+                    Vector3 rayOrigin = AiCore.VecAddScaled(in myPos, in AiCore.VecUp, 0.9f);
+
+                    for (int t = 0; t < 3; t++)
+                    {
+                        float f = t == 2 ? fwdExtra * 0.85f : fwdExtra;
+                        float l = t == 0 ? latOffset : (t == 1 ? -latOffset : latOffset * 0.45f);
+                        Vector3 cand = AiCore.Vec3(
+                            myPos.x + rampFwd.x * f + rampRight.x * l,
+                            myPos.y,
+                            myPos.z + rampFwd.z * f + rampRight.z * l);
+
+                        if (!Physics.Raycast(
+                                AiCore.Vec3(cand.x, cand.y + 8.0f, cand.z),
+                                AiCore.VecDown,
+                                out RaycastHit hit,
+                                18.0f,
+                                envMask,
+                                QueryTriggerInteraction.Ignore))
+                        {
+                            continue;
+                        }
+
+                        Vector3 hitPt = hit.m_Point;
+                        if (hit.m_Normal.y < 0.58f ||
+                            hitPt.y < myPos.y - 0.35f ||
+                            (hasWater && hitPt.y <= waterY - 0.30f))
+                        {
+                            continue;
+                        }
+
+                        Vector3 deltaFlat = AiCore.Vec3(hitPt.x - myPos.x, 0f, hitPt.z - myPos.z);
+                        float distSq = AiCore.VecSqrMag(in deltaFlat);
+                        if (distSq < 9.0f)
+                            continue;
+
+                        float distFlat = AiCore.Sqrt(distSq);
+                        Vector3 dirFlat = AiCore.VecScale(in deltaFlat, 1f / distFlat);
+                        if (AiCore.IsMovementBlockedByObstacle(rayOrigin, dirFlat, AiCore.Max(0.5f, distFlat - 0.4f)))
+                            continue;
+
+                        ai.MoveDirectlyToward(hitPt, 3.6f);
+                        if (!ReferenceEquals(h, null))
+                        {
+                            h.Combat.ReservedPathDestPos = hitPt;
+                            h.Combat.ReservedPathDestUntil = now + 8.0f;
+                        }
+                        LandingFanOutsCount++;
+                        if (VisionConfig.DebugLogging.Value && LandingFanOutsCount <= 12)
+                        {
+                            AiCore.LogDebug(
+                                "LandingFanOut",
+                                $"{__0.faction} slot #{exitIdx} fanned out from landing craft (fwd={f:F1}m, lat={l:+0.0;-0.0}m).");
+                        }
+                        return;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    AiCore.ReportPatchException("LandingFanOut", ex);
+                }
             }
         }
 

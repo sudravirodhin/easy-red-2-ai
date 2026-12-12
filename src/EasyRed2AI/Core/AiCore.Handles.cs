@@ -428,6 +428,8 @@ namespace EasyRed2HumanAI
             public float LastSeenEnemyArmorUntil;
             public bool PendingLethalFixedBlindPoint;
             public float WitnessHesitateUntil;
+            public Vector3 ReservedPathDestPos;
+            public float ReservedPathDestUntil;
         }
 
         internal struct SoldierGoapState
@@ -702,6 +704,8 @@ namespace EasyRed2HumanAI
             public Vector3 StandoffReverseStartPos;
             public float StandoffReverseStartTime;
             public float StandoffReverseCooldownUntil;
+            public int LandingCraftExitCounter;
+            public float LastLandingCraftExitTime;
             internal EmergentEngine.VehicleEmergentState Emergent;
         }
 

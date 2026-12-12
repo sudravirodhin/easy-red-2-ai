@@ -1272,6 +1272,74 @@ namespace EasyRed2HumanAI.Logic
                 ? CloseAmbushSuppressionResponse.SmgReturnFireMoving
                 : CloseAmbushSuppressionResponse.RiflePauseSnapshot;
         }
+
+        public static bool ShouldCancelSpacingScatterForWaterOrDrop(
+            bool hasWaterLevel,
+            float waterY,
+            float myPosY,
+            float moveDestY,
+            float scatterY)
+        {
+            // Steep ravine or cliff drop below current ground when destination stays high.
+            if (scatterY < myPosY - 2.6f && moveDestY >= myPosY - 1.5f)
+                return true;
+
+            // Only guard water drop-offs from elevated dry ground (bridges, seawalls, embankments),
+            // never while units are already wading onto a shoreline or crossing shallow surf.
+            if (hasWaterLevel && myPosY > waterY + 0.45f && moveDestY > waterY + 0.45f)
+            {
+                if (scatterY <= waterY - 0.35f)
+                    return true;
+                if (myPosY > waterY + 1.20f && scatterY <= waterY + 0.10f)
+                    return true;
+            }
+
+            return false;
+        }
+
+        public static void ComputeLandingCraftFanOutSlot(
+            int exitIndex,
+            out float forwardExtraMeters,
+            out float lateralOffsetMeters)
+        {
+            int idx = exitIndex < 0 ? 0 : exitIndex;
+            int slot = idx % 8;
+            int wave = idx / 8;
+
+            switch (slot)
+            {
+                case 0:  forwardExtraMeters = 14.0f; lateralOffsetMeters = 2.5f;   break;
+                case 1:  forwardExtraMeters = 13.0f; lateralOffsetMeters = -2.5f;  break;
+                case 2:  forwardExtraMeters = 15.5f; lateralOffsetMeters = 5.5f;   break;
+                case 3:  forwardExtraMeters = 14.5f; lateralOffsetMeters = -5.5f;  break;
+                case 4:  forwardExtraMeters = 12.0f; lateralOffsetMeters = 8.5f;   break;
+                case 5:  forwardExtraMeters = 11.0f; lateralOffsetMeters = -8.5f;  break;
+                case 6:  forwardExtraMeters = 16.0f; lateralOffsetMeters = 11.5f;  break;
+                default: forwardExtraMeters = 15.0f; lateralOffsetMeters = -11.5f; break;
+            }
+
+            if (wave > 0)
+            {
+                forwardExtraMeters = LogicMath.Min(18.0f, forwardExtraMeters + wave * 2.0f);
+                lateralOffsetMeters = LogicMath.Clamp(
+                    lateralOffsetMeters + ((slot & 1) == 0 ? 1.0f : -1.0f),
+                    -12.5f,
+                    12.5f);
+            }
+        }
+
+        public static float ComputeLaneReservationLateralOffset(
+            int attemptIndex,
+            int preferredSign,
+            float baseSpacingMeters)
+        {
+            int sign = preferredSign < 0 ? -1 : 1;
+            int idx = attemptIndex < 0 ? 0 : attemptIndex;
+            int band = (idx / 2) + 1;
+            int dir = (idx & 1) == 0 ? sign : -sign;
+            float spacing = baseSpacingMeters > 0.5f ? baseSpacingMeters : 4.5f;
+            return dir * band * spacing;
+        }
     }
 
     public enum CloseAmbushSuppressionResponse : byte
