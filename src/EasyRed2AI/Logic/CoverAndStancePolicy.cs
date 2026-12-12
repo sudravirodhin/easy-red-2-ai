@@ -541,6 +541,34 @@ namespace EasyRed2HumanAI.Logic
                    !isInCoverDiveUnderFire;
         }
 
+        public static float ComputeEffectiveCrouchStandLockUntil(
+            float poseLockUntil,
+            float combatCrouchLockUntil,
+            float postDuckCrouchFloorUntil)
+        {
+            return LogicMath.Max(poseLockUntil, LogicMath.Max(combatCrouchLockUntil, postDuckCrouchFloorUntil));
+        }
+
+        public static bool ShouldHoldCrouchWhileMoving(
+            InfantryPose currentPose,
+            float remDistSq,
+            float suppression,
+            bool stealthCrouch,
+            bool inCrouchDwellLock)
+        {
+            if (stealthCrouch)
+                return true;
+
+            if (currentPose == InfantryPose.Crouch)
+            {
+                if (inCrouchDwellLock || remDistSq <= 6.0f * 6.0f)
+                    return true;
+                return suppression >= 16.0f && (remDistSq <= 16.0f * 16.0f || suppression >= 30.0f);
+            }
+
+            return suppression >= 24.0f && (remDistSq <= 14.0f * 14.0f || suppression >= 38.0f);
+        }
+
         public static bool ShouldBypassPoseLockForTransition(
             bool forceImmediate,
             bool isBleeding,

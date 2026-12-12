@@ -834,14 +834,6 @@ namespace EasyRed2HumanAI
             if (sh != null)
             {
                 sh.Vision.NextSuppressiveGrenadeTime = now + cooldownSeconds;
-                if (thrower.m_pose == SoldierPose.Crouch &&
-                    thrower.GetSuppressionValue() < 65.0f &&
-                    thrower.transform != null &&
-                    !AiCore.HasLowCeilingOverhead(thrower.transform.position, 1.85f) &&
-                    !ReferenceEquals(sh.Ai, null))
-                {
-                    sh.Ai.actualPose = SoldierPose.Idle;
-                }
             }
 
             thrower.Throw(fragItem, target);
@@ -2509,6 +2501,7 @@ namespace EasyRed2HumanAI
                              now >= h.Stance.StanceDropHoldFireUntil &&
                              now >= h.Stance.NextStandLiftAttemptTime &&
                              now >= h.Stance.CombatCrouchLockUntil &&
+                             now >= h.Stance.PostDuckCrouchFloorUntil &&
                              now >= h.Stance.PoseLockUntil &&
                              now >= h.Combat.NextFriendlyStepAsideTime &&
                              (!AiCore.HasEnemyAndCanFireAtHimFast(__instance) || AiCore.IsChargingFast(h, now)) &&
@@ -2519,7 +2512,7 @@ namespace EasyRed2HumanAI
                         bool stealthCrouch = ShouldBotStealthCrouch(__instance, soldier, h, now);
                         if (GetDesiredMovingPose(__instance, soldier, remDistSq, AiCore.GetSuppressionFast(soldier), stealthCrouch) == SoldierPose.Idle)
                         {
-                            SetBotPose(__instance, soldier, SoldierPose.Idle, true);
+                            SetBotPose(__instance, soldier, SoldierPose.Idle, false);
                         }
                     }
 

@@ -748,10 +748,43 @@ namespace EasyRed2HumanAI
             AiCore.SoldierFastHandles h = AiCore.GetOrCreateSoldierHandles(s);
             if (h != null && h.Veterancy.Record.Initialized)
             {
-                // Cap combat bonus at 25% of full maturity so time survived remains the primary driver
-                float maxBonus = Mathf.Max(60f, VisionConfig.VeteranFullMaturitySeconds.Value) * 0.25f;
-                h.Veterancy.Record.BonusSeconds = Mathf.Min(maxBonus, h.Veterancy.Record.BonusSeconds + bonusSeconds);
+                h.Veterancy.Record.BonusSeconds = CombatAndSupportPolicy.EvaluateVeteranBonusXpCap(
+                    h.Veterancy.Record.BonusSeconds,
+                    bonusSeconds,
+                    VisionConfig.VeteranFullMaturitySeconds.Value);
             }
+        }
+
+        internal static void TryAwardKillVeterancyBonus(Soldier victim, IntPtr attackerPtr)
+        {
+            if (!VisionConfig.EnableVeteranSystem.Value ||
+                victim == null ||
+                victim.Pointer == IntPtr.Zero ||
+                attackerPtr == IntPtr.Zero ||
+                attackerPtr == new IntPtr(-1) ||
+                attackerPtr == victim.Pointer ||
+                AiCore.HasSurrendedFast(victim))
+            {
+                return;
+            }
+
+            AiCore.SoldierFastHandles victimH = AiCore.GetOrCreateSoldierHandles(victim);
+            if (victimH == null || victimH.Veterancy.KillXpAwarded)
+                return;
+
+            float nowXp = AiCore.FastTime;
+            if (!AiCore.TryGetSoldierHandles(attackerPtr, out AiCore.SoldierFastHandles atkH) ||
+                atkH == null ||
+                !AiCore.IsUnityAlive(atkH.Ref) ||
+                !AiCore.IsAliveFast(atkH.Ref) ||
+                !AiCore.IsLocallyOwnedBot(atkH) ||
+                AiCore.AreSameSideFactions(AiCore.GetCachedFaction(atkH, nowXp), AiCore.GetCachedFaction(victimH, nowXp)))
+            {
+                return;
+            }
+
+            victimH.Veterancy.KillXpAwarded = true;
+            AddCombatExperienceBonus(atkH.Ref, CombatAndSupportPolicy.VeteranKillXpSeconds);
         }
 
         private static void RefreshSoldierBracketNameAndRoster(Soldier s, ref SoldierRecord rec)
@@ -1576,14 +1609,6 @@ namespace EasyRed2HumanAI
                         : IntPtr.Zero;
                     h.Combat.PendingLethalIsVehicle = __1.IsWheeledVehicleOrTank();
                     h.Combat.PendingLethalVetScale = Mathf.Lerp(1.0f, 0.62f, GetVeterancy01(__instance));
-
-                    if (__instance.m_pose == SoldierPose.Crouch &&
-                        __instance.GetSuppressionValue() < 65.0f &&
-                        !AiCore.HasLowCeilingOverhead(h.Tr.position, 1.85f) &&
-                        !ReferenceEquals(h.Ai, null))
-                    {
-                        h.Ai.actualPose = SoldierPose.Idle;
-                    }
 
                     Vector3 fragDir = lethalTargetPos - h.Tr.position;
                     fragDir.y = 0f;

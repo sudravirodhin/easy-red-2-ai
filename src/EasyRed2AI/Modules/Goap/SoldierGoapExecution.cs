@@ -125,7 +125,7 @@ namespace EasyRed2HumanAI
                 }
 
                 if (!ai.HasEnemyAndCanFireAtHim || targetDist <= 6.2f)
-                    SetBotPose(ai, soldier, suppression >= 35f ? SoldierPose.Crouch : SoldierPose.Idle, suppression < 35f);
+                    SetBotPose(ai, soldier, suppression >= 35f ? SoldierPose.Crouch : SoldierPose.Idle, soldier.m_pose == SoldierPose.Prone);
                 ai.MoveDirectlyToward(contSnapped, 0.85f);
                 return true;
             }
@@ -406,7 +406,7 @@ namespace EasyRed2HumanAI
                 }
 
                 if (!ai.HasEnemyAndCanFireAtHim || targetDist <= 6.2f)
-                    SetBotPose(ai, soldier, suppression >= 35f ? SoldierPose.Crouch : SoldierPose.Idle, suppression < 35f);
+                    SetBotPose(ai, soldier, suppression >= 35f ? SoldierPose.Crouch : SoldierPose.Idle, soldier.m_pose == SoldierPose.Prone);
                 ai.MoveDirectlyToward(candPos, stepDuration);
                 FootBotUnsticksCount++;
                 return true;
@@ -424,7 +424,7 @@ namespace EasyRed2HumanAI
                 }
 
                 if (!ai.HasEnemyAndCanFireAtHim || targetDist <= 6.2f)
-                    SetBotPose(ai, soldier, suppression >= 35f ? SoldierPose.Crouch : SoldierPose.Idle, suppression < 35f);
+                    SetBotPose(ai, soldier, suppression >= 35f ? SoldierPose.Crouch : SoldierPose.Idle, soldier.m_pose == SoldierPose.Prone);
                 ai.MoveDirectlyToward(levelFallbackCand, 1.35f);
                 FootBotUnsticksCount++;
                 return true;
@@ -545,7 +545,7 @@ namespace EasyRed2HumanAI
                         }
 
                         if (!ai.HasEnemyAndCanFireAtHim || targetDist <= 6.2f)
-                            SetBotPose(ai, soldier, suppression >= 35f ? SoldierPose.Crouch : SoldierPose.Idle, suppression < 35f);
+                            SetBotPose(ai, soldier, suppression >= 35f ? SoldierPose.Crouch : SoldierPose.Idle, soldier.m_pose == SoldierPose.Prone);
                         ai.MoveDirectlyToward(snappedDropDest, duration);
                         FootBotUnsticksCount++;
                         return true;
@@ -565,7 +565,7 @@ namespace EasyRed2HumanAI
                     }
 
                     if (!onVehicleHull && (!ai.HasEnemyAndCanFireAtHim || targetDist <= 6.2f))
-                        SetBotPose(ai, soldier, suppression >= 35f ? SoldierPose.Crouch : SoldierPose.Idle, suppression < 35f);
+                        SetBotPose(ai, soldier, suppression >= 35f ? SoldierPose.Crouch : SoldierPose.Idle, soldier.m_pose == SoldierPose.Prone);
                     AiCore.ResetBotPathLockout(ai);
                     ai.MoveDestination = candPos;
                     ai.UpdatePath();
@@ -618,7 +618,7 @@ namespace EasyRed2HumanAI
                 }
 
                 if (!ai.HasEnemyAndCanFireAtHim || targetDist <= 6.2f)
-                    SetBotPose(ai, soldier, suppression >= 35f ? SoldierPose.Crouch : SoldierPose.Idle, suppression < 35f);
+                    SetBotPose(ai, soldier, suppression >= 35f ? SoldierPose.Crouch : SoldierPose.Idle, soldier.m_pose == SoldierPose.Prone);
                 ai.MoveDirectlyToward(levelFallbackCand, 1.35f);
                 FootBotUnsticksCount++;
                 return true;
@@ -1130,7 +1130,7 @@ namespace EasyRed2HumanAI
                                                  now: now)) &&
                                             (shGoap == null || now >= shGoap.Stance.NoProneUntil);
                     SoldierPose shelterPose = dropProneShelter ? SoldierPose.Prone : SoldierPose.Crouch;
-                    SetBotPose(ai, soldier, shelterPose, soldier.m_pose == SoldierPose.Idle);
+                    SetBotPose(ai, soldier, shelterPose, soldier.m_pose == SoldierPose.Idle && (suppression >= 25f || underShelling || soldier.isBleeding));
                     plan.PlanExpireTime = Mathf.Min(plan.PlanExpireTime, now + 2.4f);
                 }
                 else
@@ -1206,7 +1206,7 @@ namespace EasyRed2HumanAI
                                                   now: now)) &&
                                              (shGoap == null || now >= shGoap.Stance.NoProneUntil);
                         SoldierPose dropPose = dropProneOpen ? SoldierPose.Prone : SoldierPose.Crouch;
-                        SetBotPose(ai, soldier, dropPose, soldier.m_pose == SoldierPose.Idle);
+                        SetBotPose(ai, soldier, dropPose, soldier.m_pose == SoldierPose.Idle && (suppression >= 25f || underShelling || soldier.isBleeding));
                         plan.PlanExpireTime = Mathf.Min(plan.PlanExpireTime, now + 1.8f);
                     }
                 }
@@ -2432,7 +2432,7 @@ namespace EasyRed2HumanAI
                 }
                 plan.HasMoveOverride = true;
                 plan.MoveOverrideDest = fbDest;
-                SetBotPose(ai, soldier, remSq <= 5.0f * 5.0f ? SoldierPose.Crouch : SoldierPose.Idle, true);
+                SetBotPose(ai, soldier, remSq <= 5.0f * 5.0f ? SoldierPose.Crouch : SoldierPose.Idle, soldier.m_pose == SoldierPose.Prone || remSq > 8.0f * 8.0f);
                 AiCore.MoveBotTowardPosition(ai, soldier, fbDest, 2.2f, 3.0f);
             }
         }

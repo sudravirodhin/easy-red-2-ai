@@ -55,6 +55,24 @@ namespace EasyRed2HumanAI.Logic
     /// </summary>
     public static class CombatAndSupportPolicy
     {
+        public const float VeteranFireBurstXpSeconds = 2.0f;
+        public const float VeteranFireBurstCooldownSeconds = 4.0f;
+        public const float VeteranKillXpSeconds = 20.0f;
+
+        /// <summary>
+        /// Accumulates combat experience seconds capped at 25% of full maturity so time survived remains primary.
+        /// </summary>
+        public static float EvaluateVeteranBonusXpCap(float currentBonusSeconds, float addSeconds, float fullMaturitySeconds)
+        {
+            float safeFull = fullMaturitySeconds < 60.0f ? 60.0f : fullMaturitySeconds;
+            float maxBonus = safeFull * 0.25f;
+            if (addSeconds <= 0f)
+                return currentBonusSeconds > maxBonus ? maxBonus : (currentBonusSeconds < 0f ? 0f : currentBonusSeconds);
+            float next = currentBonusSeconds + addSeconds;
+            if (next < 0f) return 0f;
+            return next > maxBonus ? maxBonus : next;
+        }
+
         public static SituationalBayonetAction EvaluateSituationalBayonetState(
             bool isCharging,
             bool hasTarget,

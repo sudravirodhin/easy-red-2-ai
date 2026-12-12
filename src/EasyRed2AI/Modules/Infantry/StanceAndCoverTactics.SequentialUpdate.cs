@@ -302,7 +302,15 @@ namespace EasyRed2HumanAI
                         return;
 
                     if (__state.SkippedForPing || __state.SkippedForGrenadeEvade || AiCore.ShouldSkipBotCycleForNetworkPing())
+                    {
+                        if (!__state.SkippedForGrenadeEvade &&
+                            AiCore.IsLocallyOwnedBot(h) &&
+                            !AiCore.IsSoldierInVehicleOrTransition(soldier))
+                        {
+                            __instance.actualPose = soldier.m_pose;
+                        }
                         return;
+                    }
 
                     IntPtr ptr = h.Ptr;
                     float now = AiCore.FastTime;
@@ -349,12 +357,16 @@ namespace EasyRed2HumanAI
                     float suppression = AiCore.GetSuppressionFast(soldier);
 
                     if (TryTickSectorOverrunLastStandExpiry(__instance, soldier, h, now))
+                    {
+                        __instance.actualPose = soldier.m_pose;
                         return;
+                    }
 
                     if (VisionConfig.EnableShellShockSurrender.Value &&
                         suppression >= 52f &&
                         TryEvaluateShellShockSurrender(__instance, soldier, personality, vet01, suppression))
                     {
+                        __instance.actualPose = soldier.m_pose;
                         return;
                     }
 
@@ -367,11 +379,15 @@ namespace EasyRed2HumanAI
                         h.Stance.PostGrenadeCoverReselectUntil > 0f &&
                         TryHandleLiveGrenadeReflex(__instance, soldier, h, personality, vet01, isOnBridge, now))
                     {
+                        __instance.actualPose = soldier.m_pose;
                         return;
                     }
 
                     if (TryTickAiBuddyFieldStabilization(__instance, soldier, h, suppression, now))
+                    {
+                        __instance.actualPose = soldier.m_pose;
                         return;
+                    }
 
                     GetEffectivePeekParameters(soldier, vet01, out float maxPeekSupp, out float duckBackSupp, out float peekCooldown);
 
@@ -2003,9 +2019,12 @@ namespace EasyRed2HumanAI
                                 if (__instance.actualPose != SoldierPose.Idle || soldier.m_pose != SoldierPose.Idle)
                                 {
                                     SetBotPose(__instance, soldier, SoldierPose.Idle);
-                                    h.Stance.NoProneUntil = now + 10.0f;
-                                    h.Stance.PeekRestoreTime = now + GetJitteredPeekDuration(ptr, 4.0f);
-                                    AutoPeeksTriggered++;
+                                    if (soldier.m_pose == SoldierPose.Idle)
+                                    {
+                                        h.Stance.NoProneUntil = now + 10.0f;
+                                        h.Stance.PeekRestoreTime = now + GetJitteredPeekDuration(ptr, 4.0f);
+                                        AutoPeeksTriggered++;
+                                    }
                                 }
                             }
                             else if (canPeekNow && !crouchClear && soldier.m_pose == SoldierPose.Idle && suppression < ctx.MaxPeekSupp && !seqReloadNoBolt)
@@ -2131,6 +2150,8 @@ namespace EasyRed2HumanAI
                                                !soldier.isBleeding &&
                                                !stealthCrouch &&
                                                !hasMortar &&
+                                               now >= h.Stance.PostDuckCrouchFloorUntil &&
+                                               now >= h.Stance.CombatCrouchLockUntil &&
                                                suppression < ctx.DuckBackSupp;
                         bool shouldStandAtCoverOrTrench = false;
                         if ((holdDefensiveCrouch || inCombatHold) && canAttemptStand)
@@ -2139,7 +2160,7 @@ namespace EasyRed2HumanAI
                             bool inOutdoorTrenchWindow = false;
                             if (!isIndoor &&
                                 ModCompat.IsEnabled(VisionConfig.EnableAutoPeekOverCover, CompatYieldFlags.AutoPeekOverCover) &&
-                                now >= h.Stance.PoseLockUntil &&
+                                (soldier.m_pose == SoldierPose.Idle || now >= h.Stance.PoseLockUntil) &&
                                 suppression < 18.0f)
                             {
                                 float cycleLen = (isSquadAlerted || inCombatHold) ? 11.0f : 13.0f;
@@ -2217,7 +2238,10 @@ namespace EasyRed2HumanAI
                         }
                         else if (shouldStandAtCoverOrTrench)
                         {
-                            SetBotPose(__instance, soldier, SoldierPose.Idle);
+                            if (soldier.m_pose != SoldierPose.Idle)
+                                SetBotPose(__instance, soldier, SoldierPose.Idle);
+                            else
+                                __instance.actualPose = SoldierPose.Idle;
                         }
                         else if (!holdDefensiveCrouch && !inCombatHold && suppression < 8f && !stealthCrouch && !hasMortar)
                         {

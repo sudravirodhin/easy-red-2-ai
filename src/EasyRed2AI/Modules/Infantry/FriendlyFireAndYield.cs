@@ -116,6 +116,7 @@ namespace EasyRed2HumanAI
             _reusableMoveOrderObjectives.Clear();
             _meleeTargetSlots.Clear();
             _staticCoverMetaCache.Clear();
+            RapidStanceReversalsCount = 0;
         }
 
         // =====================================================================
@@ -565,6 +566,8 @@ namespace EasyRed2HumanAI
             if (distSq <= 5.0f * 5.0f && friend.m_pose == SoldierPose.Idle && hasFriendAi)
             {
                 SetBotPose(friendAi, friend, SoldierPose.Crouch);
+                friendH.Stance.CombatCrouchLockUntil = AiCore.Max(friendH.Stance.CombatCrouchLockUntil, now + 2.2f);
+                friendH.Stance.NoProneUntil = AiCore.Max(friendH.Stance.NoProneUntil, now + 2.5f);
             }
 
             if (!hasFriendAi || friend.IsOnCover() || now < friendH.Stance.LocalCoverProtectedUntil || !AiCore.CanBotMoveAutonomously(friend))

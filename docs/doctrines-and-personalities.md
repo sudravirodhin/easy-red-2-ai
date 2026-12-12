@@ -172,3 +172,35 @@ Generated zero-allocation via MurmurHash3 (`BotMicroVariance.FromSoldier(IntPtr)
 * **`ReactionJitterSeconds`**: `0.00s – 0.38s` (desynchronizes squadmate replan ticks so squads never move in robotic lockstep)
 * **`SuppressionJitter`**: `-2.2 – +2.2` (individual nerve variance around suppression thresholds)
 * **Voice Pitch**: `0.92x – 1.08x` deterministic per-soldier pitch scaling across radio/combat callouts
+
+---
+
+## 5. 15-Minute Linear Veterancy Progression (`VeterancyAndPersonalities.cs`)
+
+Controlled by `EnableVeteranSystem` (`VeteranFullMaturitySeconds = 900s` default, `EnableStartingTourVeterans`, `PromoteVeteranRanks`, `VeterancyCuresSkittishness`, `VeteranMaxSpreadReduction = 0.20`).
+
+### Progression Curve & Combat XP
+* **Smooth 15-Minute Linear Scale (`0% -> 100%`):** `GetVeterancy01(soldier)` scales linearly from `0.00` at spawn to `1.00` at `900s` (`15m`) effective combat time (`elapsedAlive + StartingTourSeconds + BonusSeconds`):
+  * **`Vet I`** (`>= 20%`, **~3.0 min** survival without combat XP) -> promotes `Private` -> `Corporal`.
+  * **`Vet II`** (`>= 50%`, **~7.5 min**) -> promotes -> `Sergeant` (cures `Cautious` rookie label to **`[Composed]`**).
+  * **`Vet III ★`** (`>= 80%`, **~12.0 min**) -> promotes -> `First Sergeant`.
+  * Continues scaling smoothly up to **`100%`** at **`15.0 min`**.
+* **Active-Combat Experience Accelerators (25% Maturity Cap = `225s` / `3.75m` max):** Time survived remains the primary driver so bots cannot hit `Vet III` immediately in spawn skirmishes, while active frontline fighting still pulls forward promotions meaningfully:
+  * **Confirmed Enemy Kill / Incapacitation:** **`+20.0s`** (`TryAwardKillVeterancyBonus`, awarded once per casualty to locally owned non-friendly attackers).
+  * **Buddy Revival (`Syringe`):** **`+30.0s`** (`CloseCombatAndSupport.cs`).
+  * **Active Firefight Burst:** **`+2.0s`** per **`4.0s`** firing cooldown (`Soldier_Fire_Patch` — rate-limited so high-ROF MGs/SMGs cannot spam XP per bullet).
+  * **Taking Suppressive Fire:** **`+1.5s`** per `OnSuppressed` event (`StanceAndCoverTactics.FireAndAim.cs`).
+* **Starting-Tour Veterans (`EnableStartingTourVeterans`):** Weighted by role (`2.5%` Vet III / `10%` Vet II / `27.5%` Vet I for NCOs, specialists & crew; `4%` Vet II / `18%` Vet I for riflemen) plus rare **Seasoned (`8.5%`)** and **Spearhead (`2.5%`)** squads. Starting-tour soldiers keep their mission-authored uniform rank decals at spawn and gain live decal promotions when promoted further in battle.
+
+### All 11 Gameplay Effects (Human-Capped, Zero Aimbots)
+1. **Weapon Accuracy:** Up to **`20%`** spread reduction at `100%` (`VeteranMaxSpreadReduction`).
+2. **Grenade Ballistics:** Tighter throw dispersion (`1.00x -> 0.62x` scale).
+3. **Sight Reaction Delay:** Faster target acquisition across close, hip/ADS, and long-range tiers (`CoverAndStancePolicy`).
+4. **Incoming-Fire Wake:** Snappier reflex alert when fired near/hit (`0.32s -> 0.18s` near-miss, `0.18s -> 0.10s` direct hit).
+5. **Suppression Recovery:** Tighter `nextSuppressionCheckTime` cover reaction (`3.6s -> 1.9s`).
+6. **Grenade Reflex Speed:** Faster live-grenade dive/kick/evade trigger (`0.38s -> 0.16s`, `GrenadeAvoidancePolicy`).
+7. **Turret Reticle Settle:** Up to **`22%`** faster gun/turret target acquisition settle delay (`TurretAI_AutoPilot_Patch`).
+8. **H.A.R.M. Composure & Risk Grit:** Raises threat-assessment `HarmAccuracy` (`0.35 -> 1.00`, reducing panic reactions to unconfirmed noise) and risk grit (`+12%`, `EmergentDecisionCore`).
+9. **Surrender Resistance & Cured Skittishness:** Reduces overrun surrender probability (`SurrenderPolicy`) and removes `Cautious` suppression spread penalties & long peek delays (`VeterancyCuresSkittishness`).
+10. **SL Bravery Aura & Succession:** Scales Squad Leader morale aura (`ComputeLeaderBraveryAura`) and boosts acting-SL succession odds when an SL falls (`20% / 30% / 45% / 60%`).
+11. **Live Visuals & Co-op Sync:** Updates `[Vet I–III ★]` Squad Roster tags, 3D hover badges, and calls `Soldier.SetRank` + `UpdateRanksDecal` so even vanilla Co-op clients see promoted shoulder rank insignia.

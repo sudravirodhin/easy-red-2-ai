@@ -2269,6 +2269,7 @@ namespace EasyRed2HumanAI
                         // clear Animator "Surrended", and force Injured/LayerWeight(1, 0f) even when downed in a vehicle seat.
                         __instance.suppressionValue = 0;
                         MarkPlayerAttributionIncapacitated(__instance);
+                        VeteranAndTacticsPatches.TryAwardKillVeterancyBonus(__instance, _activeDamageAttackerPtr);
                         VeteranAndTacticsPatches.RecordMechanicCasualtyIfRepairing(__instance);
                         VeteranAndTacticsPatches.NotifyFriendlyHitOrCasualty(__instance, Vector3.zero, false, isFatalOrDown: true);
                         VeteranAndTacticsPatches.NotifySquadLeaderLost(__instance, Time.time);
@@ -4779,8 +4780,8 @@ namespace EasyRed2HumanAI
             if (action == Logic.GrenadeAvoidanceAction.DiveProne || !foundEsc)
             {
                 AiCore.ClearBotMoveOverride(h, AiCore.BotMoveOverrideKind.GrenadeReflex);
-                if (ai.IsMoving())
-                    ai.Stop(false);
+                if (ai.IsMoving() || ai.moveDirectlyToward_end > now)
+                    ai.Stop(true);
                 SetBotPose(ai, soldier, isOnBridge ? SoldierPose.Crouch : SoldierPose.Prone, true);
                 return true;
             }

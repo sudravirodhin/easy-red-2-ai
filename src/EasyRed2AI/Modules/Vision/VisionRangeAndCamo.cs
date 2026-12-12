@@ -1165,7 +1165,13 @@ namespace EasyRed2HumanAI
                 {
                     if (!__state || !VisionConfig.EnableMod.Value || __instance == null) return;
                     RecordSoldierFired(__instance);
-                    VeteranAndTacticsPatches.AddCombatExperienceBonus(__instance, 0.75f);
+                    float nowFire = AiCore.FastTime;
+                    AiCore.SoldierFastHandles fireH = AiCore.GetOrCreateSoldierHandles(__instance);
+                    if (fireH != null && nowFire >= fireH.Veterancy.NextFireXpTime)
+                    {
+                        fireH.Veterancy.NextFireXpTime = nowFire + CombatAndSupportPolicy.VeteranFireBurstCooldownSeconds;
+                        VeteranAndTacticsPatches.AddCombatExperienceBonus(__instance, CombatAndSupportPolicy.VeteranFireBurstXpSeconds);
+                    }
                 }
                 catch { }
             }

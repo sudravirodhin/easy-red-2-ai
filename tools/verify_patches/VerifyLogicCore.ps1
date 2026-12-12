@@ -749,6 +749,28 @@ internal static class VerifyLogicCoreProgram
             !VehicleAndTurretPolicy.ShouldBlockVanillaVehicleStandUp(false, false, true, 80f, 12.0f, 14.0f) &&
             !VehicleAndTurretPolicy.ShouldBlockVanillaVehicleStandUp(true, false, false, 80f, 12.0f, 14.0f));
 
+        Assert("103. CoverAndStancePolicy.ComputeEffectiveCrouchStandLockUntil picks maximum across pose, combat crouch, and post-duck floor locks",
+            Math.Abs(CoverAndStancePolicy.ComputeEffectiveCrouchStandLockUntil(12.0f, 14.0f, 13.0f) - 14.0f) < 0.001f &&
+            Math.Abs(CoverAndStancePolicy.ComputeEffectiveCrouchStandLockUntil(15.0f, 12.0f, 13.0f) - 15.0f) < 0.001f &&
+            Math.Abs(CoverAndStancePolicy.ComputeEffectiveCrouchStandLockUntil(10.0f, 12.0f, 16.5f) - 16.5f) < 0.001f);
+
+        Assert("104. CoverAndStancePolicy.ShouldHoldCrouchWhileMoving enforces dwell lock, 6.0m deadband, and 16..24 suppression hysteresis",
+            CoverAndStancePolicy.ShouldHoldCrouchWhileMoving(InfantryPose.Crouch, 20f * 20f, 0f, false, true) &&
+            CoverAndStancePolicy.ShouldHoldCrouchWhileMoving(InfantryPose.Crouch, 5.5f * 5.5f, 0f, false, false) &&
+            CoverAndStancePolicy.ShouldHoldCrouchWhileMoving(InfantryPose.Crouch, 12f * 12f, 18f, false, false) &&
+            !CoverAndStancePolicy.ShouldHoldCrouchWhileMoving(InfantryPose.Crouch, 12f * 12f, 14f, false, false) &&
+            !CoverAndStancePolicy.ShouldHoldCrouchWhileMoving(InfantryPose.Standing, 12f * 12f, 20f, false, false) &&
+            CoverAndStancePolicy.ShouldHoldCrouchWhileMoving(InfantryPose.Standing, 12f * 12f, 25f, false, false) &&
+            !CoverAndStancePolicy.ShouldHoldCrouchWhileMoving(InfantryPose.Prone, 20f * 20f, 10f, false, true));
+
+        Assert("105. CombatAndSupportPolicy.EvaluateVeteranBonusXpCap enforces 25% cap and positive burst/kill constants",
+            Math.Abs(CombatAndSupportPolicy.VeteranFireBurstXpSeconds - 2.0f) < 0.001f &&
+            Math.Abs(CombatAndSupportPolicy.VeteranFireBurstCooldownSeconds - 4.0f) < 0.001f &&
+            Math.Abs(CombatAndSupportPolicy.VeteranKillXpSeconds - 20.0f) < 0.001f &&
+            Math.Abs(CombatAndSupportPolicy.EvaluateVeteranBonusXpCap(210f, 20f, 900f) - 225f) < 0.001f &&
+            Math.Abs(CombatAndSupportPolicy.EvaluateVeteranBonusXpCap(10f, 20f, 900f) - 30f) < 0.001f &&
+            Math.Abs(CombatAndSupportPolicy.EvaluateVeteranBonusXpCap(50f, 30f, 30f) - 15f) < 0.001f);
+
         Console.WriteLine($"VerifyLogicCore: {_passed} passed, {_failed} failed");
         return _failed == 0 ? 0 : 1;
     }

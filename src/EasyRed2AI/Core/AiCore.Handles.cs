@@ -239,6 +239,8 @@ namespace EasyRed2HumanAI
         {
             public VeteranAndTacticsPatches.SoldierRecord Record;
             public float NextPromotionCheckTime;
+            public float NextFireXpTime;
+            public bool KillXpAwarded;
         }
 
         internal struct SoldierVisionState
@@ -338,6 +340,10 @@ namespace EasyRed2HumanAI
             public float NextTerrainMicroCoverProbeTime;
             public float ShortCoverDeferStartTime;
             public float PostDuckCrouchFloorUntil;
+            public SoldierPose LastTrackedPose;
+            public float LastPoseTransitionTime;
+            public byte RapidStanceFlipStreak;
+            public float LastRapidFlipAlertTime;
         }
 
         internal struct SoldierCombatState

@@ -2751,6 +2751,8 @@ namespace EasyRed2HumanAI
                         EmergentRuntimeBridge.NotifySoldierKilled(__instance, Vector3.zero, false);
                     }
 
+                    VeteranAndTacticsPatches.TryAwardKillVeterancyBonus(__instance, _activeDamageAttackerPtr);
+
                     if (!IsLocalKillTrackingActive() || __instance == null || __instance.Pointer == IntPtr.Zero)
                         return;
 
