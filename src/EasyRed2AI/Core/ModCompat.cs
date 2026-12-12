@@ -131,6 +131,28 @@ namespace EasyRed2HumanAI
                 CompatYieldFlags.RealisticVehicleArmor,
                 "F7 (Dogtag Archive)",
                 sharedHotkeys: new[] { KeyCode.F7 }),
+            new ModRule(
+                "local.er2.magfix",
+                "Magfix",
+                CompatModTier.GameplayCompanion,
+                CompatYieldFlags.TacticalReloadAndBipodCancel,
+                null,
+                "magfix"),
+            new ModRule(
+                "er2.advancedweaponhandling",
+                "Adv. Weapon Handling",
+                CompatModTier.GameplayCompanion,
+                CompatYieldFlags.TacticalReloadAndBipodCancel,
+                null,
+                "Advanced Weapon Handling"),
+            new ModRule(
+                "er2.squadcommand",
+                "Easy Red Gate",
+                CompatModTier.GameplayCompanion,
+                CompatYieldFlags.MacroObjectiveDirector,
+                "F8 (God View), M (RTS Rally)",
+                "Easy Red Gate",
+                new[] { KeyCode.F8, KeyCode.M }),
 
             // Heavy Overhauls (yield overlapping AI/vehicle subsystems; Smart NativeDetours fallback per-method)
             new ModRule(
@@ -207,13 +229,23 @@ namespace EasyRed2HumanAI
             new ModRule("com.stixsworldhd.easyred2.killstreakannouncer", "Killstreak", CompatModTier.CleanCompanion, CompatYieldFlags.None),
             new ModRule("easyred2.customaudio", "CustomAudio", CompatModTier.CleanCompanion, CompatYieldFlags.None),
             new ModRule("liam.easyred2.audio.workbench", "Audio Workbench", CompatModTier.CleanCompanion, CompatYieldFlags.None, "F6/F7 (Config/Dogtags)", sharedHotkeys: new[] { KeyCode.F6, KeyCode.F7 }),
+            new ModRule("local.ssm.asyncoptimizer", "SSM Async Optimizer", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "SSM v2 Async Optimizer"),
             new ModRule(DeathScreenEffectGuid, "Lights-Out Death", CompatModTier.CleanCompanion, CompatYieldFlags.None, "F8 (Master Toggle)", sharedHotkeys: new[] { KeyCode.F8 }),
             new ModRule("com.er2.modmanager", "ER2 Mod Manager", CompatModTier.CleanCompanion, CompatYieldFlags.None),
             new ModRule("er2.modmanager", "ER2 Mod Manager", CompatModTier.CleanCompanion, CompatYieldFlags.None),
             new ModRule("er2.highvaluetarget", "ER2 Veteran HVT", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Veteran HVT"),
+            new ModRule("ER2_Aim_Zoom", "Better Zoom", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "Better Zoom"),
+            new ModRule("er2.leave-redeploy", "Leave & Redeploy", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Leave & Redeploy"),
+            new ModRule("easyred2.biggeratexplosions", "Bigger AT Explosions", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "BiggerATExplosions"),
+            new ModRule("com.wenyi.er2.customkillsoundframework", "Kill Sound Framework", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "Custom Kill Sound Framework"),
+            new ModRule("ER2_RealisticSnowfall", "Realistic Snowfall", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Realistic Snowfall"),
+            new ModRule("ER2_RealisticRainfall", "Realistic Rainfall", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Realistic Rainfall"),
+            new ModRule("ER2_TemporalAA", "Temporal AA", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Temporal AA"),
+            new ModRule("rungrit.er2.fsr3", "ER2 FSR 3", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 FSR 3"),
+            new ModRule("ER2_stalingradloudspeakers", "Stalingrad Loudspeakers", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "Stalingrad Loudspeakers"),
 
             // Cochonnes Dynamic ER2 modular suite (Nexus #72)
-            new ModRule(ImmersiveHudGuid, "Immersive HUD", CompatModTier.GameplayCompanion, CompatYieldFlags.TacticalReloadAndBipodCancel, "M (Topo/Atlas Map)", sharedHotkeys: new[] { KeyCode.M }),
+            new ModRule(ImmersiveHudGuid, "Immersive HUD", CompatModTier.GameplayCompanion, CompatYieldFlags.TacticalReloadAndBipodCancel, "M (Topo/Atlas Map), F9 (Respawn Menu)", sharedHotkeys: new[] { KeyCode.M, KeyCode.F9 }),
             new ModRule("cochonnes.er2.dynamicweather", "Dynamic Weather", CompatModTier.CleanCompanion, CompatYieldFlags.None),
             new ModRule("cochonnes.er2.immersiveeffects", "Immersive Effects", CompatModTier.CleanCompanion, CompatYieldFlags.None),
             new ModRule("cochonnes.er2.advancedmedic", "Advanced Medic", CompatModTier.CleanCompanion, CompatYieldFlags.None),
@@ -221,8 +253,26 @@ namespace EasyRed2HumanAI
             new ModRule("cochonnes.er2.enhancedtps", "Enhanced TPS", CompatModTier.CleanCompanion, CompatYieldFlags.None),
             new ModRule("cochonnes.er2.rebuild", "ER2 Rebuild", CompatModTier.CleanCompanion, CompatYieldFlags.None),
             new ModRule("cochonnes.er2.scoretracker", "Score Tracker", CompatModTier.CleanCompanion, CompatYieldFlags.None),
-            new ModRule("cochonnes.er2.enhancedai", "ER2 Enhanced AI", CompatModTier.HeavyOverhaul, CompatYieldFlags.NativeDetours, null, "ER2 Enhanced AI"),
-            new ModRule("cochonnes.er2.vehiclerealism", "ER2 Vehicle Realism", CompatModTier.HeavyOverhaul, CompatYieldFlags.NativeDetours, null, "ER2 Vehicle Realism"),
+            new ModRule(
+                "cochonnes.er2.enhancedai",
+                "ER2 Enhanced AI",
+                CompatModTier.HeavyOverhaul,
+                CompatYieldFlags.NativeDetours |
+                CompatYieldFlags.LiveGrenadeReflexes |
+                CompatYieldFlags.SmartTankCrewRepair |
+                CompatYieldFlags.CombinedArmsPrioritySupport,
+                null,
+                "ER2 Enhanced AI"),
+            new ModRule(
+                "cochonnes.er2.vehiclerealism",
+                "ER2 Vehicle Realism",
+                CompatModTier.HeavyOverhaul,
+                CompatYieldFlags.NativeDetours |
+                CompatYieldFlags.RealisticVehicleArmor |
+                CompatYieldFlags.SmartTankCrewRepair |
+                CompatYieldFlags.PlaneAudioSmoothing,
+                null,
+                "ER2 Vehicle Realism"),
 
             // Third-party AI & combat plugins observed in community logs (NamePrefix fallback covers arbitrary author GUIDs)
             new ModRule(
@@ -251,15 +301,89 @@ namespace EasyRed2HumanAI
                 null,
                 "Artillery Cooldown"),
             new ModRule("er2.grenade_avoidance", "Grenade Avoidance", CompatModTier.GameplayCompanion, CompatYieldFlags.LiveGrenadeReflexes, null, "ER2 Grenade Avoidance"),
-            new ModRule(null, "AI Tank Ignore", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "AI Tank Ignore"),
-            new ModRule(null, "ER2 Survivability", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Survivability"),
-            new ModRule(null, "ER2 AI Food", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 AI Food"),
-            new ModRule(null, "ER2 Combat Tweaks", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Combat Tweaks"),
-            new ModRule(null, "Reinforcement", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "Reinforcement Easy Red 2"),
-            new ModRule(null, "Max Units & Tickets", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "Easy Red 2 Max Units"),
-            new ModRule(null, "Free Aim", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "Free Aim"),
-            new ModRule(null, "Universal Recoil", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "Universal Recoil Control"),
-            new ModRule(null, "Workshop Loader", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 - Local Workshop Loader")
+            new ModRule("easyred2.aitankignore", "AI Tank Ignore", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "AI Tank Ignore"),
+            new ModRule("ER2_Survivability", "ER2 Survivability", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Survivability"),
+            new ModRule("er2.aifood", "ER2 AI Food", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 AI Food"),
+            new ModRule("er2.combattweaks", "ER2 Combat Tweaks", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Combat Tweaks"),
+            new ModRule("alkern.reinforcement", "Reinforcement", CompatModTier.CleanCompanion, CompatYieldFlags.None, "F10 (Reinforcement Menu)", "Reinforcement Easy Red 2", new[] { KeyCode.F10 }),
+            new ModRule("com.ryan.easyred2.maxunitsandtickets", "Max Units & Tickets", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "Easy Red 2 Max Units"),
+            new ModRule("ER2_FreeAim", "Free Aim", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "Free Aim"),
+            new ModRule("UniversalRecoilControl", "Universal Recoil", CompatModTier.CleanCompanion, CompatYieldFlags.None, "F5 (Recoil Menu)", "Universal Recoil Control", new[] { KeyCode.F5 }),
+            new ModRule("com.er2mods.LocalWorkshop", "Workshop Loader", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 - Local Workshop Loader"),
+
+            // Audited Nexus Ecosystem Clean Companions (BepInEx 6 IL2CPP, 0 NativeDetour overlaps)
+            new ModRule("com.easyred2.hdri", "Easy Red 2 HDRI", CompatModTier.CleanCompanion, CompatYieldFlags.None, "F6-F10 (HDRI Controls)", "Easy Red 2 HDRI", new[] { KeyCode.F6, KeyCode.F7, KeyCode.F8, KeyCode.F9, KeyCode.F10 }),
+            new ModRule("quentin.er2.hdriweathersync", "HDRI Weather Sync", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "HDRI Dynamic Weather Sync"),
+            new ModRule("quentin.er2.snowwindsync", "Snow & Rain Wind Sync", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "Snow & Rain Wind Sync"),
+            new ModRule("er2.streaming.overhaul", "Asset Streaming", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "Easy Red 2 Asset Streaming Overhaul"),
+            new ModRule("ER2_Spawner", "ER2 Spawner", CompatModTier.CleanCompanion, CompatYieldFlags.None, "F6 (Spawn Menu)", "ER2 Spawner", new[] { KeyCode.F6 }),
+            new ModRule("ER2_CheatMenu", "ER2 Cheat Menu", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Cheat Menu"),
+            new ModRule("rockfix", "AT Rock Fix", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "rockfix"),
+            new ModRule("er2.universalgeneration", "Universal Generation", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Universal Generation"),
+            new ModRule("er2.gore", "Gore Enhanced", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Gore Enhanced"),
+            new ModRule("er2.limbtweaks", "Limb Tweaks", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Limb Tweaks"),
+            new ModRule("er2.deaththroes", "Death Throes", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Death Throes"),
+            new ModRule("er2.ragdolldown", "Ragdoll Down", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Ragdoll Down"),
+            new ModRule("local.easyred2.downedchance", "Downed Chance", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "Easy Red 2 Downed Chance"),
+            new ModRule("er2.morephysics.unitcollision", "More Physics Collision", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 More Physics - Unit Collision"),
+            new ModRule("er2.morephysics", "More Physics", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 More Physics"),
+            new ModRule("com.er2.modernuioverhaul", "Modern UI Overhaul", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "Modern UI Overhaul"),
+            new ModRule("com.404nosleepfound.er2.forwardairsupport", "Forward Air Support", CompatModTier.CleanCompanion, CompatYieldFlags.None, "F6-F9 (Air Support)", "ER2 Forward Air Support", new[] { KeyCode.F6, KeyCode.F7, KeyCode.F8, KeyCode.F9 }),
+            new ModRule("com.404nosleepfound.er2.soviettankdesant", "Soviet Tank Desant", CompatModTier.CleanCompanion, CompatYieldFlags.None, "F5-F10 (Desant Probe)", "ER2 Soviet Tank Desant"),
+            new ModRule("jaiden.er2.ghostarmy", "Ghost Army", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Ghost Army"),
+            new ModRule("er2.rangefinder", "Simple Rangefinder", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Range Finder"),
+            new ModRule("er2.better_squad_list", "Better Squad List", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "Better_Squad_List"),
+            new ModRule("er2.bettermapnavigation", "Map Waypoints", CompatModTier.CleanCompanion, CompatYieldFlags.None, "M (Map Waypoints)", "BetterMapNavigation", new[] { KeyCode.M }),
+            new ModRule("er2.ihud", "Infantry Weapons HUD", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "Infantry Weapons HUD"),
+            new ModRule("er2.crewdials", "Better Crew Icons", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "CrewDials"),
+            new ModRule("er2.compass_and_traverse_indicator", "Compass & Traverse", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "CompassAndTraverseIndicator"),
+            new ModRule("er2.whoami", "WhoAmI", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "WhoAmI"),
+            new ModRule("er2.cannontime", "Cannon Time Camera", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "CannonTime"),
+            new ModRule("er2.customloadout", "Custom Loadout", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "CustomLoadout"),
+            new ModRule("com.kenbb.er2.hvapammo", "HVAP Ammo", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "HVAP_Ammo"),
+            new ModRule("com.kenbb.er2.ammoandweaponnames_us", "Ammo Names (US)", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "AmmoAndWeaponNames_US"),
+            new ModRule("com.kenbb.er2.ammoandweaponnames_ger", "Ammo Names (DE)", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "AmmoAndWeaponNames_Ger"),
+            new ModRule("com.kenbb.er2.coaxmgbutton", "Coax MG Button", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "CoaxMGButton"),
+            new ModRule("com.kenbb.er2.hullmg_onoff", "Hull MG On-Off", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "HullMG_OnOff"),
+            new ModRule("com.kenbb.er2.smartautomaticreload", "Smart Auto Reload", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "Smart Automatic Reload"),
+            new ModRule("com.kenbb.er2scoreboard", "Live Scoreboard", CompatModTier.CleanCompanion, CompatYieldFlags.None, "F9 (Scoreboard Pause)", "ER2 Scoreboard", new[] { KeyCode.F9 }),
+            new ModRule("ER2_Coax_MG_Hotkey", "Coax MG Hotkey", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "Coax MG Hotkey"),
+            new ModRule("ER2_Boom", "Bigger Explosions", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "Explosion Radius"),
+            new ModRule("eb.easyred2.healthregen", "Health Regen", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "Easy Red 2 Health Regen"),
+            new ModRule("com.dsh.er2.staminaoverhaul", "Running on Empty", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Stamina Overhaul"),
+            new ModRule("ER2freelook", "Realistic Free Look", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 FreeLook"),
+            new ModRule("com.wenyi.er2.fovunlock", "FOV Unlock", CompatModTier.CleanCompanion, CompatYieldFlags.None, "F7/F8 (FOV Toggle/Menu)", "ER2 FOV Unlock", new[] { KeyCode.F7, KeyCode.F8 }),
+            new ModRule("er2.naturalvision", "Natural Vision", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "Natural Vision"),
+            new ModRule("er2.disablefpsshadow", "Disable FPS Shadow", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Disable FPS Shadow"),
+            new ModRule("er2.renderingtweaks", "Rendering Tweaks", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "Easy Red 2 Rendering Tweaks"),
+            new ModRule("lovlxshed.er2.removeendscreenblur", "No End-Screen Blur", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "Remove End-Of-Match Screen Blur"),
+            new ModRule("er2.markeropacityadjust", "Marker Opacity", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Marker Opacity Adjust"),
+            new ModRule("com.ryan.easyred2.worldhud", "Squad Members Only", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "Easy Red 2 World HUD"),
+            new ModRule("com.ryan.er2.nointeractionhints", "ER2 Hide Anything", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Hide Anything"),
+            new ModRule("er2.footik", "Foot IK", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Foot IK"),
+            new ModRule("er2.footplant", "Foot Planting", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Foot Planting"),
+            new ModRule("er2.inventorypause", "Inventory Pause", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Inventory Pause"),
+            new ModRule("er2.throwablewheel", "Throwable Wheel", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Throwable Wheel"),
+            new ModRule("er2.unitinfooverlay", "Unit Inspector", CompatModTier.CleanCompanion, CompatYieldFlags.None, "F10 (Unit Inspector)", "ER2 Unit Inspector", new[] { KeyCode.F10 }),
+            new ModRule("er2.weathercontrol", "Sky Control", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Weather Control"),
+            new ModRule("er2.zoomanywhere", "Zoom Anywhere", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Zoom Anywhere"),
+            new ModRule("com.yourname.easyred2.alwayszoom", "Zoom-In Arma Style", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "Easy Red 2 - Always Zoom"),
+            new ModRule("com.lwb.er2.killfeed", "Kill Feed (HUD)", CompatModTier.CleanCompanion, CompatYieldFlags.None, "F8/F9/F10 (Kill Feed UI)", "Easy Red 2 Kill Feed", new[] { KeyCode.F8, KeyCode.F9, KeyCode.F10 }),
+            new ModRule("com.you.er2.squadorderminimap", "Squad Order Minimap", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Squad Order Minimap"),
+            new ModRule("com.hugojansen.er2.killfeed", "Kill Feed Lite", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Kill Feed"),
+            new ModRule("com.hugojansen.er2.sidecompletion", "Faction Completion", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Side Completion"),
+            new ModRule("br.er2.factionflags", "Faction Flags", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 - Bandeiras das Faccoes"),
+            new ModRule("local.easyred2.postbattlefreeroam", "Post-Battle Free Roam", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "Easy Red 2 Post-Battle Free Roam"),
+            new ModRule("er2.pushthefrontlinetweaks", "Push Frontline Tweaks", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "Easy Red 2 Push The Frontline Tweaks"),
+            new ModRule("com.zai.unlockalldogtags", "Unlock All Dog Tags", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "Unlock All Dog Tags"),
+            new ModRule("er2.voiceChanger", "Faction & Voice Changer", CompatModTier.CleanCompanion, CompatYieldFlags.None, "F8 (Faction/Voice Menu)", "Easy Red 2 Voice Changer", new[] { KeyCode.F8 }),
+            new ModRule("com.er2mods.AdditiveVoices", "Additive Voice Mixer", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Additive Voice Mixer"),
+            new ModRule("com.er2mods.missionorder", "Custom Campaign Order", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 - Custom Campaign Order"),
+            new ModRule("com.custom.easyred2rpc", "Better Rich Presence", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "Easy Red 2 Discord RPC"),
+            new ModRule("se.headtracker.er2", "HeadTrackER2", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "HeadTrackER2"),
+            new ModRule("er2.kamikazedrone", "FPV Kamikaze Drone", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "Easy Red 2 Kamikaze Drone"),
+            new ModRule("er2.speedboost", "Speed Boost", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "Easy Red 2 Speed Boost"),
+            new ModRule("com.juan.er2clothesanywhere", "Clothes Anywhere", CompatModTier.CleanCompanion, CompatYieldFlags.None, "F6 (Clothes Selector)", "ER2 Clothes Anywhere", new[] { KeyCode.F6 })
         };
 
         /// <summary>
@@ -317,6 +441,10 @@ namespace EasyRed2HumanAI
         private static Func<int, bool> _aiRescueByEscortContains;
         private static Func<int> _aiRescueMedicCallsCount;
         private static Func<int, bool> _aiRescueMedicCallsContains;
+        private static Func<int> _aiRescueTreatingCount;
+        private static Func<int, bool> _aiRescueTreatingContains;
+        private static Func<int> _aiRescueDefendingCount;
+        private static Func<int, bool> _aiRescueDefendingContains;
 
         // Live Lights-Out Death Effect bridge (zero-alloc static bool field access)
         private static bool _hasDeathScreenEffectBridge;
@@ -798,6 +926,10 @@ namespace EasyRed2HumanAI
             _aiRescueByEscortContains = null;
             _aiRescueMedicCallsCount = null;
             _aiRescueMedicCallsContains = null;
+            _aiRescueTreatingCount = null;
+            _aiRescueTreatingContains = null;
+            _aiRescueDefendingCount = null;
+            _aiRescueDefendingContains = null;
         }
 
         private static Assembly ResolvePluginAssembly(PluginInfo plugin, string assemblyPrefix)
@@ -1507,11 +1639,13 @@ namespace EasyRed2HumanAI
                 bool boundRescuer = TryBindIntDictionaryDelegates(rescuesType, "ByRescuer", out _aiRescueByRescuerCount, out _aiRescueByRescuerContains);
                 bool boundEscort = TryBindIntDictionaryDelegates(rescuesType, "ByEscort", out _aiRescueByEscortCount, out _aiRescueByEscortContains);
                 bool boundMedic = TryBindIntDictionaryDelegates(rescuesType, "MedicCalls", out _aiRescueMedicCallsCount, out _aiRescueMedicCallsContains);
+                bool boundTreating = TryBindIntDictionaryDelegates(rescuesType, "Treating", out _aiRescueTreatingCount, out _aiRescueTreatingContains);
+                bool boundDefending = TryBindIntDictionaryDelegates(rescuesType, "Defending", out _aiRescueDefendingCount, out _aiRescueDefendingContains);
 
                 _hasAiRescueBridge = boundRescuer;
                 if (_hasAiRescueBridge)
                 {
-                    log?.LogInfo($"[ModCompat] AI Rescue System live cooperation bridge: ACTIVE (Rescuer={boundRescuer}, Escort={boundEscort}, Medic={boundMedic})");
+                    log?.LogInfo($"[ModCompat] AI Rescue System live cooperation bridge: ACTIVE (Rescuer={boundRescuer}, Escort={boundEscort}, Medic={boundMedic}, Treating={boundTreating}, Defending={boundDefending})");
                 }
                 else
                 {
@@ -1677,13 +1811,17 @@ namespace EasyRed2HumanAI
                 int rc = _aiRescueByRescuerCount != null ? _aiRescueByRescuerCount() : 0;
                 int ec = _aiRescueByEscortCount != null ? _aiRescueByEscortCount() : 0;
                 int mc = _aiRescueMedicCallsCount != null ? _aiRescueMedicCallsCount() : 0;
-                if ((rc | ec | mc) == 0)
+                int tc = _aiRescueTreatingCount != null ? _aiRescueTreatingCount() : 0;
+                int dc = _aiRescueDefendingCount != null ? _aiRescueDefendingCount() : 0;
+                if ((rc | ec | mc | tc | dc) == 0)
                     return false;
 
                 int id = soldier.GetInstanceID();
                 return (rc > 0 && _aiRescueByRescuerContains(id)) ||
                        (ec > 0 && _aiRescueByEscortContains(id)) ||
-                       (mc > 0 && _aiRescueMedicCallsContains(id));
+                       (mc > 0 && _aiRescueMedicCallsContains(id)) ||
+                       (tc > 0 && _aiRescueTreatingContains(id)) ||
+                       (dc > 0 && _aiRescueDefendingContains(id));
             }
             catch
             {

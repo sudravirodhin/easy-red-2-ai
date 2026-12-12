@@ -5,6 +5,33 @@ For pre-compiled downloads, see **[GitHub Releases](https://github.com/sudraviro
 
 ---
 
+## `v1.1.15` — 130+ Audited Nexus Mod Auto-Compat, AI Rescue System 2.0 Bridge, Mod Compatibility Matrix, and Plane Squad Roster HUD Fix
+
+> **TL;DR:** Expanded automatic compatibility to 130+ audited Nexus mods, added AI Rescue System 2.0 support, published the tested mod list, and fixed the 1-man plane squad HUD name overlap.
+> - Auto-detects 130+ audited Nexus and community mods with zero config edits and protects shared F8/F9/F10 hotkeys
+> - Added AI Rescue System 2.0 live rescue/treatment cooperation and published the tested Mod Compatibility Matrix
+> - Fixed the bottom-left squad name overlapping the squad header in 1-man plane squads
+
+### 1. 130+ Audited Nexus & Community Ecosystem Auto-Compat & Tested Compatibility Matrix (`Core/ModCompat.cs`, `Plugin.cs`, `docs/mod-compatibility-matrix.md`, `README.md`, `VerifyPhysicsAndAcoustics.ps1`)
+* **Full Nexus ecosystem binary audit & rule expansion (`136` total `KnownModRules`):** Binary-audited `127` ER2 Nexus archives (`87` newly audited plugins + previous ecosystem stack), confirming **`0`** non-overhaul companions touch any of BH's `19` Win64 native detour targets (`20/20 NativeDetours` remain active across solo and audited companion stacks). Upgraded `8` `NamePrefix`-only rules to exact GUIDs + hotkey guards, added `GameplayCompanion` rules for `Advanced Weapon Handling` (`er2.advancedweaponhandling`, yields `TacticalReloadAndBipodCancel`) and `Easy Red Gate` (`er2.squadcommand`, yields `MacroObjectiveDirector` + `F8`/`M` hotkey protection), added `CleanCompanion` rules for `72` audited plugins + `SSM v2 Async Optimizer` (`local.ssm.asyncoptimizer`), and updated `Immersive HUD` (`cochonnes.er2.immersivehud`) shared hotkeys (`M`, `F9`).
+* **Deterministic `Load()` patch ordering (`SoftDependency`) & published Compatibility Matrix:** Added `[BepInDependency(..., SoftDependency)]` across `Plugin.cs` for high-impact gameplay, combat, UI, and hotkey-sharing companions, and published [`docs/mod-compatibility-matrix.md`](docs/mod-compatibility-matrix.md) documenting all `130+` tested plugins, yielded flags, live bridges, and shared hotkeys.
+
+### 2. `AIRescueSystem v2.0.0` Bridge Upgrade (`Core/ModCompat.cs`, `VerifyPhysicsAndAcoustics.ps1`)
+* **Full v2.0 dictionary coverage:** Binary inspection of `ER2_Rescue_System.dll` v2.0.0 confirmed `ER2AIRescue.Rescues` kept `ByRescuer` and `MedicCalls`, retired `ByEscort`, and introduced `Treating` and `Defending`. Added optional delegate bindings and `IsExternalRescueBot(...)` lookups for `Treating` and `Defending` alongside existing dictionaries (`ByEscort` kept optionally bound for `v0.2` backwards compatibility).
+
+### 3. Bottom-Left Plane Squad Header Overlap Fix (`CaptainFrostty` — `UI/ConfigMenuAndHud.cs`, `VerifyPhysicsAndAcoustics.ps1`)
+* **Anchored squad header & drift-snap recovery (`ComputeSquadHeaderAnchoredY`, `AreSquadRowsDrifted`):** Fixed 1-man plane pilot squads (`PlayerGUI.ShowSquadList` spawning at row `2` above `respawnSquadEntry` before `UpdateSquadGUI` removes it while leaving the row un-re-laid-out) colliding with BH's phonetic squad header label. `RefreshSquadHeaderLabel()` now clears the highest active `SquadSoldierLabel` row (`Mathf.Max(formulaY, measuredTopRowY + safeRowH)`), while `PlayerGUI_ShowSquadList_Patch` and `UpdateSquadRosterHeaderAndFastSync()` call `PlayerGUI.LayoutSquadEntries(0f)` cleanly after slide-in settles (`_suppressSquadLayoutSnapUntil`), guarded against disabled/pooled labels (`totalLabelCount != activeCount`).
+
+### Verification (`v1.1.15`)
+* **Automated (`.\build.ps1 -Test`):** `46` C# files (`9` pure `Logic` files, `137` config options), **`245` HarmonyPatch signatures**, `20` Win64 `INativeDetour` hooks, `9` coroutine targets, `380` TypeRefs, `2,108` MemberRefs, and **`37` cross-branch enums** verified against **both `stable_interop` (`Build 921`) and `beta_interop` (`publicbeta` `2.1.2`) (`0` mismatches)**; `10` Animator literals (`0` mismatches); `68` dicts & `29` sets (`0` leaks); `15` Co-op bot-RPC sites (`0` unthrottled); **`46/46` Pure Logic Core Contract tests**; **`94/94` Emergent H.A.R.M. tests**; **`1,106` Physics/Geometry/Vision/Armor/Compat assertions (`0` failures)**; **`729` deterministic battles** (`0` loss events, `99.1%` plausible deaths); Path Auditor `CRITICAL:0 HIGH:0 MEDIUM:0` (`Checksum:0x910CDE1F30040F11`).
+* **Live Steam `publicbeta` (`2.1.2` / `buildid 27322365`) Verification (`1920x1080`, `BepInEx: 6.0.0-be.791`, `PatchErrs:0`, `0` BH errors):**
+  * **Solo Clean Run — Anzio (`Shores East of Nettuno`, `20/20` NativeDetours, `225/225` patches OK, `5,028` focused frames):** **`167.9 FPS`** (`5.96ms` avg, `P99 83 FPS / 12.1ms`, Max `76.2ms`, **`0.25 ms/f` Mod CPU** / `1.5%` of 60 FPS, `30.3 KB/f` IL2CPP, `2.96 KB/f` Net6 / `0` GCs).
+  * **Solo Clean Run — Iwo Jima (`Blackest Sands`, `20/20` NativeDetours, `225/225` patches OK, `12,086` focused frames):** **`403.5 FPS`** (`2.47ms` avg, `P99 230 FPS / 4.4ms`, Max `91.8ms`, **`0.14 ms/f` Mod CPU** / `0.8%` of 60 FPS, `25.9 KB/f` IL2CPP, `1.11 KB/f` Net6 / `2` GCs).
+  * **6-Plugin Companion Stack (`Anzio`, `5,885` focused frames, `20/20` NativeDetours, `225/225` patches OK):** `AI Rescue System v2.0.0` (`Treating=True, Defending=True` bridge active) + `ER2 Survivability v1.12.0` + `Advanced Weapon Handling v0.10.0` + `Easy Red Gate v1.4.62` (`F8->Ctrl+F8` active) + `ER2 Gore Enhanced v1.4.1` + `Modern UI Overhaul v1.0.2` — `0` `[UnknownThirdParty]`, `4` yielded flags, **`212.1 FPS`** (`0.24 ms/f` Mod CPU, `0` BH errors).
+  * **Cochonnes Heavy Overhaul Crash-Guard Stack (`Anzio`, `4,920` focused frames, `243/243` HarmonyX patches OK):** `ER2 Enhanced AI v0.3.7` + `ER2 Vehicle Realism v1.9.11` — `NativeDetours: 0 (cfg:auto-yielded [ER2 Enhanced AI + ER2 Vehicle Realism])`, `6` yielded flags, **`164.5 FPS`** (`0.25 ms/f` Mod CPU, `0` crashes).
+
+---
+
 ## `v1.1.14` — F5 Map Picker DLC Entitlement Lock, Multi-Mod & Legacy BepInEx NativeDetour Hardening, and Startup Loader Diagnostics
 
 > **TL;DR:** Locked unowned DLC campaigns out of the F5 Map Picker and added crash protection for multi-mod stacks and older BepInEx installs.

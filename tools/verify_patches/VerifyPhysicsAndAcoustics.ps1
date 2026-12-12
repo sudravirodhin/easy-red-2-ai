@@ -156,6 +156,7 @@ $reloadClampPart = Slice-LinesBetween $reloadLines '^\s*internal static int Clam
 $reloadBloodQueuePart = Slice-LinesBetween $reloadLines '^\s*internal static int SelectBloodMaterialTargetQueue\(' '^\s*private static bool IsTempMaterialInstance\(' -2
 $cfgHudLines = Get-Content $cfgHudFile
 $cfgHotkeyGatePart = Slice-LinesBetween $cfgHudLines '^\s*internal static bool ShouldAllowDebugHotkey\(' '^\s*internal static bool ShouldAcceptHotkeyDispatch\(' 3
+$cfgSquadHeaderYPart = Slice-LinesBetween $cfgHudLines '^\s*internal static float ComputeSquadHeaderAnchoredY\(' '^\s*private static bool AreSquadRowsDrifted\(' -2
 $aiMissionOvPart = Slice-LinesBetween $aiLines '^\s*public struct MissionAiOverrides' '^\s*private static string SanitizeOverrideFileStem\(' -2
 $gvStandoffBandPart = Slice-LinesBetween $gvLines '^\s*internal static void ComputeVehicleStandoffBand\(' '^\s*internal static bool EvaluateTrackedTankHullFacing\(' -2
 $gvHullFacingPart = Slice-LinesBetween $gvLines '^\s*internal static bool EvaluateTrackedTankHullFacing\(' '^\s*internal static void TryUpdateTrackedTankArmorFacing\(' -2
@@ -375,6 +376,33 @@ foreach ($cochGuid in @(
         throw "Regression: ModCompat.cs must declare rule for Cochonnes plugin '$cochGuid'!"
     }
 }
+foreach ($questishGuid in @(
+    'local.er2.magfix', 'ER2_FreeAim', 'ER2_Aim_Zoom', 'er2.leave-redeploy',
+    'easyred2.biggeratexplosions', 'com.wenyi.er2.customkillsoundframework',
+    'ER2_RealisticSnowfall', 'ER2_RealisticRainfall', 'ER2_TemporalAA',
+    'rungrit.er2.fsr3', 'ER2_stalingradloudspeakers')) {
+    if ($modCompatRaw -notmatch [regex]::Escape($questishGuid) -or
+        $pluginRaw -notmatch [regex]::Escape($questishGuid)) {
+        throw "Regression: Both ModCompat.cs and Plugin.cs SoftDependency must declare rule/dependency for '$questishGuid'!"
+    }
+}
+if ($modCompatRaw -notmatch '"Treating"' -or
+    $modCompatRaw -notmatch '"Defending"' -or
+    $modCompatRaw -notmatch '_aiRescueTreatingContains' -or
+    $modCompatRaw -notmatch '_aiRescueDefendingContains') {
+    throw "Regression: ModCompat.cs TryBindAiRescueBridge/IsExternalRescueBot must bind optional AIRescueSystem v2.0 Treating and Defending dictionaries!"
+}
+foreach ($ecoGuid in @(
+    'er2.advancedweaponhandling', 'er2.squadcommand', 'er2.universalgeneration',
+    'ER2_Survivability', 'ER2_CheatMenu', 'er2.gore', 'er2.limbtweaks',
+    'er2.combattweaks', 'er2.deaththroes', 'er2.ragdolldown', 'com.er2.modernuioverhaul',
+    'alkern.reinforcement', 'easyred2.aitankignore', 'er2.streaming.overhaul',
+    'com.easyred2.hdri', 'ER2_Spawner', 'local.ssm.asyncoptimizer', 'er2.grenade_avoidance')) {
+    if ($modCompatRaw -notmatch [regex]::Escape($ecoGuid) -or
+        $pluginRaw -notmatch [regex]::Escape($ecoGuid)) {
+        throw "Regression: Both ModCompat.cs and Plugin.cs SoftDependency must declare rule/dependency for ecosystem plugin '$ecoGuid'!"
+    }
+}
 if ($modCompatRaw -notmatch 'IsImmersiveHudMapOpen\(' -or $modCompatRaw -notmatch 'TryGetImmersiveHudFullMap\(') {
     throw "Regression: ModCompat.cs must expose IsImmersiveHudMapOpen and TryGetImmersiveHudFullMap bridges!"
 }
@@ -391,6 +419,12 @@ if ($aiCoreRaw -notmatch '_consecutivePingSkips\s*<\s*3' -or $aiCoreRaw -notmatc
 }
 if ($cfgHudRaw -notmatch 'DrawSpectatorBotInspectorGui[\s\S]{0,600}MiniMapGUI\.MiniMapOpened') {
     throw "Regression: ConfigMenuAndHud.cs DrawSpectatorBotInspectorGui must hide while MiniMapGUI.MiniMapOpened is active!"
+}
+if ($cfgHudRaw -notmatch 'RefreshSquadHeaderLabel[\s\S]*?ComputeSquadHeaderAnchoredY\(' -or
+    $cfgHudRaw -notmatch 'AreSquadRowsDrifted[\s\S]*?totalLabelCount\s*!=\s*activeCount' -or
+    $cfgHudRaw -notmatch 'UpdateSquadRosterHeaderAndFastSync[\s\S]*?AreSquadRowsDrifted\([\s\S]*?_suppressSquadLayoutSnapUntil\s*=' -or
+    $cfgHudRaw -notmatch 'PlayerGUI_ShowSquadList_Patch[\s\S]*?AreSquadRowsDrifted\(') {
+    throw "Regression: ConfigMenuAndHud.cs must keep ComputeSquadHeaderAnchoredY in RefreshSquadHeaderLabel and AreSquadRowsDrifted (with totalLabelCount != activeCount guard + _suppressSquadLayoutSnapUntil cooldown) in UpdateSquadRosterHeaderAndFastSync + PlayerGUI_ShowSquadList_Patch!"
 }
 if ($wqRaw -match 'EnsureWorldSnapshot[\s\S]*?(?:IsPlayer\s*=\s*u\.IsPlayer\(\)|bool\s+isHuman\s*=\s*u\.IsPlayer\(\))') {
     throw "Regression: AiCore.WorldQuery.cs EnsureWorldSnapshot must use IsAnyHumanPlayerSoldier(...) instead of raw u.IsPlayer()!"
@@ -1392,6 +1426,7 @@ $hqMacroStructPart
         private static readonly StringBuilder _hqNetSb = new StringBuilder(512);
 $hqPayloadPart
 $hqTopoPosPart
+$cfgSquadHeaderYPart
 $hqMacroFnPart
 $stCoverBreakPart
 $gvStandoffSlotPart
@@ -1458,6 +1493,9 @@ $mcDeathScreenGuardPart
         public static CompatModTier GetRuleTier(int idx) => KnownModRules[idx].Tier;
         public static CompatYieldFlags GetRuleYieldFlags(int idx) => KnownModRules[idx].YieldFlags;
         public static string GetRuleShortName(int idx) => KnownModRules[idx].ShortName;
+        public static int GetRuleCount() => KnownModRules.Length;
+        public static string GetRuleGuid(int idx) => KnownModRules[idx].Guid;
+        public static KeyCode[] GetRuleSharedHotkeys(int idx) => KnownModRules[idx].SharedHotkeys;
     }
     public static class Program
     {
@@ -4509,19 +4547,165 @@ $mcDeathScreenGuardPart
                     int vehRealNameIdx = ModCompatHarness.MatchKnownModRuleIndex("unknown.vehreal", "ER2 Vehicle Realism 1.9.11");
                     int hvtGuidIdx = ModCompatHarness.MatchKnownModRuleIndex("er2.highvaluetarget", "Any");
                     int hvtNameIdx = ModCompatHarness.MatchKnownModRuleIndex("unknown.hvt", "ER2 Veteran HVT 1.2.3");
+                    CompatYieldFlags enhAiExpected =
+                        CompatYieldFlags.NativeDetours |
+                        CompatYieldFlags.LiveGrenadeReflexes |
+                        CompatYieldFlags.SmartTankCrewRepair |
+                        CompatYieldFlags.CombinedArmsPrioritySupport;
+                    CompatYieldFlags vehRealExpected =
+                        CompatYieldFlags.NativeDetours |
+                        CompatYieldFlags.RealisticVehicleArmor |
+                        CompatYieldFlags.SmartTankCrewRepair |
+                        CompatYieldFlags.PlaneAudioSmoothing;
                     Assert(enhAiGuidIdx >= 0 && enhAiGuidIdx == enhAiNameIdx &&
                            ModCompatHarness.GetRuleShortName(enhAiGuidIdx) == "ER2 Enhanced AI" &&
                            ModCompatHarness.GetRuleTier(enhAiGuidIdx) == CompatModTier.HeavyOverhaul &&
-                           (ModCompatHarness.GetRuleYieldFlags(enhAiGuidIdx) & CompatYieldFlags.NativeDetours) != 0 &&
+                           ModCompatHarness.GetRuleYieldFlags(enhAiGuidIdx) == enhAiExpected &&
                            vehRealGuidIdx >= 0 && vehRealGuidIdx == vehRealNameIdx &&
                            ModCompatHarness.GetRuleShortName(vehRealGuidIdx) == "ER2 Vehicle Realism" &&
                            ModCompatHarness.GetRuleTier(vehRealGuidIdx) == CompatModTier.HeavyOverhaul &&
-                           (ModCompatHarness.GetRuleYieldFlags(vehRealGuidIdx) & CompatYieldFlags.NativeDetours) != 0 &&
+                           ModCompatHarness.GetRuleYieldFlags(vehRealGuidIdx) == vehRealExpected &&
                            hvtGuidIdx >= 0 && hvtGuidIdx == hvtNameIdx &&
                            ModCompatHarness.GetRuleShortName(hvtGuidIdx) == "ER2 Veteran HVT" &&
                            ModCompatHarness.GetRuleTier(hvtGuidIdx) == CompatModTier.CleanCompanion &&
                            ModCompatHarness.GetRuleYieldFlags(hvtGuidIdx) == CompatYieldFlags.None,
                         $"v1.1.14 ModCompat Cochonnes/HVT mismatch: enhAi=({enhAiGuidIdx},{enhAiNameIdx}), vehReal=({vehRealGuidIdx},{vehRealNameIdx}), hvt=({hvtGuidIdx},{hvtNameIdx})");
+
+                    int magfixGuidIdx = ModCompatHarness.MatchKnownModRuleIndex("local.er2.magfix", "Any");
+                    int magfixNameIdx = ModCompatHarness.MatchKnownModRuleIndex("unknown.magfix", "magfix 0.3.161");
+                    Assert(magfixGuidIdx >= 0 && magfixGuidIdx == magfixNameIdx &&
+                           ModCompatHarness.GetRuleShortName(magfixGuidIdx) == "Magfix" &&
+                           ModCompatHarness.GetRuleTier(magfixGuidIdx) == CompatModTier.GameplayCompanion &&
+                           ModCompatHarness.GetRuleYieldFlags(magfixGuidIdx) == CompatYieldFlags.TacticalReloadAndBipodCancel &&
+                           (ModCompatHarness.GetRuleYieldFlags(magfixGuidIdx) & CompatYieldFlags.NativeDetours) == 0,
+                        $"ModCompat Magfix rule mismatch: guidIdx={magfixGuidIdx}, nameIdx={magfixNameIdx}");
+
+                    var cleanQuestishCases = new (string Guid, string SampleName, string ExpectedShort)[]
+                    {
+                        ("ER2_FreeAim", "Free Aim 1.1.0", "Free Aim"),
+                        ("ER2_Aim_Zoom", "Better Zoom 1.0.0", "Better Zoom"),
+                        ("er2.leave-redeploy", "ER2 Leave & Redeploy 2.1.0", "Leave & Redeploy"),
+                        ("easyred2.biggeratexplosions", "BiggerATExplosions 2.1.1", "Bigger AT Explosions"),
+                        ("com.wenyi.er2.customkillsoundframework", "Custom Kill Sound Framework 1.0.0", "Kill Sound Framework"),
+                        ("ER2_RealisticSnowfall", "ER2 Realistic Snowfall 0.2.0", "Realistic Snowfall"),
+                        ("ER2_RealisticRainfall", "ER2 Realistic Rainfall 0.1.0", "Realistic Rainfall"),
+                        ("ER2_TemporalAA", "ER2 Temporal AA 1.0.1", "Temporal AA"),
+                        ("rungrit.er2.fsr3", "ER2 FSR 3 0.1.1", "ER2 FSR 3"),
+                        ("ER2_stalingradloudspeakers", "Stalingrad Loudspeakers 1.0.0", "Stalingrad Loudspeakers")
+                    };
+                    foreach (var qc in cleanQuestishCases)
+                    {
+                        int gIdx = ModCompatHarness.MatchKnownModRuleIndex(qc.Guid, "Unrelated Name");
+                        int nIdx = ModCompatHarness.MatchKnownModRuleIndex("unknown.guid", qc.SampleName);
+                        Assert(gIdx >= 0 && gIdx == nIdx &&
+                               ModCompatHarness.GetRuleShortName(gIdx) == qc.ExpectedShort &&
+                               ModCompatHarness.GetRuleTier(gIdx) == CompatModTier.CleanCompanion &&
+                               ModCompatHarness.GetRuleYieldFlags(gIdx) == CompatYieldFlags.None,
+                            $"Questish CleanCompanion ModCompat mismatch for '{qc.Guid}' / '{qc.SampleName}': gIdx={gIdx}, nIdx={nIdx}");
+                    }
+
+                    // Ecosystem v1.1.15 checks: zero duplicate non-null GUIDs, >= 130 total rules
+                    int ruleCount = ModCompatHarness.GetRuleCount();
+                    Assert(ruleCount >= 130, $"Expected >= 130 KnownModRules entries, found {ruleCount}");
+                    var seenRuleGuids = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    for (int ri = 0; ri < ruleCount; ri++)
+                    {
+                        string rg = ModCompatHarness.GetRuleGuid(ri);
+                        if (!string.IsNullOrEmpty(rg))
+                            Assert(seenRuleGuids.Add(rg), $"Duplicate KnownModRules GUID '{rg}' at index {ri}!");
+                    }
+
+                    // Upgraded 8 NamePrefix-only rules now carry exact GUIDs + hotkeys where applicable
+                    var upgradedCases = new (string Guid, string SampleName, string ShortName, KeyCode ExpectedHotkey)[]
+                    {
+                        ("easyred2.aitankignore", "AI Tank Ignore 1.1.0", "AI Tank Ignore", KeyCode.None),
+                        ("ER2_Survivability", "ER2 Survivability 1.12.0", "ER2 Survivability", KeyCode.None),
+                        ("er2.aifood", "ER2 AI Food 1.4.0", "ER2 AI Food", KeyCode.None),
+                        ("er2.combattweaks", "ER2 Combat Tweaks 1.2.2", "ER2 Combat Tweaks", KeyCode.None),
+                        ("alkern.reinforcement", "Reinforcement Easy Red 2 2.0.4", "Reinforcement", KeyCode.F10),
+                        ("com.ryan.easyred2.maxunitsandtickets", "Easy Red 2 Max Units and Invader Tickets 1.1.0", "Max Units & Tickets", KeyCode.None),
+                        ("UniversalRecoilControl", "Universal Recoil Control (Dynamic Curve) 1.3.0", "Universal Recoil", KeyCode.F5),
+                        ("com.er2mods.LocalWorkshop", "ER2 - Local Workshop Loader 1.0.0", "Workshop Loader", KeyCode.None)
+                    };
+                    foreach (var uc in upgradedCases)
+                    {
+                        int gIdx = ModCompatHarness.MatchKnownModRuleIndex(uc.Guid, "Unrelated");
+                        int nIdx = ModCompatHarness.MatchKnownModRuleIndex("unknown.guid", uc.SampleName);
+                        KeyCode[] hks = ModCompatHarness.GetRuleSharedHotkeys(gIdx);
+                        bool hasHk = uc.ExpectedHotkey == KeyCode.None
+                            ? (hks == null || hks.Length == 0)
+                            : (hks != null && Array.IndexOf(hks, uc.ExpectedHotkey) >= 0);
+                        Assert(gIdx >= 0 && gIdx == nIdx &&
+                               ModCompatHarness.GetRuleShortName(gIdx) == uc.ShortName &&
+                               ModCompatHarness.GetRuleTier(gIdx) == CompatModTier.CleanCompanion &&
+                               ModCompatHarness.GetRuleYieldFlags(gIdx) == CompatYieldFlags.None &&
+                               hasHk,
+                            $"Upgraded rule mismatch for '{uc.Guid}': gIdx={gIdx}, nIdx={nIdx}");
+                    }
+
+                    // New GameplayCompanion rules: Advanced Weapon Handling & Easy Red Gate (keep NativeDetours ON)
+                    int awhIdx = ModCompatHarness.MatchKnownModRuleIndex("er2.advancedweaponhandling", "Any");
+                    int awhNameIdx = ModCompatHarness.MatchKnownModRuleIndex("unknown.awh", "Advanced Weapon Handling 0.10.0");
+                    Assert(awhIdx >= 0 && awhIdx == awhNameIdx &&
+                           ModCompatHarness.GetRuleTier(awhIdx) == CompatModTier.GameplayCompanion &&
+                           ModCompatHarness.GetRuleYieldFlags(awhIdx) == CompatYieldFlags.TacticalReloadAndBipodCancel &&
+                           (ModCompatHarness.GetRuleYieldFlags(awhIdx) & CompatYieldFlags.NativeDetours) == 0,
+                        $"Advanced Weapon Handling rule mismatch: idx={awhIdx}, nameIdx={awhNameIdx}");
+
+                    int ergIdx = ModCompatHarness.MatchKnownModRuleIndex("er2.squadcommand", "Any");
+                    int ergNameIdx = ModCompatHarness.MatchKnownModRuleIndex("unknown.erg", "Easy Red Gate 1.4.62");
+                    KeyCode[] ergHks = ModCompatHarness.GetRuleSharedHotkeys(ergIdx);
+                    Assert(ergIdx >= 0 && ergIdx == ergNameIdx &&
+                           ModCompatHarness.GetRuleTier(ergIdx) == CompatModTier.GameplayCompanion &&
+                           ModCompatHarness.GetRuleYieldFlags(ergIdx) == CompatYieldFlags.MacroObjectiveDirector &&
+                           (ModCompatHarness.GetRuleYieldFlags(ergIdx) & CompatYieldFlags.NativeDetours) == 0 &&
+                           ergHks != null && Array.IndexOf(ergHks, KeyCode.F8) >= 0 && Array.IndexOf(ergHks, KeyCode.M) >= 0,
+                        $"Easy Red Gate rule mismatch: idx={ergIdx}, nameIdx={ergNameIdx}");
+
+                    // Representative newly audited CleanCompanions + NamePrefix specificity + Hotkey guards
+                    var ecoSampleCases = new (string Guid, string SampleName, KeyCode[] RequiredHotkeys)[]
+                    {
+                        ("com.easyred2.hdri", "Easy Red 2 HDRI 0.17.0", new[] { KeyCode.F6, KeyCode.F7, KeyCode.F8, KeyCode.F9, KeyCode.F10 }),
+                        ("com.404nosleepfound.er2.forwardairsupport", "ER2 Forward Air Support 0.4.0-beta", new[] { KeyCode.F6, KeyCode.F7, KeyCode.F8, KeyCode.F9 }),
+                        ("er2.gore", "ER2 Gore Enhanced 1.4.1", null),
+                        ("er2.streaming.overhaul", "Easy Red 2 Asset Streaming Overhaul 2.10.2", null),
+                        ("ER2_Spawner", "ER2 Spawner 2.3.0", new[] { KeyCode.F6 }),
+                        ("ER2_CheatMenu", "ER2 Cheat Menu 1.4.0", null),
+                        ("com.er2.modernuioverhaul", "Modern UI Overhaul 1.0.2", null),
+                        ("rockfix", "rockfix 0.1.20", null),
+                        ("er2.better_squad_list", "Better_Squad_List 0.2.0", null),
+                        ("er2.bettermapnavigation", "BetterMapNavigation 0.2.3", new[] { KeyCode.M }),
+                        ("com.wenyi.er2.fovunlock", "ER2 FOV Unlock 1.0.0", new[] { KeyCode.F7, KeyCode.F8 }),
+                        ("er2.unitinfooverlay", "ER2 Unit Inspector 1.0.5", new[] { KeyCode.F10 }),
+                        ("com.lwb.er2.killfeed", "Easy Red 2 Kill Feed 1.17.9", new[] { KeyCode.F8, KeyCode.F9, KeyCode.F10 }),
+                        ("er2.morephysics.unitcollision", "ER2 More Physics - Unit Collision 1.0.8", null),
+                        ("er2.morephysics", "ER2 More Physics 0.1.49", null)
+                    };
+                    foreach (var ec in ecoSampleCases)
+                    {
+                        int gIdx = ModCompatHarness.MatchKnownModRuleIndex(ec.Guid, "Unrelated");
+                        int nIdx = ModCompatHarness.MatchKnownModRuleIndex("unknown.guid", ec.SampleName);
+                        Assert(gIdx >= 0 && gIdx == nIdx &&
+                               ModCompatHarness.GetRuleTier(gIdx) == CompatModTier.CleanCompanion &&
+                               ModCompatHarness.GetRuleYieldFlags(gIdx) == CompatYieldFlags.None,
+                            $"Ecosystem CleanCompanion mismatch for '{ec.Guid}': gIdx={gIdx}, nIdx={nIdx}");
+                        if (ec.RequiredHotkeys != null)
+                        {
+                            KeyCode[] hks = ModCompatHarness.GetRuleSharedHotkeys(gIdx);
+                            foreach (KeyCode rk in ec.RequiredHotkeys)
+                                Assert(hks != null && Array.IndexOf(hks, rk) >= 0, $"Missing expected shared hotkey {rk} on '{ec.Guid}'!");
+                        }
+                    }
+
+                    float hNormal1 = VeteranAndTacticsPatches.ComputeSquadHeaderAnchoredY(1, 25f, 0f, true, 25f);
+                    float hStrandedPilot = VeteranAndTacticsPatches.ComputeSquadHeaderAnchoredY(1, 25f, 0f, true, 50f);
+                    float hOnScreen4 = VeteranAndTacticsPatches.ComputeSquadHeaderAnchoredY(4, 28f, 30f, true, 142f);
+                    float hUnmeasured = VeteranAndTacticsPatches.ComputeSquadHeaderAnchoredY(2, 0f, 0f, false, 999f);
+                    Assert(Mathf.Abs(hNormal1 - 50f) < 0.01f &&
+                           Mathf.Abs(hStrandedPilot - 75f) < 0.01f && hStrandedPilot >= 50f + 25f &&
+                           Mathf.Abs(hOnScreen4 - 170f) < 0.01f &&
+                           Mathf.Abs(hUnmeasured - 75f) < 0.01f,
+                        $"ComputeSquadHeaderAnchoredY mismatch: normal1={hNormal1}, stranded={hStrandedPilot}, onScreen4={hOnScreen4}, unmeasured={hUnmeasured}");
                 }
                 finally
                 {

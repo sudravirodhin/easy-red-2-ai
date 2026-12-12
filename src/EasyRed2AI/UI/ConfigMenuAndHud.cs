@@ -3484,6 +3484,61 @@ namespace EasyRed2HumanAI
             catch { }
         }
 
+        private static float _suppressSquadLayoutSnapUntil;
+
+        internal static float ComputeSquadHeaderAnchoredY(
+            int activeRowCount,
+            float rowHeight,
+            float labelStartY,
+            bool hasMeasuredTopRow,
+            float measuredTopRowY)
+        {
+            float safeRowH = rowHeight > 1f ? rowHeight : 25.0f;
+            float formulaY = (activeRowCount + 1) * safeRowH + labelStartY;
+            if (!hasMeasuredTopRow)
+                return formulaY;
+            return Mathf.Max(formulaY, measuredTopRowY + safeRowH);
+        }
+
+        private static bool AreSquadRowsDrifted(Transform panel, float rowHeight, float labelStartY)
+        {
+            if (panel == null)
+                return false;
+
+            float safeRowH = rowHeight > 1f ? rowHeight : 25.0f;
+            int childCount = panel.childCount;
+            int totalLabelCount = 0;
+            int activeCount = 0;
+            for (int i = 0; i < childCount; i++)
+            {
+                Transform child = panel.GetChild(i);
+                if (child == null) continue;
+                if (child.GetComponent<SquadSoldierLabel>() != null)
+                {
+                    totalLabelCount++;
+                    if (child.gameObject.activeSelf)
+                        activeCount++;
+                }
+            }
+            if (activeCount <= 0 || totalLabelCount != activeCount)
+                return false;
+
+            int idx = 0;
+            for (int i = 0; i < childCount; i++)
+            {
+                Transform child = panel.GetChild(i);
+                if (child == null || !child.gameObject.activeSelf) continue;
+                if (child.GetComponent<SquadSoldierLabel>() == null) continue;
+
+                RectTransform rt = child.GetComponent<RectTransform>();
+                float expectedY = (activeCount - idx) * safeRowH + labelStartY;
+                if (rt != null && Mathf.Abs(rt.anchoredPosition.y - expectedY) > 1.5f)
+                    return true;
+                idx++;
+            }
+            return false;
+        }
+
         public static void RefreshSquadHeaderLabel()
         {
             try
@@ -3502,13 +3557,33 @@ namespace EasyRed2HumanAI
                 Transform panel = pgui.squadGUI_Panel;
                 int childCount = panel.childCount;
                 int memberLabelCount = 0;
+                bool hasMeasuredTopRow = false;
+                float maxActiveRowY = float.MinValue;
                 for (int i = 0; i < childCount; i++)
                 {
                     Transform child = panel.GetChild(i);
-                    if (child == null) continue;
+                    if (child == null || !child.gameObject.activeSelf) continue;
                     SquadSoldierLabel lbl = child.GetComponent<SquadSoldierLabel>();
                     if (lbl != null)
+                    {
                         memberLabelCount++;
+                        RectTransform rowRt = child.GetComponent<RectTransform>();
+                        if (rowRt != null)
+                        {
+                            float rowY = rowRt.anchoredPosition.y;
+                            if (lbl.name_surname != null && lbl.name_surname.enabled && lbl.name_surname.rectTransform != null)
+                            {
+                                float textOffY = lbl.name_surname.rectTransform.anchoredPosition.y;
+                                if (textOffY > 0f)
+                                    rowY += textOffY;
+                            }
+                            if (!hasMeasuredTopRow || rowY > maxActiveRowY)
+                            {
+                                maxActiveRowY = rowY;
+                                hasMeasuredTopRow = true;
+                            }
+                        }
+                    }
                 }
 
                 Squad guiSquad = PlayerGUI.GUISquad;
@@ -3563,7 +3638,12 @@ namespace EasyRed2HumanAI
                 float rowHeight = prefabRect.sizeDelta.y > 1f ? prefabRect.sizeDelta.y : 25.0f;
                 _squadHeaderRect.sizeDelta = new Vector2(Mathf.Max(prefabRect.sizeDelta.x, 280.0f), rowHeight);
 
-                float headerY = (memberLabelCount + 1) * rowHeight + PlayerGUI.labelStartY - 2.0f;
+                float headerY = ComputeSquadHeaderAnchoredY(
+                    memberLabelCount,
+                    rowHeight,
+                    PlayerGUI.labelStartY,
+                    hasMeasuredTopRow,
+                    maxActiveRowY);
                 _squadHeaderRect.anchoredPosition = new Vector2(4.0f, headerY);
 
                 string callsign = AiCore.FormatSquadPhoneticCallsign(guiSquad);
@@ -3705,6 +3785,20 @@ namespace EasyRed2HumanAI
                     }
                 }
 
+                if (!PlayerGUI.IsSelectingSquad() &&
+                    PlayerGUI.respawnSquadEntry == null &&
+                    Time.unscaledTime >= _suppressSquadLayoutSnapUntil &&
+                    pgui.squadLabelPrefab != null)
+                {
+                    RectTransform prefabRt = pgui.squadLabelPrefab.GetComponent<RectTransform>();
+                    float rowH = (prefabRt != null && prefabRt.sizeDelta.y > 1f) ? prefabRt.sizeDelta.y : 25.0f;
+                    if (AreSquadRowsDrifted(pgui.squadGUI_Panel, rowH, PlayerGUI.labelStartY))
+                    {
+                        PlayerGUI.LayoutSquadEntries(0f);
+                        _suppressSquadLayoutSnapUntil = Time.unscaledTime + 0.50f;
+                    }
+                }
+
                 RefreshSquadHeaderLabel();
             }
             catch { }
@@ -3775,6 +3869,7 @@ namespace EasyRed2HumanAI
                 _lastTrackedLocalPlayerPtr = IntPtr.Zero;
                 _lastTrackedLocalSquadPtr = IntPtr.Zero;
                 _lastTrackedLocalPlayerWasSl = false;
+                _suppressSquadLayoutSnapUntil = 0f;
                 _cachedVetHoverFriendly = null;
                 _cachedVetHoverAlpha = 0f;
                 _nextVetHoverScanTime = 0f;
@@ -4040,6 +4135,15 @@ namespace EasyRed2HumanAI
                                 }
                             }
                             PlayerGUI.UpdateSquadGUI();
+                            if (PlayerGUI.respawnSquadEntry == null && pgui.squadLabelPrefab != null)
+                            {
+                                RectTransform prefabRt = pgui.squadLabelPrefab.GetComponent<RectTransform>();
+                                float rowH = (prefabRt != null && prefabRt.sizeDelta.y > 1f) ? prefabRt.sizeDelta.y : 25.0f;
+                                if (AreSquadRowsDrifted(panel, rowH, PlayerGUI.labelStartY))
+                                {
+                                    PlayerGUI.LayoutSquadEntries(0f);
+                                }
+                            }
                             RefreshSquadHeaderLabel();
                             return false;
                         }
@@ -4051,6 +4155,7 @@ namespace EasyRed2HumanAI
 
             public static void Postfix()
             {
+                _suppressSquadLayoutSnapUntil = Time.unscaledTime + 0.30f;
                 RefreshSquadHeaderLabel();
             }
         }
@@ -4095,8 +4200,14 @@ namespace EasyRed2HumanAI
         [HarmonyPatch(typeof(PlayerGUI), nameof(PlayerGUI.LayoutSquadEntries))]
         public static class PlayerGUI_LayoutSquadEntries_Patch
         {
-            public static void Postfix()
+            public static void Postfix(float __0)
             {
+                if (__0 > 0.01f)
+                {
+                    float until = Time.unscaledTime + Mathf.Clamp(__0 + 0.12f, 0.20f, 0.60f);
+                    if (until > _suppressSquadLayoutSnapUntil)
+                        _suppressSquadLayoutSnapUntil = until;
+                }
                 RefreshSquadHeaderLabel();
             }
         }
