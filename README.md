@@ -31,11 +31,9 @@ There are no aimbots, no 360-degree vision, and no HP bloat. Both teams deal wit
 
 ## Screenshots and Live A/B Showcase
 
-| Overhead Command Net A/B (`F8 OFF` vs `F8 ON`) | Live `F8` Performance & Mod CPU Proof |
+| Live `F8` Performance & Mod CPU Proof | Ground H.A.R.M. Inspector (Hard Cover + Smoke) |
 | :---: | :---: |
-| ![Overhead Command Net A/B](docs/images/ab-beach-comparison.jpg) | ![Live F8 Perf Proof](docs/images/perf-ab-proof.jpg) |
-| **Ground H.A.R.M. Inspector (Hard Cover + Smoke)** | **Command Net + Live `8/8` Cyan A\* Hedgerow Paths** |
-| ![Ground H.A.R.M. Inspector](docs/images/ground-harm-inspector.jpg) | ![Command Net A* Paths](docs/images/command-net-astar.jpg) |
+| ![Live F8 Perf Proof](docs/images/perf-ab-proof.jpg) | ![Ground H.A.R.M. Inspector](docs/images/ground-harm-inspector.jpg) |
 | **`F6` 5-Tab Live Feature Menu** | **`F5` Playlist & Bot-Scale Picker + `F10` Telemetry** |
 | ![F6 Config Menu](docs/images/ui-f6-config-menu.jpg) | ![F5 & F10 QoL Suite](docs/images/ui-f5-f10-qol.jpg) |
 | **Radio-Gated `M`-Map HQ Command Net & Artillery Status** | **Normandy Urban Courtyard & Pacific Beachhead Assault** |

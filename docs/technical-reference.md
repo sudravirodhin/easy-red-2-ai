@@ -179,7 +179,7 @@ Live uncapped `F8` Mid-Match A/B benchmarks captured via `EasyRed2BenchRunner` (
 
 ## Building From Source
 
-Run [`build.ps1`](../build.ps1) from PowerShell (auto-discovers your Steam `Easy Red 2` installation and `.NET 6` Roslyn compiler, compiles all **58 files** under [`src/EasyRed2AI/`](../src/EasyRed2AI/), runs [`VerifyPatches.cs`](../tools/verify_patches/VerifyPatches.cs), and refreshes `tools/er2_cache/mod_index.md`). Add `-Test` to run `VerifyLogicCore.ps1`, `VerifyEmergentEngine.ps1`, `VerifyPhysicsAndAcoustics.ps1`, `Run-EmergentPathAudit.ps1`, and the **729-battle Deterministic Battle Loss & Emergence Model**:
+Run [`build.ps1`](../build.ps1) from PowerShell (auto-discovers your Steam `Easy Red 2` installation and `.NET 6` Roslyn compiler, compiles all **60 files** under [`src/EasyRed2AI/`](../src/EasyRed2AI/), runs [`VerifyPatches.cs`](../tools/verify_patches/VerifyPatches.cs), and refreshes `tools/er2_cache/mod_index.md`). Add `-Test` to run `VerifyLogicCore.ps1`, `VerifyEmergentEngine.ps1`, `VerifyPhysicsAndAcoustics.ps1`, `Run-EmergentPathAudit.ps1`, and the **687-battle Deterministic Battle Loss & Emergence Model**:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\build.ps1 -Test -Deploy

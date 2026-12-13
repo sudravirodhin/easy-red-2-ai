@@ -44,12 +44,12 @@ Why **VSync OFF**? If your monitor caps at `60 FPS`, a 140-bot battle sitting at
 
 * **Zero Overhead When All 5 Diagnostics Are `OFF`**: `Live Performance & Mod CPU Overlay`, `Hitch Flight Recorder`, `Per-Bot Action Trace`, `Emergent Signal Debug Telemetry`, and `Diagnostic Debug Logs` all ship **`OFF` (`false`) by default** — `HitchProfiler` timing calls check a static `bool Enabled` fast-path and return immediately (`1` branch), while debug logs gate formatting behind `CanEmitDebugLog(...)`.
 * **Built-In Anti-Stutter & Win64 Native Detour Caps**:
-  * **`28` Win64 Native `INativeDetour` Hot-Path Hooks**: Replaces managed IL2CPP wrapper boxing across `Creature.CanSee`, `TurretAI.CanSee`, `SoldierAI.MovementRoutine`, `SoldierAI.RotateAndFireToward`, `CombatCover.IsCoverAvailable`, `VehicleTank.FixedUpdate`, and more (`0.41–0.56ms/f` Mod CPU and `0` `.NET 6` GCs during `F8 ON` in uncapped `1920x1080` `F8` benchmarks, with automatic Harmony fallbacks on non-Windows).
+  * **`20` Win64 Native `INativeDetour` Hot-Path Hooks**: Replaces managed IL2CPP wrapper boxing across `Creature.CanSee`, `TurretAI.CanSee`, `SoldierAI.MovementRoutine`, `SoldierAI.RotateAndFireToward`, `CombatCover.IsCoverAvailable`, `VehicleTank.FixedUpdate`, and more (`0.41–0.56ms/f` Mod CPU and `0` `.NET 6` GCs during `F8 ON` in uncapped `1920x1080` `F8` benchmarks, with automatic Harmony fallbacks on non-Windows).
   * **H.A.R.M. 3-Tier Emergent Decision Core**: Zero-allocation bit-packed stimulus/world structs and fixed-size `DangerStamp` / acoustic ring buffers (`1` heap-free evaluation pass).
   * **Cover Exposure Cache**: Spatial cover wall-side probes are octant-cached by `IntPtr` + capped at `<= 40` uncached raycasts per frame.
   * **Progressive Vault Slope Backoff**: Steep `TerrainCollider` slopes back off exponentially (`0.85s -> 1.50s -> 2.35s`) so squads walking up hills never spam obstacle probes every tick.
   * **Co-op & Frame-Time Governors**: Automatic `< 40 FPS` (`> 25ms`) brain-tick backoff, Co-op Host Ping Governor (scales extra ticks down in `4+` player lobbies), `1`-per-frame RPC pacing, and `45 FPS` unfocused Host cap.
-* **Zero Long-Session Leak Audit (`VerifyPatches.cs`)**: Every build statically checks that all **`67`** static `Dictionary<IntPtr, ...>` caches and **`25`** `HashSet<IntPtr>` sets have explicit `Clear()` / `Remove()` / `PruneDict()` cleanup on scene change, plus `0` IL2CPP reflection/GC footguns.
+* **Zero Long-Session Leak Audit (`VerifyPatches.cs`)**: Every build statically checks that all **`66`** static `Dictionary<IntPtr, ...>` caches and **`31`** `HashSet<IntPtr>` sets have explicit `Clear()` / `Remove()` / `PruneDict()` cleanup on scene change, plus `0` IL2CPP reflection/GC footguns.
 
 ---
 
