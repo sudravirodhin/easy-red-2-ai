@@ -2583,6 +2583,7 @@ internal static class VerifyPatches
         var boundFields = new HashSet<string>(StringComparer.Ordinal);
         var seenConfigKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var seenUiSlots = new HashSet<string>(StringComparer.Ordinal);
+        var customCycleKeys = new HashSet<string>(StringComparer.Ordinal);
         int descriptorCount = 0;
         string[] entryKinds = { "Bool", "Float", "Int", "Str", "Key" };
 
@@ -2755,6 +2756,9 @@ internal static class VerifyPatches
                     Console.Error.WriteLine($"  [FEATURE REGISTRY CONTRACT ERROR] Core/FeatureDescriptor.cs:{entryLine} '{cfgKey}' collides on F6 UI slot (sectionId={secId}, uiOrder={uiOrd}).");
                     errors++;
                 }
+
+                if (string.Equals(uiWidgetVal, "FeatureUiWidget.CustomCycle", StringComparison.Ordinal))
+                    customCycleKeys.Add(cfgKey);
             }
         }
 
@@ -2806,6 +2810,132 @@ internal static class VerifyPatches
         {
             Console.Error.WriteLine($"  [FEATURE REGISTRY CONTRACT ERROR] Descriptor count ({descriptorCount}) does not match unique bound field count ({boundFields.Count}).");
             errors++;
+        }
+
+        // Enforce 1:1 parity between FeatureUiWidget.CustomCycle descriptors and ConfigMenuAndHud.DrawCustomFeatureRow cases
+        string uiPath = Path.Combine(workspaceDir, @"src\EasyRed2AI\UI\ConfigMenuAndHud.cs");
+        if (!File.Exists(uiPath))
+        {
+            Console.Error.WriteLine("  [FEATURE REGISTRY CONTRACT ERROR] Missing UI/ConfigMenuAndHud.cs for CustomCycle parity check.");
+            errors++;
+        }
+        else
+        {
+            string uiRaw = File.ReadAllText(uiPath, System.Text.Encoding.UTF8);
+            var handledCycleKeys = new HashSet<string>(StringComparer.Ordinal);
+            int fnSig = uiRaw.IndexOf("private static void DrawCustomFeatureRow(", StringComparison.Ordinal);
+            int bodyOpen = fnSig >= 0 ? uiRaw.IndexOf('{', fnSig) : -1;
+            int bodyEnd = -1;
+            if (bodyOpen >= 0)
+            {
+                int depth = 1;
+                int scan = bodyOpen + 1;
+                bool inLine = false, inBlk = false, inStr = false, inVerb = false, inChar = false, esc = false;
+                while (scan < uiRaw.Length && depth > 0)
+                {
+                    char c = uiRaw[scan];
+                    char nx = scan + 1 < uiRaw.Length ? uiRaw[scan + 1] : '\0';
+                    if (inLine) { if (c == '\n') inLine = false; scan++; continue; }
+                    if (inBlk) { if (c == '*' && nx == '/') { inBlk = false; scan += 2; continue; } scan++; continue; }
+                    if (inVerb) { if (c == '"') { if (nx == '"') { scan += 2; continue; } inVerb = false; } scan++; continue; }
+                    if (inStr) { if (esc) esc = false; else if (c == '\\') esc = true; else if (c == '"') inStr = false; scan++; continue; }
+                    if (inChar) { if (esc) esc = false; else if (c == '\\') esc = true; else if (c == '\'') inChar = false; scan++; continue; }
+                    if (c == '/' && nx == '/') { inLine = true; scan += 2; continue; }
+                    if (c == '/' && nx == '*') { inBlk = true; scan += 2; continue; }
+                    if (c == '@' && nx == '"') { inVerb = true; scan += 2; continue; }
+                    if (c == '"') { inStr = true; scan++; continue; }
+                    if (c == '\'') { inChar = true; scan++; continue; }
+                    if (c == '{') depth++;
+                    else if (c == '}') { depth--; if (depth == 0) { bodyEnd = scan; break; } }
+                    scan++;
+                }
+            }
+
+            if (bodyOpen < 0 || bodyEnd <= bodyOpen)
+            {
+                Console.Error.WriteLine("  [FEATURE REGISTRY CONTRACT ERROR] Could not locate UI/ConfigMenuAndHud.cs::DrawCustomFeatureRow body.");
+                errors++;
+            }
+            else
+            {
+                int k = bodyOpen + 1;
+                bool inLine = false, inBlk = false, inStr = false, inVerb = false, inChar = false, esc = false;
+                while (k < bodyEnd)
+                {
+                    char c = uiRaw[k];
+                    char nx = k + 1 < bodyEnd ? uiRaw[k + 1] : '\0';
+                    if (inLine) { if (c == '\n') inLine = false; k++; continue; }
+                    if (inBlk) { if (c == '*' && nx == '/') { inBlk = false; k += 2; continue; } k++; continue; }
+                    if (inVerb) { if (c == '"') { if (nx == '"') { k += 2; continue; } inVerb = false; } k++; continue; }
+                    if (inStr) { if (esc) esc = false; else if (c == '\\') esc = true; else if (c == '"') inStr = false; k++; continue; }
+                    if (inChar) { if (esc) esc = false; else if (c == '\\') esc = true; else if (c == '\'') inChar = false; k++; continue; }
+                    if (c == '/' && nx == '/') { inLine = true; k += 2; continue; }
+                    if (c == '/' && nx == '*') { inBlk = true; k += 2; continue; }
+                    if (c == '@' && nx == '"') { inVerb = true; k += 2; continue; }
+                    if (c == '"') { inStr = true; k++; continue; }
+                    if (c == '\'') { inChar = true; k++; continue; }
+
+                    if (k + 4 < bodyEnd &&
+                        (k == bodyOpen + 1 || !IsIdentChar(uiRaw[k - 1])) &&
+                        string.CompareOrdinal(uiRaw, k, "case", 0, 4) == 0 &&
+                        !IsIdentChar(uiRaw[k + 4]))
+                    {
+                        int p = k + 4;
+                        while (p < bodyEnd && char.IsWhiteSpace(uiRaw[p])) p++;
+                        if (p < bodyEnd && uiRaw[p] == '"')
+                        {
+                            p++;
+                            int sStart = p;
+                            bool sEsc = false;
+                            while (p < bodyEnd)
+                            {
+                                char sc = uiRaw[p];
+                                if (sEsc) sEsc = false;
+                                else if (sc == '\\') sEsc = true;
+                                else if (sc == '"') break;
+                                p++;
+                            }
+                            if (p < bodyEnd && uiRaw[p] == '"')
+                            {
+                                string caseKey = uiRaw.Substring(sStart, p - sStart);
+                                int colonCheck = p + 1;
+                                while (colonCheck < bodyEnd && char.IsWhiteSpace(uiRaw[colonCheck])) colonCheck++;
+                                if (colonCheck < bodyEnd && uiRaw[colonCheck] == ':' && !string.IsNullOrEmpty(caseKey))
+                                    handledCycleKeys.Add(caseKey);
+                                k = colonCheck + 1;
+                                continue;
+                            }
+                        }
+                    }
+
+                    k++;
+                }
+
+                if (handledCycleKeys.Count == 0)
+                {
+                    Console.Error.WriteLine("  [FEATURE REGISTRY CONTRACT ERROR] UI/ConfigMenuAndHud.cs::DrawCustomFeatureRow declared zero case handlers.");
+                    errors++;
+                }
+                else
+                {
+                    foreach (string ck in customCycleKeys)
+                    {
+                        if (!handledCycleKeys.Contains(ck))
+                        {
+                            Console.Error.WriteLine($"  [FEATURE REGISTRY CONTRACT ERROR] FeatureUiWidget.CustomCycle '{ck}' is missing a 'case \"{ck}\":' handler in UI/ConfigMenuAndHud.cs::DrawCustomFeatureRow.");
+                            errors++;
+                        }
+                    }
+                    foreach (string hk in handledCycleKeys)
+                    {
+                        if (!customCycleKeys.Contains(hk))
+                        {
+                            Console.Error.WriteLine($"  [FEATURE REGISTRY CONTRACT ERROR] UI/ConfigMenuAndHud.cs::DrawCustomFeatureRow handles orphaned case '{hk}' not registered as FeatureUiWidget.CustomCycle in Core/FeatureDescriptor.cs.");
+                            errors++;
+                        }
+                    }
+                }
+            }
         }
 
         return descriptorCount;
