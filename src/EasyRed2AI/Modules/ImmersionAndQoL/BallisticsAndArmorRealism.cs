@@ -52,6 +52,10 @@ namespace EasyRed2HumanAI
         private static readonly Dictionary<int, ColliderImpactEntry> _colliderImpactCache = new Dictionary<int, ColliderImpactEntry>(512);
         private static readonly Dictionary<IntPtr, ParachuteDriftState> _parachuteDriftStates = new Dictionary<IntPtr, ParachuteDriftState>(32);
         private static readonly Dictionary<IntPtr, TrailRenderer[]> _cachedTracerTrails = new Dictionary<IntPtr, TrailRenderer[]>(64);
+        private static readonly List<AiCore.SoldierFastHandles> _activeVoiceFilterHandles = new List<AiCore.SoldierFastHandles>(16);
+        private static readonly Dictionary<string, VoiceManager> _voiceManagerByFaction = new Dictionary<string, VoiceManager>(12, StringComparer.Ordinal);
+        private static readonly Dictionary<VoiceClipCacheKey, int> _voiceClipCountByVmAndClip = new Dictionary<VoiceClipCacheKey, int>(128);
+        private static float _nextVoiceFilterSweepUnscaledTime;
         private static Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<RaycastHit> _overPenHits;
 
         public static int PlaneAudioLoopsDesyncedCount { get; private set; }
@@ -89,8 +93,13 @@ namespace EasyRed2HumanAI
             if (forceClear)
             {
                 _activeIncendiaryGrenades.Clear();
+                ClearVoicePersonaCaches();
                 ResetObjectiveBarFactionState();
                 ResetTacticalReloadCancelState();
+            }
+            else if (_voiceClipCountByVmAndClip.Count > 512)
+            {
+                _voiceClipCountByVmAndClip.Clear();
             }
         }
 
@@ -218,12 +227,217 @@ namespace EasyRed2HumanAI
         // and heavy high-caliber rounds (12.7mm+) to penetrate thin wood/generic/light
         // metal obstacles (<= 0.48m) using a fast single-collider back-face raycast.
         // ============================================================================
+        // ============================================================================
+        // 1B. INDIVIDUALISTIC SOLDIER VOICE PERSONA (PITCH, FMOD TIMBRE, TAKES & VOL)
+        // ============================================================================
+        private readonly struct VoiceClipCacheKey : IEquatable<VoiceClipCacheKey>
+        {
+            public readonly IntPtr VoiceMgrPtr;
+            public readonly int ClipId;
+
+            public VoiceClipCacheKey(IntPtr voiceMgrPtr, int clipId)
+            {
+                VoiceMgrPtr = voiceMgrPtr;
+                ClipId = clipId;
+            }
+
+            public bool Equals(VoiceClipCacheKey other) => VoiceMgrPtr == other.VoiceMgrPtr && ClipId == other.ClipId;
+            public override bool Equals(object obj) => obj is VoiceClipCacheKey other && Equals(other);
+            public override int GetHashCode() => unchecked(VoiceMgrPtr.GetHashCode() * 397 ^ ClipId);
+        }
+
+        private const int MaxSimultaneousActiveVoiceFilterUnits = 10;
+        private const float MaxVoiceFilterListenerDistanceSq = 42.0f * 42.0f;
+
+        private static uint GetOrComputeSoldierVoiceIdentityHash(Soldier s, AiCore.SoldierFastHandles h)
+        {
+            if (h != null && h.VoiceIdentityHashComputed)
+                return h.CachedVoiceIdentityHash;
+
+            string rawName = h != null && !string.IsNullOrEmpty(h.CachedFullName)
+                ? h.CachedFullName
+                : (s.name_surname ?? string.Empty);
+
+            int baseLen = rawName.IndexOf(" [", StringComparison.Ordinal);
+            if (baseLen < 0)
+                baseLen = rawName.Length;
+
+            uint hash = 2166136261u;
+            for (int i = 0; i < baseLen; i++)
+            {
+                hash ^= rawName[i];
+                hash *= 16777619u;
+            }
+
+            int bornYear = s.bornYear;
+            int seedVal = s._randomSeed_k__BackingField;
+            hash ^= unchecked((uint)bornYear);
+            hash *= 16777619u;
+            hash ^= unchecked((uint)seedVal);
+            hash *= 16777619u;
+
+            if (baseLen == 0 && seedVal == 0)
+            {
+                hash ^= unchecked((uint)AiCore.GetDeterministicHash(s.Pointer, 757));
+                hash *= 16777619u;
+            }
+
+            hash ^= hash >> 16;
+            hash *= 0x85ebca6bu;
+            hash ^= hash >> 13;
+            hash *= 0xc2b2ae35u;
+            hash ^= hash >> 16;
+
+            if (h != null)
+            {
+                h.CachedVoiceIdentityHash = hash;
+                h.VoiceIdentityHashComputed = true;
+            }
+
+            return hash;
+        }
+
+        private static int TryResolveConsistentVoiceTakeIndex(Soldier s, VoiceManager.VoiceClip clip)
+        {
+            try
+            {
+                if (!VisionConfig.EnableMod.Value || !VisionConfig.EnableDynamicSoldierVoicePitch.Value)
+                    return -1;
+
+                VoiceManager vm = s._voice;
+                string faction = s.faction;
+                if (AiCore.IsUnityAlive(vm))
+                {
+                    if (!string.IsNullOrEmpty(faction))
+                        _voiceManagerByFaction[faction] = vm;
+                }
+                else if (!string.IsNullOrEmpty(faction) &&
+                         _voiceManagerByFaction.TryGetValue(faction, out VoiceManager cachedVm) &&
+                         AiCore.IsUnityAlive(cachedVm))
+                {
+                    vm = cachedVm;
+                }
+
+                if (!AiCore.IsUnityAlive(vm))
+                    return -1;
+
+                var key = new VoiceClipCacheKey(vm.Pointer, (int)clip);
+                if (!_voiceClipCountByVmAndClip.TryGetValue(key, out int clipCount))
+                {
+                    clipCount = 0;
+                    try
+                    {
+                        PropertyInfo prop = typeof(VoiceManager).GetProperty(
+                            clip.ToString(),
+                            BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase);
+                        if (prop != null)
+                        {
+                            var arr = prop.GetValue(vm) as Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<AudioClip>;
+                            clipCount = arr != null ? arr.Length : 0;
+                        }
+                    }
+                    catch { }
+                    _voiceClipCountByVmAndClip[key] = clipCount;
+                }
+
+                if (clipCount <= 1)
+                    return -1;
+
+                AiCore.SoldierFastHandles h = AiCore.GetOrCreateSoldierHandles(s);
+                uint idHash = GetOrComputeSoldierVoiceIdentityHash(s, h);
+                VisionAcousticsPolicy.VoicePersonaProfile persona = VisionAcousticsPolicy.ComputeVoicePersonaProfile(
+                    idHash,
+                    s.bornYear,
+                    VisionConfig.VoicePitchSpread != null ? VisionConfig.VoicePitchSpread.Value : 0.035f);
+                uint seq = h != null ? ++h.VoiceTakeCounter : 0u;
+                return VisionAcousticsPolicy.SelectConsistentVoiceTakeIndex(clipCount, persona.PreferredTakeSlot, seq);
+            }
+            catch
+            {
+                return -1;
+            }
+        }
+
+        private static void DisableSoldierVoiceFilters(AiCore.SoldierFastHandles h)
+        {
+            if (h == null || !h.VoiceFiltersActive)
+                return;
+
+            try
+            {
+                if (!ReferenceEquals(h.CachedVoiceLowPass, null) && AiCore.IsUnityAlive(h.CachedVoiceLowPass) && h.CachedVoiceLowPass.enabled)
+                    h.CachedVoiceLowPass.enabled = false;
+            }
+            catch { }
+            try
+            {
+                if (!ReferenceEquals(h.CachedVoiceHighPass, null) && AiCore.IsUnityAlive(h.CachedVoiceHighPass) && h.CachedVoiceHighPass.enabled)
+                    h.CachedVoiceHighPass.enabled = false;
+            }
+            catch { }
+            try
+            {
+                if (!ReferenceEquals(h.CachedVoiceDistortion, null) && AiCore.IsUnityAlive(h.CachedVoiceDistortion) && h.CachedVoiceDistortion.enabled)
+                    h.CachedVoiceDistortion.enabled = false;
+            }
+            catch { }
+
+            h.VoiceFiltersActive = false;
+        }
+
+        private static void ClearVoicePersonaCaches()
+        {
+            for (int i = 0; i < _activeVoiceFilterHandles.Count; i++)
+            {
+                AiCore.SoldierFastHandles h = _activeVoiceFilterHandles[i];
+                if (h != null)
+                {
+                    DisableSoldierVoiceFilters(h);
+                    h.VoiceFiltersTracked = false;
+                    h.VoiceFiltersExpireUnscaledTime = 0f;
+                }
+            }
+            _activeVoiceFilterHandles.Clear();
+            _voiceManagerByFaction.Clear();
+            _voiceClipCountByVmAndClip.Clear();
+            _nextVoiceFilterSweepUnscaledTime = 0f;
+        }
+
+        public static void TickExpiredVoiceFiltersIfDue()
+        {
+            if (_activeVoiceFilterHandles.Count == 0)
+                return;
+
+            float nowUnscaled = Time.unscaledTime;
+            if (nowUnscaled < _nextVoiceFilterSweepUnscaledTime)
+                return;
+            _nextVoiceFilterSweepUnscaledTime = nowUnscaled + 0.40f;
+
+            bool voiceFeatureOn = VisionConfig.EnableMod.Value && VisionConfig.EnableDynamicSoldierVoicePitch.Value;
+            for (int i = _activeVoiceFilterHandles.Count - 1; i >= 0; i--)
+            {
+                AiCore.SoldierFastHandles h = _activeVoiceFilterHandles[i];
+                if (!voiceFeatureOn || h == null || !AiCore.IsUnityAlive(h.Ref) || nowUnscaled > h.VoiceFiltersExpireUnscaledTime)
+                {
+                    if (h != null)
+                    {
+                        DisableSoldierVoiceFilters(h);
+                        h.VoiceFiltersTracked = false;
+                    }
+                    int last = _activeVoiceFilterHandles.Count - 1;
+                    if (i != last)
+                        _activeVoiceFilterHandles[i] = _activeVoiceFilterHandles[last];
+                    _activeVoiceFilterHandles.RemoveAt(last);
+                }
+            }
+        }
+
         [HarmonyPatch(typeof(Soldier), nameof(Soldier.Say))]
         public static class Soldier_Say_Patch
         {
             private const int DeathVoiceClipId = 4; // Soldier.Kill (0x180751D35) / <KillDelayed> (0x18077DB41)
 
-            public static bool Prefix(Soldier __instance, ref VoiceManager.VoiceClip __0)
+            public static bool Prefix(Soldier __instance, ref VoiceManager.VoiceClip __0, ref int __2)
             {
                 if (ReferenceEquals(__instance, null) || __instance == null || __instance.Pointer == IntPtr.Zero)
                     return false;
@@ -232,7 +446,15 @@ namespace EasyRed2HumanAI
                     return false;
 
                 if (VisionConfig.EnableMod.Value)
+                {
                     __0 = AiCore.ResolveSafeVoiceClip(__instance, __0, allowYesVariation: true);
+                    if (__2 < 0)
+                    {
+                        int chosen = TryResolveConsistentVoiceTakeIndex(__instance, __0);
+                        if (chosen >= 0)
+                            __2 = chosen;
+                    }
+                }
 
                 return true;
             }
@@ -243,7 +465,7 @@ namespace EasyRed2HumanAI
         {
             private const int DeathVoiceClipId = 4;
 
-            public static bool Prefix(Soldier __instance, ref VoiceManager.VoiceClip __0)
+            public static bool Prefix(Soldier __instance, ref VoiceManager.VoiceClip __0, ref short __1)
             {
                 if (ReferenceEquals(__instance, null) || __instance == null || __instance.Pointer == IntPtr.Zero)
                     return false;
@@ -256,7 +478,15 @@ namespace EasyRed2HumanAI
                     return false;
 
                 if (VisionConfig.EnableMod.Value)
+                {
                     __0 = AiCore.ResolveSafeVoiceClip(__instance, __0, allowYesVariation: false);
+                    if (__1 < 0)
+                    {
+                        int chosen = TryResolveConsistentVoiceTakeIndex(__instance, __0);
+                        if (chosen >= 0 && chosen <= short.MaxValue)
+                            __1 = (short)chosen;
+                    }
+                }
 
                 return true;
             }
@@ -265,55 +495,16 @@ namespace EasyRed2HumanAI
         [HarmonyPatch(typeof(Soldier), nameof(Soldier.SayClip))]
         public static class Soldier_SayClip_Patch
         {
-            private static float ComputeDeterministicVoiceBasePitch(Soldier s, AiCore.SoldierFastHandles h)
+            public struct SayClipPatchState
             {
-                string rawName = h != null && !string.IsNullOrEmpty(h.CachedFullName)
-                    ? h.CachedFullName
-                    : (s.name_surname ?? string.Empty);
-
-                int baseLen = rawName.IndexOf(" [", StringComparison.Ordinal);
-                if (baseLen < 0)
-                    baseLen = rawName.Length;
-
-                uint hash = 2166136261u;
-                for (int i = 0; i < baseLen; i++)
-                {
-                    hash ^= rawName[i];
-                    hash *= 16777619u;
-                }
-
-                int bornYear = s.bornYear;
-                int seedVal = s._randomSeed_k__BackingField;
-                hash ^= unchecked((uint)bornYear);
-                hash *= 16777619u;
-                hash ^= unchecked((uint)seedVal);
-                hash *= 16777619u;
-
-                // Only mix native pointer if neither name nor network seed identifies the soldier
-                if (baseLen == 0 && seedVal == 0)
-                {
-                    hash ^= unchecked((uint)AiCore.GetDeterministicHash(s.Pointer, 757));
-                    hash *= 16777619u;
-                }
-
-                // Murmur3 fmix32 finalizer for uniform bit distribution
-                hash ^= hash >> 16;
-                hash *= 0x85ebca6bu;
-                hash ^= hash >> 13;
-                hash *= 0xc2b2ae35u;
-                hash ^= hash >> 16;
-
-                float hashSpread = (((hash & 0xFFFFu) / 65535.0f) * 2.0f - 1.0f) * 0.058f;
-                float ageBias = (bornYear >= 1895 && bornYear <= 1928)
-                    ? Mathf.Clamp((bornYear - 1915) / 12.0f, -1.0f, 1.0f) * 0.014f
-                    : 0.0f;
-
-                return Mathf.Clamp(1.0f + hashSpread + ageBias, 0.93f, 1.07f);
+                public float FinalPitch;
+                public float VolumeMult;
+                public bool FiltersApplied;
             }
 
-            public static void Prefix(Soldier __instance, AudioClip __0, bool __1, out float __state)
+            public static void Prefix(Soldier __instance, AudioClip __0, bool __1, out SayClipPatchState __state)
             {
-                __state = 0f;
+                __state = default;
                 try
                 {
                     if (ReferenceEquals(__instance, null) || __instance == null || __instance.Pointer == IntPtr.Zero || __0 == null)
@@ -327,34 +518,148 @@ namespace EasyRed2HumanAI
                     {
                         if (Mathf.Abs(src.pitch - 1.0f) > 0.001f)
                             src.pitch = 1.0f;
+                        if (AiCore.TryGetSoldierHandles(__instance.Pointer, out AiCore.SoldierFastHandles offH) && offH.VoiceFiltersActive)
+                            DisableSoldierVoiceFilters(offH);
                         return;
                     }
 
                     AiCore.SoldierFastHandles h = AiCore.GetOrCreateSoldierHandles(__instance);
-                    if (h != null && h.CachedVoiceBasePitch <= 0.01f)
-                        h.CachedVoiceBasePitch = ComputeDeterministicVoiceBasePitch(__instance, h);
-
-                    float basePitch = h != null
-                        ? h.CachedVoiceBasePitch
-                        : ComputeDeterministicVoiceBasePitch(__instance, null);
+                    uint idHash = GetOrComputeSoldierVoiceIdentityHash(__instance, h);
+                    float spread = VisionConfig.VoicePitchSpread != null ? VisionConfig.VoicePitchSpread.Value : 0.035f;
+                    VisionAcousticsPolicy.VoicePersonaProfile persona = VisionAcousticsPolicy.ComputeVoicePersonaProfile(idHash, __instance.bornYear, spread);
 
                     uint lineSeq = h != null ? ++h.VoiceLineCounter : 1u;
                     int infHash = AiCore.GetDeterministicHash(__instance.Pointer, unchecked((int)(lineSeq * 131u)));
-                    float inflection = (((infHash & 0xFF) / 255.0f) * 2.0f - 1.0f) * 0.010f;
-                    float stressLift = (__instance.IsInjured || __instance.suppressionValue >= 60) ? 0.012f : 0.0f;
+                    float lineInflectionSigned1 = ((infHash & 0xFF) / 255.0f) * 2.0f - 1.0f;
 
-                    float finalPitch = Mathf.Clamp(basePitch + inflection + stressLift, 0.92f, 1.08f);
+                    bool isFpsPlayer = __instance.IsFPSPlayer();
+                    bool inEnclosedArmor = false;
+                    if (h != null && __instance.IsOnVehicle())
+                    {
+                        Seats seat = __instance.currentVehicleSeat;
+                        Vehicle veh = seat != null ? seat.seatVehicle : null;
+                        if (AiCore.IsUnityAlive(veh))
+                            inEnclosedArmor = AiCore.IsButtonedUpArmoredVehicleCrew(h, AiCore.GetOrCreateVehicleHandles(veh));
+                    }
+                    bool isStealthCrouch = !__instance.IsOnVehicle() && __instance.Pose == SoldierPose.Crouch;
+
+                    VisionAcousticsPolicy.ComputeEffectiveVoiceCalloutParams(
+                        in persona,
+                        spread,
+                        lineInflectionSigned1,
+                        __instance.IsInjured,
+                        __instance.suppressionValue,
+                        inEnclosedArmor,
+                        isFpsPlayer,
+                        isStealthCrouch,
+                        out float finalPitch,
+                        out float lpfHz,
+                        out float hpfHz,
+                        out float distLevel,
+                        out float volMult);
+
                     src.pitch = finalPitch;
-                    __state = finalPitch;
+
+                    bool canFilter = h != null && src.isActiveAndEnabled && __instance.IsRendered && !__instance.IsLodded2();
+                    bool withinFilterRange = false;
+                    if (canFilter)
+                    {
+                        if (isFpsPlayer)
+                        {
+                            withinFilterRange = true;
+                        }
+                        else
+                        {
+                            Camera cam = ResourcesManager.mainCamera;
+                            if (cam != null)
+                            {
+                                Vector3 d = src.transform.position - cam.transform.position;
+                                withinFilterRange = d.sqrMagnitude <= MaxVoiceFilterListenerDistanceSq;
+                            }
+                        }
+                    }
+
+                    bool wantLpf = lpfHz < 21000.0f;
+                    bool wantHpf = hpfHz > 20.0f;
+                    bool wantDist = distLevel > 0.005f;
+                    bool wantAnyFilter = wantLpf || wantHpf || wantDist;
+                    bool underCap = h != null && (isFpsPlayer || h.VoiceFiltersTracked || _activeVoiceFilterHandles.Count < MaxSimultaneousActiveVoiceFilterUnits);
+
+                    if (canFilter && withinFilterRange && underCap && wantAnyFilter)
+                    {
+                        if (src.bypassEffects)
+                            src.bypassEffects = false;
+
+                        GameObject emitterGo = src.gameObject;
+                        if (wantLpf)
+                        {
+                            if (ReferenceEquals(h.CachedVoiceLowPass, null) || !AiCore.IsUnityAlive(h.CachedVoiceLowPass))
+                                h.CachedVoiceLowPass = emitterGo.GetComponent<AudioLowPassFilter>() ?? emitterGo.AddComponent<AudioLowPassFilter>();
+                            if (AiCore.IsUnityAlive(h.CachedVoiceLowPass))
+                            {
+                                h.CachedVoiceLowPass.cutoffFrequency = lpfHz;
+                                h.CachedVoiceLowPass.lowpassResonanceQ = 1.05f;
+                                if (!h.CachedVoiceLowPass.enabled)
+                                    h.CachedVoiceLowPass.enabled = true;
+                            }
+                        }
+                        else if (!ReferenceEquals(h.CachedVoiceLowPass, null) && AiCore.IsUnityAlive(h.CachedVoiceLowPass) && h.CachedVoiceLowPass.enabled)
+                        {
+                            h.CachedVoiceLowPass.enabled = false;
+                        }
+
+                        if (wantHpf)
+                        {
+                            if (ReferenceEquals(h.CachedVoiceHighPass, null) || !AiCore.IsUnityAlive(h.CachedVoiceHighPass))
+                                h.CachedVoiceHighPass = emitterGo.GetComponent<AudioHighPassFilter>() ?? emitterGo.AddComponent<AudioHighPassFilter>();
+                            if (AiCore.IsUnityAlive(h.CachedVoiceHighPass))
+                            {
+                                h.CachedVoiceHighPass.cutoffFrequency = hpfHz;
+                                h.CachedVoiceHighPass.highpassResonanceQ = 1.05f;
+                                if (!h.CachedVoiceHighPass.enabled)
+                                    h.CachedVoiceHighPass.enabled = true;
+                            }
+                        }
+                        else if (!ReferenceEquals(h.CachedVoiceHighPass, null) && AiCore.IsUnityAlive(h.CachedVoiceHighPass) && h.CachedVoiceHighPass.enabled)
+                        {
+                            h.CachedVoiceHighPass.enabled = false;
+                        }
+
+                        if (wantDist)
+                        {
+                            if (ReferenceEquals(h.CachedVoiceDistortion, null) || !AiCore.IsUnityAlive(h.CachedVoiceDistortion))
+                                h.CachedVoiceDistortion = emitterGo.GetComponent<AudioDistortionFilter>() ?? emitterGo.AddComponent<AudioDistortionFilter>();
+                            if (AiCore.IsUnityAlive(h.CachedVoiceDistortion))
+                            {
+                                h.CachedVoiceDistortion.distortionLevel = distLevel;
+                                if (!h.CachedVoiceDistortion.enabled)
+                                    h.CachedVoiceDistortion.enabled = true;
+                            }
+                        }
+                        else if (!ReferenceEquals(h.CachedVoiceDistortion, null) && AiCore.IsUnityAlive(h.CachedVoiceDistortion) && h.CachedVoiceDistortion.enabled)
+                        {
+                            h.CachedVoiceDistortion.enabled = false;
+                        }
+
+                        h.VoiceFiltersActive = true;
+                        __state.FiltersApplied = true;
+                    }
+                    else if (h != null && h.VoiceFiltersActive)
+                    {
+                        DisableSoldierVoiceFilters(h);
+                    }
+
+                    __state.FinalPitch = finalPitch;
+                    __state.VolumeMult = volMult;
                 }
                 catch { }
             }
 
-            public static void Postfix(Soldier __instance, AudioClip __0, bool __1, float __state)
+            public static void Postfix(Soldier __instance, AudioClip __0, bool __1, SayClipPatchState __state)
             {
                 try
                 {
-                    if (__state <= 0.01f ||
+                    if (__state.FinalPitch <= 0.01f ||
                         ReferenceEquals(__instance, null) ||
                         __instance == null ||
                         __instance.Pointer == IntPtr.Zero ||
@@ -367,15 +672,34 @@ namespace EasyRed2HumanAI
                     if (clipLen <= 0.01f)
                         return;
 
-                    // Only scale talk/lock timers if native SayClip actually started playing this clip
+                    // Only scale volume, talk/lock timers & FMOD filter lifetime if native SayClip actually started playing
                     if (Mathf.Abs(__instance.talkEndTime - (Time.unscaledTime + clipLen)) < 0.06f)
                     {
-                        float scaledLen = clipLen / __state;
+                        AudioSource src = __instance.voiceSoundEmitter;
+                        if (src != null && Mathf.Abs(__state.VolumeMult - 1.0f) > 0.005f)
+                            src.volume = Mathf.Clamp(src.volume * __state.VolumeMult, 0.0f, 1.0f);
+
+                        float scaledLen = clipLen / __state.FinalPitch;
                         __instance.talkEndTime = Time.unscaledTime + scaledLen;
                         if (__1 && scaledLen > clipLen)
                         {
                             __instance.voiceLockedUntil = Mathf.Max(__instance.voiceLockedUntil, Time.time + scaledLen + 0.1f);
                         }
+
+                        if (__state.FiltersApplied && AiCore.TryGetSoldierHandles(__instance.Pointer, out AiCore.SoldierFastHandles h))
+                        {
+                            h.VoiceFiltersExpireUnscaledTime = Time.unscaledTime + scaledLen + 0.15f;
+                            if (!h.VoiceFiltersTracked)
+                            {
+                                h.VoiceFiltersTracked = true;
+                                _activeVoiceFilterHandles.Add(h);
+                            }
+                        }
+                    }
+                    else if (__state.FiltersApplied && AiCore.TryGetSoldierHandles(__instance.Pointer, out AiCore.SoldierFastHandles skipH))
+                    {
+                        if (Time.unscaledTime > skipH.VoiceFiltersExpireUnscaledTime)
+                            DisableSoldierVoiceFilters(skipH);
                     }
                 }
                 catch { }

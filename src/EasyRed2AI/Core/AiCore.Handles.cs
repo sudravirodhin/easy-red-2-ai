@@ -150,8 +150,16 @@ namespace EasyRed2HumanAI
             public float NextWitnessReactTime;
             public bool InSmokeCached;
             public float NextInSmokeCheckTime;
-            public float CachedVoiceBasePitch;
+            public uint CachedVoiceIdentityHash;
+            public bool VoiceIdentityHashComputed;
             public uint VoiceLineCounter;
+            public uint VoiceTakeCounter;
+            public AudioLowPassFilter CachedVoiceLowPass;
+            public AudioHighPassFilter CachedVoiceHighPass;
+            public AudioDistortionFilter CachedVoiceDistortion;
+            public bool VoiceFiltersActive;
+            public bool VoiceFiltersTracked;
+            public float VoiceFiltersExpireUnscaledTime;
             public LookParameters CachedLookRot;
             public bool LookRotChecked;
             public InventoryManager CachedInventory;

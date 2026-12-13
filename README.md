@@ -23,7 +23,7 @@ There are no aimbots, no 360-degree vision, and no HP bloat. Both teams deal wit
 * **Auto-Compatibility + Live Overrides:** Automatically detects 130+ Nexus & community mods at startup (including *ACM*, *ER2 Realism Overhaul*, *ER-V / Battle HUD*, *BloodWorks*, *Gore Enhanced*, *AI Rescue System*, *Lights-Out*, *Cochonnes*, *SSM*, *Advanced Weapon Handling*, *Magfix*, *Easy Red Gate*, *HDRI Lighting*, *Modern UI Overhaul*, *Asset Streaming Overhaul*, and *Grenade Avoidance*) and yields overlapping features without touching your config file. See the full [`tested mod list`](docs/mod-compatibility-matrix.md) or flip overrides live in `F6`.
 * **1-Click Auto-Updater:** Run [`Launch-BattleHardened.bat`](Launch-BattleHardened.bat) on Windows to install or update in under a second and launch via Steam, so you do not have to swap `EasyRed2HumanAI.dll` by hand every patch.
 * **Host-Only Co-op Friendly:** Host a match and unmodded friends automatically fight with and against the upgraded AI with nothing installed on their PC. Pure tank driving and plane flight physics stay 100% vanilla.
-* **Light CPU Footprint & Instant Vanilla Toggle:** All debug tools ship OFF by default. Customize **137 options** live across 5 tabs in `F6`, or press **`F8`** mid-match (`Ctrl+F8` when another mod uses `F8`) to switch back to pure vanilla AI without restarting.
+* **Light CPU Footprint & Instant Vanilla Toggle:** All debug tools ship OFF by default. Customize **138 options** live across 5 tabs in `F6`, or press **`F8`** mid-match (`Ctrl+F8` when another mod uses `F8`) to switch back to pure vanilla AI without restarting.
 
 ---
 
@@ -116,7 +116,7 @@ Download **[`Launch-BattleHardened.bat`](Launch-BattleHardened.bat)** and run it
 
 ### 5. Immersion, QoL & Companion Mods
 * **`F5` Map Picker & Instant Action:** Launch straight into a random owned vanilla mission (`Instant Action`), queue the rest of that campaign (`Queue Instant Action`), build multi-map playlists, and scale Allies/Axis bots (`25%-300%`).
-* **Obituary, `F7` Dogtags, Spectator & Voice Variety:** Detailed Cause-of-Death cards (`Bled out`, weapon, caliber, distance, soldier age), searchable `F7` Dogtag Archive, stabilized Free-Cam & 4-mode Spectator HUD (`F`), 492 restored vanilla voice lines with per-soldier pitch variety, and smoothed plane engine audio.
+* **Obituary, `F7` Dogtags, Spectator & Vocal Personas:** Detailed Cause-of-Death cards (`Bled out`, weapon, caliber, distance, soldier age), searchable `F7` Dogtag Archive, stabilized Free-Cam & 4-mode Spectator HUD (`F`), 492 restored vanilla voice lines with tunable bell-curved per-soldier pitch (`VoicePitchSpread` in `F6`), subtle FMOD timbre/combat grit/armored-intercom EQ, consistent per-soldier take selection, and smoothed plane engine audio.
 
 ---
 
@@ -142,7 +142,7 @@ See the complete **[Tested Mod Compatibility Matrix (`130+` Mods)](docs/mod-comp
 | Key | Action |
 | :--- | :--- |
 | **`F5`** | Open Campaign / Workshop Playlist, Difficulty, **Instant Action**, & Bot Scale (`25%-300%`) Menu |
-| **`F6` / `Shift+F6`** | Open **5-Tab Live Config Menu** (`137` options, click-to-rebind hotkeys & Single-Hotkey Mode) / **Welcome Field Guide** |
+| **`F6` / `Shift+F6`** | Open **5-Tab Live Config Menu** (`138` options, click-to-rebind hotkeys & Single-Hotkey Mode) / **Welcome Field Guide** |
 | **`F7`** | Open Searchable **Dogtag Collection Archive** |
 | **`F8`** | **Master ON / OFF Switch** to toggle cleanly back to 100% Vanilla AI mid-match |
 | **`F9`** | Reload `.cfg` config file from disk |

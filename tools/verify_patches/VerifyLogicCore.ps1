@@ -816,6 +816,67 @@ internal static class VerifyLogicCoreProgram
             Math.Abs(CoverAndStancePolicy.ComputeEmergentCommitStaggerSeconds(0.0f, false)) < 0.001f &&
             Math.Abs(CoverAndStancePolicy.ComputeEmergentCommitStaggerSeconds(1.0f, false) - 1.35f) < 0.001f);
 
+        {
+            int centeredCount = 0;
+            bool outOfRange = false;
+            bool sawWarm = false, sawNeutral = false, sawCrisp = false;
+            for (uint i = 0; i < 256u; i++)
+            {
+                uint idHash = (i + 1u) * 2654435761u;
+                idHash ^= idHash >> 16;
+                idHash *= 0x85ebca6bu;
+                idHash ^= idHash >> 13;
+                var p = VisionAcousticsPolicy.ComputeVoicePersonaProfile(idHash, 1916 + (int)(i % 10u), 0.035f);
+                if (p.BasePitch < 0.9649f || p.BasePitch > 1.0351f) outOfRange = true;
+                if (p.BasePitch >= 0.980f && p.BasePitch <= 1.020f) centeredCount++;
+                if (p.TimbreClass == VisionAcousticsPolicy.VoiceTimbreClass.Warm) sawWarm = true;
+                else if (p.TimbreClass == VisionAcousticsPolicy.VoiceTimbreClass.Neutral) sawNeutral = true;
+                else if (p.TimbreClass == VisionAcousticsPolicy.VoiceTimbreClass.Crisp) sawCrisp = true;
+            }
+            var flatP = VisionAcousticsPolicy.ComputeVoicePersonaProfile(0x1234ABCDu, 1915, 0.0f);
+            Assert("112. VisionAcousticsPolicy.ComputeVoicePersonaProfile produces bell-curved +-3.5% pitch, 0% bypass & all timbre classes",
+                !outOfRange && centeredCount > 170 && sawWarm && sawNeutral && sawCrisp &&
+                Math.Abs(flatP.BasePitch - 1.0f) < 0.0001f);
+        }
+
+        {
+            var warmP = new VisionAcousticsPolicy.VoicePersonaProfile(1.02f, VisionAcousticsPolicy.VoiceTimbreClass.Warm, 5600f, 10f, 1.05f, 3);
+            VisionAcousticsPolicy.ComputeEffectiveVoiceCalloutParams(in warmP, 0.035f, 1.0f, true, 90f, false, false, false,
+                out float pAi, out _, out float hpfAi, out float distAi, out float volAi);
+            VisionAcousticsPolicy.ComputeEffectiveVoiceCalloutParams(in warmP, 0.0f, 1.0f, false, 0f, false, true, false,
+                out float pFps, out float lpfFps, out float hpfFps, out float distFps, out float volFps);
+            VisionAcousticsPolicy.ComputeEffectiveVoiceCalloutParams(in warmP, 0.035f, 0f, false, 0f, false, false, true,
+                out _, out _, out _, out _, out float volStealth);
+            Assert("113. VisionAcousticsPolicy.ComputeEffectiveVoiceCalloutParams bounds pitch/spread=0, keeps outdoor FPS gentle & hushes stealth",
+                pAi >= 0.960f && pAi <= 1.040f && hpfAi >= 200f && distAi >= 0.08f && volAi >= 1.04f &&
+                Math.Abs(pFps - 1.0f) < 0.0001f && lpfFps >= 8400f && hpfFps <= 165f && distFps < 0.001f && Math.Abs(volFps - 1.0f) < 0.001f &&
+                volStealth <= 0.95f);
+        }
+
+        {
+            var neutralP = new VisionAcousticsPolicy.VoicePersonaProfile(0.99f, VisionAcousticsPolicy.VoiceTimbreClass.Neutral, 22000f, 10f, 1.0f, 2);
+            VisionAcousticsPolicy.ComputeEffectiveVoiceCalloutParams(in neutralP, 0.035f, 0f, false, 15f, true, false, false,
+                out _, out float lpfTankAi, out float hpfTankAi, out float distTankAi, out _);
+            VisionAcousticsPolicy.ComputeEffectiveVoiceCalloutParams(in neutralP, 0.035f, 0f, false, 15f, true, true, false,
+                out _, out float lpfTankFps, out float hpfTankFps, out float distTankFps, out _);
+            Assert("114. VisionAcousticsPolicy.ComputeEffectiveVoiceCalloutParams applies hull/intercom bandpass in enclosed armor",
+                lpfTankAi <= 3400f && hpfTankAi >= 320f && distTankAi >= 0.129f &&
+                lpfTankFps <= 4400f && hpfTankFps >= 230f && distTankFps >= 0.079f && lpfTankFps > lpfTankAi);
+        }
+
+        {
+            int takeOne = VisionAcousticsPolicy.SelectConsistentVoiceTakeIndex(1, 7, 5u);
+            int takeTwoA = VisionAcousticsPolicy.SelectConsistentVoiceTakeIndex(2, 5, 0u);
+            int takeTwoB = VisionAcousticsPolicy.SelectConsistentVoiceTakeIndex(2, 5, 1u);
+            int takeSix0 = VisionAcousticsPolicy.SelectConsistentVoiceTakeIndex(6, 8, 0u);
+            int takeSix1 = VisionAcousticsPolicy.SelectConsistentVoiceTakeIndex(6, 8, 1u);
+            int takeSix2 = VisionAcousticsPolicy.SelectConsistentVoiceTakeIndex(6, 8, 2u);
+            Assert("115. VisionAcousticsPolicy.SelectConsistentVoiceTakeIndex locks 2-clip & alternates 2 coherent personal takes for >=3 clips",
+                takeOne == 0 && takeTwoA == 1 && takeTwoB == 1 &&
+                takeSix0 == 2 && takeSix1 == 3 && takeSix2 == 2 &&
+                takeSix0 >= 0 && takeSix0 < 6 && takeSix1 >= 0 && takeSix1 < 6);
+        }
+
         Console.WriteLine($"VerifyLogicCore: {_passed} passed, {_failed} failed");
         return _failed == 0 ? 0 : 1;
     }

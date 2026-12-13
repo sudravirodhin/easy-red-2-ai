@@ -878,6 +878,7 @@ namespace EasyRed2HumanAI
                     }
                     UpdatePendingMpMapSwitch();
                     CleanupExpiredFiringRecords();
+                    VeteranAndTacticsPatches.TickExpiredVoiceFiltersIfDue();
                     try { VeteranAndTacticsPatches.RenderVeteran3DMarkersAndCleanup(); } catch { }
                     VeteranAndTacticsPatches.UpdateMacroObjectiveAndEmplacementDirector();
                     VeteranAndTacticsPatches.UpdateFriendlyPlayerCrosshairYield();
@@ -2180,6 +2181,28 @@ namespace EasyRed2HumanAI
                         {
                             DrawCycleButton(colX, ref y, colW, rowH, artyCdText, new Color(0.55f, 0.88f, 1.0f, 1.0f), cycleArtyCooldown);
                         }
+                        break;
+                    }
+                    case "VoicePitchSpread":
+                    {
+                        float spread = VisionConfig.VoicePitchSpread != null
+                            ? VisionAcousticsPolicy.ClampVoicePitchSpread(VisionConfig.VoicePitchSpread.Value)
+                            : 0.035f;
+                        string spreadText = spread <= 0.002f
+                            ? "[SET] Voice Pitch Spread: Off (0%) [Click to Cycle]"
+                            : (Mathf.Abs(spread - 0.025f) <= 0.002f
+                                ? "[SET] Voice Pitch Spread: Subtle (+-2.5%) [Click to Cycle]"
+                                : (Mathf.Abs(spread - 0.035f) <= 0.002f
+                                    ? "[SET] Voice Pitch Spread: Natural (+-3.5%) [Click to Cycle]"
+                                    : (Mathf.Abs(spread - 0.050f) <= 0.002f
+                                        ? "[SET] Voice Pitch Spread: Wide (+-5.0%) [Click to Cycle]"
+                                        : $"[SET] Voice Pitch Spread: Custom (+-{spread * 100f:F1}%) [Click to Cycle]")));
+                        DrawCycleButton(colX, ref y, colW, rowH, spreadText, new Color(0.55f, 0.88f, 1.0f, 1.0f), () =>
+                        {
+                            if (VisionConfig.VoicePitchSpread == null) return;
+                            float cur = VisionAcousticsPolicy.ClampVoicePitchSpread(VisionConfig.VoicePitchSpread.Value);
+                            VisionConfig.VoicePitchSpread.Value = cur <= 0.002f ? 0.025f : (cur < 0.030f ? 0.035f : (cur < 0.042f ? 0.050f : 0.0f));
+                        });
                         break;
                     }
                     case "OrderNotificationMode":

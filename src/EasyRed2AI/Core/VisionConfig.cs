@@ -143,6 +143,7 @@ namespace EasyRed2HumanAI
         // 8. Phase 4: Ballistics, Plane Audio De-Throbber & Battlefield Immersion
         public static ConfigEntry<bool> EnablePlaneAudioSmoothing;
         public static ConfigEntry<bool> EnableDynamicSoldierVoicePitch;
+        public static ConfigEntry<float> VoicePitchSpread;
         public static ConfigEntry<bool> EnableThinCoverBulletPenetration;
         public static ConfigEntry<bool> EnableHumanBulletOverPenetration;
         public static ConfigEntry<bool> EnableRealisticVehicleArmorAndTopAttack;

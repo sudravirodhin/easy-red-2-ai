@@ -522,5 +522,188 @@ namespace EasyRed2HumanAI.Logic
 
             return 1;
         }
+
+        // ============================================================================
+        // VOICE INDIVIDUALISM ("FULL VOCAL PERSONA")
+        // Pure deterministic pitch bell-curve, personal timbre/volume, stress/armor
+        // filtering, and coherent per-soldier take selection.
+        // ============================================================================
+        internal enum VoiceTimbreClass : byte
+        {
+            Neutral = 0,
+            Warm = 1,
+            Crisp = 2,
+        }
+
+        internal readonly struct VoicePersonaProfile
+        {
+            public readonly float BasePitch;
+            public readonly VoiceTimbreClass TimbreClass;
+            public readonly float LowPassCutoffHz;
+            public readonly float HighPassCutoffHz;
+            public readonly float BaseVolumeMult;
+            public readonly int PreferredTakeSlot;
+
+            public VoicePersonaProfile(
+                float basePitch,
+                VoiceTimbreClass timbreClass,
+                float lowPassCutoffHz,
+                float highPassCutoffHz,
+                float baseVolumeMult,
+                int preferredTakeSlot)
+            {
+                BasePitch = basePitch;
+                TimbreClass = timbreClass;
+                LowPassCutoffHz = lowPassCutoffHz;
+                HighPassCutoffHz = highPassCutoffHz;
+                BaseVolumeMult = baseVolumeMult;
+                PreferredTakeSlot = preferredTakeSlot;
+            }
+        }
+
+        internal static float ClampVoicePitchSpread(float rawSpread)
+        {
+            return LogicMath.Clamp(rawSpread, 0.0f, 0.07f);
+        }
+
+        internal static VoicePersonaProfile ComputeVoicePersonaProfile(uint identityHash, int bornYear, float rawPitchSpread)
+        {
+            float spread = ClampVoicePitchSpread(rawPitchSpread);
+            float basePitch = 1.0f;
+            if (spread > 0.0005f)
+            {
+                float u1 = (identityHash & 0xFFFFu) / 65535.0f;
+                float u2 = ((identityHash >> 16) & 0xFFFFu) / 65535.0f;
+                float tri = u1 + u2 - 1.0f;
+                float ageBias = (bornYear >= 1895 && bornYear <= 1928)
+                    ? LogicMath.Clamp((bornYear - 1915) / 12.0f, -1.0f, 1.0f) * (spread * 0.14f)
+                    : 0.0f;
+                basePitch = LogicMath.Clamp(1.0f + tri * spread + ageBias, 1.0f - spread, 1.0f + spread);
+            }
+
+            uint tHash = identityHash ^ 0x9E3779B9u;
+            tHash ^= tHash >> 16;
+            tHash *= 0x85ebca6bu;
+            tHash ^= tHash >> 13;
+            tHash *= 0xc2b2ae35u;
+            tHash ^= tHash >> 16;
+
+            uint bucket = tHash % 10u;
+            float timbreUnit = ((tHash >> 8) & 0xFFu) / 255.0f;
+            VoiceTimbreClass timbreClass;
+            float lpfHz;
+            float hpfHz;
+            if (bucket <= 3u)
+            {
+                timbreClass = VoiceTimbreClass.Warm;
+                lpfHz = 5400.0f + timbreUnit * 2800.0f;
+                hpfHz = 10.0f;
+            }
+            else if (bucket <= 6u)
+            {
+                timbreClass = VoiceTimbreClass.Neutral;
+                lpfHz = 22000.0f;
+                hpfHz = 10.0f;
+            }
+            else
+            {
+                timbreClass = VoiceTimbreClass.Crisp;
+                lpfHz = 22000.0f;
+                hpfHz = 165.0f + timbreUnit * 125.0f;
+            }
+
+            float volUnit = ((tHash >> 16) & 0xFFu) / 255.0f;
+            float baseVol = 0.93f + volUnit * 0.14f;
+            int takeSlot = (int)((tHash >> 24) & 0xFFu);
+
+            return new VoicePersonaProfile(basePitch, timbreClass, lpfHz, hpfHz, baseVol, takeSlot);
+        }
+
+        internal static void ComputeEffectiveVoiceCalloutParams(
+            in VoicePersonaProfile persona,
+            float rawPitchSpread,
+            float lineInflectionSigned1,
+            bool isInjured,
+            float suppression,
+            bool inEnclosedArmor,
+            bool isFpsPlayer,
+            bool isStealthCrouch,
+            out float finalPitch,
+            out float lowPassHz,
+            out float highPassHz,
+            out float distortionLevel,
+            out float volumeMult)
+        {
+            float spread = ClampVoicePitchSpread(rawPitchSpread);
+            if (spread <= 0.0005f)
+            {
+                finalPitch = 1.0f;
+            }
+            else
+            {
+                float infl = LogicMath.Clamp(lineInflectionSigned1, -1.0f, 1.0f) * LogicMath.Min(0.005f, spread * 0.16f);
+                float stressLift = (isInjured || suppression >= 60.0f) ? LogicMath.Min(0.008f, spread * 0.23f) : 0.0f;
+                float maxDev = LogicMath.Min(0.075f, spread + 0.005f);
+                finalPitch = LogicMath.Clamp(persona.BasePitch + infl + stressLift, 1.0f - maxDev, 1.0f + maxDev);
+            }
+
+            lowPassHz = persona.LowPassCutoffHz;
+            highPassHz = persona.HighPassCutoffHz;
+            distortionLevel = 0.0f;
+            volumeMult = persona.BaseVolumeMult;
+
+            if (isFpsPlayer && !inEnclosedArmor)
+            {
+                if (lowPassHz < 21000.0f && lowPassHz < 8400.0f)
+                    lowPassHz = 8400.0f;
+                if (highPassHz > 20.0f && highPassHz > 165.0f)
+                    highPassHz = 165.0f;
+                volumeMult = 1.0f;
+            }
+
+            if (inEnclosedArmor)
+            {
+                if (isFpsPlayer)
+                {
+                    lowPassHz = LogicMath.Min(lowPassHz, 4400.0f);
+                    highPassHz = LogicMath.Max(highPassHz, 230.0f);
+                    distortionLevel = LogicMath.Max(distortionLevel, 0.08f);
+                }
+                else
+                {
+                    lowPassHz = LogicMath.Min(lowPassHz, 3400.0f);
+                    highPassHz = LogicMath.Max(highPassHz, 320.0f);
+                    distortionLevel = LogicMath.Max(distortionLevel, 0.13f);
+                }
+            }
+
+            if (isInjured || suppression >= 60.0f)
+            {
+                float stressDist = isInjured ? 0.12f : (suppression >= 85.0f ? 0.11f : 0.08f);
+                if (isFpsPlayer && !inEnclosedArmor)
+                    stressDist = LogicMath.Min(stressDist, 0.07f);
+                distortionLevel = LogicMath.Max(distortionLevel, stressDist);
+                highPassHz = LogicMath.Max(highPassHz, isFpsPlayer ? 175.0f : 210.0f);
+                if (!isFpsPlayer && suppression >= 60.0f)
+                    volumeMult *= 1.05f;
+            }
+
+            if (isStealthCrouch && !isInjured && suppression < 25.0f)
+                volumeMult *= 0.88f;
+
+            volumeMult = LogicMath.Clamp(volumeMult, 0.82f, 1.12f);
+        }
+
+        internal static int SelectConsistentVoiceTakeIndex(int clipCount, int preferredTakeSlot, uint takeSeq)
+        {
+            if (clipCount <= 1)
+                return 0;
+
+            int baseIdx = ((preferredTakeSlot % clipCount) + clipCount) % clipCount;
+            if (clipCount == 2)
+                return baseIdx;
+
+            return (baseIdx + (int)(takeSeq & 1u)) % clipCount;
+        }
     }
 }
