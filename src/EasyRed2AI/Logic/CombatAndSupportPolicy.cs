@@ -661,6 +661,88 @@ namespace EasyRed2HumanAI.Logic
             return 2950;
         }
 
+        public static bool ShouldAllowDefenderTacticalSmoke(
+            bool isDefendingPosition,
+            bool isRetreatingOrFallback,
+            bool isBleedingExposedNoCover,
+            bool isScreeningCasualtyOrMedic,
+            bool isUncounterableCloseArmor,
+            bool isCoveringOpenCrossingToObjective)
+        {
+            if (!isDefendingPosition)
+                return true;
+
+            return isRetreatingOrFallback ||
+                   isBleedingExposedNoCover ||
+                   isScreeningCasualtyOrMedic ||
+                   isUncounterableCloseArmor ||
+                   isCoveringOpenCrossingToObjective;
+        }
+
+        public static bool WouldSmokePointBlindFriendlyPosition(
+            float posX, float posY, float posZ,
+            float fwdX, float fwdZ,
+            bool hasDirectionalCone,
+            float landX, float landY, float landZ,
+            float threatX, float threatZ,
+            float directBlanketRadius,
+            float forwardLaneMaxDist,
+            float forwardLaneHalfWidth,
+            float maxHeightDelta = 6.5f)
+        {
+            if (LogicMath.Abs(landY - posY) > maxHeightDelta)
+                return false;
+
+            float dx = landX - posX;
+            float dz = landZ - posZ;
+            float distSq = dx * dx + dz * dz;
+            if (directBlanketRadius > 0f && distSq <= directBlanketRadius * directBlanketRadius)
+                return true;
+
+            if (forwardLaneMaxDist > 0f && forwardLaneHalfWidth > 0f)
+            {
+                float halfW2 = forwardLaneHalfWidth * forwardLaneHalfWidth;
+                if (hasDirectionalCone)
+                {
+                    float fwdSq = fwdX * fwdX + fwdZ * fwdZ;
+                    if (fwdSq > 0.0001f)
+                    {
+                        float invFwd = 1.0f / LogicMath.Sqrt(fwdSq);
+                        float fnx = fwdX * invFwd;
+                        float fnz = fwdZ * invFwd;
+                        float along = dx * fnx + dz * fnz;
+                        if (along >= 0f && along <= forwardLaneMaxDist)
+                        {
+                            float perpSq = distSq - along * along;
+                            if (perpSq <= halfW2)
+                                return true;
+                        }
+                    }
+                }
+
+                float tDx = threatX - posX;
+                float tDz = threatZ - posZ;
+                float tSq = tDx * tDx + tDz * tDz;
+                if (tSq >= 9.0f)
+                {
+                    float tDist = LogicMath.Sqrt(tSq);
+                    float invT = 1.0f / tDist;
+                    float tnx = tDx * invT;
+                    float tnz = tDz * invT;
+                    float tAlong = dx * tnx + dz * tnz;
+                    float maxCheck = LogicMath.Min(forwardLaneMaxDist, tDist * 0.60f);
+                    if (tAlong >= 0f && tAlong <= maxCheck)
+                    {
+                        float tPerpSq = distSq - tAlong * tAlong;
+                        if (tPerpSq <= halfW2)
+                            return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
         public static bool ComputeCrossingSmokeIntercept(
             float myX, float myY, float myZ,
             float crossingMidX, float crossingMidY, float crossingMidZ,
@@ -700,7 +782,7 @@ namespace EasyRed2HumanAI.Logic
             else
             {
                 float distToThreat = LogicMath.Sqrt(tFlatSq);
-                float minD = isDefensive ? 5.0f : 8.0f;
+                float minD = isDefensive ? 5.0f : (distToThreat >= 22.0f ? 10.0f : 8.0f);
                 float maxD = isDefensive ? LogicMath.Min(maxThrowRange * 0.72f, 14.0f) : maxThrowRange * 0.88f;
                 if (maxD < minD)
                     maxD = minD;

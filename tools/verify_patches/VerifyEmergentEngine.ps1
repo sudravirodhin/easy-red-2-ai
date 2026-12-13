@@ -549,12 +549,27 @@ $partB
                 };
                 var intDec = EmergentEngine.EvaluateAirMission(in cleanFighterIntercept, in pilotW);
 
-                Check("Strike runs CAS past 2.4km air, defends when jumped, heavy bomber bombs, clean fighter intercepts bomber",
+                var midFighterWithBombs = new EmergentEngine.AirMissionInput
+                {
+                    IsBomber = false, HasBombs = true, HasPilotGunAmmo = true,
+                    HasEnemyAir = true, NearestEnemyAirDist = 850f, EnemyAirIsBomber = false,
+                    UnderFireByAir = false,
+                    HasGroundTarget = true, BestGroundTargetScore01 = 0.72f, GroundTargetIsArmorOrCluster = true
+                };
+                var midBombRunDec = EmergentEngine.EvaluateAirMission(in midFighterWithBombs, in pilotW);
+
+                var closeFighterDogfight = midFighterWithBombs;
+                closeFighterDogfight.NearestEnemyAirDist = 450f;
+                var closeDogfightDec = EmergentEngine.EvaluateAirMission(in closeFighterDogfight, in pilotW);
+
+                Check("Strike delivers bombs past >550m air, defends when jumped or <550m, heavy bomber bombs, clean fighter intercepts bomber",
                     casDec.Action == EmergentEngine.AirActionId.AttackGround &&
+                    midBombRunDec.Action == EmergentEngine.AirActionId.AttackGround &&
+                    closeDogfightDec.Action == EmergentEngine.AirActionId.InterceptAir &&
                     jumpDec.Action == EmergentEngine.AirActionId.InterceptAir &&
                     bmbDec.Action != EmergentEngine.AirActionId.InterceptAir &&
                     intDec.Action == EmergentEngine.AirActionId.InterceptAir,
-                    $"cas={casDec.Action} jumped={jumpDec.Action} bmb={bmbDec.Action} clean={intDec.Action}");
+                    $"cas={casDec.Action} midBomb={midBombRunDec.Action} closeDog={closeDogfightDec.Action} jumped={jumpDec.Action} bmb={bmbDec.Action} clean={intDec.Action}");
             }
 
             // 14. Squad Affinity Cohesiveness
@@ -1424,12 +1439,21 @@ $partB
                 var t2AmmoCand = EmergentEngine.EvaluateTier2Squad(in t2AmmoInp, in t2Prof);
                 var t2AmmoHyst = EmergentEngine.ApplyTier2DirectiveHysteresis(
                     EmergentEngine.Tier2SquadDirective.AdvanceBound, 610f, true, in t2AmmoCand, in t2AmmoInp, in t2Prof, 601f, out _);
+                var t2ArmorSevereInp = new EmergentEngine.Tier2SquadInput
+                {
+                    Now = 602f, AliveMembers = 6, AvgSquadHarm = 0.90f, HasActiveThreat = true,
+                    ThreatDist = 40f, ThreatIsArmor = true, SquadHasAT = false, ObjectiveDist = 60f, HasIntactRadio = true
+                };
+                var t2ArmorSevereCand = EmergentEngine.EvaluateTier2Squad(in t2ArmorSevereInp, in t2Prof);
                 Check("27b. Tier 2 BlockedByArmor and OutOfAmmo balk preempt offensive directives in 1 tick",
-                    (t2ArmorHyst.Directive == EmergentEngine.Tier2SquadDirective.LocalFallback || t2ArmorHyst.Directive == EmergentEngine.Tier2SquadDirective.BalkNeedSupport) &&
+                    t2ArmorCand.Directive == EmergentEngine.Tier2SquadDirective.BalkNeedSupport &&
+                    t2ArmorHyst.Directive == EmergentEngine.Tier2SquadDirective.BalkNeedSupport &&
                     t2ArmorHyst.BalkReason == EmergentEngine.Tier2BalkReason.BlockedByArmor &&
+                    t2ArmorSevereCand.Directive == EmergentEngine.Tier2SquadDirective.LocalFallback &&
+                    t2ArmorSevereCand.BalkReason == EmergentEngine.Tier2BalkReason.BlockedByArmor &&
                     t2AmmoHyst.Directive == EmergentEngine.Tier2SquadDirective.BalkNeedSupport &&
                     t2AmmoHyst.BalkReason == EmergentEngine.Tier2BalkReason.OutOfAmmo,
-                    $"armor={t2ArmorHyst.Directive}/{t2ArmorHyst.BalkReason}, ammo={t2AmmoHyst.Directive}/{t2AmmoHyst.BalkReason}");
+                    $"armorLow={t2ArmorHyst.Directive}/{t2ArmorHyst.BalkReason}, armorSev={t2ArmorSevereCand.Directive}/{t2ArmorSevereCand.BalkReason}, ammo={t2AmmoHyst.Directive}/{t2AmmoHyst.BalkReason}");
 
                 // [Group 28] #48 Tier 1 Analysis-Paralysis, Reject-Backoff & CloseAcousticAlert Stress (60s @ 0.30s ticks)
                 Console.WriteLine("[Group 28] #48 Tier 1 Analysis-Paralysis, Reject-Backoff & CloseAcousticAlert Stress");
@@ -1568,6 +1592,67 @@ $partB
                     medDirectInterior == EmergentEngine.DefensiveMedicTier.DirectReviveInPlace &&
                     medCarrying == EmergentEngine.DefensiveMedicTier.DragToCoverThenRevive,
                     $"heavy={medHoldHeavy}, ext={medDragExterior}, smoke={medDirectSmoke}, int={medDirectInterior}, carry={medCarrying}");
+
+                // 30. Defender Smoke Discipline: blocks routine SquadSmokePush / generic pop_smoke on defense while keeping attacker push & defender bleed/armor smoke
+                var t2DefSmokeInp = new EmergentEngine.Tier2SquadInput
+                {
+                    Now = 650f,
+                    AliveMembers = 4,
+                    AvgSquadHarm = 0.72f,
+                    ProjectedLaneHarm = 0.68f,
+                    DecayedRecentDeaths = 1.6f,
+                    EnemyRelief = 0.05f,
+                    ObjectiveDist = 20f,
+                    ObjectiveUrgency = 0.55f,
+                    HasActiveThreat = true,
+                    ThreatDist = 55f,
+                    SquadHasAT = true,
+                    SquadHasSmoke = true,
+                    HasIntactRadio = true,
+                    IsDefendingObjective = true
+                };
+                var t2AtkSmokeInp = t2DefSmokeInp;
+                t2AtkSmokeInp.IsDefendingObjective = false;
+                var t2DefSmokeCand = EmergentEngine.EvaluateTier2Squad(in t2DefSmokeInp, in t2Prof);
+                var t2AtkSmokeCand = EmergentEngine.EvaluateTier2Squad(in t2AtkSmokeInp, in t2Prof);
+
+                var t1DefHoldSmokeInp = new EmergentEngine.EmergentInput
+                {
+                    Now = 651f,
+                    IsHomeGroundDefender = true,
+                    InsideObjectiveZone = true,
+                    HasObjectiveTask = true,
+                    ObjectiveDist = 12f,
+                    InCover = false,
+                    CoverAvailable = false,
+                    HasSmokeGrenade = true,
+                    RawHarmNow = 0.48f,
+                    SmoothedHarmNow = 0.48f,
+                    ProjectedHarm = 0.48f,
+                    HasLastKnownThreat = true,
+                    LastKnownThreatDist = 42f
+                };
+                var decDefHoldSmoke = EmergentEngine.EvaluateDeliberative(in t1DefHoldSmokeInp, in w25, default, 651f);
+                var t1DefBleedInp = t1DefHoldSmokeInp;
+                t1DefBleedInp.IsBleeding = true;
+                t1DefBleedInp.HasBandage = true;
+                var decDefBleed = EmergentEngine.EvaluateDeliberative(in t1DefBleedInp, in w25, default, 652f);
+                var t1DefArmorInp = t1DefHoldSmokeInp;
+                t1DefArmorInp.UncounterableArmorClose = true;
+                t1DefArmorInp.HasVisibleEnemy = true;
+                t1DefArmorInp.VisibleEnemyDist = 30f;
+                var decDefArmor = EmergentEngine.EvaluateDeliberative(in t1DefArmorInp, in w25, default, 653f);
+
+                Check("30. Defender smoke discipline blocks routine defender smoke while preserving attacker smoke, bleeding cover, and close-armor blinders",
+                    t2DefSmokeCand.Directive != EmergentEngine.Tier2SquadDirective.SquadSmokePush &&
+                    !t2DefSmokeCand.RequestSmoke &&
+                    t2AtkSmokeCand.Directive == EmergentEngine.Tier2SquadDirective.SquadSmokePush &&
+                    t2AtkSmokeCand.RequestSmoke &&
+                    decDefHoldSmoke.Step0 != EmergentEngine.EmergentActionId.PopSmoke &&
+                    decDefBleed.Step0 == EmergentEngine.EmergentActionId.PopSmoke &&
+                    decDefBleed.Step1 == EmergentEngine.EmergentActionId.SelfBandage &&
+                    (decDefArmor.Step0 == EmergentEngine.EmergentActionId.PopSmoke || decDefArmor.Step0 == EmergentEngine.EmergentActionId.FallbackRegroup),
+                    $"t2Def={t2DefSmokeCand.Directive}(req={t2DefSmokeCand.RequestSmoke}), t2Atk={t2AtkSmokeCand.Directive}, t1Def={decDefHoldSmoke.Step0}({decDefHoldSmoke.Reason}), bleed={decDefBleed.Step0}->{decDefBleed.Step1}, armor={decDefArmor.Step0}({decDefArmor.Reason})");
             }
             finally
             {

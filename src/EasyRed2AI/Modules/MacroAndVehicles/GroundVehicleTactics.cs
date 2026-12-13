@@ -647,14 +647,27 @@ namespace EasyRed2HumanAI
             return bestFootEnemy != null;
         }
 
+        internal static bool AllowEmergencyAtSwapBypass;
+
         internal static bool TryEquipOrHoldStowedAtWeaponAgainstVehicle(Soldier soldier, Vehicle targetVeh, float dist)
         {
-            if (soldier == null || targetVeh == null || soldier.IsOnVehicle() || dist > 95f)
+            if (soldier == null || targetVeh == null || soldier.IsOnVehicle() || dist > 125f)
                 return false;
 
             GenericGun g0 = soldier.GetHeldGun(0);
             if (g0 != null && g0.IsAtWeapon() && (g0.GetCurrentAmmoCount() > 0 || !soldier.IsOutOfAmmosFor(g0)))
                 return true;
+
+            AiCore.SoldierFastHandles sh = AiCore.GetOrCreateSoldierHandles(soldier);
+            float now = AiCore.FastTime;
+            if (sh != null && VehicleAndTurretPolicy.ShouldHoldPendingWeaponSwitch(now, sh.Combat.PendingWeaponSwitchUntil, false, sh.Combat.PendingSwitchToAt))
+                return true;
+
+            if (sh != null && now < sh.Combat.AtWeaponSwapCooldownUntil &&
+                g0 != null && (g0.GetCurrentAmmoCount() > 0 || !soldier.IsOutOfAmmosFor(g0)))
+            {
+                return false;
+            }
 
             for (int slot = 1; slot <= 2; slot++)
             {
@@ -662,7 +675,7 @@ namespace EasyRed2HumanAI
                 if (g == null || !g.IsAtWeapon() || (g.GetCurrentAmmoCount() <= 0 && soldier.IsOutOfAmmosFor(g)))
                     continue;
 
-                float engageWindow = Mathf.Max(55f, g.DamageRange() + 18f);
+                float engageWindow = Mathf.Max(65f, g.DamageRange() + 20f);
                 if (dist > engageWindow)
                     continue;
 
@@ -674,6 +687,16 @@ namespace EasyRed2HumanAI
                 {
                     soldier.SetGunTriggerPressed(false);
                     soldier.SwitchTo(slot);
+                    if (sh != null)
+                    {
+                        sh.Combat.PendingWeaponSwitchUntil = now + 1.85f;
+                        sh.Combat.PendingWeaponSwitchSlot = slot;
+                        sh.Combat.PendingSwitchToAt = true;
+                        sh.Combat.AtCommitUntil = now + 5.5f;
+                        sh.Combat.AtCommitTargetPtr = targetVeh.Pointer;
+                        sh.Combat.AtWeaponSwapCooldownUntil = now + 3.8f;
+                        sh.Combat.VehicleAim = default;
+                    }
                 }
                 return true;
             }
@@ -765,10 +788,16 @@ namespace EasyRed2HumanAI
                     }
 
                     float closeInfDist = 999f;
+                    float now = AiCore.FastTime;
                     AiCore.SoldierFastHandles sh = AiCore.GetOrCreateSoldierHandles(soldier);
+                    if (sh != null && g0IsAt && !g0HasAmmo)
+                    {
+                        sh.Combat.AtCommitUntil = 0f;
+                        sh.Combat.AtCommitTargetPtr = IntPtr.Zero;
+                        sh.Combat.AtWeaponSwapCooldownUntil = 0f;
+                    }
                     if (sh != null && sh.Tr != null)
                     {
-                        float now = Time.time;
                         Vector3 myPos = sh.Tr.position;
                         if (sh.Vision.LastKnownTarget.WasInfantry &&
                             sh.Vision.LastKnownTarget.LastSeenTime > 0f &&
@@ -788,6 +817,86 @@ namespace EasyRed2HumanAI
                         }
                     }
 
+                    // 1. Async SwitchToCR lock: never re-invoke SwitchTo while an in-flight swap is still completing
+                    if (sh != null && sh.Combat.PendingWeaponSwitchUntil > 0f)
+                    {
+                        if (VehicleAndTurretPolicy.ShouldHoldPendingWeaponSwitch(
+                                now,
+                                sh.Combat.PendingWeaponSwitchUntil,
+                                g0IsAt,
+                                sh.Combat.PendingSwitchToAt))
+                        {
+                            if (hasTarget)
+                            {
+                                float pendRange = sh.Combat.PendingSwitchToAt
+                                    ? Mathf.Max(55.0f, stowedAtRange)
+                                    : Mathf.Max(30.0f, stowedNonAtRange);
+                                __instance.enemyIsInRange = dist <= pendRange;
+                            }
+                            return false;
+                        }
+
+                        sh.Combat.PendingWeaponSwitchUntil = 0f;
+                        if (sh.Combat.PendingSwitchToAt && g0IsAt)
+                            sh.Combat.VehicleAim = default;
+                    }
+
+                    // 2. Active AT commit window: keep launcher out against committed armor unless an enemy < 18m rushes us
+                    if (sh != null && sh.Combat.AtCommitUntil > now && sh.Combat.AtCommitTargetPtr != IntPtr.Zero)
+                    {
+                        bool commitArmorValid = false;
+                        Vehicle commitVeh = null;
+                        float commitDist = 999f;
+                        if (AiCore.TryResolveSpottableByPtr(sh.Combat.AtCommitTargetPtr, out _, out AiCore.VehicleFastHandles commitVehH, out _) &&
+                            commitVehH != null &&
+                            AiCore.IsUnityAlive(commitVehH.Ref) &&
+                            commitVehH.Ref.CanFight() &&
+                            !commitVehH.Ref.IsStatic())
+                        {
+                            commitVeh = commitVehH.Ref;
+                            Vector3 myPos = sh.Tr != null ? sh.Tr.position : soldier.transform.position;
+                            Vector3 vehPos = AiCore.GetCachedVehiclePosition(commitVehH, AiCore.FastFrameCount);
+                            commitDist = Vector3.Distance(myPos, vehPos);
+                            commitArmorValid = commitDist <= 125.0f;
+                        }
+
+                        if (VehicleAndTurretPolicy.ShouldHoldAtCommitWindow(
+                                now,
+                                sh.Combat.AtCommitUntil,
+                                g0IsAt && g0HasAmmo,
+                                commitArmorValid,
+                                closeInfDist <= 18.0f,
+                                closeInfDist))
+                        {
+                            if ((!hasTarget || !targetIsArmoredVeh) && commitVeh != null)
+                            {
+                                Spottable commitSpot = commitVeh.TryCast<Spottable>();
+                                if (commitSpot != null)
+                                {
+                                    __instance.visibleTarget = commitSpot;
+                                    soldier.CurrentVisibleTarget = commitSpot;
+                                    __instance.distFromTarget = commitDist;
+                                }
+                            }
+                            soldier.RefillAmmoForWearedWeapon(0, false, null, true, 0);
+                            bool inRange = commitDist <= g0Range;
+                            __instance.enemyIsInRange = inRange;
+                            if (inRange && !soldier.IsStealth)
+                            {
+                                __instance.allowFireAtEnemy = true;
+                                if (!soldier.HasMovementsSlowed())
+                                    __instance.moveLookingTarget = true;
+                            }
+                            return false;
+                        }
+
+                        if (!commitArmorValid || !(g0IsAt && g0HasAmmo))
+                        {
+                            sh.Combat.AtCommitUntil = 0f;
+                            sh.Combat.AtCommitTargetPtr = IntPtr.Zero;
+                        }
+                    }
+
                     AtWeaponSelectionDecision decision = VehicleAndTurretPolicy.DecideAtWeaponSelection(
                         hasTarget,
                         targetIsArmoredVeh,
@@ -800,7 +909,8 @@ namespace EasyRed2HumanAI
                         stowedNonAtSlot,
                         stowedNonAtRange,
                         hasCloseInfantryThreat: closeInfDist <= 18.0f,
-                        closeInfantryDist: closeInfDist);
+                        closeInfantryDist: closeInfDist,
+                        swapCooldownActive: sh != null && now < sh.Combat.AtWeaponSwapCooldownUntil);
 
                     if (decision.Action == AtWeaponSwitchAction.FallthroughToVanilla)
                         return true;
@@ -811,7 +921,35 @@ namespace EasyRed2HumanAI
                         if (canSwitch)
                         {
                             soldier.SetGunTriggerPressed(false);
-                            soldier.SwitchTo(decision.TargetSlot);
+                            bool emergencySwap = !g0HasAmmo || (g0IsAt && closeInfDist <= 18.0f);
+                            AllowEmergencyAtSwapBypass = emergencySwap;
+                            try
+                            {
+                                soldier.SwitchTo(decision.TargetSlot);
+                            }
+                            finally
+                            {
+                                AllowEmergencyAtSwapBypass = false;
+                            }
+                            if (sh != null)
+                            {
+                                bool switchingToAt = stowedAtSlot >= 1 && decision.TargetSlot == stowedAtSlot;
+                                sh.Combat.PendingWeaponSwitchUntil = now + 1.85f;
+                                sh.Combat.PendingWeaponSwitchSlot = decision.TargetSlot;
+                                sh.Combat.PendingSwitchToAt = switchingToAt;
+                                sh.Combat.AtWeaponSwapCooldownUntil = now + 3.8f;
+                                sh.Combat.VehicleAim = default;
+                                if (switchingToAt && hasTarget && targetIsArmoredVeh)
+                                {
+                                    sh.Combat.AtCommitUntil = now + 5.5f;
+                                    sh.Combat.AtCommitTargetPtr = vt.Pointer;
+                                }
+                                else
+                                {
+                                    sh.Combat.AtCommitUntil = 0f;
+                                    sh.Combat.AtCommitTargetPtr = IntPtr.Zero;
+                                }
+                            }
                         }
                         else if (hasTarget)
                         {
@@ -833,6 +971,11 @@ namespace EasyRed2HumanAI
                     }
 
                     // HoldSlot0AndFinalize: mirror vanilla tail so Slot 0 refills & enemyIsInRange (+0xAE) is set
+                    if (sh != null && g0IsAt && g0HasAmmo && hasTarget && targetIsArmoredVeh)
+                    {
+                        sh.Combat.AtCommitUntil = AiCore.Max(sh.Combat.AtCommitUntil, now + 4.5f);
+                        sh.Combat.AtCommitTargetPtr = vt.Pointer;
+                    }
                     if (decision.ShouldRefillSlot0)
                     {
                         soldier.RefillAmmoForWearedWeapon(0, false, null, true, 0);
@@ -937,10 +1080,29 @@ namespace EasyRed2HumanAI
             if (ai == null || soldier == null || targetVeh == null || targetVeh.transform == null)
                 return false;
 
-            // If already holding a ranged AT rocket launcher (Bazooka/Panzerschreck/Panzerfaust/PIAT) in Slot 0,
-            // crouch in place or fire from cover rather than running closer!
+            // If carrying or drawing a ranged AT launcher (Bazooka/Panzerschreck/Panzerfaust/PIAT) with ammo,
+            // crouch/hold cover rather than flanking like a satchel or AT-grenade runner!
             GenericGun g0 = soldier.GetHeldGun(0);
-            if (g0 != null && g0.IsAtWeapon() && dist <= Mathf.Max(35f, g0.DamageRange()))
+            float rangedAtRange = (g0 != null && g0.IsAtWeapon() && (g0.GetCurrentAmmoCount() > 0 || !soldier.IsOutOfAmmosFor(g0)))
+                ? g0.DamageRange()
+                : 0f;
+            if (rangedAtRange <= 0f)
+            {
+                for (int slot = 1; slot <= 2; slot++)
+                {
+                    GenericGun stowed = soldier.GetHeldGun(slot);
+                    if (stowed != null && stowed.IsAtWeapon() && (stowed.GetCurrentAmmoCount() > 0 || !soldier.IsOutOfAmmosFor(stowed)))
+                    {
+                        rangedAtRange = stowed.DamageRange();
+                        break;
+                    }
+                }
+            }
+            AiCore.SoldierFastHandles atSh = AiCore.GetOrCreateSoldierHandles(soldier);
+            bool activeAtCommitOrSwitch = atSh != null &&
+                ((now < atSh.Combat.PendingWeaponSwitchUntil && atSh.Combat.PendingSwitchToAt) ||
+                 (now < atSh.Combat.AtCommitUntil && atSh.Combat.AtCommitTargetPtr == targetVeh.Pointer));
+            if ((rangedAtRange > 0f && dist <= Mathf.Max(45f, rangedAtRange)) || activeAtCommitOrSwitch)
             {
                 if (!ai.IsMoving())
                     SetBotPose(ai, soldier, SoldierPose.Crouch);
@@ -1203,7 +1365,7 @@ namespace EasyRed2HumanAI
                         __instance == null ||
                         __instance.Pointer == IntPtr.Zero ||
                         __instance.vehicleDisabled ||
-                        __instance.life <= 0)
+                        AiCore.GetVehicleRemainingHullLife(__instance) <= 0)
                     {
                         return;
                     }
@@ -2122,8 +2284,6 @@ namespace EasyRed2HumanAI
             {
                 if (now >= vh.HullAdvanceCooldownUntil && hullYawErrorDeg > Logic.ArmorFacingAndBailoutPolicy.ExposedFlankPauseAngleDegrees)
                     vh.HullAdvanceCooldownUntil = now + Logic.ArmorFacingAndBailoutPolicy.DefaultAdvanceResumeCooldownSeconds;
-                if (aiVeh.resumeDriveTime < now + 0.35f)
-                    aiVeh.resumeDriveTime = now + 0.35f;
             }
 
             bool isStoppedOrEngaging = (vehPath == null || vehPath.NodesCount <= 0) ||
@@ -2813,7 +2973,17 @@ namespace EasyRed2HumanAI
             if (!AiCore.IsUnityAlive(veh))
                 return;
 
-            if (!AiCore.IsLocallyOwnedVehicle(veh) || !veh.IsTransportVehicle() || veh.IsAirVehicle() || AiCore.IsAnyHumanPlayerDriving(veh))
+            if (!AiCore.IsLocallyOwnedVehicle(veh) ||
+                !veh.IsTransportVehicle() ||
+                veh.IsAirVehicle() ||
+                AiCore.IsAnyHumanPlayerDriving(veh) ||
+                AiCore.IsAnyHumanPlayerInsideVehicle(veh))
+                return;
+
+            Squad sqCheck = veh.GetSquadInside();
+            if (!ReferenceEquals(sqCheck, null) &&
+                sqCheck.Pointer != IntPtr.Zero &&
+                (AiCore.HasAnyHumanPlayerInSquad(sqCheck) || AiCore.IsSquadOwnedOrOccupiedByRemoteHuman(sqCheck)))
                 return;
 
             AiCore.VehicleFastHandles vh = AiCore.GetOrCreateVehicleHandles(veh);
@@ -2823,7 +2993,8 @@ namespace EasyRed2HumanAI
 
             vehTr.GetPositionAndRotation(out Vector3 vehPos, out Quaternion vehRot);
             Vector3 vehFwd = AiCore.QuaternionForward(in vehRot);
-            bool hullDoomed = veh.IsDisabled() || veh.life <= 0 || veh.GetDamage() >= 90;
+            bool hullDoomed = AiCore.IsVehicleHullDoomed(veh, vh != null ? vh.Movable : null);
+            int vehDmgTaken = AiCore.GetVehicleHullDamageTaken(veh);
             bool shoreUsable = IsTransportShoreUsableForDismount(veh, vehPos);
             if (VehicleAndTurretPolicy.ShouldHoldAmphibiousDismountInWater(false, false, !shoreUsable, hullDoomed))
                 return;
@@ -2873,7 +3044,7 @@ namespace EasyRed2HumanAI
                     directArmorDist = AiCore.VecDist(in visTankPos, in vehPos);
                     closeEnemyTank = directArmorDist <= 140.0f;
                 }
-                else if (veh.GetDamage() > 0)
+                else if (vehDmgTaken > 0)
                 {
                     closeEnemyTank = true;
                     directArmorDist = 40.0f;
@@ -2925,13 +3096,16 @@ namespace EasyRed2HumanAI
                 hasRadioOrLocalComms: hasRadioLink || bestArmorAheadDist <= 60.0f,
                 hasKnownArmorAhead: hasArmorAhead,
                 armorDistMeters: bestArmorAheadDist,
-                directDamage: veh.GetDamage());
+                directDamage: vehDmgTaken);
 
+            bool aiSuppressed = hasAiVeh && aiVeh.SomeoneIsSuppressed();
+            bool combatHit = hasAiVeh && aiVeh.hasEnemy && vehDmgTaken > 0;
+            bool nearInfantryThreat = false;
             bool shouldDismount = forcedBySuppression ||
                                   closeEnemyTank ||
                                   earlyArmorUnload ||
-                                  (hasAiVeh && aiVeh.SomeoneIsSuppressed()) ||
-                                  (hasAiVeh && aiVeh.hasEnemy && veh.GetDamage() > 0);
+                                  aiSuppressed ||
+                                  combatHit;
 
             if (!shouldDismount && !string.IsNullOrEmpty(faction))
             {
@@ -2951,6 +3125,7 @@ namespace EasyRed2HumanAI
 
                     if (AiCore.VecDistSq(in sqSnap.RefPos, in vehPos) <= threatRadiusSq)
                     {
+                        nearInfantryThreat = true;
                         shouldDismount = true;
                         break;
                     }
@@ -3009,7 +3184,9 @@ namespace EasyRed2HumanAI
                 SmartApcDismountsCount++;
                 if (VisionConfig.DebugLogging.Value)
                 {
-                    AiCore.LogDebug("ApcDismount", $"Transport vehicle dismounted infantry passengers under combat threat.");
+                    AiCore.LogDebug(
+                        "ApcDismount",
+                        $"Transport '{veh.name}' dismounted infantry (dmg={vehDmgTaken}, forced={forcedBySuppression}, tank={closeEnemyTank}, early={earlyArmorUnload}, suppr={aiSuppressed}, hit={combatHit}, nearInf={nearInfantryThreat}).");
                 }
             }
         }

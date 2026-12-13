@@ -2289,7 +2289,11 @@ namespace EasyRed2HumanAI
                 case EmergentEngine.EmergentActionId.PopSmoke:
                     if (intents.TryClaimExclusive(EmergentEngine.IntentKind.ExclusiveSmokeLane, sqId != 0L ? sqId : PtrToKey(h.Ptr), PtrToKey(h.Ptr), myPos, 8.0f, now))
                     {
-                        VeteranAndTacticsPatches.EmergentRunSmoke(ai, soldier, sq, h.Ptr, h, ref board, ref plan, suppression, dist, myPos, now);
+                        bool isEmergencySmoke = dec.Step1 == EmergentEngine.EmergentActionId.SelfBandage ||
+                                                dec.Step1 == EmergentEngine.EmergentActionId.MedicHeal ||
+                                                (!soldier.IsOnCover() && soldier.isBleeding) ||
+                                                (injuredTargetKey != 0L && !ReferenceEquals(injuredTargetSoldier, null) && AiCore.VecDistSq(in myPos, in injuredTargetPos) <= 24f * 24f);
+                        VeteranAndTacticsPatches.EmergentRunSmoke(ai, soldier, sq, h.Ptr, h, ref board, ref plan, suppression, dist, myPos, now, isEmergencySmoke);
                     }
                     else
                     {
@@ -2767,7 +2771,8 @@ namespace EasyRed2HumanAI
             bool isHeavy = armorMm >= 35f || (vh != null && vh.IsTank);
             bool isLight = !isHeavy && veh.IsWheeledVehicleOrTank();
 
-            bool hullDoomed = veh.IsDisabled() || veh.GetDamage() >= 90 || !veh.CanFight();
+            float hullDmg01 = AiCore.GetVehicleHullDamage01(veh);
+            bool hullDoomed = AiCore.IsVehicleHullDoomed(veh, vh != null ? vh.Movable : null) || !veh.CanFight();
             Turret mainTurret = veh.MainTurretSeat != null ? veh.MainTurretSeat.connectedTurret : veh.GetMainTurret(false);
             bool hasWeaponSystem = mainTurret != null && mainTurret.WeaponsCount() > 0;
             bool vehAmmoEmpty = !veh.CanFight() || (hasWeaponSystem && !VeteranAndTacticsPatches.HasAnyEmplacementTurretAmmo(veh, mainTurret));
@@ -2788,8 +2793,8 @@ namespace EasyRed2HumanAI
                 EmergentEngine.EmergentTier.Individual,
                 now, out _, out _, out _);
 
-            float rawHarm = hullDoomed ? 0.98f : Mathf.Clamp01(veh.GetDamage() / 100f * (isHeavy ? 0.6f : 1.0f));
-            bool needRepair = !hullDoomed && (veh.GetDamage() >= 35);
+            float rawHarm = hullDoomed ? 0.98f : Mathf.Clamp01(hullDmg01 * (isHeavy ? 0.6f : 1.0f));
+            bool needRepair = !hullDoomed && (hullDmg01 >= 0.35f);
             float vdt = (vh != null && vh.Emergent.LastSampleTime > 0f) ? Mathf.Max(0.01f, now - vh.Emergent.LastSampleTime) : 0.25f;
             if (vh != null) vh.Emergent.LastSampleTime = now;
 
@@ -2914,7 +2919,7 @@ namespace EasyRed2HumanAI
                 HasGroundTarget = hasGroundTarget,
                 GroundTargetIsArmorOrCluster = groundIsArmorOrCluster,
                 FriendlyGroundUnderThreat = friendlyUnderThreat,
-                Damage01 = Mathf.Clamp01(plane.veh.GetDamage() / 100f),
+                Damage01 = AiCore.GetVehicleHullDamage01(plane.veh),
                 NearestEnemyAirDist = nearestEnemyAirDist,
                 BestGroundTargetScore01 = Mathf.Clamp01(groundScore01),
                 AltitudeAgl = plane.transform != null ? plane.transform.position.y : 200f
@@ -3134,6 +3139,7 @@ namespace EasyRed2HumanAI
                     FlankCoverAvailable = board.FlankLeftCover != null || board.FlankRightCover != null,
                     HasIntactRadio = board.IsConnectedToRadioNet,
                     IsVehicleCrew = sqSnap.IsVehicleCrew,
+                    IsDefendingObjective = board.IsDefendingObjective,
                     LeaderIsSpearhead = pers == VeteranAndTacticsPatches.SoldierPersonality.Leader_Spearhead,
                     IsGyokusaiOrFinalStand = VeteranAndTacticsPatches.IsTrueCoordinatedGyokusaiOrBanzaiCondition(in prof, sq, in board),
                     SectorDesperationBias = sIdx == 0 ? _side0Desperation : _side1Desperation
@@ -3188,7 +3194,9 @@ namespace EasyRed2HumanAI
                     catch { }
                 }
 
-                if (t2Dec.Directive == EmergentEngine.Tier2SquadDirective.BalkNeedSupport)
+                if (t2Dec.Directive == EmergentEngine.Tier2SquadDirective.BalkNeedSupport ||
+                    (t2Dec.Directive == EmergentEngine.Tier2SquadDirective.LocalFallback &&
+                     t2Dec.BalkReason == EmergentEngine.Tier2BalkReason.BlockedByArmor))
                 {
                     if (!hb.BalkActive)
                     {
@@ -4333,8 +4341,8 @@ namespace EasyRed2HumanAI
             }
         }
 
-        internal static void EmergentRunSmoke(SoldierAI ai, Soldier s, Squad sq, IntPtr ptr, AiCore.SoldierFastHandles h, ref SquadBlackboard b, ref BotGoapPlan p, float supp, float dist, Vector3 pos, float now)
-            => ExecuteGoapThrowSmokeScreen(ai, s, sq, ptr, h, ref b, ref p, supp, dist, pos, now);
+        internal static void EmergentRunSmoke(SoldierAI ai, Soldier s, Squad sq, IntPtr ptr, AiCore.SoldierFastHandles h, ref SquadBlackboard b, ref BotGoapPlan p, float supp, float dist, Vector3 pos, float now, bool isEmergencyScreen = false)
+            => ExecuteGoapThrowSmokeScreen(ai, s, sq, ptr, h, ref b, ref p, supp, dist, pos, now, isEmergencyScreen);
 
         internal static void EmergentRunSuppress(SoldierAI ai, Soldier s, Squad sq, IntPtr ptr, AiCore.SoldierFastHandles h, ref SquadBlackboard b, ref BotGoapPlan p, float dist, Vector3 pos, float now)
             => ExecuteGoapHoldOverwatchOrSuppress(ai, s, sq, ptr, h, ref b, ref p, dist, pos, now);

@@ -18,8 +18,6 @@ namespace EasyRed2HumanAI
     {
         private static string _toastMessage = "";
         private static float _toastExpireTime;
-        private static string _radioDispatchMessage = "";
-        private static float _radioDispatchExpireTime;
         private static bool _showConfigMenu;
         private static bool _showMapPicker;
         private static bool _showDogTagArchive;
@@ -35,6 +33,9 @@ namespace EasyRed2HumanAI
         private static HotkeyRebindTarget _rebindingTarget = HotkeyRebindTarget.None;
         private static int _isBenchOrHeadlessState = -1;
         private static int _lastModOverlayClosedFrame = -1;
+        private static int _lastModOverlayOpenedFrame = -1000;
+        private static int _lastModOverlayDrawnFrame = -1000;
+        private static bool _wasInBattleForOverlays;
         private static bool _revealMapPickerSpoilers;
         private static int _activeConfigTab;
         private static Texture2D _cachedWhiteTex;
@@ -72,8 +73,56 @@ namespace EasyRed2HumanAI
             }
         }
 
-        public static bool IsAnyModOverlayOpen =>
-            _showConfigMenu || _showMapPicker || _showDogTagArchive || _showFieldGuideModal || Time.frameCount == _lastModOverlayClosedFrame;
+        public static bool IsAnyModOverlayOpen
+        {
+            get
+            {
+                bool anyFlag = _showConfigMenu || _showMapPicker || _showDogTagArchive || _showFieldGuideModal;
+                if (anyFlag)
+                {
+                    if (DeathScreenAndHotkeyPolicy.ShouldKeepModOverlayLockActive(
+                            true,
+                            Time.frameCount,
+                            _lastModOverlayOpenedFrame,
+                            _lastModOverlayDrawnFrame))
+                    {
+                        return true;
+                    }
+
+                    _rebindingTarget = HotkeyRebindTarget.None;
+                    _showConfigMenu = false;
+                    _showMapPicker = false;
+                    _showDogTagArchive = false;
+                    _showFieldGuideModal = false;
+                    return false;
+                }
+                return Time.frameCount == _lastModOverlayClosedFrame;
+            }
+        }
+
+        internal static void MarkModOverlayOpened()
+        {
+            _lastModOverlayOpenedFrame = Time.frameCount;
+            EnsureOverlayCursorUnlocked();
+        }
+
+        internal static void CloseAllModOverlaysForSpawnOrSceneTransition(bool persistFieldGuideDismissal = false)
+        {
+            if (!(_showConfigMenu || _showMapPicker || _showDogTagArchive || _showFieldGuideModal))
+                return;
+
+            _rebindingTarget = HotkeyRebindTarget.None;
+            _showConfigMenu = false;
+            _showMapPicker = false;
+            _showDogTagArchive = false;
+            if (_showFieldGuideModal)
+            {
+                if (persistFieldGuideDismissal)
+                    DismissFieldGuideModal();
+                else
+                    _showFieldGuideModal = false;
+            }
+        }
 
         private static bool IsBenchOrHeadlessMode()
         {
@@ -129,6 +178,9 @@ namespace EasyRed2HumanAI
             if (MainMenu.instance == null || !AiCore.IsUnityAlive(MainMenu.instance))
                 return;
 
+            if (!AiCore.IsUnityAlive(_uiHostInstance))
+                return;
+
             _startupFieldGuideEvaluated = true;
             if (!VisionConfig.EnableMod.Value ||
                 VisionConfig.ShowStartupFieldGuide == null ||
@@ -139,7 +191,7 @@ namespace EasyRed2HumanAI
             }
 
             _showFieldGuideModal = true;
-            EnsureOverlayCursorUnlocked();
+            MarkModOverlayOpened();
         }
 
         private static void DismissFieldGuideModal(bool openConfigAfter = false)
@@ -168,7 +220,7 @@ namespace EasyRed2HumanAI
                 _showMapPicker = false;
                 _showDogTagArchive = false;
                 _showConfigMenu = true;
-                EnsureOverlayCursorUnlocked();
+                MarkModOverlayOpened();
             }
             else
             {
@@ -217,14 +269,6 @@ namespace EasyRed2HumanAI
             _toastMessage = msg;
             _toastExpireTime = Time.unscaledTime + duration;
             AiCore.EnqueueAsyncLog(false, msg);
-        }
-
-        public static void ShowRadioDispatch(string msg, float duration = 5.5f)
-        {
-            if (string.IsNullOrEmpty(msg))
-                return;
-            _radioDispatchMessage = msg;
-            _radioDispatchExpireTime = Time.unscaledTime + duration;
         }
 
         // =====================================================================
@@ -580,7 +624,7 @@ namespace EasyRed2HumanAI
                         _showDogTagArchive = false;
                         BattleManager_OnGUI_Patch.EnsureMapPickerCatalog();
                         BattleManager_OnGUI_Patch.TryAutoSelectActiveMissionInPicker();
-                        EnsureOverlayCursorUnlocked();
+                        MarkModOverlayOpened();
                     }
                     else
                     {
@@ -600,7 +644,7 @@ namespace EasyRed2HumanAI
                 {
                     _showConfigMenu = false;
                     _showMapPicker = false;
-                    EnsureOverlayCursorUnlocked();
+                    MarkModOverlayOpened();
                 }
                 else
                 {
@@ -624,7 +668,7 @@ namespace EasyRed2HumanAI
                         _showMapPicker = false;
                         _showDogTagArchive = false;
                         _showFieldGuideModal = true;
-                        EnsureOverlayCursorUnlocked();
+                        MarkModOverlayOpened();
                     }
                 }
                 else if (_showFieldGuideModal)
@@ -638,7 +682,7 @@ namespace EasyRed2HumanAI
                     {
                         _showMapPicker = false;
                         _showDogTagArchive = false;
-                        EnsureOverlayCursorUnlocked();
+                        MarkModOverlayOpened();
                     }
                     else
                     {
@@ -662,6 +706,7 @@ namespace EasyRed2HumanAI
             {
                 VisionConfig.EnableMod.Value = !VisionConfig.EnableMod.Value;
                 HitchProfiler.NotifyModToggled();
+                BehaviorTelemetry.NotifyModToggled();
                 Plugin.Instance.Config.Save();
                 if (inBattle)
                     VeteranAndTacticsPatches.RefreshBottomLeftSquadRosterVisuals();
@@ -679,6 +724,7 @@ namespace EasyRed2HumanAI
                 ModCompat.RefreshActiveMask();
                 HitchProfiler.RefreshConfigState();
                 BotActionTrace.RefreshConfigState();
+                BehaviorTelemetry.RefreshConfigState();
                 if (inBattle)
                 {
                     VeteranAndTacticsPatches.SyncPtfoRoomPropertyIfMaster();
@@ -768,6 +814,10 @@ namespace EasyRed2HumanAI
             if (frame == _lastHotkeyPollFrame)
                 return;
             _lastHotkeyPollFrame = frame;
+
+            if (!_wasInBattleForOverlays && inBattle)
+                CloseAllModOverlaysForSpawnOrSceneTransition(persistFieldGuideDismissal: false);
+            _wasInBattleForOverlays = inBattle;
 
             if (!inBattle && _showMapPicker)
             {
@@ -871,6 +921,7 @@ namespace EasyRed2HumanAI
                     AiCore.UpdateNightVisionSnapshotIfDue();
                     AiCore.WarmWorldSnapshotIfDue();
                     EmergentRuntimeBridge.TickPeriodicTelemetry(AiCore.FastTime);
+                    BehaviorTelemetry.TickPeriodicPulse(AiCore.FastTime);
                     if (AiCore.FastTimeScale > 0.01f)
                     {
                         AiCore.RefreshActiveLandMinesIfDue();
@@ -945,7 +996,7 @@ namespace EasyRed2HumanAI
             float scale = autoScale * userMult;
 
             float maxScaleW = sw / 1060f;
-            float maxScaleH = sh / 704f;
+            float maxScaleH = sh / 756f;
             float maxAllowed = Mathf.Max(0.75f, Mathf.Min(maxScaleW, maxScaleH));
             if (scale > maxAllowed)
                 scale = maxAllowed;
@@ -986,8 +1037,7 @@ namespace EasyRed2HumanAI
                         return;
 
                     bool hasToast = AiCore.FastUnscaledTime < _toastExpireTime && !string.IsNullOrEmpty(_toastMessage);
-                    bool hasDispatch = AiCore.FastUnscaledTime < _radioDispatchExpireTime && !string.IsNullOrEmpty(_radioDispatchMessage);
-                    if (!menuOpen && !hasToast && !hasDispatch)
+                    if (!menuOpen && !hasToast)
                         return;
 
                     oldDepth = GUI.depth;
@@ -1000,9 +1050,8 @@ namespace EasyRed2HumanAI
                     if (AiCore.Abs(uiScale - 1.0f) > 0.001f)
                         GUI.matrix = Matrix4x4.TRS(AiCore.VecZero, AiCore.QuatIdentity, AiCore.Vec3(uiScale, uiScale, 1f));
 
-                    float toastBottomY = hasToast ? DrawToastBox(virtualW) : 0f;
-                    if (hasDispatch && !menuOpen)
-                        DrawRadioDispatchPill(virtualW, toastBottomY);
+                    if (hasToast)
+                        DrawToastBox(virtualW);
                     if (menuOpen)
                         DrawActiveMenuOverlay(virtualW, virtualH);
                 }
@@ -1031,50 +1080,22 @@ namespace EasyRed2HumanAI
                         lineCount++;
                 }
                 bool isMultiLine = lineCount > 1 || _toastMessage.Length > 120;
-                float toastW = isMultiLine ? AiCore.Min(virtualW - 40f, 1240f) : AiCore.Min(virtualW - 40f, 980f);
-                float toastH = isMultiLine ? AiCore.Max(42f, 16f + lineCount * 21f) : 38f;
+                float toastW = isMultiLine
+                    ? AiCore.Min(virtualW - 40f, 1240f)
+                    : AiCore.Clamp(_toastMessage.Length * 9.0f + 56f, 340f, AiCore.Min(virtualW - 40f, 540f));
+                float toastH = isMultiLine ? AiCore.Max(46f, 18f + lineCount * 22f) : 42f;
                 float toastBottomY = 20f + toastH;
 
-                GUI.color = new Color(0.03f, 0.04f, 0.05f, 0.88f);
-                GUI.Box(new Rect(20f, 20f, toastW, toastH), "");
+                Texture2D whiteTex = _cachedWhiteTex ?? Texture2D.whiteTexture;
+                GUI.color = new Color(0.05f, 0.06f, 0.08f, 0.94f);
+                GUI.DrawTexture(new Rect(20f, 20f, toastW, toastH), whiteTex);
 
-                GUIStyle lblStyle = GUI.skin != null ? GUI.skin.label : null;
-                bool oldWrap = false;
-                int oldSize = 0;
-                if (lblStyle != null)
-                {
-                    oldWrap = lblStyle.wordWrap;
-                    oldSize = lblStyle.fontSize;
-                    lblStyle.wordWrap = true;
-                    lblStyle.fontSize = isMultiLine ? 13 : 14;
-                }
-
-                GUI.color = new Color(1.0f, 0.949f, 0.360f, 1.0f);
-                GUI.Label(new Rect(30f, 26f, toastW - 20f, toastH - 10f), _toastMessage);
-
-                if (lblStyle != null)
-                {
-                    lblStyle.wordWrap = oldWrap;
-                    lblStyle.fontSize = oldSize;
-                }
-                GUI.color = _colorWhite;
-                return toastBottomY;
-            }
-
-            private static void DrawRadioDispatchPill(float virtualW, float startY)
-            {
-                float rem = _radioDispatchExpireTime - AiCore.FastUnscaledTime;
-                if (rem <= 0f || string.IsNullOrEmpty(_radioDispatchMessage))
-                    return;
-
-                float alpha = rem < 1.0f ? Mathf.Clamp01(rem) : 1.0f;
-                bool multiLine = _radioDispatchMessage.Length > 68 || _radioDispatchMessage.IndexOf('\n') >= 0;
-                float boxW = AiCore.Min(virtualW - 40f, 480f);
-                float boxH = multiLine ? 46f : 30f;
-                float boxY = startY > 0f ? (startY + 8f) : 20f;
-
-                GUI.color = new Color(0.06f, 0.08f, 0.06f, 0.78f * alpha);
-                GUI.Box(new Rect(20f, boxY, boxW, boxH), "");
+                // Subtle 1px warm-gold frame so manual F8/F9/F10/Save toasts stay crisp on bright sky/water
+                GUI.color = new Color(0.95f, 0.84f, 0.42f, 0.85f);
+                GUI.DrawTexture(new Rect(20f, 20f, toastW, 1f), whiteTex);
+                GUI.DrawTexture(new Rect(20f, toastBottomY - 1f, toastW, 1f), whiteTex);
+                GUI.DrawTexture(new Rect(20f, 20f, 1f, toastH), whiteTex);
+                GUI.DrawTexture(new Rect(20f + toastW - 1f, 20f, 1f, toastH), whiteTex);
 
                 GUIStyle lblStyle = GUI.skin != null ? GUI.skin.label : null;
                 bool oldWrap = false;
@@ -1086,12 +1107,12 @@ namespace EasyRed2HumanAI
                     oldSize = lblStyle.fontSize;
                     oldAlign = lblStyle.alignment;
                     lblStyle.wordWrap = true;
-                    lblStyle.fontSize = 12;
-                    lblStyle.alignment = TextAnchor.MiddleLeft;
+                    lblStyle.fontSize = isMultiLine ? 14 : 15;
+                    lblStyle.alignment = isMultiLine ? TextAnchor.UpperLeft : TextAnchor.MiddleLeft;
                 }
 
-                GUI.color = new Color(0.95f, 0.91f, 0.72f, 0.96f * alpha);
-                GUI.Label(new Rect(30f, boxY + 2f, boxW - 20f, boxH - 4f), _radioDispatchMessage);
+                GUI.color = new Color(1.0f, 0.949f, 0.360f, 1.0f);
+                GUI.Label(new Rect(32f, 24f, toastW - 24f, toastH - 8f), _toastMessage);
 
                 if (lblStyle != null)
                 {
@@ -1100,6 +1121,7 @@ namespace EasyRed2HumanAI
                     lblStyle.alignment = oldAlign;
                 }
                 GUI.color = _colorWhite;
+                return toastBottomY;
             }
 
             private static bool DrawActiveMenuOverlay(float virtualW, float virtualH)
@@ -1108,12 +1130,14 @@ namespace EasyRed2HumanAI
                 {
                     EnsureOverlayCursorUnlocked();
                     DrawFieldGuideWindow(virtualW, virtualH);
+                    _lastModOverlayDrawnFrame = Time.frameCount;
                     return true;
                 }
                 if (_showConfigMenu)
                 {
                     EnsureOverlayCursorUnlocked();
                     DrawConfigMenu(virtualW, virtualH);
+                    _lastModOverlayDrawnFrame = Time.frameCount;
                     return true;
                 }
                 if (_showDogTagArchive)
@@ -1131,13 +1155,16 @@ namespace EasyRed2HumanAI
                         {
                             _showDogTagArchive = false;
                             _showConfigMenu = true;
+                            MarkModOverlayOpened();
                         });
+                    _lastModOverlayDrawnFrame = Time.frameCount;
                     return true;
                 }
                 if (_showMapPicker && AiCore.IsUnityAlive(BattleManager.instance))
                 {
                     EnsureOverlayCursorUnlocked();
                     DrawMapPickerWindow(virtualW, virtualH);
+                    _lastModOverlayDrawnFrame = Time.frameCount;
                     return true;
                 }
                 return false;
@@ -1165,10 +1192,6 @@ namespace EasyRed2HumanAI
                     float uNow = AiCore.FastUnscaledTime;
                     bool modOn = VisionConfig.EnableMod.Value;
                     bool hasToast = uNow < _toastExpireTime && !string.IsNullOrEmpty(_toastMessage);
-                    bool hasRadioDispatch = !menuOpen &&
-                                            modOn &&
-                                            uNow < _radioDispatchExpireTime &&
-                                            !string.IsNullOrEmpty(_radioDispatchMessage);
                     bool hasDeathBanner = modOn &&
                                           VisionConfig.EnableDeathScreenAttribution.Value &&
                                           uNow < VeteranAndTacticsPatches.ActiveDeathAttributionExpireTime &&
@@ -1182,7 +1205,7 @@ namespace EasyRed2HumanAI
                                      ModCompat.IsImmersiveHudMapOpen() ||
                                      Corvostudio.GUI.RadioMenu.IsOpen());
 
-                    if (!menuOpen && !hasToast && !hasRadioDispatch && !hasDeathBanner && !hasSpecHud && !hasPerfOverlay && !hasHqMap)
+                    if (!menuOpen && !hasToast && !hasDeathBanner && !hasSpecHud && !hasPerfOverlay && !hasHqMap)
                     {
                         VeteranAndTacticsPatches.DrawInWorldSquadMemberNames();
                         return;
@@ -1193,8 +1216,15 @@ namespace EasyRed2HumanAI
                     // matching PlayerController.OnGUI (0x1807CBD20).
                     if (isRepaint)
                     {
-                        VeteranAndTacticsPatches.DrawInWorldSquadMemberNames();
-                        VeteranAndTacticsPatches.DrawSpectatorCommandNetWorldOverlay();
+                        try
+                        {
+                            VeteranAndTacticsPatches.DrawInWorldSquadMemberNames();
+                            VeteranAndTacticsPatches.DrawSpectatorCommandNetWorldOverlay();
+                        }
+                        catch (Exception worldEx)
+                        {
+                            AiCore.ReportPatchException("BM.OnGUI.World", worldEx);
+                        }
                     }
 
                     oldGuiMatrix = GUI.matrix;
@@ -1205,9 +1235,18 @@ namespace EasyRed2HumanAI
                         GUI.matrix = Matrix4x4.TRS(AiCore.VecZero, AiCore.QuatIdentity, AiCore.Vec3(uiScale, uiScale, 1f));
                     }
 
-                    float toastBottomY = hasToast ? DrawToastBox(virtualW) : 0f;
-                    if (hasRadioDispatch)
-                        DrawRadioDispatchPill(virtualW, toastBottomY);
+                    float toastBottomY = 0f;
+                    if (hasToast)
+                    {
+                        try
+                        {
+                            toastBottomY = DrawToastBox(virtualW);
+                        }
+                        catch (Exception toastEx)
+                        {
+                            AiCore.ReportPatchException("BM.OnGUI.Toast", toastEx);
+                        }
+                    }
 
                     // Render Death Screen Kill Attribution fallback banner (if native DeathPanel is hidden)
                     if (modOn &&
@@ -1215,75 +1254,91 @@ namespace EasyRed2HumanAI
                         uNow < VeteranAndTacticsPatches.ActiveDeathAttributionExpireTime &&
                         !string.IsNullOrEmpty(VeteranAndTacticsPatches.ActiveDeathAttributionText))
                     {
-                        Soldier cur = Soldier.CurrentControlledSoldierOrNull();
-                        bool respawnedIntoNewSoldier = AiCore.IsUnityAlive(cur) &&
-                                                       AiCore.IsAliveFast(cur) &&
-                                                       cur.Pointer != VeteranAndTacticsPatches.ActiveDeathAttributionVictimPtr;
-
-                        if (respawnedIntoNewSoldier && uNow > VeteranAndTacticsPatches.ActiveDeathAttributionStartTime + 4.2f)
+                        try
                         {
-                            VeteranAndTacticsPatches.ActiveDeathAttributionExpireTime = 0f;
-                        }
-                        else
-                        {
-                            float boxW = AiCore.Min(virtualW - 40f, 920f);
-                            float boxH = 58f;
-                            float boxX = (virtualW - boxW) * 0.5f;
-                            float boxY = virtualH * 0.78f;
+                            Soldier cur = Soldier.CurrentControlledSoldierOrNull();
+                            bool respawnedIntoNewSoldier = AiCore.IsUnityAlive(cur) &&
+                                                           AiCore.IsAliveFast(cur) &&
+                                                           cur.Pointer != VeteranAndTacticsPatches.ActiveDeathAttributionVictimPtr;
 
-                            GUI.color = new Color(0.04f, 0.04f, 0.05f, 0.90f);
-                            GUI.Box(new Rect(boxX, boxY, boxW, boxH), "");
-                            GUI.Box(new Rect(boxX + 2f, boxY + 2f, boxW - 4f, boxH - 4f), "");
-
-                            GUIStyle labelStyle = GUI.skin != null ? GUI.skin.label : null;
-                            int oldFontSize = 0;
-                            TextAnchor oldAlign = TextAnchor.UpperLeft;
-                            FontStyle oldFontStyle = FontStyle.Normal;
-                            bool oldWordWrap = false;
-
-                            if (labelStyle != null)
+                            if (respawnedIntoNewSoldier && uNow > VeteranAndTacticsPatches.ActiveDeathAttributionStartTime + 4.2f)
                             {
-                                oldFontSize = labelStyle.fontSize;
-                                oldAlign = labelStyle.alignment;
-                                oldFontStyle = labelStyle.fontStyle;
-                                oldWordWrap = labelStyle.wordWrap;
-
-                                labelStyle.fontSize = 19;
-                                labelStyle.alignment = TextAnchor.MiddleCenter;
-                                labelStyle.fontStyle = FontStyle.Bold;
-                                labelStyle.wordWrap = true;
+                                VeteranAndTacticsPatches.ActiveDeathAttributionExpireTime = 0f;
                             }
-
-                            Rect textRect = new Rect(boxX + 16f, boxY + 4f, boxW - 32f, boxH - 8f);
-                            Rect shadowRect = new Rect(textRect.x + 1.5f, textRect.y + 1.5f, textRect.width, textRect.height);
-
-                            GUI.color = new Color(0f, 0f, 0f, 0.92f);
-                            GUI.Label(shadowRect, VeteranAndTacticsPatches.ActiveDeathAttributionText);
-
-                            if (VeteranAndTacticsPatches.ActiveDeathAttributionIsFF)
-                                GUI.color = new Color(1.0f, 0.36f, 0.36f, 1.0f);
-                            else if (VeteranAndTacticsPatches.ActiveDeathAttributionIsSelf)
-                                GUI.color = new Color(1.0f, 0.74f, 0.30f, 1.0f);
                             else
-                                GUI.color = new Color(0.96f, 0.93f, 0.85f, 1.0f);
-
-                            GUI.Label(textRect, VeteranAndTacticsPatches.ActiveDeathAttributionText);
-
-                            if (labelStyle != null)
                             {
-                                labelStyle.fontSize = oldFontSize;
-                                labelStyle.alignment = oldAlign;
-                                labelStyle.fontStyle = oldFontStyle;
-                                labelStyle.wordWrap = oldWordWrap;
-                            }
+                                float boxW = AiCore.Min(virtualW - 40f, 920f);
+                                float boxH = 58f;
+                                float boxX = (virtualW - boxW) * 0.5f;
+                                float boxY = virtualH * 0.78f;
 
+                                GUI.color = new Color(0.04f, 0.04f, 0.05f, 0.90f);
+                                GUI.Box(new Rect(boxX, boxY, boxW, boxH), "");
+                                GUI.Box(new Rect(boxX + 2f, boxY + 2f, boxW - 4f, boxH - 4f), "");
+
+                                GUIStyle labelStyle = GUI.skin != null ? GUI.skin.label : null;
+                                int oldFontSize = 0;
+                                TextAnchor oldAlign = TextAnchor.UpperLeft;
+                                FontStyle oldFontStyle = FontStyle.Normal;
+                                bool oldWordWrap = false;
+
+                                if (labelStyle != null)
+                                {
+                                    oldFontSize = labelStyle.fontSize;
+                                    oldAlign = labelStyle.alignment;
+                                    oldFontStyle = labelStyle.fontStyle;
+                                    oldWordWrap = labelStyle.wordWrap;
+
+                                    labelStyle.fontSize = 19;
+                                    labelStyle.alignment = TextAnchor.MiddleCenter;
+                                    labelStyle.fontStyle = FontStyle.Bold;
+                                    labelStyle.wordWrap = true;
+                                }
+
+                                Rect textRect = new Rect(boxX + 16f, boxY + 4f, boxW - 32f, boxH - 8f);
+                                Rect shadowRect = new Rect(textRect.x + 1.5f, textRect.y + 1.5f, textRect.width, textRect.height);
+
+                                GUI.color = new Color(0f, 0f, 0f, 0.92f);
+                                GUI.Label(shadowRect, VeteranAndTacticsPatches.ActiveDeathAttributionText);
+
+                                if (VeteranAndTacticsPatches.ActiveDeathAttributionIsFF)
+                                    GUI.color = new Color(1.0f, 0.36f, 0.36f, 1.0f);
+                                else if (VeteranAndTacticsPatches.ActiveDeathAttributionIsSelf)
+                                    GUI.color = new Color(1.0f, 0.74f, 0.30f, 1.0f);
+                                else
+                                    GUI.color = new Color(0.96f, 0.93f, 0.85f, 1.0f);
+
+                                GUI.Label(textRect, VeteranAndTacticsPatches.ActiveDeathAttributionText);
+
+                                if (labelStyle != null)
+                                {
+                                    labelStyle.fontSize = oldFontSize;
+                                    labelStyle.alignment = oldAlign;
+                                    labelStyle.fontStyle = oldFontStyle;
+                                    labelStyle.wordWrap = oldWordWrap;
+                                }
+
+                                GUI.color = _colorWhite;
+                            }
+                        }
+                        catch (Exception deathEx)
+                        {
+                            AiCore.ReportPatchException("BM.OnGUI.DeathAttr", deathEx);
                             GUI.color = _colorWhite;
                         }
                     }
 
                     if (hasHqMap && isRepaint)
                     {
-                        VeteranAndTacticsPatches.DrawRadioMapHqOverlay(virtualW, virtualH);
+                        try
+                        {
+                            VeteranAndTacticsPatches.DrawRadioMapHqOverlay(virtualW, virtualH);
+                        }
+                        catch (Exception hqEx)
+                        {
+                            AiCore.ReportPatchException("BM.OnGUI.HqMap", hqEx);
+                            GUI.color = _colorWhite;
+                        }
                     }
 
                     if (!DrawActiveMenuOverlay(virtualW, virtualH))
@@ -1292,6 +1347,7 @@ namespace EasyRed2HumanAI
                     }
                     DrawPerformanceOverlayPill(virtualW);
                     DrawDisguiseStatusPill(virtualW);
+                    DrawBehaviorTelemetryBadge(virtualW);
                 }
                 catch (Exception ex)
                 {
@@ -1449,6 +1505,81 @@ namespace EasyRed2HumanAI
                 GUI.color = Color.white;
             }
 
+            private static int _abBadgeLastKey = -1;
+            private static string _abBadgeCachedText = string.Empty;
+
+            private static void DrawBehaviorTelemetryBadge(float virtualW)
+            {
+                if (VeteranAndTacticsPatches.ActiveSpectatorHudMode == VeteranAndTacticsPatches.SpectatorTacticalHudMode.CleanCinema)
+                    return;
+
+                if (!BehaviorTelemetry.TryGetHudBadgeSnapshot(
+                    out bool isBh,
+                    out float elapsedSec,
+                    out bool cleanStart,
+                    out int bombs,
+                    out int tankShots,
+                    out int atSwaps,
+                    out int seed))
+                {
+                    return;
+                }
+
+                int totalSec = Mathf.Max(0, Mathf.FloorToInt(elapsedSec));
+                int cacheKey = ((isBh ? 1 : 0) << 30) | ((cleanStart ? 1 : 0) << 29) ^ (totalSec * 31) ^ (bombs * 97) ^ (tankShots * 193) ^ (atSwaps * 389) ^ (seed * 733);
+                if (cacheKey != _abBadgeLastKey || string.IsNullOrEmpty(_abBadgeCachedText))
+                {
+                    _abBadgeLastKey = cacheKey;
+                    int mins = totalSec / 60;
+                    int secs = totalSec % 60;
+                    string modeTag = isBh ? $"BH {Plugin.DisplayVersion}" : "VANILLA";
+                    string midTag = cleanStart ? string.Empty : " [MID]";
+                    string seedTag = seed > 0 ? $" | S:{seed}" : string.Empty;
+                    _abBadgeCachedText = $"AB REC | {modeTag}{midTag} | {mins:00}:{secs:00} | B:{bombs}  T:{tankShots}  ATsw:{atSwaps}{seedTag}";
+                }
+
+                float pillW = Mathf.Min(430f, virtualW - 28f);
+                float pillH = 26f;
+                float pillX = virtualW - pillW - 14f;
+                float pillY = HitchProfiler.PerfOverlayActive ? 62f : 12f;
+
+                GUI.color = new Color(0.06f, 0.08f, 0.12f, 0.84f);
+                Texture2D whiteTex = _cachedWhiteTex ?? Texture2D.whiteTexture;
+                GUI.DrawTexture(new Rect(pillX, pillY, pillW, pillH), whiteTex);
+
+                GUI.color = isBh ? new Color(0.32f, 0.78f, 1.0f, 0.90f) : new Color(0.96f, 0.76f, 0.28f, 0.90f);
+                GUI.DrawTexture(new Rect(pillX, pillY, 4f, pillH), whiteTex);
+
+                GUIStyle lbl = GUI.skin != null ? GUI.skin.label : null;
+                int oldSize = 0;
+                FontStyle oldStyle = FontStyle.Normal;
+                TextAnchor oldAlign = TextAnchor.UpperLeft;
+                bool oldWrap = false;
+                if (lbl != null)
+                {
+                    oldSize = lbl.fontSize;
+                    oldStyle = lbl.fontStyle;
+                    oldAlign = lbl.alignment;
+                    oldWrap = lbl.wordWrap;
+                    lbl.alignment = TextAnchor.MiddleLeft;
+                    lbl.wordWrap = false;
+                    lbl.fontSize = 12;
+                    lbl.fontStyle = FontStyle.Bold;
+                }
+
+                GUI.color = isBh ? new Color(0.84f, 0.95f, 1.0f, 1.0f) : new Color(1.0f, 0.92f, 0.68f, 1.0f);
+                GUI.Label(new Rect(pillX + 10f, pillY + 1f, pillW - 14f, pillH - 2f), _abBadgeCachedText);
+
+                if (lbl != null)
+                {
+                    lbl.fontSize = oldSize;
+                    lbl.fontStyle = oldStyle;
+                    lbl.alignment = oldAlign;
+                    lbl.wordWrap = oldWrap;
+                }
+                GUI.color = Color.white;
+            }
+
             private static KeyCode _cachedCfgHeaderKey = (KeyCode)(-999);
             private static string _cachedConfigHeaderTitle =
                 $"Easy Red 2: Battle Hardened v{Plugin.DisplayVersion}  |  Feature Menu (F6)";
@@ -1479,6 +1610,10 @@ namespace EasyRed2HumanAI
             private static string _cachedDebugHotkeysLabel = "Debug Hotkeys (F8 Mod / F9 Reload / F10 Stats)";
             private static int _cachedDeathCapTenths = -1;
             private static string _cachedDeathCapLabel = "[SET] Death Screen Max Wait: 3.0s [Click to Cycle]";
+            private static int _cachedBehaviorSeedVal = -1;
+            private static string _cachedBehaviorSeedLabel = "[SET] A/B Telemetry Seed: Random (0) [Click to Cycle]";
+            private static string _cachedT5ConflictRaw = string.Empty;
+            private static GUIContent _cachedT5ConflictContent;
             private static readonly Dictionary<string, string> _toggleOnLabelCache = new Dictionary<string, string>(96, StringComparer.Ordinal);
             private static readonly Dictionary<string, string> _toggleOffLabelCache = new Dictionary<string, string>(96, StringComparer.Ordinal);
             private static readonly Dictionary<ConfigEntry<bool>, string> _toggleYieldedLabelCache = new Dictionary<ConfigEntry<bool>, string>(32);
@@ -1771,184 +1906,343 @@ namespace EasyRed2HumanAI
                 y += 22f;
             }
 
+            private static float MeasureTab4ConflictHeight(string t5Conflict, float colW, GUIStyle lblStyle)
+            {
+                if (string.IsNullOrEmpty(t5Conflict))
+                    return 0f;
+
+                if (!string.Equals(_cachedT5ConflictRaw, t5Conflict, StringComparison.Ordinal) || _cachedT5ConflictContent == null)
+                {
+                    _cachedT5ConflictRaw = t5Conflict;
+                    _cachedT5ConflictContent = new GUIContent($"Shared: {t5Conflict}");
+                }
+
+                if (lblStyle == null)
+                    return Mathf.Max(18f, ((_cachedT5ConflictContent.text.Length + 59) / 60) * 16f + 4f);
+
+                int oldSize = lblStyle.fontSize;
+                FontStyle oldStyle = lblStyle.fontStyle;
+                TextAnchor oldAlign = lblStyle.alignment;
+                bool oldWrap = lblStyle.wordWrap;
+                try
+                {
+                    lblStyle.wordWrap = true;
+                    lblStyle.fontSize = 11;
+                    lblStyle.fontStyle = FontStyle.Normal;
+                    lblStyle.alignment = TextAnchor.UpperLeft;
+                    return Mathf.Max(18f, lblStyle.CalcHeight(_cachedT5ConflictContent, colW) + 2f);
+                }
+                finally
+                {
+                    lblStyle.wordWrap = oldWrap;
+                    lblStyle.fontSize = oldSize;
+                    lblStyle.fontStyle = oldStyle;
+                    lblStyle.alignment = oldAlign;
+                }
+            }
+
+            private static float ComputeConfigPanelHeight(int tabIndex, float rowH, float headerTopOffset, float conflictH)
+            {
+                float leftH = 0f;
+                float rightH = 0f;
+                FeatureSectionDescriptor[] sections = FeatureRegistry.Sections;
+                for (int s = 0; s < sections.Length; s++)
+                {
+                    FeatureSectionDescriptor sec = sections[s];
+                    if (sec.TabIndex != tabIndex)
+                        continue;
+
+                    FeatureDescriptor[] rows = _cachedSectionRows[sec.Id];
+                    float secH = (sec.TopGap > 0f ? sec.TopGap : 0f) + 20f + rows.Length * rowH;
+                    if (sec.RightColumn)
+                        rightH += secH;
+                    else
+                        leftH += secH;
+                }
+
+                if (tabIndex == 4)
+                    rightH += 168f + (conflictH > 0f ? conflictH + 4f : 0f);
+
+                return Mathf.Max(684f, headerTopOffset + Mathf.Max(leftH, rightH) + 48f);
+            }
+
             private static void DrawConfigMenu(float virtualW, float virtualH)
             {
+                EnsureDescriptorUiCache();
+                EnsureDynamicUiLabels();
+
                 bool hasHealthWarn = !string.IsNullOrEmpty(Plugin.StartupHealthWarning);
                 float warnBarOffset = hasHealthWarn ? 26f : 0f;
                 float panelW = 1020f;
-                float panelH = 684f + warnBarOffset;
-                float panelX = (virtualW - panelW) * 0.5f;
-                float panelY = (virtualH - panelH) * 0.5f;
-
-                GUI.color = new Color(0.06f, 0.07f, 0.09f, 0.95f);
-                GUI.Box(new Rect(panelX, panelY, panelW, panelH), "");
-
-                KeyCode cfgKey = VisionConfig.ConfigMenuHotkey != null ? VisionConfig.ConfigMenuHotkey.Value : UnityEngine.KeyCode.F6;
-                if (cfgKey != _cachedCfgHeaderKey)
-                {
-                    _cachedCfgHeaderKey = cfgKey;
-                    _cachedConfigHeaderTitle = $"Easy Red 2: Battle Hardened v{Plugin.DisplayVersion}  |  Feature Menu ({cfgKey})";
-                    _cachedCloseBtnText = $"Close Menu ({cfgKey})";
-                }
-                GUI.color = new Color(1.0f, 0.88f, 0.35f, 1.0f);
-                GUI.Label(new Rect(panelX + 20f, panelY + 10f, panelW - 550f, 22f), _cachedConfigHeaderTitle);
-
-                GUI.color = new Color(0.98f, 0.84f, 0.42f, 1.0f);
-                if (GUI.Button(new Rect(panelX + panelW - 526f, panelY + 8f, 128f, 24f), "Field Guide"))
-                {
-                    _showConfigMenu = false;
-                    _showMapPicker = false;
-                    _showDogTagArchive = false;
-                    _showFieldGuideModal = true;
-                }
-
-                KeyCode dtKey = VisionConfig.DogTagArchiveHotkey != null ? VisionConfig.DogTagArchiveHotkey.Value : KeyCode.F7;
-                if (dtKey != _cachedDtBtnKey)
-                {
-                    _cachedDtBtnKey = dtKey;
-                    _cachedDtBtnText = $"Dogtag Archive ({dtKey})";
-                }
-                GUI.color = new Color(0.55f, 0.96f, 0.72f, 1.0f);
-                if (GUI.Button(new Rect(panelX + panelW - 392f, panelY + 8f, 184f, 24f), _cachedDtBtnText))
-                {
-                    _showConfigMenu = false;
-                    _showMapPicker = false;
-                    _showDogTagArchive = true;
-                }
-
-                KeyCode mpKey = VisionConfig.MapPickerHotkey != null ? VisionConfig.MapPickerHotkey.Value : KeyCode.F5;
-                if (mpKey != _cachedMpBtnKey)
-                {
-                    _cachedMpBtnKey = mpKey;
-                    _cachedMpBtnText = $"Open Map Picker ({mpKey})";
-                }
-                GUI.color = new Color(0.55f, 0.90f, 1.0f, 1.0f);
-                if (GUI.Button(new Rect(panelX + panelW - 202f, panelY + 8f, 182f, 24f), _cachedMpBtnText))
-                {
-                    if (!AiCore.IsUnityAlive(BattleManager.instance))
-                    {
-                        ShowToast($"[Battle Hardened v{Plugin.PluginVersion}] Map Picker ({mpKey}) is available once loaded into a battle.", 3.5f);
-                    }
-                    else
-                    {
-                        _showConfigMenu = false;
-                        _showDogTagArchive = false;
-                        _showMapPicker = true;
-                        EnsureMapPickerCatalog();
-                        TryAutoSelectActiveMissionInPicker();
-                    }
-                }
-
-                if (hasHealthWarn)
-                {
-                    GUI.color = new Color(0.42f, 0.10f, 0.08f, 0.94f);
-                    GUI.Box(new Rect(panelX + 20f, panelY + 36f, panelW - 40f, 22f), "");
-                    GUI.color = new Color(1.0f, 0.72f, 0.45f, 1.0f);
-                    GUI.Label(new Rect(panelX + 28f, panelY + 37f, panelW - 56f, 20f), Plugin.StartupHealthWarning);
-                }
-
-                float tabY = panelY + 38f + warnBarOffset;
-                float tabW = (panelW - 40f - 16f) / 5f;
-                for (int t = 0; t < _configTabNames.Length; t++)
-                {
-                    bool active = _activeConfigTab == t;
-                    GUI.color = active
-                        ? new Color(1.0f, 0.86f, 0.32f, 1.0f)
-                        : new Color(0.68f, 0.74f, 0.82f, 0.92f);
-                    if (GUI.Button(new Rect(panelX + 20f + t * (tabW + 4f), tabY, tabW, 26f), _configTabNames[t]))
-                    {
-                        _activeConfigTab = t;
-                    }
-                }
-
-                float colLeftX = panelX + 20f;
-                float colRightX = panelX + 518f;
                 float colW = 482f;
                 float rowH = 23f;
-                float startY = panelY + 74f + warnBarOffset;
-                if (ModCompat.DetectedOtherModCount > 0)
+                float headerTopOffset = (ModCompat.DetectedOtherModCount > 0 ? 96f : 74f) + warnBarOffset;
+
+                GUIStyle lbl = GUI.skin != null ? GUI.skin.label : null;
+                GUIStyle btn = GUI.skin != null ? GUI.skin.button : null;
+
+                string t5Conflict = string.Empty;
+                float conflictH = 0f;
+                if (_activeConfigTab == 4)
                 {
-                    float bannerY = panelY + 68f + warnBarOffset;
-                    float bannerH = 22f;
-                    Color bannerColor = ModCompat.HasHeavyOverhaul
-                        ? new Color(1.0f, 0.78f, 0.32f, 0.96f)
-                        : (ModCompat.ActiveYieldedHookCount > 0
-                            ? new Color(0.55f, 0.88f, 0.96f, 0.96f)
-                            : new Color(0.55f, 0.90f, 0.62f, 0.92f));
-                    GUI.color = new Color(0.10f, 0.12f, 0.16f, 0.95f);
-                    GUI.Box(new Rect(panelX + 20f, bannerY, panelW - 40f, bannerH), "");
+                    KeyCode t5CfgKey = VisionConfig.ConfigMenuHotkey != null ? VisionConfig.ConfigMenuHotkey.Value : KeyCode.F6;
+                    KeyCode t5MpKey = VisionConfig.MapPickerHotkey != null ? VisionConfig.MapPickerHotkey.Value : KeyCode.F5;
+                    KeyCode tab5DtKey = VisionConfig.DogTagArchiveHotkey != null ? VisionConfig.DogTagArchiveHotkey.Value : KeyCode.F7;
+                    bool t5DbgOn = VisionConfig.EnableDebugHotkeys == null || VisionConfig.EnableDebugHotkeys.Value;
+                    t5Conflict = ModCompat.BuildActiveHotkeyConflictsBanner(t5CfgKey, t5MpKey, tab5DtKey, t5DbgOn);
+                    conflictH = MeasureTab4ConflictHeight(t5Conflict, colW, lbl);
+                }
 
-                    bool hasOverrides = ModCompat.HasSessionOverrides;
-                    float textW = hasOverrides ? (panelW - 172f) : (panelW - 52f);
-                    GUIStyle bStyle = GUI.skin != null ? GUI.skin.label : null;
-                    bool oldWrap = false;
-                    FontStyle oldFont = FontStyle.Normal;
-                    if (bStyle != null)
+                float panelH = ComputeConfigPanelHeight(_activeConfigTab, rowH, headerTopOffset, conflictH);
+                if (panelH > virtualH - 16f)
+                {
+                    rowH = 21f;
+                    panelH = ComputeConfigPanelHeight(_activeConfigTab, rowH, headerTopOffset, conflictH);
+                    if (panelH > virtualH - 16f)
                     {
-                        oldWrap = bStyle.wordWrap;
-                        oldFont = bStyle.fontStyle;
-                        bStyle.wordWrap = false;
-                        bStyle.fontStyle = FontStyle.Bold;
+                        rowH = 19f;
+                        panelH = Mathf.Min(virtualH - 16f, ComputeConfigPanelHeight(_activeConfigTab, rowH, headerTopOffset, conflictH));
                     }
-                    GUI.color = bannerColor;
-                    GUI.Label(new Rect(panelX + 26f, bannerY + 1f, textW, 20f), ModCompat.BannerText);
-                    if (bStyle != null)
+                }
+
+                float panelX = (virtualW - panelW) * 0.5f;
+                float panelY = Mathf.Max(8f, (virtualH - panelH) * 0.5f);
+
+                int oldLblSize = 0;
+                FontStyle oldLblStyle = FontStyle.Normal;
+                TextAnchor oldLblAlign = TextAnchor.UpperLeft;
+                bool oldLblWrap = false;
+                if (lbl != null)
+                {
+                    oldLblSize = lbl.fontSize;
+                    oldLblStyle = lbl.fontStyle;
+                    oldLblAlign = lbl.alignment;
+                    oldLblWrap = lbl.wordWrap;
+                }
+
+                int oldBtnSize = 0;
+                FontStyle oldBtnStyle = FontStyle.Normal;
+                TextAnchor oldBtnAlign = TextAnchor.UpperLeft;
+                bool oldBtnWrap = false;
+                if (btn != null)
+                {
+                    oldBtnSize = btn.fontSize;
+                    oldBtnStyle = btn.fontStyle;
+                    oldBtnAlign = btn.alignment;
+                    oldBtnWrap = btn.wordWrap;
+                }
+
+                try
+                {
+                    if (lbl != null)
                     {
-                        bStyle.wordWrap = oldWrap;
-                        bStyle.fontStyle = oldFont;
+                        lbl.alignment = TextAnchor.MiddleLeft;
+                        lbl.wordWrap = false;
+                        lbl.fontSize = 12;
+                        lbl.fontStyle = FontStyle.Normal;
+                    }
+                    if (btn != null)
+                    {
+                        btn.alignment = TextAnchor.MiddleCenter;
+                        btn.wordWrap = false;
+                        btn.fontSize = 12;
+                        btn.fontStyle = FontStyle.Normal;
                     }
 
-                    if (hasOverrides)
+                    Texture2D whiteTex = _cachedWhiteTex;
+                    if (!AiCore.IsUnityAlive(whiteTex))
                     {
-                        GUI.color = new Color(1.0f, 0.82f, 0.38f, 1.0f);
-                        if (GUI.Button(new Rect(panelX + panelW - 140f, bannerY + 1f, 118f, 20f), "Reset Overrides"))
+                        whiteTex = Texture2D.whiteTexture;
+                        _cachedWhiteTex = whiteTex;
+                    }
+                    GUI.color = new Color(0.05f, 0.06f, 0.09f, 0.92f);
+                    GUI.DrawTexture(new Rect(panelX, panelY, panelW, panelH), whiteTex);
+                    GUI.color = new Color(0.32f, 0.40f, 0.52f, 0.65f);
+                    GUI.DrawTexture(new Rect(panelX, panelY, panelW, 1f), whiteTex);
+                    GUI.DrawTexture(new Rect(panelX, panelY + panelH - 1f, panelW, 1f), whiteTex);
+                    GUI.DrawTexture(new Rect(panelX, panelY, 1f, panelH), whiteTex);
+                    GUI.DrawTexture(new Rect(panelX + panelW - 1f, panelY, 1f, panelH), whiteTex);
+
+                    KeyCode cfgKey = VisionConfig.ConfigMenuHotkey != null ? VisionConfig.ConfigMenuHotkey.Value : UnityEngine.KeyCode.F6;
+                    if (cfgKey != _cachedCfgHeaderKey)
+                    {
+                        _cachedCfgHeaderKey = cfgKey;
+                        _cachedConfigHeaderTitle = $"Easy Red 2: Battle Hardened v{Plugin.DisplayVersion}  |  Feature Menu ({cfgKey})";
+                        _cachedCloseBtnText = $"Close Menu ({cfgKey})";
+                    }
+                    GUI.color = new Color(1.0f, 0.88f, 0.35f, 1.0f);
+                    if (lbl != null) lbl.fontStyle = FontStyle.Bold;
+                    GUI.Label(new Rect(panelX + 20f, panelY + 10f, panelW - 550f, 22f), _cachedConfigHeaderTitle);
+                    if (lbl != null) lbl.fontStyle = FontStyle.Normal;
+
+                    GUI.color = new Color(0.98f, 0.84f, 0.42f, 1.0f);
+                    if (GUI.Button(new Rect(panelX + panelW - 526f, panelY + 8f, 128f, 24f), "Field Guide"))
+                    {
+                        _showConfigMenu = false;
+                        _showMapPicker = false;
+                        _showDogTagArchive = false;
+                        _showFieldGuideModal = true;
+                        MarkModOverlayOpened();
+                    }
+
+                    KeyCode dtKey = VisionConfig.DogTagArchiveHotkey != null ? VisionConfig.DogTagArchiveHotkey.Value : KeyCode.F7;
+                    if (dtKey != _cachedDtBtnKey)
+                    {
+                        _cachedDtBtnKey = dtKey;
+                        _cachedDtBtnText = $"Dogtag Archive ({dtKey})";
+                    }
+                    GUI.color = new Color(0.55f, 0.96f, 0.72f, 1.0f);
+                    if (GUI.Button(new Rect(panelX + panelW - 392f, panelY + 8f, 184f, 24f), _cachedDtBtnText))
+                    {
+                        _showConfigMenu = false;
+                        _showMapPicker = false;
+                        _showDogTagArchive = true;
+                        MarkModOverlayOpened();
+                    }
+
+                    KeyCode mpKey = VisionConfig.MapPickerHotkey != null ? VisionConfig.MapPickerHotkey.Value : KeyCode.F5;
+                    if (mpKey != _cachedMpBtnKey)
+                    {
+                        _cachedMpBtnKey = mpKey;
+                        _cachedMpBtnText = $"Open Map Picker ({mpKey})";
+                    }
+                    GUI.color = new Color(0.55f, 0.90f, 1.0f, 1.0f);
+                    if (GUI.Button(new Rect(panelX + panelW - 202f, panelY + 8f, 182f, 24f), _cachedMpBtnText))
+                    {
+                        if (!AiCore.IsUnityAlive(BattleManager.instance))
                         {
-                            ModCompat.ResetSessionOverrides();
-                            ShowToast("Restored & cleared persisted Auto-Yield compatibility overrides.");
+                            ShowToast($"[Battle Hardened v{Plugin.PluginVersion}] Map Picker ({mpKey}) is available once loaded into a battle.", 3.5f);
+                        }
+                        else
+                        {
+                            _showConfigMenu = false;
+                            _showDogTagArchive = false;
+                            _showMapPicker = true;
+                            MarkModOverlayOpened();
+                            EnsureMapPickerCatalog();
+                            TryAutoSelectActiveMissionInPicker();
                         }
                     }
 
-                    startY = panelY + 96f + warnBarOffset;
+                    if (hasHealthWarn)
+                    {
+                        GUI.color = new Color(0.42f, 0.10f, 0.08f, 0.94f);
+                        GUI.DrawTexture(new Rect(panelX + 20f, panelY + 36f, panelW - 40f, 22f), whiteTex);
+                        GUI.color = new Color(1.0f, 0.72f, 0.45f, 1.0f);
+                        GUI.Label(new Rect(panelX + 28f, panelY + 37f, panelW - 56f, 20f), Plugin.StartupHealthWarning);
+                    }
+
+                    float tabY = panelY + 38f + warnBarOffset;
+                    float tabW = (panelW - 40f - 16f) / 5f;
+                    for (int t = 0; t < _configTabNames.Length; t++)
+                    {
+                        bool active = _activeConfigTab == t;
+                        GUI.color = active
+                            ? new Color(1.0f, 0.86f, 0.32f, 1.0f)
+                            : new Color(0.68f, 0.74f, 0.82f, 0.92f);
+                        if (GUI.Button(new Rect(panelX + 20f + t * (tabW + 4f), tabY, tabW, 26f), _configTabNames[t]))
+                        {
+                            _activeConfigTab = t;
+                        }
+                    }
+
+                    float colLeftX = panelX + 20f;
+                    float colRightX = panelX + 518f;
+                    float startY = panelY + 74f + warnBarOffset;
+                    if (ModCompat.DetectedOtherModCount > 0)
+                    {
+                        float bannerY = panelY + 68f + warnBarOffset;
+                        float bannerH = 22f;
+                        Color bannerColor = ModCompat.HasHeavyOverhaul
+                            ? new Color(1.0f, 0.78f, 0.32f, 0.96f)
+                            : (ModCompat.ActiveYieldedHookCount > 0
+                                ? new Color(0.55f, 0.88f, 0.96f, 0.96f)
+                                : new Color(0.55f, 0.90f, 0.62f, 0.92f));
+                        GUI.color = new Color(0.10f, 0.13f, 0.18f, 0.96f);
+                        GUI.DrawTexture(new Rect(panelX + 20f, bannerY, panelW - 40f, bannerH), whiteTex);
+
+                        bool hasOverrides = ModCompat.HasSessionOverrides;
+                        float textW = hasOverrides ? (panelW - 172f) : (panelW - 52f);
+                        if (lbl != null)
+                        {
+                            lbl.fontStyle = FontStyle.Bold;
+                            lbl.alignment = TextAnchor.MiddleCenter;
+                        }
+                        GUI.color = bannerColor;
+                        GUI.Label(new Rect(panelX + 26f, bannerY + 1f, textW, 20f), ModCompat.BannerText);
+                        if (lbl != null)
+                        {
+                            lbl.fontStyle = FontStyle.Normal;
+                            lbl.alignment = TextAnchor.MiddleLeft;
+                        }
+
+                        if (hasOverrides)
+                        {
+                            GUI.color = new Color(1.0f, 0.82f, 0.38f, 1.0f);
+                            if (GUI.Button(new Rect(panelX + panelW - 140f, bannerY + 1f, 118f, 20f), "Reset Overrides"))
+                            {
+                                ModCompat.ResetSessionOverrides();
+                                ShowToast("Restored & cleared persisted Auto-Yield compatibility overrides.");
+                            }
+                        }
+
+                        startY = panelY + 96f + warnBarOffset;
+                    }
+                    float yL = startY;
+                    float yR = startY;
+
+                    DrawTabSections(_activeConfigTab, colLeftX, colRightX, colW, rowH, ref yL, ref yR);
+                    if (_activeConfigTab == 4)
+                        DrawTab4RightFooter(colRightX, ref yR, colW, t5Conflict, conflictH);
+
+                    // Bottom Action Buttons
+                    float bottomY = panelY + panelH - 38f;
+                    GUI.color = new Color(0.75f, 0.90f, 1.0f, 1.0f);
+                    if (GUI.Button(new Rect(panelX + 20f, bottomY, 300f, 26f), $"Reload .cfg from Disk ({FormatDebugHotkeyLabel(KeyCode.F9)})"))
+                    {
+                        Plugin.Instance.Config.Reload();
+                        ModCompat.RefreshActiveMask();
+                        HitchProfiler.RefreshConfigState();
+                        BotActionTrace.RefreshConfigState();
+                        BehaviorTelemetry.RefreshConfigState();
+                        VeteranAndTacticsPatches.SyncPtfoRoomPropertyIfMaster();
+                        VeteranAndTacticsPatches.RefreshBottomLeftSquadRosterVisuals();
+                        ShowToast($"[Battle Hardened v{Plugin.PluginVersion}] Reloaded configuration from disk!");
+                    }
+
+                    GUI.color = new Color(0.85f, 1.0f, 0.85f, 1.0f);
+                    if (GUI.Button(new Rect(panelX + 360f, bottomY, 300f, 26f), "Save to .cfg File"))
+                    {
+                        Plugin.Instance.Config.Save();
+                        ShowToast($"[Battle Hardened v{Plugin.PluginVersion}] Saved configuration to com.antigravity.easyred2.humanai.cfg!");
+                    }
+
+                    GUI.color = new Color(1.0f, 0.80f, 0.80f, 1.0f);
+                    if (GUI.Button(new Rect(panelX + 700f, bottomY, 300f, 26f), _cachedCloseBtnText))
+                    {
+                        _rebindingTarget = HotkeyRebindTarget.None;
+                        _showConfigMenu = false;
+                        _lastModOverlayClosedFrame = Time.frameCount;
+                    }
                 }
-                float yL = startY;
-                float yR = startY;
-
-                EnsureDescriptorUiCache();
-                EnsureDynamicUiLabels();
-                DrawTabSections(_activeConfigTab, colLeftX, colRightX, colW, rowH, ref yL, ref yR);
-                if (_activeConfigTab == 4)
-                    DrawTab4RightFooter(colRightX, ref yR, colW);
-
-                // Bottom Action Buttons
-                float bottomY = panelY + panelH - 38f;
-                GUI.color = new Color(0.75f, 0.90f, 1.0f, 1.0f);
-                if (GUI.Button(new Rect(panelX + 20f, bottomY, 300f, 26f), $"Reload .cfg from Disk ({FormatDebugHotkeyLabel(KeyCode.F9)})"))
+                finally
                 {
-                    Plugin.Instance.Config.Reload();
-                    ModCompat.RefreshActiveMask();
-                    HitchProfiler.RefreshConfigState();
-                    BotActionTrace.RefreshConfigState();
-                    VeteranAndTacticsPatches.SyncPtfoRoomPropertyIfMaster();
-                    VeteranAndTacticsPatches.RefreshBottomLeftSquadRosterVisuals();
-                    ShowToast($"[Battle Hardened v{Plugin.PluginVersion}] Reloaded configuration from disk!");
+                    if (lbl != null)
+                    {
+                        lbl.fontSize = oldLblSize;
+                        lbl.fontStyle = oldLblStyle;
+                        lbl.alignment = oldLblAlign;
+                        lbl.wordWrap = oldLblWrap;
+                    }
+                    if (btn != null)
+                    {
+                        btn.fontSize = oldBtnSize;
+                        btn.fontStyle = oldBtnStyle;
+                        btn.alignment = oldBtnAlign;
+                        btn.wordWrap = oldBtnWrap;
+                    }
+                    GUI.color = Color.white;
                 }
-
-                GUI.color = new Color(0.85f, 1.0f, 0.85f, 1.0f);
-                if (GUI.Button(new Rect(panelX + 360f, bottomY, 300f, 26f), "Save to .cfg File"))
-                {
-                    Plugin.Instance.Config.Save();
-                    ShowToast($"[Battle Hardened v{Plugin.PluginVersion}] Saved configuration to com.antigravity.easyred2.humanai.cfg!");
-                }
-
-                GUI.color = new Color(1.0f, 0.80f, 0.80f, 1.0f);
-                if (GUI.Button(new Rect(panelX + 700f, bottomY, 300f, 26f), _cachedCloseBtnText))
-                {
-                    _rebindingTarget = HotkeyRebindTarget.None;
-                    _showConfigMenu = false;
-                    _lastModOverlayClosedFrame = Time.frameCount;
-                }
-
-                GUI.color = Color.white;
             }
 
             private static void EnsureDescriptorUiCache()
@@ -2209,10 +2503,10 @@ namespace EasyRed2HumanAI
                     {
                         int notifMode = VisionConfig.OrderNotificationMode != null ? Mathf.Clamp(VisionConfig.OrderNotificationMode.Value, 0, 2) : 0;
                         string notifLabel = notifMode == 1
-                            ? "[SET] HQ & Order Notices: Minimal (M-Map & Voice) [Click]"
+                            ? "[SET] HQ & Order Banners: Minimal (Urgent Only) [Click]"
                             : (notifMode == 2
-                                ? "[SET] HQ & Order Notices: Vanilla Center Banner [Click]"
-                                : "[SET] HQ & Order Notices: Compact Corner Dispatch [Click]");
+                                ? "[SET] HQ & Order Banners: Full Radio Feed (All) [Click]"
+                                : "[SET] HQ & Order Banners: Balanced (Key Orders) [Click]");
                         Color notifTint = notifMode == 0
                             ? new Color(0.55f, 0.96f, 0.72f, 1.0f)
                             : (notifMode == 1 ? new Color(0.55f, 0.88f, 1.0f, 1.0f) : new Color(1.0f, 0.78f, 0.42f, 1.0f));
@@ -2234,10 +2528,28 @@ namespace EasyRed2HumanAI
                         });
                         break;
                     }
+                    case "BehaviorTelemetrySeed":
+                    {
+                        int curSeed = VisionConfig.BehaviorTelemetrySeed != null ? VisionConfig.BehaviorTelemetrySeed.Value : 0;
+                        if (_cachedBehaviorSeedVal != curSeed)
+                        {
+                            _cachedBehaviorSeedVal = curSeed;
+                            _cachedBehaviorSeedLabel = curSeed <= 0
+                                ? "[SET] A/B Telemetry Seed: Random (0) [Click to Cycle]"
+                                : $"[SET] A/B Telemetry Seed: Fixed ({curSeed}) [Click to Cycle]";
+                        }
+                        DrawCycleButton(colX, ref y, colW, rowH, _cachedBehaviorSeedLabel, new Color(0.55f, 0.88f, 1.0f, 1.0f), () =>
+                        {
+                            if (VisionConfig.BehaviorTelemetrySeed == null) return;
+                            int c = VisionConfig.BehaviorTelemetrySeed.Value;
+                            VisionConfig.BehaviorTelemetrySeed.Value = c <= 0 ? 1337 : (c == 1337 ? 4242 : (c == 4242 ? 9001 : 0));
+                        });
+                        break;
+                    }
                 }
             }
 
-            private static void DrawTab4RightFooter(float colRightX, ref float yR, float colW)
+            private static void DrawTab4RightFooter(float colRightX, ref float yR, float colW, string t5Conflict, float conflictH)
             {
                 yR += 6f;
                 float curMult = VisionConfig.UiScaleMultiplier != null
@@ -2252,8 +2564,21 @@ namespace EasyRed2HumanAI
                     _cachedEffScaleX100 = effScaleX100;
                     _cachedUiScaleHeaderText = $"=== 4K / High-DPI UI Scale: {curScalePct}% ({effScale:F2}x) ===";
                 }
+                GUIStyle lblStyle = GUI.skin != null ? GUI.skin.label : null;
+                TextAnchor oldAlign = lblStyle != null ? lblStyle.alignment : TextAnchor.MiddleLeft;
+                FontStyle oldFontStyle = lblStyle != null ? lblStyle.fontStyle : FontStyle.Normal;
+                if (lblStyle != null)
+                {
+                    lblStyle.alignment = TextAnchor.MiddleCenter;
+                    lblStyle.fontStyle = FontStyle.Bold;
+                }
                 GUI.color = new Color(0.55f, 0.82f, 1.0f, 1.0f);
                 GUI.Label(new Rect(colRightX, yR, colW, 20f), _cachedUiScaleHeaderText);
+                if (lblStyle != null)
+                {
+                    lblStyle.alignment = oldAlign;
+                    lblStyle.fontStyle = oldFontStyle;
+                }
                 yR += 21f;
 
                 float btnW = (colW - 12f) / 3f;
@@ -2281,16 +2606,43 @@ namespace EasyRed2HumanAI
                 KeyCode t5CfgKey = VisionConfig.ConfigMenuHotkey != null ? VisionConfig.ConfigMenuHotkey.Value : KeyCode.F6;
                 KeyCode t5MpKey = VisionConfig.MapPickerHotkey != null ? VisionConfig.MapPickerHotkey.Value : KeyCode.F5;
                 KeyCode tab5DtKey = VisionConfig.DogTagArchiveHotkey != null ? VisionConfig.DogTagArchiveHotkey.Value : KeyCode.F7;
-                bool t5DbgOn = VisionConfig.EnableDebugHotkeys == null || VisionConfig.EnableDebugHotkeys.Value;
-                string t5Conflict = ModCompat.BuildActiveHotkeyConflictsBanner(t5CfgKey, t5MpKey, tab5DtKey, t5DbgOn);
+                if (lblStyle != null)
+                {
+                    lblStyle.alignment = TextAnchor.MiddleCenter;
+                    lblStyle.fontStyle = FontStyle.Bold;
+                }
                 GUI.color = new Color(0.55f, 0.82f, 1.0f, 1.0f);
                 GUI.Label(new Rect(colRightX, yR, colW, 20f), "=== Hotkeys & Mod Conflicts (Click to Rebind) ===");
+                if (lblStyle != null)
+                {
+                    lblStyle.alignment = oldAlign;
+                    lblStyle.fontStyle = oldFontStyle;
+                }
                 yR += 20f;
                 if (!string.IsNullOrEmpty(t5Conflict))
                 {
+                    int cOldSize = 0;
+                    bool cOldWrap = false;
+                    if (lblStyle != null)
+                    {
+                        cOldSize = lblStyle.fontSize;
+                        cOldWrap = lblStyle.wordWrap;
+                        lblStyle.wordWrap = true;
+                        lblStyle.fontSize = 11;
+                        lblStyle.alignment = TextAnchor.UpperLeft;
+                        lblStyle.fontStyle = FontStyle.Normal;
+                    }
+                    float drawH = conflictH > 0f ? conflictH : MeasureTab4ConflictHeight(t5Conflict, colW, lblStyle);
                     GUI.color = new Color(1.0f, 0.78f, 0.32f, 1.0f);
-                    GUI.Label(new Rect(colRightX, yR, colW, 18f), $"Shared: {t5Conflict}");
-                    yR += 18f;
+                    GUI.Label(new Rect(colRightX, yR, colW, drawH), _cachedT5ConflictContent ?? new GUIContent($"Shared: {t5Conflict}"));
+                    if (lblStyle != null)
+                    {
+                        lblStyle.wordWrap = cOldWrap;
+                        lblStyle.fontSize = cOldSize;
+                        lblStyle.alignment = oldAlign;
+                        lblStyle.fontStyle = oldFontStyle;
+                    }
+                    yR += drawH + 4f;
                 }
                 DrawHotkeyRebindRow(colRightX, ref yR, colW, "Feature Menu", t5CfgKey, HotkeyRebindTarget.ConfigMenu, null);
                 DrawHotkeyRebindRow(colRightX, ref yR, colW, "Map Picker", t5MpKey, HotkeyRebindTarget.MapPicker, VisionConfig.MapPickerHotkey);
@@ -2334,6 +2686,7 @@ namespace EasyRed2HumanAI
                     VisionConfig.SetBundleEntries(true, bundleEntries);
                     HitchProfiler.RefreshConfigState();
                     BotActionTrace.RefreshConfigState();
+                    BehaviorTelemetry.RefreshConfigState();
                     VeteranAndTacticsPatches.SyncPtfoRoomPropertyIfMaster();
                     VeteranAndTacticsPatches.RefreshBottomLeftSquadRosterVisuals();
                     Plugin.Instance.Config.Save();
@@ -2345,6 +2698,7 @@ namespace EasyRed2HumanAI
                     VisionConfig.SetBundleEntries(false, bundleEntries);
                     HitchProfiler.RefreshConfigState();
                     BotActionTrace.RefreshConfigState();
+                    BehaviorTelemetry.RefreshConfigState();
                     VeteranAndTacticsPatches.SyncPtfoRoomPropertyIfMaster();
                     VeteranAndTacticsPatches.RefreshBottomLeftSquadRosterVisuals();
                     Plugin.Instance.Config.Save();
@@ -2451,12 +2805,19 @@ namespace EasyRed2HumanAI
                     {
                         BotActionTrace.RefreshConfigState();
                     }
+                    else if (entry == VisionConfig.EnableBehaviorTelemetry)
+                    {
+                        BehaviorTelemetry.RefreshConfigState();
+                    }
                     else if (entry == VisionConfig.EnableObjectiveTeamplayScoring ||
                              entry == VisionConfig.EnableMultiplayerBattleStatSyncFix ||
                              entry == VisionConfig.EnableMod)
                     {
                         if (entry == VisionConfig.EnableMod)
+                        {
                             HitchProfiler.NotifyModToggled();
+                            BehaviorTelemetry.NotifyModToggled();
+                        }
                         VeteranAndTacticsPatches.SyncPtfoRoomPropertyIfMaster();
                     }
                     VeteranAndTacticsPatches.RefreshBottomLeftSquadRosterVisuals();

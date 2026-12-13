@@ -1,3 +1,5 @@
+![Easy Red 2: Battle Hardened v1.2.0](docs/images/hero-banner.jpg)
+
 # Easy Red 2: Battle Hardened (`v1.2.0`)
 *Tactical AI, human sight and hearing, squad radio teamwork, vehicle tactics, and Host-Only Co-op QoL for Easy Red 2*
 
@@ -23,7 +25,7 @@ There are no aimbots, no 360-degree vision, and no HP bloat. Both teams deal wit
 * **Auto-Compatibility + Live Overrides:** Automatically detects 130+ Nexus & community mods at startup (including *ACM*, *ER2 Realism Overhaul*, *ER-V / Battle HUD*, *BloodWorks*, *Gore Enhanced*, *AI Rescue System*, *Lights-Out*, *Cochonnes*, *SSM*, *Advanced Weapon Handling*, *Magfix*, *Easy Red Gate*, *HDRI Lighting*, *Modern UI Overhaul*, *Asset Streaming Overhaul*, and *Grenade Avoidance*) and yields overlapping features without touching your config file. See the full [`tested mod list`](docs/mod-compatibility-matrix.md) or flip overrides live in `F6`.
 * **1-Click Auto-Updater:** Run [`Launch-BattleHardened.bat`](Launch-BattleHardened.bat) on Windows to install or update in under a second and launch via Steam, so you do not have to swap `EasyRed2HumanAI.dll` by hand every patch.
 * **Host-Only Co-op Friendly:** Host a match and unmodded friends automatically fight with and against the upgraded AI with nothing installed on their PC. Pure tank driving and plane flight physics stay 100% vanilla.
-* **Light CPU Footprint & Instant Vanilla Toggle:** All debug tools ship OFF by default. Customize **138 options** live across 5 tabs in `F6`, or press **`F8`** mid-match (`Ctrl+F8` when another mod uses `F8`) to switch back to pure vanilla AI without restarting.
+* **Light CPU Footprint & Instant Vanilla Toggle:** All debug tools ship OFF by default. Customize **140 options** live across 5 tabs in `F6`, or press **`F8`** mid-match (`Ctrl+F8` when another mod uses `F8`) to switch back to pure vanilla AI without restarting.
 
 ---
 
@@ -36,7 +38,7 @@ There are no aimbots, no 360-degree vision, and no HP bloat. Both teams deal wit
 | ![Ground H.A.R.M. Inspector](docs/images/ground-harm-inspector.jpg) | ![Command Net A* Paths](docs/images/command-net-astar.jpg) |
 | **`F6` 5-Tab Live Feature Menu** | **`F5` Playlist & Bot-Scale Picker + `F10` Telemetry** |
 | ![F6 Config Menu](docs/images/ui-f6-config-menu.jpg) | ![F5 & F10 QoL Suite](docs/images/ui-f5-f10-qol.jpg) |
-| **Radio-Gated `M`-Map HQ Command Net & Artillery Status** | **Normandy Urban Flank & Pacific Amphibious Armor** |
+| **Radio-Gated `M`-Map HQ Command Net & Artillery Status** | **Normandy Urban Courtyard & Pacific Beachhead Assault** |
 | ![M-Map HQ Command Net](docs/images/ui-hq-command-map.jpg) | ![Combined-Arms Action](docs/images/action-tunisia-combat.jpg) |
 
 ---
@@ -47,7 +49,7 @@ There are no aimbots, no 360-degree vision, and no HP bloat. Both teams deal wit
 | :--- | :--- |
 | **Game Version** | **Easy Red 2** on Steam `public` (Stable, Build `921`) + Steam `publicbeta` (`Iwo Jima`) from the same DLL |
 | **Mod Loader** | **BepInEx 6 Bleeding Edge (`Unity.IL2CPP-win-x64`, build `#791+` recommended)** (included in the full zip) |
-| **Last Confirmed** | **December 12, 2026** (`2026-12-12`) |
+| **Last Confirmed** | **December 13, 2026** (`2026-12-13`) |
 
 Download from **[GitHub Releases](https://github.com/sudravirodhin/easy-red-2-ai/releases)** or **[Nexus Mods](https://www.nexusmods.com/easyred2/mods/180)**:
 
@@ -99,7 +101,7 @@ Download **[`Launch-BattleHardened.bat`](Launch-BattleHardened.bat)** and run it
 * **Hard Cover, Micro-Terrain & Doorway Caution:** Soldiers tell hard walls, metal, and terrain cover apart from thin bushes under incoming fire, tuck into reverse slopes and craters on open maps, route around unbroken walls through side doors, stay ducked longer at suppressed windows, pause follower conga-lines after fresh doorway casualties, and turn cleanly before throwing grenades.
 * **Grenade Evasion, Blind Room Frags & Blast Shielding:** Soldiers react to thrown grenades they see, hear clink, or get warned about by buddies, diving prone, kicking close-feet grenades back (`<= 2.0m`), or sprinting out through reachable doorway/corner routes. Occasionally bots toss a restrained blind frag into a room where they just saw an enemy vanish (`<= 18m`), while trenches and solid walls shield blast damage.
 * **Drag-to-Cover Medics, Field Stabilization & Surrender Tiers:** Medics hold under heavy killzone fire, drag casualties out of light exterior fire behind cover before reviving, finish short hops into cover before reloading or bandaging, and follow historical surrender doctrine tiers across Pacific, Eastern Front, Sino-Japanese, and Western theaters (canceling melee/bursts on visible surrenders). Players (`"Stabilize Bleeding (+45s)"`) and nearby AI buddies can also use a casualty's bandage once to extend bleed-out.
-* **Ballistic Smoke & Strongpoint Bounding:** Squads leapfrog between building strongpoints, throw defensive smoke once per crossing lane along threat lines, step behind cover before bandaging, and never treat white phosphorus as cover smoke.
+* **Ballistic Smoke & Strongpoint Bounding:** Squads leapfrog between building strongpoints, throw crossing smoke once per lane along threat lines, keep defensive smoke off friendly firing positions and cross-squad MG, AT, artillery, or player fire lanes unless covering a retreat or wounded rescue, step behind cover before bandaging, and never treat white phosphorus as cover smoke.
 * **Ammo-First Scavenging & Weapon Handling:** Low-ammo bots borrow from teammates (`18m`), ammo crates, and corpses before picking up dropped guns (**Full-Auto SMG/AR > MG > Semi-Auto > Bolt-Action**, plus picking up fallen squadmates' MGs). Bayonets mount for charges, close quarters, or empty mags, plus cleaner **Lee-Enfield** reloads and smart reload canceling.
 
 ### 3. Armor, Transports, Air & Emplacements
@@ -112,7 +114,7 @@ Download **[`Launch-BattleHardened.bat`](Launch-BattleHardened.bat)** and run it
 ### 4. Squads, Radiomen & HQ Command Net
 * **Radio-Gated `M` Map Command Net:** Open **`M`** in solo or multiplayer to see HQ orders, squad flank arrows, Defensive Lines, and Artillery readiness (`READY` / `BUSY` / `UNAVAILABLE`) when your squad has a working radio or stays within `22m` of a linked radio/vehicle. When cut off alone, your map drops to `"NO SIGNAL"` (zero-radioman missions switch to Runner Net).
 * **Artillery Discipline, Callouts & Covert Ambushes:** AI explosive artillery follows a configurable faction cooldown (`75s` default, `0` disables for external cooldown mods), shorter `~28s` barrages, `45m/55m` danger-close safety, and `+8s` splash-down hold tails. Vehicle spot callouts deduplicate per target instead of repeating from every soldier, witness reactions make wingmen hesitate at exposed corners when a buddy drops, player-led Hold-Fire ambushes stay covert until spotted or fired upon, and player flank orders finish cleanly onto objectives.
-* **Compact Dispatches, Doctrines & Personalities:** Tactical notices default to a muted top-left **Compact Corner Dispatch** pill (`F6` Tab 5). Battles pull from **9 Historical Battle Atmospheres**, **21 National Doctrines** (including Iwo Jima coastal/inland defense), **30 Role Personalities**, SL bravery auras, and 15-minute uniform-rank veterancy.
+* **Native HQ & Order Banners, Doctrines & Personalities:** Native ER2 HQ and squad radio order banners alert you to key shifts (`Balanced (Key Orders)` default in `F6` Tab 5, switchable to `Urgent Only` or `All Radio`). Battles pull from **9 Historical Battle Atmospheres**, **21 National Doctrines** (including Iwo Jima coastal/inland defense), **30 Role Personalities**, SL bravery auras, and 15-minute uniform-rank veterancy.
 
 ### 5. Immersion, QoL & Companion Mods
 * **`F5` Map Picker & Instant Action:** Launch straight into a random owned vanilla mission (`Instant Action`), queue the rest of that campaign (`Queue Instant Action`), build multi-map playlists, and scale Allies/Axis bots (`25%-300%`).
@@ -142,7 +144,7 @@ See the complete **[Tested Mod Compatibility Matrix (`130+` Mods)](docs/mod-comp
 | Key | Action |
 | :--- | :--- |
 | **`F5`** | Open Campaign / Workshop Playlist, Difficulty, **Instant Action**, & Bot Scale (`25%-300%`) Menu |
-| **`F6` / `Shift+F6`** | Open **5-Tab Live Config Menu** (`138` options, click-to-rebind hotkeys & Single-Hotkey Mode) / **Welcome Field Guide** |
+| **`F6` / `Shift+F6`** | Open **5-Tab Live Config Menu** (`140` options, click-to-rebind hotkeys & Single-Hotkey Mode) / **Welcome Field Guide** |
 | **`F7`** | Open Searchable **Dogtag Collection Archive** |
 | **`F8`** | **Master ON / OFF Switch** to toggle cleanly back to 100% Vanilla AI mid-match |
 | **`F9`** | Reload `.cfg` config file from disk |

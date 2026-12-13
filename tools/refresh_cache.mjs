@@ -193,12 +193,15 @@ function buildSharedHelpersMd() {
 
   out.push('');
   out.push('## 2. Pure Logic Policies (`src/EasyRed2AI/Logic/`)');
+  const LOGIC_MATH_FORWARDERS = new Set([
+    'Abs', 'Min', 'Max', 'MinInt', 'MaxInt', 'Sqrt', 'Clamp', 'ClampInt', 'Clamp01', 'Lerp',
+  ]);
   const logicDir = path.join(repoRoot, 'src/EasyRed2AI/Logic');
   const logicFiles = walkFiles(logicDir, ['.cs']).sort();
   for (const f of logicFiles) {
     const rel = path.relative(repoRoot, f).replace(/\\/g, '/');
-    const hits = extractCSharpStaticMethods(f);
-    const line = formatCompactLine(rel, hits, 10);
+    const hits = extractCSharpStaticMethods(f).filter((h) => !LOGIC_MATH_FORWARDERS.has(h.name));
+    const line = formatCompactLine(rel, hits, 7);
     if (line) out.push(line);
   }
 
@@ -213,7 +216,7 @@ function buildSharedHelpersMd() {
     }
   }
 
-  const MAX_BYTES = 5500;
+  const MAX_BYTES = 7600;
   let text = out.join('\n') + '\n';
   if (Buffer.byteLength(text, 'utf8') > MAX_BYTES) {
     const trimmed = [];
@@ -221,7 +224,7 @@ function buildSharedHelpersMd() {
     for (const l of out) {
       const b = Buffer.byteLength(l + '\n', 'utf8');
       if (bytes + b > MAX_BYTES - 60) {
-        trimmed.push('- *(truncated to fit 5.5 KB budget)*');
+        trimmed.push('- *(truncated to fit 7.6 KB budget)*');
         break;
       }
       trimmed.push(l);

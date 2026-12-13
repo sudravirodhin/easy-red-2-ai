@@ -1368,8 +1368,14 @@ namespace EasyRed2HumanAI
                 try
                 {
                     // __7 is canDamage; ignore non-damaging visual explosions
-                    if (!VisionConfig.EnableMod.Value || !__7)
+                    if (!__7)
                         return;
+                    if (!VisionConfig.EnableMod.Value)
+                    {
+                        if (BehaviorTelemetry.IsEnabled && __4 != null && __4.Pointer != IntPtr.Zero)
+                            _activeDamageAttackerPtr = __4.Pointer;
+                        return;
+                    }
 
                     string srcVehFac = null;
                     if (__4 != null && __4.Pointer != IntPtr.Zero)
@@ -1704,11 +1710,17 @@ namespace EasyRed2HumanAI
                 };
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value || ReferenceEquals(__0, null) || __0.Pointer == IntPtr.Zero)
+                    if (ReferenceEquals(__0, null) || __0.Pointer == IntPtr.Zero)
                         return true;
 
                     bool hasAttacker = AiCore.IsUnityAlive(__4);
                     IntPtr attackerPtr = hasAttacker ? __4.Pointer : IntPtr.Zero;
+                    if (!VisionConfig.EnableMod.Value)
+                    {
+                        if (BehaviorTelemetry.IsEnabled && attackerPtr != IntPtr.Zero)
+                            _activeDamageAttackerPtr = attackerPtr;
+                        return true;
+                    }
                     if (attackerPtr != IntPtr.Zero)
                         _activeDamageAttackerPtr = attackerPtr;
                     else if (__state.PrevAttackerPtr == IntPtr.Zero)
@@ -2073,8 +2085,17 @@ namespace EasyRed2HumanAI
                 return true;
             }
 
-            public static void Postfix(Soldier __4, BulletDamagePatchState __state)
+            public static void Postfix(BulletData __1, Soldier __4, Creature __result, BulletDamagePatchState __state)
             {
+                if (BehaviorTelemetry.IsEnabled &&
+                    !ReferenceEquals(__result, null) &&
+                    __result.Pointer != IntPtr.Zero &&
+                    AiCore.IsUnityAlive(__4))
+                {
+                    Soldier victimSoldier = __result.TryCast<Soldier>();
+                    if (victimSoldier != null)
+                        BehaviorTelemetry.RecordFriendlyFireHit(victimSoldier, __4, __1);
+                }
                 _activeDamageAttackerPtr = __state.PrevAttackerPtr;
                 AiCore.AllowDisguisedFriendlyFireDamage = __state.PrevAllowDisguisedFF;
 

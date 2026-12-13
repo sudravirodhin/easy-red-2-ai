@@ -81,6 +81,8 @@ namespace EasyRed2HumanAI
                 {
                     if (__instance != null && __instance.IsDisabled())
                     {
+                        if (BehaviorTelemetry.IsEnabled)
+                            BehaviorTelemetry.RecordVehicleDisabled(__instance);
                         TryCreditDestroyedVehicleCasualty(__instance, __state);
                         TryCreditEnemyVehicleDisableToLocalPlayer(__instance, directPlayerHit: false);
                         RecordVehicleDisabledAttribution(__instance);
@@ -124,6 +126,8 @@ namespace EasyRed2HumanAI
                 {
                     if (__instance != null && __instance.IsDisabled())
                     {
+                        if (BehaviorTelemetry.IsEnabled)
+                            BehaviorTelemetry.RecordVehicleDisabled(__instance);
                         TryCreditDestroyedVehicleCasualty(__instance, __state);
                         TryCreditEnemyVehicleDisableToLocalPlayer(__instance, directPlayerHit: false);
                         RecordVehicleDisabledAttribution(__instance);
@@ -915,7 +919,7 @@ namespace EasyRed2HumanAI
 
             if (shoutBailout)
             {
-                VoiceManager.VoiceClip bailClip = veh.GetDamage() >= 90
+                VoiceManager.VoiceClip bailClip = AiCore.GetVehicleHullDamage01(veh) >= 0.90f
                     ? VoiceManager.VoiceClip.getOutTankOnFire
                     : VoiceManager.VoiceClip.getOutTankDestroyed;
                 TrySayTacticalVoice(unit, unit.joinedSquad, bailClip, 0.05f);
@@ -1136,10 +1140,7 @@ namespace EasyRed2HumanAI
                     if (!veh.IsAirVehicle())
                     {
                         MovableVehicle mov = veh.TryCast<MovableVehicle>();
-                        bool hullDoomed = veh.IsDisabled() ||
-                                          veh.life <= 0 ||
-                                          veh.GetDamage() >= 90 ||
-                                          (mov != null && mov.GetPercentageDamageFor(VehicleInternalPart.fuelTank) <= 0.05f);
+                        bool hullDoomed = AiCore.IsVehicleHullDoomed(veh, mov);
                         Turret mainTurret = veh.MainTurretSeat != null ? veh.MainTurretSeat.connectedTurret : veh.GetMainTurret(false);
                         bool hasWeaponSys = mainTurret != null && mainTurret.WeaponsCount() > 0;
                         bool hasUsableAmmo = hasWeaponSys && HasAnyEmplacementTurretAmmo(veh, mainTurret);
@@ -1989,6 +1990,79 @@ namespace EasyRed2HumanAI
             }
         }
 
+        internal static bool TrySwitchTurretToCoaxMgForDangerClose(Turret turret, Vehicle rootVeh)
+        {
+            if (ReferenceEquals(turret, null) || turret == null || turret.Pointer == IntPtr.Zero)
+                return false;
+
+            try
+            {
+                TurretGun tg = AiCore.IsTurretGunPtr(turret.Pointer)
+                    ? Il2CppInterop.Runtime.Runtime.Il2CppObjectPool.Get<TurretGun>(turret.Pointer)
+                    : turret.TryCast<TurretGun>();
+                if (ReferenceEquals(tg, null) || tg == null || tg.Pointer == IntPtr.Zero)
+                    return false;
+
+                var weapons = tg.weapons;
+                if (weapons == null || weapons.Length == 0)
+                    return false;
+
+                InventoryManager inv = rootVeh != null ? rootVeh.GetInventory() : null;
+                float now = AiCore.FastTime;
+                int bestW = -1;
+                int bestA = -1;
+                float bestScore = -1f;
+
+                for (int wIdx = 0; wIdx < weapons.Length; wIdx++)
+                {
+                    TurretWeapon w = weapons[wIdx];
+                    if (w == null || w.ammos == null || w.IsLowFireRate())
+                        continue;
+
+                    bool refreshedInv = false;
+                    bool isReady = w.nextReloadEnd <= now;
+                    var ammos = w.ammos;
+                    for (int aIdx = 0; aIdx < ammos.Length; aIdx++)
+                    {
+                        int slotCount = GetTurretWeaponAmmoCountInSlot(w, aIdx, inv, ref refreshedInv);
+                        if (slotCount <= 0)
+                            continue;
+
+                        BulletData bd = w.GetBulletDataFor(aIdx) ?? w.BulletData;
+                        if (bd == null || bd.caliber <= 0f || bd.caliber >= 20.0f || IsSmokeShellRound(bd) || IsTrueHeOrAntiInfantryRound(bd))
+                            continue;
+
+                        float score = bd.GetEfficiencyAgainstInfantry() * 10f + (isReady ? 5f : 0f);
+                        if (score > bestScore)
+                        {
+                            bestScore = score;
+                            bestW = wIdx;
+                            bestA = aIdx;
+                        }
+                    }
+                }
+
+                if (bestW < 0 || bestA < 0)
+                    return false;
+
+                if (bestW == tg.selectedWeapon_id && bestA == tg.selectedAmmo_id)
+                    return false;
+
+                tg.selectedWeapon_id = (short)bestW;
+                tg.selectedAmmo_id = (short)bestA;
+                TurretWeapon chosenWeap = weapons[bestW];
+                if (chosenWeap != null && chosenWeap.loadedAmmo_id != bestA)
+                    chosenWeap.Reload((short)bestA, inv, null, false, false);
+
+                SmartAmmoSwitchesCount++;
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         private static ArmorShellKind ToArmorShellKind(ShellType st)
         {
             if (st == ShellType.APHE)
@@ -2033,25 +2107,59 @@ namespace EasyRed2HumanAI
             }
         }
 
+        public struct TurretFireTelemetryState
+        {
+            public bool Allowed;
+            public bool BlockedByBhFf;
+            public IntPtr WeaponPtr;
+            public short PrevAmmo;
+            public float PrevNextShot;
+            public Vehicle RootVeh;
+            public Soldier Gunner;
+        }
+
         [HarmonyPatch(typeof(TurretGun), nameof(TurretGun.StartFire))]
         public static class TurretGun_StartFire_Patch
         {
-            public static bool Prefix(TurretGun __instance)
+            public static bool Prefix(TurretGun __instance, out TurretFireTelemetryState __state)
             {
+                __state = default;
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value ||
-                        __instance == null ||
-                        __instance.Pointer == IntPtr.Zero)
+                    if (__instance == null || __instance.Pointer == IntPtr.Zero)
+                        return true;
+
+                    bool telOn = BehaviorTelemetry.IsEnabled;
+                    Vehicle rootVeh = null;
+                    if (telOn)
                     {
+                        rootVeh = AiCore.GetCachedTurretVehicle(__instance);
+                        __state.RootVeh = rootVeh;
+                        __state.Gunner = rootVeh != null ? __instance.GetSittedUnit(rootVeh) : null;
+                        TurretWeapon tw = __instance.selectedWeapon;
+                        if (tw != null && tw.Pointer != IntPtr.Zero)
+                        {
+                            __state.WeaponPtr = tw.Pointer;
+                            __state.PrevAmmo = tw.loadedAmmoCount;
+                            __state.PrevNextShot = tw.nextAvailableShot;
+                        }
+                    }
+
+                    if (!VisionConfig.EnableMod.Value)
+                    {
+                        __state.Allowed = telOn;
                         return true;
                     }
 
-                    Vehicle rootVeh = AiCore.GetCachedTurretVehicle(__instance);
+                    if (rootVeh == null)
+                        rootVeh = AiCore.GetCachedTurretVehicle(__instance);
                     if (rootVeh != null && rootVeh.IsAirVehicle())
+                    {
+                        __state.Allowed = telOn;
                         return true;
+                    }
 
-                    Soldier gunner = rootVeh != null ? __instance.GetSittedUnit(rootVeh) : null;
+                    Soldier gunner = telOn ? __state.Gunner : (rootVeh != null ? __instance.GetSittedUnit(rootVeh) : null);
 
                     // Final safety gate right before a shell/mortar leaves the barrel (catches delayed FireOnReloadDone coroutines!)
                     if (VisionConfig.FriendlyFireConeDegrees.Value > 0.1f &&
@@ -2059,14 +2167,38 @@ namespace EasyRed2HumanAI
                         ShouldBlockTurretFriendlyFire(null, __instance, gunner, true))
                     {
                         __instance.triggerPressed = false;
+                        __state.BlockedByBhFf = telOn;
                         return false;
                     }
 
+                    __state.Allowed = telOn;
                     // Feed tank cannons, armored cars, and static MG/AT/mortar emplacements (~210m) into the acoustic ring buffer
                     VisionPatches.RecordTurretFired(__instance, rootVeh, gunner);
                 }
                 catch { }
                 return true;
+            }
+
+            public static void Postfix(TurretGun __instance, TurretFireTelemetryState __state)
+            {
+                if (!BehaviorTelemetry.IsEnabled || __instance == null || __instance.Pointer == IntPtr.Zero)
+                    return;
+
+                if (__state.BlockedByBhFf)
+                {
+                    BehaviorTelemetry.RecordTurretFire(__instance, __state.RootVeh, __state.Gunner, blockedByBhFf: true);
+                    return;
+                }
+
+                if (!__state.Allowed)
+                    return;
+
+                TurretWeapon w = __instance.selectedWeapon;
+                bool didFire = __instance.lastHoldFireDidShoot ||
+                               (w != null && w.Pointer == __state.WeaponPtr &&
+                                (w.loadedAmmoCount != __state.PrevAmmo || w.nextAvailableShot > __state.PrevNextShot + 0.001f));
+                if (didFire)
+                    BehaviorTelemetry.RecordTurretFire(__instance, __state.RootVeh, __state.Gunner, blockedByBhFf: false);
             }
         }
 

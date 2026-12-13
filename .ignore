@@ -18,7 +18,8 @@ CHANGELOG.md
 *.zip
 *.rar
 *.bin
-tools/__pycache__/
+__pycache__/
+*.pyc
 docs/ai-disassembly-reference.md
 docs/stance-and-bipod-disasm.txt
 docs/images/

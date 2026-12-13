@@ -884,6 +884,7 @@ namespace EasyRed2HumanAI
             public bool FlankCoverAvailable;
             public bool HasIntactRadio;
             public bool IsVehicleCrew;
+            public bool IsDefendingObjective;
             public bool LeaderIsSpearhead;
             public bool IsGyokusaiOrFinalStand;
             public float SectorDesperationBias;
@@ -1188,7 +1189,7 @@ namespace EasyRed2HumanAI
                 inp.CurrentStep0 != EmergentActionId.FallbackRegroup &&
                 (inp.LastReflexTime <= 0f || (now - inp.LastReflexTime) >= 4.0f))
             {
-                EmergentActionId act = (!inp.CoverAvailable && inp.HasSmokeGrenade) ? EmergentActionId.PopSmoke : EmergentActionId.SeekCover;
+                EmergentActionId act = (!inp.CoverAvailable && inp.HasSmokeGrenade && !inp.IsHomeGroundDefender) ? EmergentActionId.PopSmoke : EmergentActionId.SeekCover;
                 decision = MakeReflexDecision(act, EmergentReflexKind.DoorwayFreshCasualty, harmTotal, 0.82f, inp, now, 1.50f, "reflex_doorway_cas");
                 return true;
             }
@@ -1762,10 +1763,13 @@ namespace EasyRed2HumanAI
             }
 
             // 6. PopSmoke (Break high lane Harm / Enable Advance & Aid)
-            bool assaultSmoke = inp.HasObjectiveTask && !inp.InsideObjectiveZone && curHarm >= 0.24f;
-            bool exposedHighHarmSmoke = !safeInCover && curHarm >= 0.36f;
+            bool isDefenderHolding = inp.IsHomeGroundDefender && (inp.InsideObjectiveZone || !inp.HasObjectiveTask || inp.ObjectiveDist <= 48f);
+            bool assaultSmoke = !inp.IsHomeGroundDefender && inp.HasObjectiveTask && !inp.InsideObjectiveZone && curHarm >= 0.24f;
+            bool exposedHighHarmSmoke = !isDefenderHolding && !safeInCover && curHarm >= 0.36f;
+            bool doorwaySmoke = !isDefenderHolding && inp.DoorwayFreshCasualtyAhead;
+            bool pushDirectiveSmoke = !isDefenderHolding && inp.SquadDirective == Tier2SquadDirective.SquadSmokePush;
             if (!cqbImmediate && inp.HasSmokeGrenade && !inp.SmokeActive &&
-                (exposedHighHarmSmoke || assaultSmoke || inp.UncounterableArmorClose || inp.SquadDirective == Tier2SquadDirective.SquadSmokePush || inp.InjuredAllyInOpen || inp.DoorwayFreshCasualtyAhead))
+                (exposedHighHarmSmoke || assaultSmoke || inp.UncounterableArmorClose || pushDirectiveSmoke || inp.InjuredAllyInOpen || doorwaySmoke))
             {
                 float smokeHarm = curHarm * 0.32f;
                 float smokeAid = inp.InjuredAllyInOpen ? (inp.InjuredAllySameSquad ? 0.26f * sqAff : 0.26f) : 0.14f;
@@ -2543,20 +2547,23 @@ namespace EasyRed2HumanAI
                     BalkReason = Tier2BalkReason.OutOfAmmo,
                     SurviveUtility = harmTotal,
                     WinUtility = 0.05f,
-                    RequestSmoke = inp.SquadHasSmoke,
+                    RequestSmoke = inp.SquadHasSmoke && !inp.IsDefendingObjective,
                     Reason = "sl_balk_ammo"
                 };
             }
 
-            if (armorBlocker > 0.1f && inp.ThreatDist <= 95f && !inp.IsGyokusaiOrFinalStand)
+            if (armorBlocker > 0.1f &&
+                !inp.IsGyokusaiOrFinalStand &&
+                (inp.ThreatDist <= 62f || (inp.ThreatDist <= 90f && harmTotal >= 0.35f)))
             {
+                bool severeCloseArmor = inp.ThreatDist <= 48f && harmTotal > tolerance && inp.ObjectiveDist > 26f;
                 return new Tier2SquadDecision
                 {
-                    Directive = harmTotal > tolerance ? Tier2SquadDirective.BalkNeedSupport : Tier2SquadDirective.LocalFallback,
+                    Directive = severeCloseArmor ? Tier2SquadDirective.LocalFallback : Tier2SquadDirective.BalkNeedSupport,
                     BalkReason = Tier2BalkReason.BlockedByArmor,
                     SurviveUtility = harmTotal,
                     WinUtility = 0.10f,
-                    RequestSmoke = inp.SquadHasSmoke,
+                    RequestSmoke = inp.SquadHasSmoke && (!inp.IsDefendingObjective || inp.ThreatDist <= 42f) && (harmTotal >= 0.30f || inp.ThreatDist <= 45f),
                     RequestArmorOrArty = true,
                     Reason = "sl_balk_armor"
                 };
@@ -2567,7 +2574,7 @@ namespace EasyRed2HumanAI
                 (inp.DecayedRecentDeaths >= 1.25f || inp.AvgSquadHarm >= 0.62f || inp.AliveMembers <= 2))
             {
                 Tier2BalkReason bReason = inp.DecayedRecentDeaths >= 2.0f ? Tier2BalkReason.HeavyCasualties : Tier2BalkReason.PinnedByMG;
-                if (inp.SquadHasSmoke && inp.HasActiveThreat)
+                if (inp.SquadHasSmoke && inp.HasActiveThreat && !inp.IsDefendingObjective)
                 {
                     return new Tier2SquadDecision
                     {
@@ -3009,7 +3016,7 @@ namespace EasyRed2HumanAI
         {
             float airThreatHarm = 0f;
             if (inp.HasEnemyAir)
-                airThreatHarm = Mathf.Clamp01(1.0f - Mathf.Clamp01((inp.NearestEnemyAirDist - 350.0f) / 1150.0f));
+                airThreatHarm = Mathf.Clamp01(1.0f - Mathf.Clamp01((inp.NearestEnemyAirDist - 350.0f) / 1200.0f));
             if (inp.UnderFireByAir)
                 airThreatHarm = Mathf.Max(airThreatHarm, 0.78f);
 
@@ -3047,26 +3054,28 @@ namespace EasyRed2HumanAI
 
             if (inp.HasGroundTarget && (inp.HasBombs || inp.HasPilotGunAmmo))
             {
-                float groundWin = (inp.IsBomber && inp.HasBombs ? 0.98f : (inp.HasBombs ? 0.80f : (inp.HasAntiArmorCannons ? 0.58f : 0.42f))) +
+                float groundWin = (inp.IsBomber && inp.HasBombs ? 0.98f : (inp.HasBombs ? 0.84f : (inp.HasAntiArmorCannons ? 0.56f : 0.40f))) +
                                   inp.BestGroundTargetScore01 * 0.25f +
                                   (inp.GroundTargetIsArmorOrCluster ? 0.14f : 0f) +
                                   (inp.FriendlyGroundUnderThreat ? 0.10f : 0f);
-                float groundHarm = (inp.IsBomber ? airThreatHarm * 0.42f : airThreatHarm * 0.85f) +
+                float groundHarm = (inp.IsBomber ? airThreatHarm * 0.42f : (inp.HasBombs && !inp.UnderFireByAir && inp.NearestEnemyAirDist > 550.0f ? airThreatHarm * 0.28f : airThreatHarm * 0.85f)) +
                                    (inp.UnderFireByGround ? 0.18f : 0f);
-                float groundScore = w.WWin * groundWin - w.WSurvive * groundHarm * 0.65f + (inp.HasBombs ? 0.20f : 0f);
+                bool clearForBombs = inp.HasBombs && (inp.IsBomber || (!inp.UnderFireByAir && (!inp.HasEnemyAir || inp.NearestEnemyAirDist > 550.0f)));
+                float groundScore = w.WWin * groundWin - w.WSurvive * groundHarm * 0.65f + (clearForBombs ? 0.20f : 0f);
                 ConsiderAir(AirActionId.AttackGround, groundScore, inp.HasBombs ? "air_bomb_run" : "air_cas_strafe");
             }
 
             if (inp.HasEnemyAir && inp.HasPilotGunAmmo && !inp.IsBomber)
             {
-                float airWin = (inp.HasBombs ? 0.28f : 0.74f) +
-                               (inp.EnemyAirIsBomber ? 0.26f : 0.08f) +
+                bool urgentCloseAir = inp.UnderFireByAir || inp.NearestEnemyAirDist <= 550.0f;
+                float airWin = (inp.HasBombs ? (urgentCloseAir ? 0.66f : 0.26f) : 0.78f) +
+                               (inp.EnemyAirIsBomber ? 0.26f : (urgentCloseAir || !inp.HasBombs ? 0.16f : 0.08f)) +
                                (inp.FriendlyGroundUnderThreat && inp.EnemyAirIsBomber ? 0.14f : 0f);
                 float airSurv = inp.UnderFireByAir
-                    ? 0.75f
-                    : (airThreatHarm >= 0.45f ? airThreatHarm * 0.72f : airThreatHarm * 0.25f);
+                    ? 0.82f
+                    : ((!inp.HasBombs || urgentCloseAir) && airThreatHarm >= 0.20f ? airThreatHarm * 0.80f : airThreatHarm * 0.20f);
                 float airScore = w.WWin * airWin + w.WSurvive * airSurv -
-                                 (inp.HasBombs && !inp.UnderFireByAir && inp.NearestEnemyAirDist > 950.0f ? 0.28f : 0f);
+                                 (inp.HasBombs && !urgentCloseAir ? 0.28f : 0f);
                 string airReason = inp.UnderFireByAir
                     ? "air_defend_jumped"
                     : (inp.EnemyAirIsBomber ? "air_intercept_bomber" : "air_screen_fighter");

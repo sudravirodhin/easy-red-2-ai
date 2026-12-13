@@ -1288,11 +1288,36 @@ namespace EasyRed2HumanAI
 
             // Pre-empt friendly-fire BEFORE AutoPilot calls SetGunTriggerPressed(true) (which otherwise queues
             // TurretGun.FireOnReloadDone even if Postfix sets triggerPressed = false!).
-            if (VisionConfig.FriendlyFireConeDegrees.Value > 0.1f &&
+            bool isAirTurret = traits.VehHandles != null ? traits.VehHandles.IsAir : (AiCore.IsUnityAlive(veh) && veh.IsAirVehicle());
+            bool hasFireTarget = (curTargetPtr != IntPtr.Zero || ai.HasRadioSupportRequest) && ai.targetInWeaponRange;
+            bool wantsToFire = turret.IsFiring() || now >= ai.nextFireCheckTime - 0.08f;
+            if (!isAirTurret &&
+                hasFireTarget &&
+                wantsToFire &&
+                VisionConfig.FriendlyFireConeDegrees.Value > 0.1f &&
                 ShouldBlockTurretFriendlyFire(ai, turret, gunner))
             {
-                turret.SetGunTriggerPressed(false, gunner);
-                ai.nextFireCheckTime = now + 0.30f;
+                bool switchedToCoax = false;
+                if (!turret.IsUpIndirectFire() &&
+                    !turret.IsArtillery() &&
+                    curTargetPtr != IntPtr.Zero &&
+                    !AiCore.TryGetVehicleHandles(curTargetPtr, out _) &&
+                    AiCore.TryGetSelectedTurretAmmoTraits(turret, out _, out bool selExp, out _, out bool selSmoke) &&
+                    selExp &&
+                    !selSmoke &&
+                    TrySwitchTurretToCoaxMgForDangerClose(turret, veh) &&
+                    !ShouldBlockTurretFriendlyFire(ai, turret, gunner, forceFreshCheck: true))
+                {
+                    switchedToCoax = true;
+                }
+
+                if (!switchedToCoax)
+                {
+                    if (BehaviorTelemetry.IsEnabled)
+                        BehaviorTelemetry.RecordTurretPreemptFfBlock(turret, gunner);
+                    turret.SetGunTriggerPressed(false, gunner);
+                    ai.nextFireCheckTime = now + 0.30f;
+                }
             }
 
             if (!ModCompat.IsEnabled(VisionConfig.EnableSmartVehicleAmmoSelection, CompatYieldFlags.SmartVehicleAmmoSelection))
@@ -1653,12 +1678,11 @@ namespace EasyRed2HumanAI
                 return true;
             }
 
-            public static void Postfix(Soldier __instance, float __state)
+            public static void Postfix(Soldier __instance, VirtualItem __0, Spottable __1, float __state)
             {
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value ||
-                        ReferenceEquals(__instance, null) ||
+                    if (ReferenceEquals(__instance, null) ||
                         __instance.Pointer == IntPtr.Zero ||
                         __state < 0f)
                     {
@@ -1669,6 +1693,12 @@ namespace EasyRed2HumanAI
                     // Blocked throws (Prefix returning false, CanPlaySpecialAnim false, vehicle seat, or failed item removal) leave stopHandsAnim_end unchanged.
                     float now = Time.time;
                     if (__instance.stopHandsAnim_end <= __state + 0.5f || __instance.stopHandsAnim_end < now + 1.5f)
+                        return;
+
+                    if (BehaviorTelemetry.IsEnabled)
+                        BehaviorTelemetry.RecordGrenadeThrow(__instance, __0, __1);
+
+                    if (!VisionConfig.EnableMod.Value)
                         return;
 
                     if (!AiCore.IsLocallyOwnedSoldier(__instance))
@@ -1943,18 +1973,23 @@ namespace EasyRed2HumanAI
                             }
                             else if (vh.OffMapRearmReadyTime <= 0f)
                             {
-                                vh.OffMapRearmReadyTime = now + 30.0f;
+                                vh.OffMapRearmReadyTime = now + 60.0f;
                             }
                             else if (now >= vh.OffMapRearmReadyTime)
                             {
                                 vh.OffMapRearmReadyTime = 0f;
                                 vh.BombsDepletedAt = 0f;
+                                // Never conjure bombs mid-air off-map; replenish forward gun belts only
                                 if (vp.CanRefillAmmmo())
                                     vp.RefillAllTurrets();
-                                if (vp.CanRefillBombBay())
-                                    vp.RefillBombBaySynched();
                             }
                         }
+                        return;
+                    }
+
+                    if (vh != null && now < vh.RefillCooldownUntil && __instance.PilotGunHasAnyAmmo())
+                    {
+                        __result = false;
                         return;
                     }
 
@@ -1963,8 +1998,7 @@ namespace EasyRed2HumanAI
 
                     // Dive-bomber / fighter-bomber ("Winchester" — all bombs/rockets expended):
                     // Vanilla AIPlane.NeedRefill (0x180572D95) skips CountBombs() whenever GetPilotTurret() != null.
-                    // However, if the aircraft still has forward pilot gun ammo, let it strafe ground targets for 40s
-                    // after bomb release before heading back to the repair ring to rearm bombs!
+                    // Keep fighters in air combat / ground strafing for >= 95s before rearming bombs, and never break off a dogfight!
                     var bays = vp.bombBay;
                     if (bays != null && bays.Length > 0)
                     {
@@ -1973,7 +2007,9 @@ namespace EasyRed2HumanAI
                             if (vh != null)
                                 vh.BombsDepletedAt = 0f;
                         }
-                        else if (__instance.targetToAttack == null || !__instance.targetToAttack.IsAirVehicle())
+                        else if (__instance.planeState != AIPlane.PlaneAIState.targetingPlane &&
+                                 (__instance.targetToAttack == null || !__instance.targetToAttack.IsAirVehicle()) &&
+                                 (vh == null || now >= vh.UnderFireUntil || !AiCore.IsValidAliveSpottable(vh.UnderFireAttacker) || !vh.UnderFireAttacker.IsAirVehicle()))
                         {
                             if (!__instance.PilotGunHasAnyAmmo())
                             {
@@ -1982,9 +2018,23 @@ namespace EasyRed2HumanAI
                             else if (vh != null)
                             {
                                 if (vh.BombsDepletedAt <= 0f)
+                                {
                                     vh.BombsDepletedAt = now;
-                                else if (now - vh.BombsDepletedAt >= 40.0f)
-                                    __result = true;
+                                }
+                                else if (now - vh.BombsDepletedAt >= 95.0f)
+                                {
+                                    string myFac = GetVehicleCrewFaction(vp);
+                                    Vector3 pPos = __instance.transform != null ? __instance.transform.position : AiCore.VecZero;
+                                    bool enemyAirClose = false;
+                                    if (!string.IsNullOrEmpty(myFac))
+                                    {
+                                        RefreshCombinedArmsIntelIfNeeded();
+                                        FindBestAirborneEnemyAircraft(__instance, myFac, pPos, out bool anyAir, out float nearestAirDist, out _);
+                                        enemyAirClose = anyAir && nearestAirDist <= 1800.0f;
+                                    }
+                                    if (!enemyAirClose)
+                                        __result = true;
+                                }
                             }
                         }
                     }

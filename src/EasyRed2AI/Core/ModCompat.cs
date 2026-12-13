@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -187,7 +188,7 @@ namespace EasyRed2HumanAI
             new ModRule("com.stixsworldhd.easyred2.ungodlygfx", "UngodlyGFX", CompatModTier.CleanCompanion, CompatYieldFlags.None, "F8 (Master Toggle)", sharedHotkeys: new[] { KeyCode.F8 }),
             new ModRule("com.stixsworldhd.easyred2.killstreakannouncer", "Killstreak", CompatModTier.CleanCompanion, CompatYieldFlags.None),
             new ModRule("easyred2.customaudio", "CustomAudio", CompatModTier.CleanCompanion, CompatYieldFlags.None),
-            new ModRule("liam.easyred2.audio.workbench", "Audio Workbench", CompatModTier.CleanCompanion, CompatYieldFlags.None, "F6/F7 (Config/Dogtags)", sharedHotkeys: new[] { KeyCode.F6, KeyCode.F7 }),
+            new ModRule("liam.easyred2.audio.workbench", "Audio Workbench", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, sharedHotkeys: new[] { (KeyCode)292 /* F11 */, (KeyCode)293 /* F12 */ }),
             new ModRule("local.ssm.asyncoptimizer", "SSM Async Optimizer", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "SSM v2 Async Optimizer"),
             new ModRule(DeathScreenEffectGuid, "Lights-Out Death", CompatModTier.CleanCompanion, CompatYieldFlags.None, "F8 (Master Toggle)", sharedHotkeys: new[] { KeyCode.F8 }),
             new ModRule("com.er2.modmanager", "ER2 Mod Manager", CompatModTier.CleanCompanion, CompatYieldFlags.None),
@@ -463,6 +464,8 @@ namespace EasyRed2HumanAI
         public static bool HasSessionOverrides => _sessionOverrideMask != CompatYieldFlags.None;
         public static bool IsAutoCompatEnabled => VisionConfig.EnableAutoModCompatibility == null || VisionConfig.EnableAutoModCompatibility.Value;
         public static string BannerText { get; private set; } = string.Empty;
+        private static string _detectedModListCsv = string.Empty;
+        public static string GetDetectedModListCsv() => _detectedModListCsv;
 
         public static void Initialize(ManualLogSource log, bool isLegacyBepInEx6 = false)
         {
@@ -530,8 +533,25 @@ namespace EasyRed2HumanAI
                             if (NativeDetourPolicy.ShouldAutoYieldNativeDetoursForTier((int)rule.Tier))
                                 effectiveRuleFlags |= CompatYieldFlags.NativeDetours;
 
-                            _detectedMods.Add(new DetectedModInfo(guid, rule.ShortName, ver, rule.Tier, effectiveRuleFlags, rule.HotkeyNote, rule.SharedHotkeys));
-                            RecordSharedHotkeys(rule.SharedHotkeys, rule.ShortName);
+                            KeyCode[] effectiveSharedHotkeys = rule.SharedHotkeys;
+                            string effectiveHotkeyNote = rule.HotkeyNote;
+                            if (string.Equals(rule.Guid, DeathScreenEffectGuid, StringComparison.OrdinalIgnoreCase) &&
+                                TryReadExternalConfigKeyCode("er2.deathscreen.effect.cfg", "Hotkeys", "Toggle", out KeyCode dsToggle))
+                            {
+                                if (dsToggle == KeyCode.None)
+                                {
+                                    effectiveSharedHotkeys = null;
+                                    effectiveHotkeyNote = null;
+                                }
+                                else
+                                {
+                                    effectiveSharedHotkeys = new[] { dsToggle };
+                                    effectiveHotkeyNote = dsToggle == KeyCode.F8 ? "F8 (Master Toggle)" : $"{dsToggle} (Toggle)";
+                                }
+                            }
+
+                            _detectedMods.Add(new DetectedModInfo(guid, rule.ShortName, ver, rule.Tier, effectiveRuleFlags, effectiveHotkeyNote, effectiveSharedHotkeys));
+                            RecordSharedHotkeys(effectiveSharedHotkeys, rule.ShortName);
                             if (rule.Tier == CompatModTier.HeavyOverhaul)
                                 HasHeavyOverhaul = true;
                             RecordBitOwners(effectiveRuleFlags, rule.ShortName);
@@ -576,6 +596,20 @@ namespace EasyRed2HumanAI
 
             DetectedOtherModCount = _detectedMods.Count;
             DetectedYieldedHookCount = CountBits(_detectedYieldMask);
+            if (_detectedMods.Count == 0)
+            {
+                _detectedModListCsv = string.Empty;
+            }
+            else
+            {
+                var sb = new System.Text.StringBuilder(_detectedMods.Count * 24);
+                for (int i = 0; i < _detectedMods.Count; i++)
+                {
+                    if (i > 0) sb.Append(", ");
+                    sb.Append(_detectedMods[i].ShortName).Append(" v").Append(_detectedMods[i].Version);
+                }
+                _detectedModListCsv = sb.ToString();
+            }
             _initialized = true;
 
             if (aiRescuePlugin != null)
@@ -767,6 +801,52 @@ namespace EasyRed2HumanAI
                 string extra = string.IsNullOrEmpty(ctrlHint) ? "" : $" | Auto-protected: {ctrlHint}";
                 log.LogInfo($"[ModCompat] Shared hotkey heads-up (live rebindable in F6 / Welcome card): {hotkeyList}{extra}");
             }
+        }
+
+        private static bool TryReadExternalConfigKeyCode(string cfgFileName, string sectionName, string keyName, out KeyCode parsedKey)
+        {
+            parsedKey = KeyCode.None;
+            try
+            {
+                string cfgRoot = Paths.ConfigPath;
+                if (string.IsNullOrEmpty(cfgRoot))
+                    return false;
+                string cfgPath = Path.Combine(cfgRoot, cfgFileName);
+                if (!File.Exists(cfgPath))
+                    return false;
+
+                bool inSection = string.IsNullOrEmpty(sectionName);
+                string[] lines = File.ReadAllLines(cfgPath);
+                for (int i = 0; i < lines.Length; i++)
+                {
+                    string trimmed = lines[i].Trim();
+                    if (trimmed.Length == 0 || trimmed[0] == '#' || trimmed[0] == ';')
+                        continue;
+
+                    if (trimmed[0] == '[' && trimmed[trimmed.Length - 1] == ']')
+                    {
+                        string sec = trimmed.Substring(1, trimmed.Length - 2).Trim();
+                        inSection = string.Equals(sec, sectionName, StringComparison.OrdinalIgnoreCase);
+                        continue;
+                    }
+
+                    if (!inSection)
+                        continue;
+
+                    int eq = trimmed.IndexOf('=');
+                    if (eq <= 0)
+                        continue;
+
+                    string k = trimmed.Substring(0, eq).Trim();
+                    if (!string.Equals(k, keyName, StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    string v = trimmed.Substring(eq + 1).Trim();
+                    return Enum.TryParse(v, ignoreCase: true, out parsedKey);
+                }
+            }
+            catch { }
+            return false;
         }
 
         private static void RecordSharedHotkeys(KeyCode[] keys, string ownerShort)

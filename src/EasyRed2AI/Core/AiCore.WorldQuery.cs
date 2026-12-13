@@ -4660,6 +4660,9 @@ namespace EasyRed2HumanAI
             _lastWorldSnapshotTime = -999f;
             ResetCoopRpcNetworkState();
             _nextLocalPlayerRadioHintTime = 0f;
+            _richTextEnabledObjectiveGuiPtr = IntPtr.Zero;
+            _nextRadioBannerAudioTime = 0f;
+            _nextNonUrgentBannerTime = 0f;
             TotalAdaptiveAiExtraTicks = 0;
             TotalUrgentCqbWakes = 0;
             TotalCqbTargetSwitchWakes = 0;

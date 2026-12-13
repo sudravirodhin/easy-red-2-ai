@@ -481,7 +481,15 @@ namespace EasyRed2HumanAI
                     if (AiCore.IsUnityAlive(targetVeh))
                     {
                         IntPtr vehPtr = targetVeh.Pointer;
+                        bool pendingDrawToAt = now < h.Combat.PendingWeaponSwitchUntil && h.Combat.PendingSwitchToAt;
+                        bool committedAtOnThisTank = now < h.Combat.AtCommitUntil && h.Combat.AtCommitTargetPtr == vehPtr;
                         VehicleAimCache aimCache = h.Combat.VehicleAim;
+                        if (pendingDrawToAt)
+                        {
+                            GenericGun g0Now = soldier.GetHeldGun(0);
+                            if (g0Now != null && g0Now.IsAtWeapon())
+                                aimCache = default;
+                        }
                         if (aimCache.VehiclePtr != vehPtr || now >= aimCache.ExpireTime)
                         {
                             bool canEngage = TryEvaluateVehicleTarget(
@@ -513,7 +521,8 @@ namespace EasyRed2HumanAI
                                 ctx.Dist = AiCore.VecDist(in myPos, in ctx.TargetPos);
                             }
                         }
-                        else if (TryFindVisibleFootEnemy(soldier, out Spottable rotAltEnemy, out float rotAltDist))
+                        else if (TryFindVisibleFootEnemy(soldier, out Spottable rotAltEnemy, out float rotAltDist) &&
+                                 ((!pendingDrawToAt && !committedAtOnThisTank) || rotAltDist <= 18.0f))
                         {
                             __instance.visibleTarget = rotAltEnemy;
                             soldier.CurrentVisibleTarget = rotAltEnemy;
@@ -536,6 +545,23 @@ namespace EasyRed2HumanAI
                             ctx.HasCustomTarget = true;
                             ctx.CustomTargetPos = ctx.TargetPos;
                             ctx.Dist = rotAltDist;
+                        }
+                        else if (pendingDrawToAt || committedAtOnThisTank)
+                        {
+                            // Finish equipping the AT launcher on this tank rather than abandoning it for distant infantry
+                            __instance.allowFireAtEnemy = false;
+                            __instance.aimingEnemy = false;
+                            __instance.shotFiresEnd = 0f;
+                            soldier.SetGunTriggerPressed(false);
+                            soldier.pointGunEndTime = AiCore.Min(soldier.pointGunEndTime, now);
+                            h.Combat.RotateFireFrame = new RotateAndFireFrameState
+                            {
+                                Frame = ctx.CurFrame,
+                                BlockFire = true,
+                                WallBlocked = false,
+                                IsMoving = true
+                            };
+                            return true;
                         }
                         else
                         {
@@ -1478,6 +1504,7 @@ namespace EasyRed2HumanAI
                     }
 
                     bool settledCoverLocked = false;
+                    bool attackerLeftBehind = false;
                     if (covH != null && soldier.IsOnCover())
                     {
                         bool intactCover = AiCore.ResolveTargetDestination(covH) == AiCore.CachedDestKind.CombatCover &&
@@ -1489,25 +1516,33 @@ namespace EasyRed2HumanAI
                                                   covH.Stance.CoverArrivedTime > 0f &&
                                                   (now - covH.Stance.CoverArrivedTime) < attackerMinDwell &&
                                                   !CheckLocalDirectionalCoverBreakThreat(soldier, covH, now);
+                        Squad lockSq = AiCore.GetCachedSquad(covH, now);
+                        bool inMoveArea = lockSq == null || covH.Tr == null || lockSq.IsInsideMoveOrderArea(covH.Tr.position);
+                        string lockFac = AiCore.GetCachedFaction(covH, now);
+                        bool isDefLock = AiCore.IsAsymmetricDefender(lockFac) || (lockSq != null && lockSq.order == Order.defend);
+                        bool engagedRecently = covH.Stance.LastCoverEngageTime > 0f && (now - covH.Stance.LastCoverEngageTime) <= 6.0f;
+                        attackerLeftBehind = !inMoveArea &&
+                                             !isDefLock &&
+                                             !engagedRecently &&
+                                             !soldier.isBleeding &&
+                                             soldier.GetSuppressionValue() < 22.0f &&
+                                             !inAttackerMinDwell;
                         if (inAttackerMinDwell)
                         {
                             settledCoverLocked = true;
                         }
-                        else if (now < covH.Stance.CoverSettledUntil)
+                        else if (!attackerLeftBehind && now < covH.Stance.CoverSettledUntil)
                         {
-                            Squad lockSq = AiCore.GetCachedSquad(covH, now);
-                            bool engagedRecently = covH.Stance.LastCoverEngageTime > 0f && (now - covH.Stance.LastCoverEngageTime) <= 6.0f;
                             settledCoverLocked = engagedRecently ||
-                                                 lockSq == null ||
-                                                 covH.Tr == null ||
-                                                 lockSq.IsInsideMoveOrderArea(covH.Tr.position) ||
+                                                 inMoveArea ||
+                                                 isDefLock ||
                                                  (intactCover && !CheckLocalDirectionalCoverBreakThreat(soldier, covH, now));
                         }
                     }
 
                     bool protectedCover =
                         (VisionConfig.EnableEmergentDecisionEngine.Value && HasActiveGoapCoverLock(ptr, now)) ||
-                        (covH != null && now < covH.Stance.LocalCoverProtectedUntil) ||
+                        (covH != null && !attackerLeftBehind && now < covH.Stance.LocalCoverProtectedUntil) ||
                         settledCoverLocked ||
                         IsActivelyHeadingToEmplacement(soldier, now);
 

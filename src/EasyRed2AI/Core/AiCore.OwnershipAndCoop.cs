@@ -358,7 +358,7 @@ namespace EasyRed2HumanAI
             if (veh.PlayerIsDriving())
                 return true;
 
-            if (!IsInMultiplayerRoom())
+            if (!IsInMultiplayerRoom() && !veh.PlayerIsInside())
                 return false;
 
             try
@@ -410,6 +410,65 @@ namespace EasyRed2HumanAI
             }
             catch { }
             return false;
+        }
+
+        /// <summary>
+        /// Returns ER2's remaining hull HP (`Vehicle.GetDamage()` returns `(short)life_total`, NOT damage taken).
+        /// </summary>
+        public static short GetVehicleRemainingHullLife(Vehicle veh)
+        {
+            if (!IsUnityAlive(veh))
+                return 0;
+
+            return veh.GetDamage();
+        }
+
+        /// <summary>
+        /// Computes hull HP lost (`Maxlife - life_total`, falling back to serialized prefab `life`).
+        /// </summary>
+        public static int GetVehicleHullDamageTaken(Vehicle veh)
+        {
+            if (!IsUnityAlive(veh))
+                return 0;
+
+            return VehicleAndTurretPolicy.ComputeVehicleHullDamageTaken(veh.GetDamage(), veh.Maxlife, veh.life);
+        }
+
+        /// <summary>
+        /// Computes normalized hull damage in `[0, 1]` where `0` is pristine and `1` is destroyed.
+        /// </summary>
+        public static float GetVehicleHullDamage01(Vehicle veh)
+        {
+            if (!IsUnityAlive(veh))
+                return 0f;
+
+            return VehicleAndTurretPolicy.ComputeVehicleHullDamage01(veh.GetDamage(), veh.Maxlife, veh.life);
+        }
+
+        /// <summary>
+        /// Returns true when a vehicle is disabled, out of hull HP, at `>= 90%` hull damage, or fuel tank is ruined (`<= 5%`).
+        /// </summary>
+        public static bool IsVehicleHullDoomed(Vehicle veh, MovableVehicle mov = null, float doomDamageThreshold01 = 0.90f)
+        {
+            if (!IsUnityAlive(veh))
+                return true;
+
+            MovableVehicle m = !ReferenceEquals(mov, null) && mov != null && mov.Pointer != IntPtr.Zero ? mov : null;
+            if (ReferenceEquals(m, null))
+            {
+                VehicleFastHandles vh = GetOrCreateVehicleHandles(veh);
+                m = vh != null ? vh.Movable : veh.TryCast<MovableVehicle>();
+            }
+            float fuelHp = (!ReferenceEquals(m, null) && m != null && m.Pointer != IntPtr.Zero)
+                ? m.GetPercentageDamageFor(VehicleInternalPart.fuelTank)
+                : 1f;
+            return VehicleAndTurretPolicy.IsVehicleHullDoomed(
+                veh.IsDisabled(),
+                veh.GetDamage(),
+                veh.Maxlife,
+                veh.life,
+                fuelHp,
+                doomDamageThreshold01);
         }
 
         /// <summary>

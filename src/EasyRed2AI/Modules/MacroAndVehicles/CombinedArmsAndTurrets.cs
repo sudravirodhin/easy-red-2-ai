@@ -853,7 +853,8 @@ namespace EasyRed2HumanAI
                     continue;
 
                 Vector3 dirToCand = AiCore.VecScale(in toCand, 1.0f / dist);
-                if (loneButtonedUpArmor && AiCore.VecAngle(in curFireDir, in dirToCand) > 32.0f)
+                float lonePeriscopeHalfFov = dist <= 65.0f ? 75.0f : 60.0f;
+                if (loneButtonedUpArmor && AiCore.VecAngle(in curFireDir, in dirToCand) > lonePeriscopeHalfFov)
                     continue;
 
                 if (!turret.CanShootInDirection(dirToCand, 1.0f))
@@ -1480,8 +1481,9 @@ namespace EasyRed2HumanAI
                     Vector3 dirToCand = AiCore.VecScale(in toCand, 1.0f / dist);
 
                     // Lone buttoned-up tank with no alive commander and no friendly infantry escort within 18.5m:
-                    // cannot magically snap its turret onto flank/rear team-net targets outside the gunner's forward sight!
-                    if (loneButtonedUpArmor && AiCore.VecAngle(in curFireDir, in dirToCand) > 32.0f)
+                    // restrict team-net snapping to the gunner's realistic periscope/vision-block forward arc.
+                    float lonePeriscopeHalfFov = dist <= 65.0f ? 75.0f : 60.0f;
+                    if (loneButtonedUpArmor && AiCore.VecAngle(in curFireDir, in dirToCand) > lonePeriscopeHalfFov)
                         continue;
 
                     Vehicle candVeh = isVehCand ? cand.TryCast<Vehicle>() : null;
@@ -1896,7 +1898,7 @@ namespace EasyRed2HumanAI
                         if (reqDist < 20.0f || reqDist >= bestReqDist)
                             continue;
 
-                        if (!isIndirectOrArty && req.RequestType == RadioRequest.artillerySmoke)
+                        if (!isIndirectOrArty)
                         {
                             if (reqDist < 25.0f || reqDist > 380.0f)
                                 continue;
@@ -2082,10 +2084,16 @@ namespace EasyRed2HumanAI
             }
             fireDir = AiCore.VecScale(in fireDir, 1.0f / AiCore.Sqrt(fDirSq));
 
-            float caliber = turret.GetCaliber();
+            AiCore.TryGetSelectedTurretAmmoTraits(turret, out float caliber, out bool selectedIsExplosive, out float explosionRadius, out bool selectedIsSmoke);
             bool isArtillery = turret.IsArtillery();
             bool isIndirect = turret.IsUpIndirectFire();
-            bool isExplosive = caliber >= 20.0f || isArtillery || isIndirect;
+            if (selectedIsSmoke && (isIndirect || isArtillery))
+            {
+                _turretFFBlockedUntil.Remove(turretPtr);
+                return false;
+            }
+            bool isExplosive = !selectedIsSmoke && (selectedIsExplosive || isArtillery || isIndirect);
+            bool isPrecisionApCannon = !isExplosive && !selectedIsSmoke && !isIndirect && !isArtillery && caliber >= 19.5f;
 
             bool hasTargetPos = false;
             Vector3 targetPos = AiCore.VecZero;
@@ -2152,26 +2160,27 @@ namespace EasyRed2HumanAI
                 }
             }
 
-            float targetDist = hasTargetPos ? AiCore.VecDist(in firePos, in targetPos) : 160.0f;
-            float maxCheckDist = AiCore.Clamp(targetDist + 5.0f, 12.0f, 220.0f);
+            float targetDist = hasTargetPos ? AiCore.VecDist(in firePos, in targetPos) : 45.0f;
+            float maxCheckDist = hasTargetPos
+                ? (isExplosive
+                    ? AiCore.Clamp(targetDist + 5.0f, 12.0f, 200.0f)
+                    : AiCore.Clamp(targetDist - 0.5f, 6.0f, 180.0f))
+                : 45.0f;
             float baseConeDeg = VisionConfig.FriendlyFireConeDegrees.Value;
 
-            float dangerCloseBlastRadius = 0f;
-            if (isIndirect || isArtillery)
-                dangerCloseBlastRadius = 30.0f;
-            else if (caliber >= 70.0f)
-                dangerCloseBlastRadius = 20.0f;
-            else if (caliber >= 37.0f)
-                dangerCloseBlastRadius = 12.0f;
-            else if (caliber >= 20.0f)
-                dangerCloseBlastRadius = 6.5f;
+            float aiDangerCloseBlast = VehicleAndTurretPolicy.ComputeTurretDangerCloseBlastRadius(
+                isIndirect || isArtillery, isExplosive, selectedIsSmoke, caliber, explosionRadius, targetIsPlayer: false);
+            float playerDangerCloseBlast = VehicleAndTurretPolicy.ComputeTurretDangerCloseBlastRadius(
+                isIndirect || isArtillery, isExplosive, selectedIsSmoke, caliber, explosionRadius, targetIsPlayer: true);
+            float maxBlastRadius = AiCore.Max(aiDangerCloseBlast, playerDangerCloseBlast);
 
-            // 0 & 1. Block direct-fire ground/static turrets whose barrel or explosive muzzle is blocked by a solid wall/berm
-            //       (ignores own vehicle/gun-shield and enemy vehicle hulls so point-blank duels and shielded emplacements still fire).
+            // 0 & 1. Block direct-fire ground vehicle turrets whose barrel or explosive muzzle is blocked by a solid wall/berm
+            //       (ignores static emplacements, skyward AA fire, own hull/gun-shield, and enemy vehicle hulls).
             bool vehAlive = AiCore.IsUnityAlive(rootVeh);
             AiCore.VehicleFastHandles rootVh = vehAlive ? AiCore.GetOrCreateVehicleHandles(rootVeh) : null;
             bool isAirVeh = rootVh != null ? rootVh.IsAir : (vehAlive && rootVeh.IsAirVehicle());
-            if (VisionConfig.EnableWallShootingPrevention.Value && !isAirVeh && !isIndirect)
+            bool isStaticEmplacement = rootVh != null ? rootVh.IsStaticEmplacement : (vehAlive && rootVeh.IsStatic());
+            if (VisionConfig.EnableWallShootingPrevention.Value && !isAirVeh && !isIndirect && !isStaticEmplacement && fireDir.y < 0.22f)
             {
                 Transform ignoreRoot = rootVh != null && AiCore.IsUnityAlive(rootVh.RootTr)
                     ? rootVh.RootTr
@@ -2199,7 +2208,7 @@ namespace EasyRed2HumanAI
             {
                 if (IsFriendlySoldierInTurretFireDanger(
                     lp.Soldier, lp.SoldierHandles, gunnerPtr, rootVehPtr, curFrame, firePos, fireDir, maxCheckDist,
-                    baseConeDeg, isIndirect, isExplosive, hasTargetPos, targetPos, dangerCloseBlastRadius))
+                    baseConeDeg, isIndirect, isExplosive, isPrecisionApCannon, hasTargetPos, targetPos, aiDangerCloseBlast, playerDangerCloseBlast))
                 {
                     _turretFFBlockedUntil[turretPtr] = now + 0.25f;
                     FriendlyFirePrevented++;
@@ -2213,7 +2222,7 @@ namespace EasyRed2HumanAI
             if (sqCount > 0)
             {
                 float maxLineRangeSq = (maxCheckDist + 45f) * (maxCheckDist + 45f);
-                float maxBlastRangeSq = (dangerCloseBlastRadius + 48f) * (dangerCloseBlastRadius + 48f);
+                float maxBlastRangeSq = (maxBlastRadius + 48f) * (maxBlastRadius + 48f);
                 var squads = AiCore.WorldSquads;
                 var soldiers = AiCore.WorldSoldiers;
 
@@ -2230,7 +2239,7 @@ namespace EasyRed2HumanAI
                     float blastDx = sqSnap.RefPos.x - targetPos.x;
                     float blastDz = sqSnap.RefPos.z - targetPos.z;
                     float blastSq2D = blastDx * blastDx + blastDz * blastDz;
-                    bool nearBlast = hasTargetPos && dangerCloseBlastRadius > 0f && blastSq2D <= maxBlastRangeSq;
+                    bool nearBlast = hasTargetPos && maxBlastRadius > 0f && blastSq2D <= maxBlastRangeSq;
                     if (!nearLine && !nearBlast)
                         continue;
 
@@ -2243,7 +2252,7 @@ namespace EasyRed2HumanAI
 
                         if (IsFriendlySoldierInTurretFireDanger(
                             solSnap.Ref, solSnap.Handles, gunnerPtr, rootVehPtr, curFrame, firePos, fireDir, maxCheckDist,
-                            baseConeDeg, isIndirect, isExplosive, hasTargetPos, targetPos, dangerCloseBlastRadius))
+                            baseConeDeg, isIndirect, isExplosive, isPrecisionApCannon, hasTargetPos, targetPos, aiDangerCloseBlast, playerDangerCloseBlast))
                         {
                             _turretFFBlockedUntil[turretPtr] = now + 0.25f;
                             FriendlyFirePrevented++;
@@ -2269,9 +2278,11 @@ namespace EasyRed2HumanAI
             float baseConeDeg,
             bool isIndirect,
             bool isExplosive,
+            bool isPrecisionApCannon,
             bool hasTargetPos,
             Vector3 targetPos,
-            float dangerCloseBlastRadius)
+            float aiDangerCloseBlast,
+            float playerDangerCloseBlast)
         {
             if (fHandles == null)
                 fHandles = AiCore.IsUnityAlive(friend) ? AiCore.GetOrCreateSoldierHandles(friend) : null;
@@ -2291,9 +2302,9 @@ namespace EasyRed2HumanAI
             Vector3 feetPos = AiCore.Vec3(basePos.x, basePos.y + 0.45f, basePos.z);
 
             // A. Danger-Close Explosive Blast Radius around the target impact point (3D + sloped-terrain XZ check for indirect mortars)
-            if (hasTargetPos && dangerCloseBlastRadius > 0f)
+            float blastR = isPlayer ? playerDangerCloseBlast : aiDangerCloseBlast;
+            if (hasTargetPos && blastR > 0f)
             {
-                float blastR = isPlayer ? (dangerCloseBlastRadius + 6.0f) : dangerCloseBlastRadius;
                 float blastRSq = blastR * blastR;
                 Vector3 impDelta = AiCore.VecSub(in chestPos, in targetPos);
                 if (AiCore.VecSqrMag(in impDelta) <= blastRSq)
@@ -2326,32 +2337,47 @@ namespace EasyRed2HumanAI
                 if (along > 0.4f && along <= maxCheckDist)
                 {
                     Vector3 rayPt = AiCore.VecAddScaled(in firePos, in fireDir, along);
-                    float perpChest = AiCore.VecDist(in rayPt, in chestPos);
-                    float perpFeet = AiCore.VecDist(in rayPt, in feetPos);
-                    float minPerp = AiCore.Min(perpChest, perpFeet);
-
-                    // Also account for horizontal (XZ) sweep when vertical separation is within blast/small-arms tolerance
-                    float vertSweepLimit = isExplosive ? 2.4f : 1.15f;
-                    if (AiCore.Abs(rayPt.y - chestPos.y) <= vertSweepLimit)
+                    float minPerp3D = AiCore.Min(AiCore.VecDist(in rayPt, in chestPos), AiCore.VecDist(in rayPt, in feetPos));
+                    float flatDx = rayPt.x - chestPos.x;
+                    float flatDz = rayPt.z - chestPos.z;
+                    float flatPerp2D = MathF.Sqrt(flatDx * flatDx + flatDz * flatDz);
+                    SoldierPose fPose = fHandles.Ref.m_pose;
+                    float friendHeadY = basePos.y + (fPose == SoldierPose.Prone ? 0.50f : (fPose == SoldierPose.Crouch ? 1.25f : 1.78f));
+                    float angleDeg = AiCore.VecAngle(in fireDir, in toFriend);
+                    if (VehicleAndTurretPolicy.IsTurretDirectFireCorridorBlocked(
+                            isPlayer, isExplosive, isPrecisionApCannon,
+                            along, maxCheckDist, fireDir.y, rayPt.y,
+                            basePos.y, friendHeadY, minPerp3D, flatPerp2D, angleDeg, baseConeDeg))
                     {
-                        float flatDx = rayPt.x - chestPos.x;
-                        float flatDz = rayPt.z - chestPos.z;
-                        minPerp = AiCore.Min(minPerp, MathF.Sqrt(flatDx * flatDx + flatDz * flatDz));
-                    }
-
-                    float corridorRadius = isPlayer
-                        ? (isExplosive ? 3.6f : 1.15f)
-                        : (isExplosive ? 2.8f : 0.90f);
-                    float coneDeg = isPlayer
-                        ? AiCore.Max(baseConeDeg, isExplosive ? 8.5f : 6.5f)
-                        : AiCore.Max(baseConeDeg, isExplosive ? 6.0f : 5.0f);
-
-                    if (minPerp <= corridorRadius || AiCore.VecAngle(in fireDir, in toFriend) <= coneDeg)
                         return true;
+                    }
                 }
             }
 
             return false;
+        }
+
+        private static bool IsFriendlySoldierInTurretFireDanger(
+            Soldier friend,
+            AiCore.SoldierFastHandles fHandles,
+            IntPtr gunnerPtr,
+            IntPtr rootVehPtr,
+            int curFrame,
+            Vector3 firePos,
+            Vector3 fireDir,
+            float maxCheckDist,
+            float baseConeDeg,
+            bool isIndirect,
+            bool isExplosive,
+            bool hasTargetPos,
+            Vector3 targetPos,
+            float dangerCloseBlastRadius)
+        {
+            return IsFriendlySoldierInTurretFireDanger(
+                friend, fHandles, gunnerPtr, rootVehPtr, curFrame, firePos, fireDir, maxCheckDist,
+                baseConeDeg, isIndirect, isExplosive, isPrecisionApCannon: false, hasTargetPos, targetPos,
+                aiDangerCloseBlast: dangerCloseBlastRadius,
+                playerDangerCloseBlast: dangerCloseBlastRadius + 6.0f);
         }
 
         [HarmonyPatch(typeof(Squad), nameof(Squad.UnitCanChangeCover))]
@@ -2381,18 +2407,22 @@ namespace EasyRed2HumanAI
 
                     AiCore.TryGetSoldierHandles(ptr, out var coverHandles);
 
-                    // Release stale post-combat cover locks immediately when a calm, unengaged soldier's squad
-                    // moves away or (for non-defender, non-vantage cover after settling) re-orients > 105 deg!
+                    float supp = __0.GetSuppressionValue();
+                    IntPtr curVisPtr = (coverHandles == null || coverHandles.Ai == null)
+                        ? IntPtr.Zero
+                        : AiCore.GetRawVisibleTargetPtr(coverHandles.Ai);
+
+                    // Release stale post-combat cover locks immediately when an unengaged attacker falls
+                    // outside their squad's move order area (even during squad-level combat) or when a calm
+                    // non-defender squad re-orients > 105 deg!
                     if (!__0.isBleeding &&
-                        __0.GetSuppressionValue() < 5.0f &&
-                        (coverHandles == null || coverHandles.Ai == null || AiCore.GetRawVisibleTargetPtr(coverHandles.Ai) == IntPtr.Zero))
+                        supp < 22.0f &&
+                        curVisPtr == IntPtr.Zero &&
+                        coverHandles != null &&
+                        coverHandles.Tr != null)
                     {
-                        Squad sq = coverHandles != null ? AiCore.GetCachedSquad(coverHandles, now) : __0.joinedSquad;
-                        bool hasActiveSquadThreat = sq != null &&
-                                                    sq.Pointer != IntPtr.Zero &&
-                                                    _squadBlackboards.TryGetValue(sq.Pointer, out SquadBlackboard cb) &&
-                                                    cb.HasActiveThreat;
-                        if (sq != null && !hasActiveSquadThreat && coverHandles != null && coverHandles.Tr != null)
+                        Squad sq = AiCore.GetCachedSquad(coverHandles, now) ?? __0.joinedSquad;
+                        if (sq != null && sq.Pointer != IntPtr.Zero)
                         {
                             bool engagedOrUnderFire =
                                 now < coverHandles.Vision.UnderFireUntil ||
@@ -2408,66 +2438,78 @@ namespace EasyRed2HumanAI
                                                            coverHandles.Stance.CoverArrivedTime > 0f &&
                                                            (now - coverHandles.Stance.CoverArrivedTime) < minAttackerDwell;
 
-                            if (holdingMinAttackerDwell)
-                            {
-                                __result = false;
-                                return;
-                            }
-
                             bool outsideOrderArea = !engagedOrUnderFire && !sq.IsInsideMoveOrderArea(coverHandles.Tr.position);
                             string fac = AiCore.GetCachedFaction(coverHandles, now);
-                            bool isDefOrVantage = AiCore.IsAsymmetricDefender(fac) ||
+                            bool isTrueDefender = AiCore.IsAsymmetricDefender(fac) ||
                                                   sq.order == Order.defend ||
+                                                  _garrisonAssignedObjectiveBySquad.ContainsKey(sq.Pointer);
+                            bool isDefOrVantage = isTrueDefender ||
                                                   (intactCover &&
                                                    VeteranAndTacticsPatches.IsCoverSpotVantageOrWindow(coverHandles.CachedCover, coverHandles.Tr.position));
 
-                            // Defenders & vantage overwatch bots stay committed on intact cover until timer expires or local directional threat hits.
-                            if (isDefOrVantage && intactCover && !localThreatBreak && now < coverHandles.Stance.CoverSettledUntil)
+                            var curAct = coverHandles.Emergent.HasDecision
+                                ? coverHandles.Emergent.CurrentDecision.Step0
+                                : EmergentEngine.EmergentActionId.None;
+                            bool keepSpecialTask =
+                                coverHandles.MoveOverride.Kind == AiCore.BotMoveOverrideKind.CasualtyDrag ||
+                                coverHandles.Goap.Plan.IsEvacuatingBailedCrew ||
+                                curAct == EmergentEngine.EmergentActionId.ResupplyAmmo ||
+                                curAct == EmergentEngine.EmergentActionId.MaintainRadioLink ||
+                                curAct == EmergentEngine.EmergentActionId.LiberatePrisoner;
+
+                            if (!isTrueDefender &&
+                                outsideOrderArea &&
+                                !holdingMinAttackerDwell &&
+                                !keepSpecialTask)
                             {
-                                __result = false;
+                                coverHandles.Stance.LocalCoverProtectedUntil = 0f;
+                                coverHandles.Stance.CoverSettledUntil = 0f;
+                                coverHandles.Stance.CoverArrivedTime = 0f;
+                                coverHandles.Stance.SettledCoverPtr = IntPtr.Zero;
+                                coverHandles.Goap.Plan.LockUnitCoverChange = false;
                                 return;
                             }
 
-                            bool staleCoverAngle = false;
-                            if (!outsideOrderArea &&
-                                !engagedOrUnderFire &&
-                                !isDefOrVantage &&
-                                now >= coverHandles.Stance.CoverSettledUntil &&
-                                intactCover &&
-                                coverHandles.CachedCover != null &&
-                                coverHandles.CachedCover.localLookAngleWideness < 165f)
+                            bool hasActiveSquadThreat = _squadBlackboards.TryGetValue(sq.Pointer, out SquadBlackboard cb) &&
+                                                        cb.HasActiveThreat;
+                            if (supp < 5.0f && !hasActiveSquadThreat)
                             {
-                                Vector3 sqDir = sq.formationDirection;
-                                sqDir.y = 0f;
-                                Vector3 covFwd = coverHandles.CachedCover.GetLookRotation() * Vector3.forward;
-                                covFwd.y = 0f;
-                                if (sqDir.sqrMagnitude > 0.01f && covFwd.sqrMagnitude > 0.01f &&
-                                    Vector3.Angle(covFwd, sqDir) > 105.0f)
+                                if (holdingMinAttackerDwell)
                                 {
-                                    staleCoverAngle = true;
+                                    __result = false;
+                                    return;
                                 }
-                            }
 
-                            if (outsideOrderArea || (staleCoverAngle && (localThreatBreak || !intactCover)))
-                            {
-                                var curAct = coverHandles.Emergent.HasDecision
-                                    ? coverHandles.Emergent.CurrentDecision.Step0
-                                    : EmergentEngine.EmergentActionId.None;
-                                bool keepSpecialTask =
-                                    coverHandles.MoveOverride.Kind == AiCore.BotMoveOverrideKind.CasualtyDrag ||
-                                    coverHandles.Goap.Plan.IsEvacuatingBailedCrew ||
-                                    curAct == EmergentEngine.EmergentActionId.ResupplyAmmo ||
-                                    curAct == EmergentEngine.EmergentActionId.MaintainRadioLink ||
-                                    curAct == EmergentEngine.EmergentActionId.LiberatePrisoner;
-                                if (!keepSpecialTask && (!outsideOrderArea || now >= coverHandles.Stance.CoverSettledUntil || localThreatBreak || !intactCover))
+                                // Defenders & vantage overwatch bots stay committed on intact cover until timer expires or local directional threat hits.
+                                if (isDefOrVantage && intactCover && !localThreatBreak && now < coverHandles.Stance.CoverSettledUntil)
+                                {
+                                    __result = false;
+                                    return;
+                                }
+
+                                bool staleCoverAngle = false;
+                                if (!outsideOrderArea &&
+                                    !engagedOrUnderFire &&
+                                    !isDefOrVantage &&
+                                    now >= coverHandles.Stance.CoverSettledUntil &&
+                                    intactCover &&
+                                    coverHandles.CachedCover != null &&
+                                    coverHandles.CachedCover.localLookAngleWideness < 165f)
+                                {
+                                    Vector3 sqDir = sq.formationDirection;
+                                    sqDir.y = 0f;
+                                    Vector3 covFwd = coverHandles.CachedCover.GetLookRotation() * Vector3.forward;
+                                    covFwd.y = 0f;
+                                    if (sqDir.sqrMagnitude > 0.01f && covFwd.sqrMagnitude > 0.01f &&
+                                        Vector3.Angle(covFwd, sqDir) > 105.0f)
+                                    {
+                                        staleCoverAngle = true;
+                                    }
+                                }
+
+                                if (staleCoverAngle && (localThreatBreak || !intactCover) && !keepSpecialTask)
                                 {
                                     coverHandles.Stance.LocalCoverProtectedUntil = 0f;
-                                    if (outsideOrderArea)
-                                    {
-                                        coverHandles.Stance.CoverSettledUntil = 0f;
-                                        coverHandles.Stance.CoverArrivedTime = 0f;
-                                        coverHandles.Stance.SettledCoverPtr = IntPtr.Zero;
-                                    }
                                     coverHandles.Goap.Plan.LockUnitCoverChange = false;
                                     return;
                                 }

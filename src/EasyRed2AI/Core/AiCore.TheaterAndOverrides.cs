@@ -24,6 +24,9 @@ namespace EasyRed2HumanAI
         private static readonly Dictionary<(string, string), bool> _sameSideFactionCache = new Dictionary<(string, string), bool>(32);
         private static readonly Dictionary<(string, string), bool> _enemyFactionCache = new Dictionary<(string, string), bool>(32);
         private static float _nextLocalPlayerRadioHintTime;
+        private static IntPtr _richTextEnabledObjectiveGuiPtr;
+        private static float _nextRadioBannerAudioTime;
+        private static float _nextNonUrgentBannerTime;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static string InternFaction(string raw)
@@ -287,30 +290,104 @@ namespace EasyRed2HumanAI
 
         [PersistentAcrossScenes("Process-wide formatted vehicle display name cache")]
         private static readonly Dictionary<string, string> _vehicleShortNameCache = new Dictionary<string, string>(64, StringComparer.Ordinal);
+        private static void EnsureObjectiveGuiRichTextEnabled()
+        {
+            try
+            {
+                PlayerGUI pGui = PlayerGUI.instance;
+                if (pGui == null || pGui.Pointer == IntPtr.Zero)
+                    return;
+
+                RectTransform objGui = pGui.objectiveGUI;
+                if (objGui == null || objGui.Pointer == IntPtr.Zero || objGui.Pointer == _richTextEnabledObjectiveGuiPtr)
+                    return;
+
+                _richTextEnabledObjectiveGuiPtr = objGui.Pointer;
+                int childCount = objGui.childCount;
+                for (int i = 0; i < childCount; i++)
+                {
+                    Transform ch = objGui.GetChild(i);
+                    if (ch == null)
+                        continue;
+                    UnityEngine.UI.Text txt = ch.GetComponent<UnityEngine.UI.Text>();
+                    if (txt != null)
+                        txt.supportRichText = true;
+                }
+            }
+            catch { }
+        }
+
+        private static void TryPlaySubtleRadioClick()
+        {
+            float now = FastUnscaledTime;
+            if (now < _nextRadioBannerAudioTime)
+                return;
+
+            _nextRadioBannerAudioTime = now + 1.8f;
+            try
+            {
+                SoundManager.ClickSound();
+            }
+            catch { }
+        }
+
         /// <summary>
-        /// Routes local HQ/squad order notifications according to <see cref="VisionConfig.OrderNotificationMode"/>
-        /// while keeping urgent artillery/friendly-blast warnings clearly visible.
+        /// Routes local HQ/squad order notifications to ER2's native center banner with bold semantic rich-text
+        /// color coding on the large headline, subtle top context kicker, radio click cue, and 3-tier spam filtering.
         /// </summary>
-        public static void ShowPlayerOrderOrRadioNotification(string message, bool isUrgentDanger = false)
+        public static void ShowPlayerOrderOrRadioNotification(string message, bool isUrgentDanger = false, bool bypassSpamFilter = false)
         {
             if (string.IsNullOrEmpty(message))
                 return;
 
-            if (isUrgentDanger)
+            RadioBannerPolicy.FormatBanner(
+                message,
+                isUrgentDanger,
+                out string coloredKicker,
+                out string coloredHeadline,
+                out string plainHeadline,
+                out _,
+                out RadioBannerImportance importance);
+
+            if (!bypassSpamFilter)
             {
-                try { PlayerController.HintToPlayer(message, false); } catch { }
-                return;
+                int mode = VisionConfig.OrderNotificationMode != null
+                    ? Mathf.Clamp(VisionConfig.OrderNotificationMode.Value, 0, 2)
+                    : 0;
+                if (!isUrgentDanger && !RadioBannerPolicy.ShouldShowBanner(importance, mode))
+                    return;
+
+                if (!isUrgentDanger && importance < RadioBannerImportance.Urgent)
+                {
+                    float now = FastUnscaledTime;
+                    float minGap = mode == 2 ? 3.0f : 6.0f;
+                    if (now < _nextNonUrgentBannerTime)
+                        return;
+                    try
+                    {
+                        var q = PlayerGUI._pobj_queue;
+                        if (q != null && q.Count >= 1)
+                            return;
+                    }
+                    catch { }
+                    _nextNonUrgentBannerTime = now + minGap;
+                }
             }
 
-            int mode = VisionConfig.OrderNotificationMode != null ? VisionConfig.OrderNotificationMode.Value : 0;
-            if (mode <= 0)
+            TryPlaySubtleRadioClick();
+
+            try
             {
-                VisionPatches.ShowRadioDispatch(message, 5.5f);
+                if (PlayerGUI.instance != null && PlayerGUI.instance.Pointer != IntPtr.Zero)
+                {
+                    EnsureObjectiveGuiRichTextEnabled();
+                    PlayerGUI.ShowObjectiveToPlayer(coloredKicker, coloredHeadline, isUrgentDanger || bypassSpamFilter);
+                    return;
+                }
             }
-            else if (mode >= 2)
-            {
-                try { PlayerController.HintToPlayer(message, false); } catch { }
-            }
+            catch { }
+
+            try { PlayerController.HintToPlayer(plainHeadline, isUrgentDanger || bypassSpamFilter); } catch { }
         }
 
         public static void TryShowLocalPlayerRadioHint(

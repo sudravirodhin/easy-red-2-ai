@@ -85,6 +85,28 @@ namespace EasyRed2HumanAI.Logic
             bool isSelectingSquad)
             => !hasLivingTargetUnit && !respawnPanelEnabled && !isSelectingSquad;
 
+        public const int ModOverlayRenderGraceFrames = 12;
+
+        /// <summary>
+        /// Yields the ResourcesManager.UsingGUI lock back to vanilla if an overlay flag stayed set
+        /// without rendering within the grace window (preventing invisible mouse-look locks).
+        /// </summary>
+        public static bool ShouldKeepModOverlayLockActive(
+            bool anyFlagOpen,
+            int currentFrame,
+            int openedFrame,
+            int lastDrawnFrame,
+            int graceFrames = ModOverlayRenderGraceFrames)
+        {
+            if (!anyFlagOpen)
+                return false;
+            if (currentFrame < openedFrame)
+                return true;
+            if ((currentFrame - openedFrame) <= graceFrames)
+                return true;
+            return lastDrawnFrame >= openedFrame && (currentFrame - lastDrawnFrame) <= graceFrames;
+        }
+
         /// <summary>
         /// Releases instant-alpha DeathPanel hold once Lights-Out finishes or a respawn/squad transition is active.
         /// </summary>

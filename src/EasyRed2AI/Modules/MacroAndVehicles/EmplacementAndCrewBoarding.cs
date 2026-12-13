@@ -317,7 +317,7 @@ namespace EasyRed2HumanAI
                          veh.peopleInside > 0 &&
                          veh.HasSpace() &&
                          !veh.IsDisabled() &&
-                         veh.life > 0 &&
+                         AiCore.GetVehicleRemainingHullLife(veh) > 0 &&
                          (vehH == null || !vehH.CrewRetreatedFrom))
                 {
                     // 1A-Partial: Re-board alive foot crewmen back into their squad's partially-crewed operational tank/AFV
@@ -2330,7 +2330,7 @@ namespace EasyRed2HumanAI
                         return true;
 
                     bool isHumanSq = AiCore.HasAnyHumanPlayerInSquad(__instance) || AiCore.IsSquadOwnedOrOccupiedByRemoteHuman(__instance);
-                    bool hullDoomed = __0.IsDisabled() || __0.life <= 0 || __0.GetDamage() >= 90;
+                    bool hullDoomed = AiCore.IsVehicleHullDoomed(__0, wheeled);
                     if (VehicleAndTurretPolicy.ShouldHoldAmphibiousDismountInWater(__1, isHumanSq, inWater, hullDoomed))
                         return false;
                 }
@@ -2362,10 +2362,7 @@ namespace EasyRed2HumanAI
                     if (!isPlayerTankSq || mov == null)
                         return;
 
-                    bool isDisabledOrBurning = __0.IsDisabled() ||
-                                               __0.life <= 0 ||
-                                               __0.GetDamage() >= 90 ||
-                                               mov.GetPercentageDamageFor(VehicleInternalPart.fuelTank) <= 0.05f;
+                    bool isDisabledOrBurning = AiCore.IsVehicleHullDoomed(__0, mov);
                     bool canRepair = !isDisabledOrBurning && __0.CanBeRepaired();
                     AiCore.VehicleFastHandles vh = AiCore.GetOrCreateVehicleHandles(__0);
                     float now = Time.time;
@@ -2589,10 +2586,7 @@ namespace EasyRed2HumanAI
                         float now = Time.time;
                         AiCore.VehicleFastHandles vh = AiCore.GetOrCreateVehicleHandles(__0);
                         MovableVehicle mov = __0.TryCast<MovableVehicle>();
-                        bool hullDoomed = __0.IsDisabled() ||
-                                          __0.life <= 0 ||
-                                          __0.GetDamage() >= 90 ||
-                                          (mov != null && mov.GetPercentageDamageFor(VehicleInternalPart.fuelTank) <= 0.05f);
+                        bool hullDoomed = AiCore.IsVehicleHullDoomed(__0, mov);
                         float lastCombat = vh != null ? Mathf.Max(vh.LastArmorCombatEventTime, vh.LastTurretFiredTime) : 0f;
                         float secSinceCombat = lastCombat > 0f ? (now - lastCombat) : 999f;
                         bool underFire = vh != null && now < vh.UnderFireUntil;

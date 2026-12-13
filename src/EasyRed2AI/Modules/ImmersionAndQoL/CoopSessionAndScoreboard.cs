@@ -2632,6 +2632,8 @@ namespace EasyRed2HumanAI
                 return;
 
             float yaw = Mathf.Atan2(dir.x, dir.z) * Mathf.Rad2Deg;
+            if (float.IsNaN(yaw) || float.IsInfinity(yaw))
+                return;
             bool isHuman = isPreSetPlayerHook || AiCore.IsAnyHumanPlayerSoldier(s);
             if (!isHuman && aiJitterDegrees > 0.05f)
             {
@@ -2719,11 +2721,13 @@ namespace EasyRed2HumanAI
                 catch { }
             }
 
-            public static void Postfix()
+            public static void Postfix(Soldier __0)
             {
                 try
                 {
                     AiCore.InvalidateLocalPlayerCache();
+                    if (__0 != null && __0.Pointer != IntPtr.Zero && __0.IsAlive)
+                        VisionPatches.CloseAllModOverlaysForSpawnOrSceneTransition(persistFieldGuideDismissal: false);
                     if (VisionConfig.EnableMod.Value)
                         RefreshBottomLeftSquadRosterVisuals();
                 }
@@ -2740,6 +2744,8 @@ namespace EasyRed2HumanAI
                 {
                     if (__instance != null && __instance.Pointer != IntPtr.Zero)
                     {
+                        if (BehaviorTelemetry.IsEnabled)
+                            BehaviorTelemetry.RecordSoldierKilled(__instance, _activeDamageAttackerPtr);
                         VeteranAndTacticsPatches.RecordMechanicCasualtyIfRepairing(__instance);
                         AiCore.InvalidateSoldierOwnershipCache(__instance, markDead: true);
                         if (__instance.IsCarryingBody())

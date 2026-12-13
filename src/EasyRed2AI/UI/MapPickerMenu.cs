@@ -2587,6 +2587,7 @@ namespace EasyRed2HumanAI
                 {
                     _showMapPicker = false;
                     _showConfigMenu = true;
+                    MarkModOverlayOpened();
                 }
 
                 // 2-Tab Navigation Header

@@ -1795,6 +1795,7 @@ internal static class VerifyPatches
         int logicFileCount = 0;
         int driverLeakCount = 0;
         int coopPlayerLeakCount = 0;
+        int vehicleHealthLeakCount = 0;
         int staticCollectionCount = 0;
         string[] bannedLogicTokens = { "UnityEngine", "Il2Cpp", "HarmonyLib", "BepInEx", "Photon" };
         string[] bannedCoopPlayerMethods = { ".IsPlayer", ".PlayerIsDriving", ".PlayerIsInside" };
@@ -1816,6 +1817,7 @@ internal static class VerifyPatches
             bool isAiCoreFile = relPath.StartsWith("src/EasyRed2AI/Core/AiCore.", StringComparison.OrdinalIgnoreCase) &&
                                 !relPath.Equals("src/EasyRed2AI/Core/AiCore.WorldQuery.cs", StringComparison.OrdinalIgnoreCase);
             bool checkDriverContract = !isAiCoreFile;
+            bool checkVehicleHealthContract = !isLogicFile && !isAiCoreFile;
             bool checkCoopPlayerContract =
                 !isLogicFile &&
                 !relPath.StartsWith("src/EasyRed2AI/UI/", StringComparison.OrdinalIgnoreCase) &&
@@ -1891,6 +1893,43 @@ internal static class VerifyPatches
                             }
                         }
                         fIdx = after;
+                    }
+                }
+
+                // 2d. Vehicle hull health / damage contract outside AiCore
+                if (checkVehicleHealthContract && !string.IsNullOrWhiteSpace(codeNoStr))
+                {
+                    int gIdx = 0;
+                    while ((gIdx = codeNoStr.IndexOf(".GetDamage", gIdx, StringComparison.Ordinal)) >= 0)
+                    {
+                        int after = gIdx + ".GetDamage".Length;
+                        if (after >= codeNoStr.Length || !IsIdentChar(codeNoStr[after]))
+                        {
+                            int p = after;
+                            while (p < codeNoStr.Length && char.IsWhiteSpace(codeNoStr[p])) p++;
+                            if (p < codeNoStr.Length && codeNoStr[p] == '(')
+                            {
+                                Console.Error.WriteLine($"  [VEHICLE HEALTH CONTRACT ERROR] {relPath}:{li + 1} calls raw '.GetDamage()' outside AiCore (ER2 returns remaining hull HP); use AiCore.GetVehicleRemainingHullLife / GetVehicleHullDamageTaken / GetVehicleHullDamage01 / IsVehicleHullDoomed.");
+                                vehicleHealthLeakCount++;
+                                errors++;
+                                break;
+                            }
+                        }
+                        gIdx = after;
+                    }
+
+                    int lIdx = 0;
+                    while ((lIdx = codeNoStr.IndexOf(".life", lIdx, StringComparison.Ordinal)) >= 0)
+                    {
+                        int after = lIdx + ".life".Length;
+                        if (after >= codeNoStr.Length || !IsIdentChar(codeNoStr[after]))
+                        {
+                            Console.Error.WriteLine($"  [VEHICLE HEALTH CONTRACT ERROR] {relPath}:{li + 1} reads raw '.life' outside AiCore; use AiCore.GetVehicleRemainingHullLife / GetVehicleHullDamage01 / IsVehicleHullDoomed.");
+                            vehicleHealthLeakCount++;
+                            errors++;
+                            break;
+                        }
+                        lIdx = after;
                     }
                 }
 
@@ -2490,7 +2529,7 @@ internal static class VerifyPatches
         if (errors > 0)
             return errors;
 
-        Console.WriteLine($"  -> Verified architectural contracts: {logicFileCount} pure Logic file(s), {driverLeakCount} raw .isDriver leaks, {coopPlayerLeakCount} raw player leaks, {staticCollectionCount} guarded static collections, {coopCodeCount} unique CoopProtocol event code(s), {compatDomainCount} [CompatDomain] patch(es), {checkedEnumCount} cross-branch enum(s), {featureDescriptorCount} FeatureDescriptor binding(s)");
+        Console.WriteLine($"  -> Verified architectural contracts: {logicFileCount} pure Logic file(s), {driverLeakCount} raw .isDriver leaks, {coopPlayerLeakCount} raw player leaks, {vehicleHealthLeakCount} raw vehicle health leaks, {staticCollectionCount} guarded static collections, {coopCodeCount} unique CoopProtocol event code(s), {compatDomainCount} [CompatDomain] patch(es), {checkedEnumCount} cross-branch enum(s), {featureDescriptorCount} FeatureDescriptor binding(s)");
         return 0;
     }
 

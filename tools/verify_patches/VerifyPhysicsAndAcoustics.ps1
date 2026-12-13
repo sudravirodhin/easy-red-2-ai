@@ -2406,6 +2406,16 @@ $mcRulesPart
                             allySafeFlank, gunner.Pointer, sameVeh.Pointer, new Vector3(0f, 1.2f, 0f), fwd, 120f, 6f, false, false, true, new Vector3(0f, 1.2f, 80f), 0f),
                         "11C Downrange corridor check failed for 30m in-lane vs 10m lateral!");
 
+                    var allyWideLongRange = new Soldier { Pointer = new IntPtr(8014), CenterPos = new Vector3(6.0f, 1.2f, 120f) };
+                    allyWideLongRange.transform.position = new Vector3(6.0f, 0.3f, 120f);
+                    var aaGroundFriend = new Soldier { Pointer = new IntPtr(8015), CenterPos = new Vector3(0f, 1.2f, 25f) };
+                    aaGroundFriend.transform.position = new Vector3(0f, 0.3f, 25f);
+                    Assert(!VeteranAndTacticsPatches.TestIsFriendlySoldierInTurretFireDanger(
+                            allyWideLongRange, gunner.Pointer, sameVeh.Pointer, new Vector3(0f, 1.2f, 0f), fwd, 140f, 5f, false, false, true, new Vector3(0f, 1.2f, 140f), 0f) &&
+                           !VeteranAndTacticsPatches.TestIsFriendlySoldierInTurretFireDanger(
+                            aaGroundFriend, gunner.Pointer, empRoot.Pointer, new Vector3(0f, 1.2f, 0f), new Vector3(0f, 0.5f, 0.866f), 120f, 5f, false, false, true, new Vector3(0f, 61.2f, 103.9f), 0f),
+                        "11C Long-range 6m-lateral coax corridor cap or skyward AA clearance failed!");
+
                     // Non-explosive tripod MG: player & AI standing beside sandbag must not silence gun; player stepping in lane blocks
                     var tripodSidePlayer = new Soldier { Pointer = new IntPtr(8011), IsHumanPlayer = true, CenterPos = new Vector3(1.3f, 1.2f, 1.0f) };
                     tripodSidePlayer.transform.position = new Vector3(1.3f, 0.3f, 1.0f);

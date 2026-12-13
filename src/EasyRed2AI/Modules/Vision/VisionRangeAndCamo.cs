@@ -1163,6 +1163,8 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
+                    if (BehaviorTelemetry.IsEnabled && __instance != null && (!VisionConfig.EnableMod.Value || __state))
+                        BehaviorTelemetry.RecordSoldierShot(__instance);
                     if (!__state || !VisionConfig.EnableMod.Value || __instance == null) return;
                     RecordSoldierFired(__instance);
                     float nowFire = AiCore.FastTime;
@@ -2001,34 +2003,36 @@ namespace EasyRed2HumanAI
                             }
                             else if (obsVehH != null && obsVehH.IsWheeledOrTank && !traits.IsExposedCrewSeat && !traits.IsAA)
                             {
-                                float closeSlit = turretAimFov < 42.0f ? 28.0f : 34.0f;
-                                float midSlit = turretAimFov < 42.0f ? 22.0f : 27.0f;
-                                float farSlit = turretAimFov < 42.0f ? 15.0f : 19.0f;
+                                // Realistic WWII periscope & vision-block arc: responsive in forward combat sectors
+                                // while preserving true flank/rear blind spots for infantry ambushes.
+                                float closeSlit = turretAimFov < 42.0f ? 80.0f : 86.0f;
+                                float midSlit = turretAimFov < 42.0f ? 62.0f : 70.0f;
+                                float farSlit = turretAimFov < 42.0f ? 52.0f : 58.0f;
                                 if (!isInfantryTarget)
                                 {
-                                    closeSlit += 8.0f;
-                                    midSlit += 6.0f;
-                                    farSlit += 4.0f;
+                                    closeSlit = AiCore.Min(95.0f, closeSlit + 6.0f);
+                                    midSlit = AiCore.Min(90.0f, midSlit + 6.0f);
+                                    farSlit = AiCore.Min(82.0f, farSlit + 6.0f);
                                 }
 
-                                if (dist <= 10.0f)
-                                    allowedTurretHalfFov = closeSlit + 6.0f;
-                                else if (dist <= 45.0f)
-                                    allowedTurretHalfFov = AiCore.Lerp(closeSlit, midSlit, (dist - 10.0f) / 35.0f);
+                                if (dist <= 14.0f)
+                                    allowedTurretHalfFov = AiCore.Min(92.0f, closeSlit + 6.0f);
+                                else if (dist <= 60.0f)
+                                    allowedTurretHalfFov = AiCore.Lerp(closeSlit, midSlit, (dist - 14.0f) / 46.0f);
                                 else
-                                    allowedTurretHalfFov = AiCore.Lerp(midSlit, farSlit, AiCore.Clamp01((dist - 45.0f) / 165.0f));
+                                    allowedTurretHalfFov = AiCore.Lerp(midSlit, farSlit, AiCore.Clamp01((dist - 60.0f) / 160.0f));
 
                                 if (isSecondaryOrLimitedEnclosed)
                                 {
                                     if (!traits.CanShoot360)
                                     {
-                                        float mountViewport = AiCore.Min(traits.YawBondDeg + 8.0f, dist <= 55.0f ? 48.0f : 36.0f);
+                                        float mountViewport = AiCore.Min(traits.YawBondDeg + 12.0f, dist <= 60.0f ? 78.0f : 62.0f);
                                         if (mountViewport > allowedTurretHalfFov)
                                             allowedTurretHalfFov = mountViewport;
                                     }
                                     else
                                     {
-                                        allowedTurretHalfFov += dist <= 55.0f ? 8.0f : 5.0f;
+                                        allowedTurretHalfFov = AiCore.Min(95.0f, allowedTurretHalfFov + (dist <= 60.0f ? 8.0f : 5.0f));
                                     }
                                 }
                             }
@@ -2074,20 +2078,13 @@ namespace EasyRed2HumanAI
                                 !HasFiredRecently(targetSoldier, 3.2f))
                             {
                                 float closeDeadZoneAngle = (isSecondaryOrLimitedEnclosed && !traits.CanShoot360)
-                                    ? AiCore.Max(20.0f, traits.YawBondDeg)
-                                    : 20.0f;
+                                    ? AiCore.Max(42.0f, traits.YawBondDeg)
+                                    : 42.0f;
                                 if (dist <= 11.5f && visionAngle > closeDeadZoneAngle)
                                 {
                                     BlockedByFOV++;
                                     forcedResult = false;
                                     return false;
-                                }
-                                if (targetSoldier.m_pose == SoldierPose.Prone && dist <= 38.0f)
-                                {
-                                    float proneScale = allowedTurretHalfFov * 0.55f;
-                                    allowedTurretHalfFov = (isSecondaryOrLimitedEnclosed && !traits.CanShoot360)
-                                        ? AiCore.Max(proneScale, AiCore.Min(traits.YawBondDeg, 18.0f))
-                                        : proneScale;
                                 }
                             }
 

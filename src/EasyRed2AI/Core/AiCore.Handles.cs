@@ -440,6 +440,12 @@ namespace EasyRed2HumanAI
             public float ReservedPathDestUntil;
             public float DeferredSquadOrderRepathAt;
             public bool HasLandingDashActive;
+            public float PendingWeaponSwitchUntil;
+            public int PendingWeaponSwitchSlot;
+            public bool PendingSwitchToAt;
+            public float AtCommitUntil;
+            public IntPtr AtCommitTargetPtr;
+            public float AtWeaponSwapCooldownUntil;
         }
 
         internal struct SoldierGoapState
@@ -561,6 +567,12 @@ namespace EasyRed2HumanAI
             public float BombsDepletedAt;
             public float FlyingAroundAreaSince;
             public float RefillStateEnteredAt;
+            public float RefillCooldownUntil;
+            public int BombDropsThisDive;
+            public int InitialDiveBombCap;
+            public float LastBombDropTime;
+            public float DogfightStartedAt;
+            public float NextTelemetryFfBlockTime;
             public float OffMapRearmReadyTime;
             public float NextStaticSelfPreservationCheckTime;
             public AIVehicle AiVeh;
@@ -2815,6 +2827,60 @@ namespace EasyRed2HumanAI
 
             _turretTraitsCache[ptr] = traits;
             return traits;
+        }
+
+        /// <summary>
+        /// Reads the turret's currently selected weapon/ammo slot (<see cref="TurretWeapon"/> + <see cref="BulletData"/>)
+        /// instead of <see cref="Turret.GetCaliber"/> (which always reads <c>weapons[0].ammos[0]</c>).
+        /// </summary>
+        internal static bool TryGetSelectedTurretAmmoTraits(
+            Turret turret,
+            out float caliberMm,
+            out bool isExplosive,
+            out float explosionRadius)
+        {
+            return TryGetSelectedTurretAmmoTraits(turret, out caliberMm, out isExplosive, out explosionRadius, out _);
+        }
+
+        internal static bool TryGetSelectedTurretAmmoTraits(
+            Turret turret,
+            out float caliberMm,
+            out bool isExplosive,
+            out float explosionRadius,
+            out bool isSmoke)
+        {
+            caliberMm = 0f;
+            isExplosive = false;
+            explosionRadius = 0f;
+            isSmoke = false;
+            if (ReferenceEquals(turret, null) || turret == null || turret.Pointer == IntPtr.Zero)
+                return false;
+
+            try
+            {
+                TurretGun tg = IsTurretGunPtr(turret.Pointer)
+                    ? Il2CppInterop.Runtime.Runtime.Il2CppObjectPool.Get<TurretGun>(turret.Pointer)
+                    : turret.TryCast<TurretGun>();
+                if (!ReferenceEquals(tg, null) && tg != null && tg.Pointer != IntPtr.Zero)
+                {
+                    TurretWeapon selW = tg.selectedWeapon;
+                    BulletData bd = selW != null ? (selW.GetBulletDataFor(tg.selectedAmmo_id) ?? selW.BulletData) : null;
+                    if (bd != null)
+                    {
+                        caliberMm = bd.caliber;
+                        explosionRadius = bd.explosion_radius;
+                        isSmoke = bd.shellType == ShellType.Smoke || bd.IsSmoke();
+                        isExplosive = !isSmoke && (bd.IsHe() || bd.IsFlak());
+                        return true;
+                    }
+                }
+            }
+            catch { }
+
+            try { caliberMm = turret.GetCaliber(); } catch { caliberMm = 0f; }
+            isSmoke = false;
+            isExplosive = caliberMm >= 20.0f;
+            return false;
         }
 
         /// <summary>

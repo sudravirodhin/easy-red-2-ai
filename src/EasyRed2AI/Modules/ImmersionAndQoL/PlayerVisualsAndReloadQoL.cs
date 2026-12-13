@@ -2290,16 +2290,80 @@ namespace EasyRed2HumanAI
         [HarmonyPatch(typeof(Soldier), nameof(Soldier.SwitchTo))]
         public static class Soldier_SwitchTo_ReloadCancel_Patch
         {
-            public static void Prefix(Soldier __instance, int wearedItemIndex)
+            public struct SwitchToPatchState
             {
+                public bool WasAt;
+                public bool Allowed;
+            }
+
+            public static bool Prefix(Soldier __instance, int wearedItemIndex, out SwitchToPatchState __state)
+            {
+                __state = default;
                 try
                 {
-                    if (__instance == null || wearedItemIndex == 0 || !__instance.HasHeldItem(wearedItemIndex))
-                        return;
+                    if (__instance == null || __instance.Pointer == IntPtr.Zero)
+                    {
+                        __state.Allowed = true;
+                        return true;
+                    }
+
+                    GenericGun curGun = __instance.GetHeldGun(0);
+                    bool curIsAt = curGun != null && curGun.Pointer != IntPtr.Zero && curGun.IsAtWeapon();
+                    __state.WasAt = curIsAt;
+
+                    if (wearedItemIndex == 0 || !__instance.HasHeldItem(wearedItemIndex))
+                    {
+                        __state.Allowed = true;
+                        return true;
+                    }
+
+                    bool curHasAmmo = curGun != null && curGun.Pointer != IntPtr.Zero &&
+                                      (curGun.GetCurrentAmmoCount() > 0 || !__instance.IsOutOfAmmosFor(curGun));
+
+                    if (VisionConfig.EnableMod.Value && AiCore.IsLocallyOwnedBot(__instance))
+                    {
+                        AiCore.SoldierFastHandles sh = AiCore.GetOrCreateSoldierHandles(__instance);
+                        if (sh != null)
+                        {
+                            float now = AiCore.FastTime;
+                            GenericGun targetGun = __instance.GetHeldGun(wearedItemIndex);
+                            bool targetIsAt = targetGun != null && targetGun.Pointer != IntPtr.Zero && targetGun.IsAtWeapon();
+
+                            if (sh.Combat.PendingWeaponSwitchUntil > now && curIsAt != sh.Combat.PendingSwitchToAt)
+                                return false;
+
+                            if (VehicleAndTurretPolicy.ShouldBlockAtSwapLoop(
+                                    now,
+                                    sh.Combat.AtWeaponSwapCooldownUntil,
+                                    curIsAt,
+                                    targetIsAt,
+                                    curHasAmmo,
+                                    VeteranAndTacticsPatches.AllowEmergencyAtSwapBypass))
+                            {
+                                return false;
+                            }
+
+                            sh.Combat.PendingWeaponSwitchUntil = Mathf.Max(sh.Combat.PendingWeaponSwitchUntil, now + 1.50f);
+                            sh.Combat.PendingWeaponSwitchSlot = wearedItemIndex;
+                            sh.Combat.PendingSwitchToAt = targetIsAt;
+                            if (curIsAt != targetIsAt)
+                                sh.Combat.AtWeaponSwapCooldownUntil = Mathf.Max(sh.Combat.AtWeaponSwapCooldownUntil, now + 3.8f);
+                        }
+                    }
+
                     if (IsSoldierCurrentlyReloading(__instance, out _))
                         TryCancelLocalPlayerReload(__instance, undeployBipodIfMounted: true, restoreHoldPose: false);
+
+                    __state.Allowed = true;
                 }
-                catch { }
+                catch { __state.Allowed = true; }
+                return true;
+            }
+
+            public static void Postfix(Soldier __instance, int wearedItemIndex, SwitchToPatchState __state)
+            {
+                if (__state.Allowed && BehaviorTelemetry.IsEnabled)
+                    BehaviorTelemetry.RecordWeaponSwitch(__instance, __state.WasAt, wearedItemIndex);
             }
         }
 
@@ -2314,6 +2378,12 @@ namespace EasyRed2HumanAI
                         TryCancelLocalPlayerReload(__instance, undeployBipodIfMounted: true, restoreHoldPose: true);
                 }
                 catch { }
+            }
+
+            public static void Postfix(Soldier __instance)
+            {
+                if (BehaviorTelemetry.IsEnabled)
+                    BehaviorTelemetry.RecordMelee(__instance);
             }
         }
 

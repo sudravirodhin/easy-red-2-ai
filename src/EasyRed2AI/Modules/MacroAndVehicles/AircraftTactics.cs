@@ -14,10 +14,10 @@ namespace EasyRed2HumanAI
 {
     public static partial class VeteranAndTacticsPatches
     {
-        private static Spottable FindBestAirborneEnemyAircraft(AIPlane plane, string myFaction, Vector3 planePos, out bool anyEnemyAirborne)
+        internal static Spottable FindBestAirborneEnemyAircraft(AIPlane plane, string myFaction, Vector3 planePos, out bool anyEnemyAirborne)
             => FindBestAirborneEnemyAircraft(plane, myFaction, planePos, out anyEnemyAirborne, out _, out _);
 
-        private static Spottable FindBestAirborneEnemyAircraft(
+        internal static Spottable FindBestAirborneEnemyAircraft(
             AIPlane plane,
             string myFaction,
             Vector3 planePos,
@@ -102,14 +102,10 @@ namespace EasyRed2HumanAI
                     planeVh.RefillStateEnteredAt = now;
                 else if (now - planeVh.RefillStateEnteredAt >= 38.0f || !AiCore.IsUnityAlive(plane.nearestRepairStation))
                 {
-                    // Escape infinite repair-ring circling if the trigger was missed or unreachable
+                    // Escape infinite repair-ring circling without conjuring mid-air bombs or ammo
                     planeVh.RefillStateEnteredAt = 0f;
-                    planeVh.BombsDepletedAt = 0f;
-                    if (vp.CanRefillAmmmo())
-                        vp.RefillAllTurrets();
-                    if (vp.CanRefillBombBay())
-                        vp.RefillBombBaySynched();
-                    plane.ExitDive();
+                    planeVh.RefillCooldownUntil = now + 45.0f;
+                    plane.SetFlyAroundConquerArea();
                     curPlaneState = plane.planeState;
                 }
             }
@@ -541,14 +537,20 @@ namespace EasyRed2HumanAI
             if (plane == null || plane.veh == null || plane.transform == null)
                 return;
 
-            bool emergentOn = VisionConfig.EnableEmergentDecisionEngine != null && VisionConfig.EnableEmergentDecisionEngine.Value;
+            AiCore.VehicleFastHandles planeVh = AiCore.GetOrCreateVehicleHandles(plane.veh);
 
-            if (!emergentOn)
+            // Retain active air-to-air targets for clean fighters; cap bomb-laden dogfight lock at 40s so stalemate circles break into bomb runs
+            if (plane.veh.planeType != PlaneType.Bomber &&
+                plane.PilotGunHasAnyAmmo() &&
+                currentResult != null &&
+                AiCore.IsValidAliveSpottable(currentResult) &&
+                currentResult.IsAirVehicle() &&
+                (!plane.HasBombsToDeliver() || planeVh == null || planeVh.DogfightStartedAt <= 0f || (AiCore.FastTime - planeVh.DogfightStartedAt) < 40.0f))
             {
-                // Air-to-air dogfights always retain top priority
-                if (currentResult != null && currentResult.Pointer != IntPtr.Zero && currentResult.IsAirVehicle())
-                    return;
+                return;
             }
+
+            bool emergentOn = VisionConfig.EnableEmergentDecisionEngine != null && VisionConfig.EnableEmergentDecisionEngine.Value;
 
             string myFaction = GetVehicleCrewFaction(plane.veh);
             if (string.IsNullOrEmpty(myFaction))
@@ -556,7 +558,6 @@ namespace EasyRed2HumanAI
 
             RefreshCombinedArmsIntelIfNeeded();
 
-            AiCore.VehicleFastHandles planeVh = AiCore.GetOrCreateVehicleHandles(plane.veh);
             Vector3 planePos = plane.transform.position;
 
             Spottable bestEnemyAir = FindBestAirborneEnemyAircraft(plane, myFaction, planePos, out bool anyEnemyAirborne, out float nearestAirDist, out bool bestAirIsBomber);
@@ -1007,7 +1008,7 @@ namespace EasyRed2HumanAI
             // Kamikaze is strictly a last-resort sacrifice for severely crippled Japanese aircraft:
             // dropping bombs or expending forward gun ammo NEVER triggers kamikaze (intact planes RTB/refill normally).
             bool severelyDamaged =
-                vp.GetDamage() >= 80 ||
+                AiCore.GetVehicleHullDamage01(vp) >= 0.80f ||
                 vp.hasMissingParts ||
                 !vp.useWingsL ||
                 !vp.useWingsR;
@@ -1203,7 +1204,7 @@ namespace EasyRed2HumanAI
                 {
                     AiCore.LogDebug(
                         "Kamikaze",
-                        $"Imperial Japanese aircraft (dmg:{vp.GetDamage()}, missingParts:{vp.hasMissingParts}) committed to final Tokkōtai kamikaze dive!");
+                        $"Imperial Japanese aircraft (dmg:{AiCore.GetVehicleHullDamage01(vp) * 100f:F0}%, missingParts:{vp.hasMissingParts}) committed to final Tokkōtai kamikaze dive!");
                 }
             }
 
@@ -1330,6 +1331,21 @@ namespace EasyRed2HumanAI
 
             float now = AiCore.FastTime;
             AIPlane.PlaneAIState curState = plane.planeState;
+            if (curState != AIPlane.PlaneAIState.doingDive &&
+                curState != AIPlane.PlaneAIState.bomberApproaching)
+            {
+                planeVh.BombDropsThisDive = 0;
+                planeVh.InitialDiveBombCap = 0;
+            }
+            if (curState == AIPlane.PlaneAIState.targetingPlane)
+            {
+                if (planeVh.DogfightStartedAt <= 0f)
+                    planeVh.DogfightStartedAt = now;
+            }
+            else
+            {
+                planeVh.DogfightStartedAt = 0f;
+            }
             int frame = AiCore.FastFrameCount;
             planeTr.GetPositionAndRotation(out Vector3 pos, out Quaternion rot);
             Vector3 fwd = AiCore.QuaternionForward(in rot);
@@ -1381,7 +1397,7 @@ namespace EasyRed2HumanAI
             IntPtr atkTgtPtr = AiCore.GetRawPlaneTargetToAttackPtr(plane);
             if (inDiveOrPrepare)
             {
-                short curPlaneDmg = vp.GetDamage();
+                short curPlaneDmg = (short)Mathf.RoundToInt(AiCore.GetVehicleHullDamage01(vp) * 100f);
                 bool enteredDiveThisTick = !st.HasObservedState ||
                     (st.LastPlaneState != AIPlane.PlaneAIState.doingDive && st.LastPlaneState != AIPlane.PlaneAIState.preparingDive);
                 if (!enteredDiveThisTick &&
@@ -2371,6 +2387,93 @@ namespace EasyRed2HumanAI
                 }
                 catch { }
                 return true;
+            }
+        }
+
+        [HarmonyPatch(typeof(VehiclePlane), nameof(VehiclePlane.DropBombs))]
+        public static class VehiclePlane_DropBombs_Patch
+        {
+            public static bool Prefix(VehiclePlane __instance, ref bool __result)
+            {
+                try
+                {
+                    if (!VisionConfig.EnableMod.Value ||
+                        __instance == null ||
+                        __instance.Pointer == IntPtr.Zero ||
+                        AiCore.IsAnyHumanPlayerInsideVehicle(__instance))
+                    {
+                        return true;
+                    }
+
+                    AiCore.VehicleFastHandles vh = AiCore.GetOrCreateVehicleHandles(__instance);
+                    if (vh == null)
+                        return true;
+
+                    // Kamikaze-committed aircraft carry their ordnance into impact rather than carpet-bombing mid-dive
+                    if (vh.IsActiveKamikaze)
+                    {
+                        __result = false;
+                        return false;
+                    }
+
+                    float now = AiCore.FastTime;
+                    if (vh.InitialDiveBombCap <= 0)
+                    {
+                        int physicalCap = __instance.planeType == PlaneType.Bomber ? 16 : 4;
+                        vh.InitialDiveBombCap = Mathf.Clamp(__instance.CountBombs(), 1, physicalCap);
+                    }
+
+                    float minGap = __instance.planeType == PlaneType.Bomber ? 0.18f : 0.35f;
+                    if (vh.BombDropsThisDive >= vh.InitialDiveBombCap ||
+                        (vh.LastBombDropTime > 0f && (now - vh.LastBombDropTime) < minGap))
+                    {
+                        __result = false;
+                        return false;
+                    }
+                }
+                catch { }
+                return true;
+            }
+
+            public static void Postfix(VehiclePlane __instance, bool __result)
+            {
+                if (!__result || __instance == null || __instance.Pointer == IntPtr.Zero)
+                    return;
+
+                try
+                {
+                    AiCore.VehicleFastHandles vh = AiCore.GetOrCreateVehicleHandles(__instance);
+                    if (vh != null)
+                    {
+                        vh.BombDropsThisDive++;
+                        vh.LastBombDropTime = AiCore.FastTime;
+                    }
+                }
+                catch { }
+
+                if (BehaviorTelemetry.IsEnabled)
+                    BehaviorTelemetry.RecordBombDrop(__instance, __instance.CountBombs());
+            }
+        }
+
+        [HarmonyPatch(typeof(VehiclePlane), nameof(VehiclePlane.RefillBombBay))]
+        public static class VehiclePlane_RefillBombBay_Telemetry_Patch
+        {
+            public static void Prefix(VehiclePlane __instance, out int __state)
+            {
+                __state = (BehaviorTelemetry.IsEnabled && __instance != null && __instance.Pointer != IntPtr.Zero)
+                    ? __instance.CountBombs()
+                    : -1;
+            }
+
+            public static void Postfix(VehiclePlane __instance, int __state)
+            {
+                if (__state >= 0 && BehaviorTelemetry.IsEnabled && __instance != null && __instance.Pointer != IntPtr.Zero)
+                {
+                    int after = __instance.CountBombs();
+                    if (after > __state)
+                        BehaviorTelemetry.RecordBombRefill(__instance, after - __state, after);
+                }
             }
         }
     }

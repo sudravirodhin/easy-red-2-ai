@@ -1250,47 +1250,211 @@ namespace EasyRed2HumanAI
             return false;
         }
 
-        private static bool HasActiveFriendlyMgFireLane(Soldier thrower, Vector3 myPos, Vector3 threatPos, float now)
+        internal static bool IsSoldierDefendingPosition(
+            Soldier soldier,
+            AiCore.SoldierFastHandles h,
+            Vector3 myPos,
+            float now,
+            out Squad sq,
+            out bool hasBoard,
+            out SquadBlackboard smkBoard)
         {
-            Squad sq = thrower != null ? thrower.joinedSquad : null;
-            if (sq == null || sq.units == null)
-                return false;
-
-            Vector3 laneDir = threatPos - myPos;
-            laneDir.y = 0f;
-            float laneSq = laneDir.sqrMagnitude;
-            if (laneSq < 9.0f)
-                return false;
-            Vector3 laneNorm = laneDir / Mathf.Sqrt(laneSq);
-
-            var units = sq.units;
-            int count = units.Count;
-            IntPtr throwerPtr = thrower.Pointer;
-            for (int i = 0; i < count; i++)
+            sq = h != null ? AiCore.GetCachedSquad(h, now) : (soldier != null ? soldier.joinedSquad : null);
+            hasBoard = false;
+            smkBoard = default;
+            if (sq != null && sq.Pointer != IntPtr.Zero)
             {
-                Soldier ally = units[i];
-                if (ally == null || ally.Pointer == IntPtr.Zero || ally.Pointer == throwerPtr ||
-                    !ally.IsAlive || ally.IsInjured || ally.IsOnVehicle() || ally.transform == null)
+                if (sq.order == Order.defend)
+                    return true;
+
+                hasBoard = _squadBlackboards.TryGetValue(sq.Pointer, out smkBoard);
+                if (hasBoard && smkBoard.IsDefendingObjective &&
+                    (!smkBoard.HasActiveObjectiveTask || (smkBoard.ObjectivePosition - myPos).sqrMagnitude <= 48.0f * 48.0f))
+                {
+                    return true;
+                }
+            }
+
+            string myFac = h != null ? AiCore.GetCachedFaction(h, now) : (soldier != null ? soldier.faction : null);
+            if (!string.IsNullOrEmpty(myFac) && AiCore.IsAsymmetricDefender(myFac) &&
+                (!hasBoard || !smkBoard.HasActiveObjectiveTask || (smkBoard.IsDefendingObjective && (smkBoard.ObjectivePosition - myPos).sqrMagnitude <= 48.0f * 48.0f)))
+            {
+                return true;
+            }
+
+            return false;
+        }
+
+        internal static bool HasFriendlyInjuredInOpenNear(string myFaction, Vector3 myPos, float radius)
+        {
+            if (string.IsNullOrEmpty(myFaction) || radius <= 0f)
+                return false;
+
+            AiCore.EnsureWorldSnapshot();
+            int injCount = AiCore.WorldInjuredSoldierCount;
+            if (injCount <= 0)
+                return false;
+
+            var injured = AiCore.WorldInjuredSoldiers;
+            float rSq = radius * radius;
+            for (int i = 0; i < injCount; i++)
+            {
+                ref AiCore.SoldierSnapshot ss = ref injured[i];
+                if (ss.Ptr == IntPtr.Zero || ss.IsOnVehicle || !AiCore.IsUnityAlive(ss.Ref) ||
+                    ss.Ref.IsOnCover() || string.IsNullOrEmpty(ss.Faction) ||
+                    !AiCore.AreSameSideFactions(myFaction, ss.Faction))
                 {
                     continue;
                 }
 
-                AiCore.SoldierFastHandles ah = AiCore.GetOrCreateSoldierHandles(ally);
-                bool isMg = ally.hasMg || (ah != null && ah.Combat.CachedIsMachineGunner) || AiCore.UsingBipodFast(ally);
-                if (!isMg)
-                    continue;
-
-                if ((ally.transform.position - myPos).sqrMagnitude > 22.0f * 22.0f)
-                    continue;
-
-                if (!ally.pressTriggerRequest && !VisionPatches.HasFiredRecently(ally, 2.5f))
-                    continue;
-
-                Vector3 allyFwd = ally.transform.forward;
-                allyFwd.y = 0f;
-                if (allyFwd.sqrMagnitude > 0.01f && Vector3.Angle(allyFwd.normalized, laneNorm) <= 28.0f)
+                float dx = ss.Pos.x - myPos.x;
+                float dz = ss.Pos.z - myPos.z;
+                if (dx * dx + dz * dz <= rSq && AiCore.Abs(ss.Pos.y - myPos.y) <= 5.0f)
                     return true;
             }
+            return false;
+        }
+
+        private static bool WouldSmokeBlindFriendlyFirePosition(
+            Soldier thrower,
+            AiCore.SoldierFastHandles throwerH,
+            Vector3 myPos,
+            Vector3 landingPos,
+            Vector3 threatPos,
+            bool isThrowerDefending,
+            bool isEmergencyRescueOrRetreat,
+            float now)
+        {
+            if (isEmergencyRescueOrRetreat || thrower == null || thrower.Pointer == IntPtr.Zero)
+                return false;
+
+            string myFac = throwerH != null ? AiCore.GetCachedFaction(throwerH, now) : thrower.faction;
+            if (string.IsNullOrEmpty(myFac))
+                return false;
+
+            var allVehicles = Vehicle.allVehicles;
+            if (allVehicles != null)
+            {
+                int vCount = allVehicles.Count;
+                for (int i = 0; i < vCount; i++)
+                {
+                    Vehicle veh = allVehicles[i];
+                    if (!AiCore.IsUnityAlive(veh) || veh.peopleInside <= 0 || veh.IsDisabled() || veh.IsAirVehicle())
+                        continue;
+
+                    AiCore.VehicleFastHandles vh = AiCore.GetOrCreateVehicleHandles(veh);
+                    bool isStatic = vh != null ? vh.IsStaticEmplacement : veh.TryCast<MovableVehicle>() == null;
+                    if (!isStatic && veh.IsTransportVehicle() && !veh.CanFight())
+                        continue;
+
+                    string vFac = veh.GetVehicleFaction();
+                    if (string.IsNullOrEmpty(vFac) || !AiCore.AreSameSideFactions(myFac, vFac))
+                        continue;
+
+                    Transform vTr = (vh != null && AiCore.IsUnityAlive(vh.Tr)) ? vh.Tr : veh.transform;
+                    if (!AiCore.IsUnityAlive(vTr))
+                        continue;
+
+                    Vector3 vPos = vTr.position;
+                    Turret mt = veh.GetMainTurret(true);
+                    if (!AiCore.IsUnityAlive(mt))
+                        mt = veh.GetMainTurret(false);
+                    Vector3 vFwd = (AiCore.IsUnityAlive(mt) && AiCore.IsUnityAlive(mt.transform)) ? mt.transform.forward : vTr.forward;
+
+                    if (CombatAndSupportPolicy.WouldSmokePointBlindFriendlyPosition(
+                            vPos.x, vPos.y, vPos.z,
+                            vFwd.x, vFwd.z,
+                            hasDirectionalCone: true,
+                            landingPos.x, landingPos.y, landingPos.z,
+                            threatPos.x, threatPos.z,
+                            directBlanketRadius: isStatic ? 16.0f : 14.0f,
+                            forwardLaneMaxDist: isStatic ? 26.0f : 22.0f,
+                            forwardLaneHalfWidth: 10.5f))
+                    {
+                        if (VisionConfig.DebugLogging.Value)
+                            AiCore.LogDebug("SmokeBlocked", $"Blocked smoke near friendly crewed {(isStatic ? "emplacement" : "vehicle")} '{veh.name}'.", 4.0f);
+                        return true;
+                    }
+                }
+            }
+
+            AiCore.EnsureWorldSnapshot();
+            int wsCount = AiCore.WorldSoldierCount;
+            var soldiers = AiCore.WorldSoldiers;
+            IntPtr throwerPtr = thrower.Pointer;
+            for (int i = 0; i < wsCount; i++)
+            {
+                ref AiCore.SoldierSnapshot ss = ref soldiers[i];
+                if (ss.Ptr == IntPtr.Zero || ss.Ptr == throwerPtr || ss.HasSurrendered || ss.IsInjured ||
+                    ss.IsOnVehicle || string.IsNullOrEmpty(ss.Faction) || !AiCore.AreSameSideFactions(myFac, ss.Faction))
+                {
+                    continue;
+                }
+
+                bool hasSolTr = AiCore.IsUnityAlive(ss.Ref) && AiCore.IsUnityAlive(ss.Ref.transform);
+                Vector3 fFwd = hasSolTr ? ss.Ref.transform.forward : Vector3.zero;
+                bool hasCone = fFwd.x * fFwd.x + fFwd.z * fFwd.z > 0.01f;
+
+                if (ss.IsPlayer)
+                {
+                    if (CombatAndSupportPolicy.WouldSmokePointBlindFriendlyPosition(
+                            ss.Pos.x, ss.Pos.y, ss.Pos.z,
+                            fFwd.x, fFwd.z,
+                            hasDirectionalCone: isThrowerDefending && hasCone,
+                            landingPos.x, landingPos.y, landingPos.z,
+                            threatPos.x, threatPos.z,
+                            directBlanketRadius: isThrowerDefending ? 15.0f : 10.0f,
+                            forwardLaneMaxDist: isThrowerDefending ? 24.0f : 0f,
+                            forwardLaneHalfWidth: 10.0f))
+                    {
+                        if (VisionConfig.DebugLogging.Value)
+                            AiCore.LogDebug("SmokeBlocked", "Blocked smoke near friendly human player firing position.", 4.0f);
+                        return true;
+                    }
+                    continue;
+                }
+
+                bool isFireSupport = ss.IsMachineGunner || ss.IsUsingBipod || ss.IsSniper;
+                if (isFireSupport &&
+                    (ss.IsUsingBipod || (AiCore.IsUnityAlive(ss.Ref) && (ss.Ref.pressTriggerRequest || VisionPatches.HasFiredRecently(ss.Ref, 3.5f) || (isThrowerDefending && ss.Ref.IsOnCover())))))
+                {
+                    if (CombatAndSupportPolicy.WouldSmokePointBlindFriendlyPosition(
+                            ss.Pos.x, ss.Pos.y, ss.Pos.z,
+                            fFwd.x, fFwd.z,
+                            hasDirectionalCone: hasCone,
+                            landingPos.x, landingPos.y, landingPos.z,
+                            threatPos.x, threatPos.z,
+                            directBlanketRadius: 13.5f,
+                            forwardLaneMaxDist: 22.0f,
+                            forwardLaneHalfWidth: 10.0f))
+                    {
+                        if (VisionConfig.DebugLogging.Value)
+                            AiCore.LogDebug("SmokeBlocked", "Blocked smoke across friendly MG/sniper fire lane.", 4.0f);
+                        return true;
+                    }
+                    continue;
+                }
+
+                if (isThrowerDefending && AiCore.IsUnityAlive(ss.Ref) && ss.Ref.IsOnCover() &&
+                    (ss.Ref.pressTriggerRequest || VisionPatches.HasFiredRecently(ss.Ref, 3.5f)))
+                {
+                    if (CombatAndSupportPolicy.WouldSmokePointBlindFriendlyPosition(
+                            ss.Pos.x, ss.Pos.y, ss.Pos.z,
+                            fFwd.x, fFwd.z,
+                            hasDirectionalCone: hasCone,
+                            landingPos.x, landingPos.y, landingPos.z,
+                            threatPos.x, threatPos.z,
+                            directBlanketRadius: 12.0f,
+                            forwardLaneMaxDist: 18.0f,
+                            forwardLaneHalfWidth: 9.0f))
+                    {
+                        if (VisionConfig.DebugLogging.Value)
+                            AiCore.LogDebug("SmokeBlocked", "Blocked smoke over entrenched friendly defender.", 4.0f);
+                        return true;
+                    }
+                }
+            }
+
             return false;
         }
 
@@ -1301,7 +1465,8 @@ namespace EasyRed2HumanAI
             Vector3 threatPos,
             bool isDefensive,
             float now,
-            bool checkRpcBudget)
+            bool checkRpcBudget,
+            bool isEmergencyRescueOrRetreat = false)
         {
             if (soldier == null || soldier.Pointer == IntPtr.Zero || smokeItem == null ||
                 h == null || h.Tr == null || !AiCore.IsLocallyOwnedBot(h) ||
@@ -1316,33 +1481,32 @@ namespace EasyRed2HumanAI
 
             float maxRange = Mathf.Clamp(soldier.GetGrenadeThrowRange(smokeItem), 10.0f, 32.0f);
             Vector3 crossingMid = myPos;
-            Squad sq = AiCore.GetCachedSquad(h, now);
-            if (sq != null && sq.Pointer != IntPtr.Zero &&
-                _squadBlackboards.TryGetValue(sq.Pointer, out SquadBlackboard smkBoard) &&
-                smkBoard.HasActiveObjectiveTask && !smkBoard.IsDefendingObjective)
+            bool isDefendingPos = IsSoldierDefendingPosition(soldier, h, myPos, now, out _, out bool hasBoard, out SquadBlackboard smkBoard);
+            if (hasBoard && smkBoard.HasActiveObjectiveTask && !smkBoard.IsDefendingObjective)
             {
                 float objSq = (smkBoard.ObjectivePosition - myPos).sqrMagnitude;
                 if (objSq >= 12.0f * 12.0f && objSq <= 95.0f * 95.0f)
                     crossingMid = Vector3.Lerp(myPos, smkBoard.ObjectivePosition, 0.35f);
             }
 
-            bool mgLaneClear = HasActiveFriendlyMgFireLane(soldier, myPos, threatPos, now);
             if (!CombatAndSupportPolicy.ComputeCrossingSmokeIntercept(
                     myPos.x, myPos.y, myPos.z,
                     crossingMid.x, crossingMid.y, crossingMid.z,
                     threatPos.x, threatPos.y, threatPos.z,
                     maxRange,
                     isDefensive,
-                    mgLaneClear,
+                    friendlyMgFireLaneClear: false,
                     out float landX, out float landY, out float landZ))
             {
                 return false;
             }
 
-            if (checkRpcBudget && !AiCore.TryConsumeBotRpcBudget(0.45f))
+            Vector3 landingPos = new Vector3(landX, landY, landZ);
+            if (WouldSmokeBlindFriendlyFirePosition(soldier, h, myPos, landingPos, threatPos, isDefendingPos, isEmergencyRescueOrRetreat, now))
                 return false;
 
-            Vector3 landingPos = new Vector3(landX, landY, landZ);
+            if (checkRpcBudget && !AiCore.TryConsumeBotRpcBudget(0.45f))
+                return false;
 
             int sideIdx = EmergentRuntimeBridge.ResolveSideIndex(soldier.faction);
             bool emergencyBleedingBypass = !soldier.IsOnCover() && soldier.isBleeding && !AiCore.IsPointInsideSmoke(myPos);
@@ -1367,13 +1531,14 @@ namespace EasyRed2HumanAI
             Vector3 threatPos,
             Spottable preferredTarget,
             bool isDefensive,
-            float now)
+            float now,
+            bool isEmergencyRescueOrRetreat = false)
         {
             if (soldier == null || soldier.Pointer == IntPtr.Zero || smokeItem == null)
                 return false;
 
             AiCore.SoldierFastHandles h = AiCore.GetOrCreateSoldierHandles(soldier);
-            if (!TryPrepareBotSmokeThrowAim(soldier, h, smokeItem, threatPos, isDefensive, now, checkRpcBudget: true))
+            if (!TryPrepareBotSmokeThrowAim(soldier, h, smokeItem, threatPos, isDefensive, now, checkRpcBudget: true, isEmergencyRescueOrRetreat))
                 return false;
 
             Spottable safeTarget = (preferredTarget != null &&
@@ -1419,7 +1584,7 @@ namespace EasyRed2HumanAI
                 Vector3 cPos = cand.transform.position;
                 float d = Vector3.Distance(cPos, board.ThreatPosition);
                 if (d >= 8.0f && d <= 95.0f &&
-                    TryThrowTacticalSmokeToward(cand, smoke, board.ThreatPosition, board.PrimaryTarget, isDefensive: true, now))
+                    TryThrowTacticalSmokeToward(cand, smoke, board.ThreatPosition, board.PrimaryTarget, isDefensive: true, now, isEmergencyRescueOrRetreat: true))
                 {
                     AiCore.SoldierFastHandles candH = AiCore.GetOrCreateSoldierHandles(cand);
                     if (candH != null)
@@ -1718,7 +1883,7 @@ namespace EasyRed2HumanAI
             {
                 VirtualItem smoke = AiCore.FindNonLethalSmokeInInventory(soldier.inventory);
                 if (smoke != null &&
-                    TryThrowTacticalSmokeToward(soldier, smoke, threatPos, smokeTarget, isDefensive: true, now))
+                    TryThrowTacticalSmokeToward(soldier, smoke, threatPos, smokeTarget, isDefensive: true, now, isEmergencyRescueOrRetreat: true))
                 {
                     if (fbHandles != null)
                         fbHandles.Goap.NextSmokeGrenadeTime = now + 32.0f;

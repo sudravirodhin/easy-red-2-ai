@@ -729,6 +729,8 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
+                    if (BehaviorTelemetry.IsEnabled && __instance != null && __instance.Pointer != IntPtr.Zero && __0 != null)
+                        BehaviorTelemetry.RecordBandage(__instance, isSelf: true);
                     if (!VisionConfig.EnableMod.Value || __instance == null || __0 == null ||
                         !__instance.IsAI() || AiCore.IsAnyHumanPlayerSoldier(__instance) || !__instance.isBleeding || !__instance.IsAlive)
                         return;
@@ -2255,6 +2257,8 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
+                    if (BehaviorTelemetry.IsEnabled && __instance != null && __instance.Pointer != IntPtr.Zero)
+                        BehaviorTelemetry.RecordIncapacitatedChange(__instance, __0);
                     if (!VisionConfig.EnableMod.Value || __instance == null || __instance.Pointer == IntPtr.Zero)
                         return;
 
@@ -2752,9 +2756,32 @@ namespace EasyRed2HumanAI
                 if (!TryResolveBotSmokeThreatPosition(soldier, h, myPos, now, aimTarget, out Vector3 threatPos, out Spottable resolvedTarget))
                     return false;
 
-                bool isDefensive = soldier.GetSuppressionValue() >= 55f ||
-                                   (h.Ai != null && !h.Ai.HasEnemyAndCanFireAtHim);
-                if (!TryPrepareBotSmokeThrowAim(soldier, h, item, threatPos, isDefensive, now, checkRpcBudget: false))
+                bool isDefendingPos = IsSoldierDefendingPosition(soldier, h, myPos, now, out Squad sq, out _, out _);
+                string fac = AiCore.GetCachedFaction(h, now);
+                bool isRetreating = IsInIndividualOrGoapFallback(h.Ptr, now) ||
+                                    (sq != null && sq.Pointer != IntPtr.Zero && IsSquadActivelyRetreating(sq.Pointer, now));
+                bool isBleedingExposed = soldier.isBleeding && !soldier.IsOnCover();
+                bool isScreeningCasualty = HasFriendlyInjuredInOpenNear(fac, myPos, 18.0f);
+                bool isUncounterableArmor = resolvedTarget != null &&
+                                            resolvedTarget.IsWheeledVehicleOrTank() &&
+                                            (threatPos - myPos).sqrMagnitude <= 45.0f * 45.0f &&
+                                            !HasUsableAntiTankCapability(soldier);
+
+                if (!CombatAndSupportPolicy.ShouldAllowDefenderTacticalSmoke(
+                        isDefendingPosition: isDefendingPos,
+                        isRetreatingOrFallback: isRetreating,
+                        isBleedingExposedNoCover: isBleedingExposed,
+                        isScreeningCasualtyOrMedic: isScreeningCasualty,
+                        isUncounterableCloseArmor: isUncounterableArmor,
+                        isCoveringOpenCrossingToObjective: false))
+                {
+                    if (VisionConfig.DebugLogging.Value)
+                        AiCore.LogDebug("SmokeBlocked", $"Blocked defensive panic smoke for {fac} near defended position.", 4.0f);
+                    return false;
+                }
+
+                bool isEmergencyScreen = isRetreating || isBleedingExposed || isScreeningCasualty;
+                if (!TryPrepareBotSmokeThrowAim(soldier, h, item, threatPos, isDefensive: isEmergencyScreen, now, checkRpcBudget: false, isEmergencyRescueOrRetreat: isEmergencyScreen))
                     return false;
 
                 CoverAndStancePolicy.SmokeThrows.RecordThrow(

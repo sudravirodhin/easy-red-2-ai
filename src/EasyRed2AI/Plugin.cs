@@ -313,6 +313,8 @@ namespace EasyRed2HumanAI
             SafePatch(typeof(VeteranAndTacticsPatches.A_f_InvalidateRadius_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Vehicle_OnVehicleSuppressed_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.VehiclePlane_OnSquadSpawnInside_Patch));
+            SafePatch(typeof(VeteranAndTacticsPatches.VehiclePlane_DropBombs_Patch));
+            SafePatch(typeof(VeteranAndTacticsPatches.VehiclePlane_RefillBombBay_Telemetry_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.VehiclePlane_OnCollisionEnter_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.VehiclePlane_Explode_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.SyncVehiclePlane_SyncVehiclePosition_Patch));
@@ -519,12 +521,14 @@ namespace EasyRed2HumanAI
             // HitchAutopsy Flight Recorder, Live Perf Overlay & Per-Bot JSONL Action Trace (all default OFF)
             HitchProfiler.RefreshConfigState();
             BotActionTrace.RefreshConfigState();
+            BehaviorTelemetry.RefreshConfigState();
             string hitchTag = (HitchProfiler.FlightRecorderActive && HitchProfiler.PerfOverlayActive)
                 ? " [HitchAutopsy + PerfOverlay ACTIVE]"
                 : (HitchProfiler.FlightRecorderActive
                     ? " [HitchAutopsy Flight Recorder ACTIVE]"
                     : (HitchProfiler.PerfOverlayActive ? " [Live Perf Overlay ACTIVE]" : ""));
             string traceTag = BotActionTrace.IsEnabled ? " [BotActionTrace ACTIVE]" : "";
+            string abTag = BehaviorTelemetry.IsEnabled ? " [BehaviorAB ACTIVE]" : "";
 
             string osLabel = OperatingSystem.IsWindows() ? "Windows"
                 : OperatingSystem.IsMacOS() ? "macOS"
@@ -555,7 +559,7 @@ namespace EasyRed2HumanAI
             string f8Lbl = VisionPatches.FormatDebugHotkeyLabel(UnityEngine.KeyCode.F8);
             string f9Lbl = VisionPatches.FormatDebugHotkeyLabel(UnityEngine.KeyCode.F9);
             string f10Lbl = VisionPatches.FormatDebugHotkeyLabel(UnityEngine.KeyCode.F10);
-            Log.LogInfo($"{PluginName} v{DisplayVersion}{hitchTag}{traceTag} loaded! (Hotkeys: {mpKeyLbl} Map Picker, {cfgHotkeyLabel} Config Menu / Shift+{cfgHotkeyLabel} Field Guide, {dtKeyLbl} Dogtag Archive, {f8Lbl} Toggle ON/OFF, {f9Lbl} Reload Config, {f10Lbl} Show Live Stats)");
+            Log.LogInfo($"{PluginName} v{DisplayVersion}{hitchTag}{traceTag}{abTag} loaded! (Hotkeys: {mpKeyLbl} Map Picker, {cfgHotkeyLabel} Config Menu / Shift+{cfgHotkeyLabel} Field Guide, {dtKeyLbl} Dogtag Archive, {f8Lbl} Toggle ON/OFF, {f9Lbl} Reload Config, {f10Lbl} Show Live Stats)");
             Log.LogInfo($"Sight Ranges -> Standing: {VisionConfig.StandingSightRange.Value}m | Crouching: {VisionConfig.CrouchingSightRange.Value}m | Prone: {VisionConfig.ProneSightRange.Value}m | MaxOpticZoom: {VisionConfig.MaxOpticZoomMultiplier.Value}x");
             Log.LogInfo($"Tactics -> VeteranCurve: {VisionConfig.VeteranFullMaturitySeconds.Value}s | FFCone: {VisionConfig.FriendlyFireConeDegrees.Value} deg | AntiWall: {VisionConfig.EnableWallShootingPrevention.Value} | Vaulting: {VisionConfig.EnableWallVaulting.Value} | ExtendedRoomNames: {VisionConfig.EnableExtendedRoomNames.Value}");
             ScheduleBackgroundJitPrewarm();
@@ -609,6 +613,7 @@ namespace EasyRed2HumanAI
         {
             BattleStateRegistry.RegisterSceneReset("HitchProfiler", HitchProfiler.ResetOnSceneChange);
             BattleStateRegistry.RegisterSceneReset("BotActionTrace", BotActionTrace.OnSceneRestart);
+            BattleStateRegistry.RegisterSceneReset("BehaviorTelemetry", BehaviorTelemetry.OnSceneRestart);
             BattleStateRegistry.RegisterSceneReset("AiCoreSpatial", AiCore.ClearSpatialCaches);
             BattleStateRegistry.RegisterSceneReset("AiCoreTelemetry", AiCore.ResetMatchTelemetryAndExceptions);
             BattleStateRegistry.RegisterSceneReset("VisionCaches", VisionPatches.ClearVisionCaches);

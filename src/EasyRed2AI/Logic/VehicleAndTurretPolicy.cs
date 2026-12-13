@@ -68,7 +68,8 @@ namespace EasyRed2HumanAI.Logic
             int stowedNonAtSlot,
             float stowedNonAtDamageRange,
             bool hasCloseInfantryThreat = false,
-            float closeInfantryDist = 999f)
+            float closeInfantryDist = 999f,
+            bool swapCooldownActive = false)
         {
             if (hasTarget && targetIsArmoredVehicle)
             {
@@ -99,7 +100,7 @@ namespace EasyRed2HumanAI.Logic
                     }
                 }
 
-                if (dist <= 95.0f)
+                if (dist <= 125.0f)
                 {
                     if (g0IsAt && g0HasAmmo)
                     {
@@ -112,16 +113,38 @@ namespace EasyRed2HumanAI.Logic
                         };
                     }
 
-                    if (stowedAtSlot >= 1 && dist <= LogicMath.Max(55.0f, stowedAtDamageRange + 18.0f))
+                    if (stowedAtSlot >= 1 && dist <= LogicMath.Max(65.0f, stowedAtDamageRange + 20.0f))
                     {
+                        if (!swapCooldownActive || !g0HasAmmo)
+                        {
+                            return new AtWeaponSelectionDecision
+                            {
+                                Action = AtWeaponSwitchAction.SwitchToSlotAndFinalize,
+                                TargetSlot = stowedAtSlot,
+                                ShouldRefillSlot0 = false,
+                                EnemyIsInRange = dist <= stowedAtDamageRange
+                            };
+                        }
+
                         return new AtWeaponSelectionDecision
                         {
-                            Action = AtWeaponSwitchAction.SwitchToSlotAndFinalize,
-                            TargetSlot = stowedAtSlot,
-                            ShouldRefillSlot0 = false,
-                            EnemyIsInRange = dist <= stowedAtDamageRange
+                            Action = AtWeaponSwitchAction.HoldSlot0AndFinalize,
+                            TargetSlot = 0,
+                            ShouldRefillSlot0 = true,
+                            EnemyIsInRange = dist <= g0DamageRange
                         };
                     }
+                }
+
+                if (!g0IsAt && stowedAtSlot >= 1 && g0HasAmmo)
+                {
+                    return new AtWeaponSelectionDecision
+                    {
+                        Action = AtWeaponSwitchAction.HoldSlot0AndFinalize,
+                        TargetSlot = 0,
+                        ShouldRefillSlot0 = true,
+                        EnemyIsInRange = dist <= g0DamageRange
+                    };
                 }
 
                 return new AtWeaponSelectionDecision { Action = AtWeaponSwitchAction.FallthroughToVanilla };
@@ -131,12 +154,23 @@ namespace EasyRed2HumanAI.Logic
             {
                 if (stowedNonAtSlot >= 1)
                 {
+                    if (!swapCooldownActive || !g0HasAmmo || (hasCloseInfantryThreat && closeInfantryDist <= 18.0f))
+                    {
+                        return new AtWeaponSelectionDecision
+                        {
+                            Action = AtWeaponSwitchAction.SwitchToSlotAndFinalize,
+                            TargetSlot = stowedNonAtSlot,
+                            ShouldRefillSlot0 = false,
+                            EnemyIsInRange = hasTarget && dist <= stowedNonAtDamageRange
+                        };
+                    }
+
                     return new AtWeaponSelectionDecision
                     {
-                        Action = AtWeaponSwitchAction.SwitchToSlotAndFinalize,
-                        TargetSlot = stowedNonAtSlot,
-                        ShouldRefillSlot0 = false,
-                        EnemyIsInRange = hasTarget && dist <= stowedNonAtDamageRange
+                        Action = AtWeaponSwitchAction.HoldSlot0AndFinalize,
+                        TargetSlot = 0,
+                        ShouldRefillSlot0 = hasTarget,
+                        EnemyIsInRange = hasTarget && dist <= g0DamageRange
                     };
                 }
 
@@ -151,8 +185,161 @@ namespace EasyRed2HumanAI.Logic
                     };
                 }
             }
+            else if (stowedAtSlot >= 1 && g0HasAmmo)
+            {
+                return new AtWeaponSelectionDecision
+                {
+                    Action = AtWeaponSwitchAction.HoldSlot0AndFinalize,
+                    TargetSlot = 0,
+                    ShouldRefillSlot0 = hasTarget,
+                    EnemyIsInRange = hasTarget && dist <= g0DamageRange
+                };
+            }
 
             return new AtWeaponSelectionDecision { Action = AtWeaponSwitchAction.FallthroughToVanilla };
+        }
+
+        /// <summary>
+        /// Locks out repeated <c>SwitchTo</c> calls while vanilla's async <c>SwitchToCR</c> coroutine
+        /// is still equipping the target weapon slot.
+        /// </summary>
+        public static bool ShouldHoldPendingWeaponSwitch(
+            float now,
+            float pendingUntil,
+            bool currentSlot0IsAt,
+            bool pendingSwitchToAt)
+        {
+            return now < pendingUntil && currentSlot0IsAt != pendingSwitchToAt;
+        }
+
+        /// <summary>
+        /// Prevents rapid AT-to-rifle ping-pong swaps within a short cooldown window unless the held
+        /// weapon is out of ammo or an emergency CQB bypass is active.
+        /// </summary>
+        public static bool ShouldBlockAtSwapLoop(
+            float now,
+            float atSwapCooldownUntil,
+            bool curIsAt,
+            bool targetIsAt,
+            bool curHasAmmo,
+            bool emergencyBypass = false)
+        {
+            return curIsAt != targetIsAt && curHasAmmo && !emergencyBypass && now < atSwapCooldownUntil;
+        }
+
+        /// <summary>
+        /// Holds an AT specialist on their committed launcher/target until they fire or abort
+        /// strictly for point-blank infantry (<c>&lt;= 18m</c>) or loss/exhaustion of armor/AT ammo.
+        /// </summary>
+        public static bool ShouldHoldAtCommitWindow(
+            float now,
+            float atCommitUntil,
+            bool holdingAtWithAmmo,
+            bool armorStillValidAndInRange,
+            bool hasCloseInfantryThreat,
+            float closeInfantryDist)
+        {
+            if (now >= atCommitUntil || !holdingAtWithAmmo || !armorStillValidAndInRange)
+                return false;
+
+            return !hasCloseInfantryThreat || closeInfantryDist > 18.0f;
+        }
+
+        /// <summary>
+        /// Computes danger-close blast standoff radius around a turret's target point; exempts smoke
+        /// shells completely while tightening AI direct-fire HE envelopes without weakening player safety.
+        /// </summary>
+        public static float ComputeTurretDangerCloseBlastRadius(
+            bool isIndirectOrArtillery,
+            bool isExplosive,
+            bool isSmoke,
+            float caliberMm,
+            float explosionRadius,
+            bool targetIsPlayer)
+        {
+            if (isSmoke)
+                return 0f;
+            if (isIndirectOrArtillery)
+                return targetIsPlayer ? 32.0f : 26.0f;
+            if (!isExplosive)
+                return 0f;
+
+            float aiRadius;
+            if (caliberMm >= 70.0f || explosionRadius >= 4.5f)
+                aiRadius = explosionRadius > 0.1f ? LogicMath.Clamp(explosionRadius * 1.15f, 6.0f, 9.5f) : 8.5f;
+            else if (caliberMm >= 37.0f || explosionRadius >= 2.0f)
+                aiRadius = explosionRadius > 0.1f ? LogicMath.Clamp(explosionRadius * 1.15f, 4.0f, 6.0f) : 5.0f;
+            else
+                aiRadius = explosionRadius > 0.1f ? LogicMath.Clamp(explosionRadius * 1.10f, 2.5f, 4.0f) : 3.2f;
+
+            return targetIsPlayer ? (aiRadius + 5.0f) : aiRadius;
+        }
+
+        /// <summary>
+        /// Evaluates whether a direct-fire turret trajectory intersects a friendly soldier's safety
+        /// corridor while allowing overhead clearance over friendly trenches and tight AP lanes.
+        /// </summary>
+        public static bool IsTurretDirectFireCorridorBlocked(
+            bool isPlayer,
+            bool isExplosive,
+            bool isPrecisionApCannon,
+            float along,
+            float maxCheckDist,
+            float fireDirY,
+            float rayY,
+            float friendBaseY,
+            float friendHeadY,
+            float minPerp3D,
+            float flatPerp2D,
+            float angleDeg,
+            float baseConeDeg)
+        {
+            float effectiveMaxDist = (!isPlayer && isPrecisionApCannon)
+                ? LogicMath.Min(maxCheckDist, 120.0f)
+                : maxCheckDist;
+            if (along <= 0.4f || along > effectiveMaxDist || (fireDirY >= 0.22f && along > 4.0f))
+                return false;
+
+            float aboveHead = rayY - friendHeadY;
+            float safeOverhead = isPlayer
+                ? (isExplosive ? 2.10f : 1.35f)
+                : (isExplosive ? 1.15f : 0.65f);
+            if (aboveHead >= safeOverhead)
+                return false;
+
+            bool insideBodyBand = rayY >= (friendBaseY - 0.35f) &&
+                                  rayY <= (friendHeadY + (isExplosive ? 0.85f : 0.35f));
+            float effPerp = insideBodyBand ? LogicMath.Min(minPerp3D, flatPerp2D) : minPerp3D;
+
+            float corridorRadius;
+            float maxConePerp;
+            float coneDeg;
+            if (isPlayer)
+            {
+                corridorRadius = isExplosive ? 3.4f : 1.15f;
+                maxConePerp = isExplosive ? 4.2f : 2.4f;
+                coneDeg = LogicMath.Max(baseConeDeg, isExplosive ? 8.0f : 6.0f);
+            }
+            else if (isExplosive)
+            {
+                corridorRadius = 2.0f;
+                maxConePerp = 2.6f;
+                coneDeg = LogicMath.Max(baseConeDeg, 5.0f);
+            }
+            else if (isPrecisionApCannon)
+            {
+                corridorRadius = 0.60f;
+                maxConePerp = 0.90f;
+                coneDeg = 2.2f;
+            }
+            else
+            {
+                corridorRadius = 0.75f;
+                maxConePerp = 1.40f;
+                coneDeg = LogicMath.Max(baseConeDeg, 4.0f);
+            }
+
+            return effPerp <= corridorRadius || (effPerp <= maxConePerp && angleDeg <= coneDeg);
         }
 
         public static float ComputeInfantryEscortTankSpeedCapKmh(
@@ -235,6 +422,40 @@ namespace EasyRed2HumanAI.Logic
             return hasPersonalLosToVehicle &&
                    hasSafeFriendlyClearance &&
                    hasClearThrowArc;
+        }
+
+        public static int ComputeVehicleHullDamageTaken(short remainingLife, short maxLife, short prefabLife = 0)
+        {
+            int effectiveMax = maxLife > 0 ? maxLife : (prefabLife > 0 ? prefabLife : 0);
+            if (effectiveMax <= 0)
+                return 0;
+
+            int rem = remainingLife < 0 ? 0 : (remainingLife > effectiveMax ? effectiveMax : remainingLife);
+            return effectiveMax - rem;
+        }
+
+        public static float ComputeVehicleHullDamage01(short remainingLife, short maxLife, short prefabLife = 0)
+        {
+            int effectiveMax = maxLife > 0 ? maxLife : (prefabLife > 0 ? prefabLife : 0);
+            if (effectiveMax <= 0)
+                return 0f;
+
+            int rem = remainingLife < 0 ? 0 : (remainingLife > effectiveMax ? effectiveMax : remainingLife);
+            return LogicMath.Clamp01((effectiveMax - rem) / (float)effectiveMax);
+        }
+
+        public static bool IsVehicleHullDoomed(
+            bool isDisabled,
+            short remainingLife,
+            short maxLife,
+            short prefabLife = 0,
+            float fuelHealth01 = 1f,
+            float doomDamageThreshold01 = 0.90f)
+        {
+            if (isDisabled || remainingLife <= 0 || fuelHealth01 <= 0.05f)
+                return true;
+
+            return ComputeVehicleHullDamage01(remainingLife, maxLife, prefabLife) >= doomDamageThreshold01;
         }
 
         public static bool ShouldTransportEarlyUnloadForArmor(

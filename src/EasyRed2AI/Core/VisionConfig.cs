@@ -16,6 +16,8 @@ namespace EasyRed2HumanAI
         public static ConfigEntry<bool> EnableHitchFlightRecorder;
         public static ConfigEntry<bool> EnablePerformanceOverlay;
         public static ConfigEntry<bool> EnableBotActionTrace;
+        public static ConfigEntry<bool> EnableBehaviorTelemetry;
+        public static ConfigEntry<int> BehaviorTelemetrySeed;
         public static ConfigEntry<bool> EnableDeathScreenAttribution;
         public static ConfigEntry<bool> EnableDogTagArchive;
         public static ConfigEntry<bool> EnableQuickTapSpot;

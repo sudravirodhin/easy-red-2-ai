@@ -1399,6 +1399,7 @@ namespace EasyRed2HumanAI
                                     FlankCoverAvailable = !onBeachSurf && ((sq.Board.FlankLeftCover != null && !sq.Board.FlankLeftCover.Unreachable) || sq.Board.FlankRightCover != null),
                                     HasIntactRadio = sq.Board.IsConnectedToRadioNet,
                                     IsVehicleCrew = sq.IsVehicleSquad,
+                                    IsDefendingObjective = sq.Board.IsDefendingObjective,
                                     LeaderIsSpearhead = ldrPers == VeteranAndTacticsPatches.SoldierPersonality.Leader_Spearhead,
                                     IsGyokusaiOrFinalStand = isTrueGyokusai,
                                     SectorDesperationBias = sideDesperation[sq.Side]

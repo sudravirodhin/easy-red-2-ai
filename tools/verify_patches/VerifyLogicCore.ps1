@@ -877,6 +877,181 @@ internal static class VerifyLogicCoreProgram
                 takeSix0 >= 0 && takeSix0 < 6 && takeSix1 >= 0 && takeSix1 < 6);
         }
 
+        Assert("116. VehicleAndTurretPolicy enforces AT SwitchTo async lock & 18m close-infantry commit threshold",
+            VehicleAndTurretPolicy.ShouldHoldPendingWeaponSwitch(10f, 11.8f, false, true) &&
+            !VehicleAndTurretPolicy.ShouldHoldPendingWeaponSwitch(10f, 11.8f, true, true) &&
+            !VehicleAndTurretPolicy.ShouldHoldPendingWeaponSwitch(12f, 11.8f, false, true) &&
+            VehicleAndTurretPolicy.ShouldHoldAtCommitWindow(10f, 14.5f, true, true, false, 42f) &&
+            !VehicleAndTurretPolicy.ShouldHoldAtCommitWindow(10f, 14.5f, true, true, true, 12f) &&
+            !VehicleAndTurretPolicy.ShouldHoldAtCommitWindow(10f, 14.5f, true, false, false, 999f));
+
+        {
+            RadioBannerPolicy.FormatBanner(
+                "HQ Radio: DANGER CLOSE — Friendly artillery inbound (42m), clear area!",
+                true, out string kDanger, out string hDanger, out _, out RadioBannerCategory cDanger, out RadioBannerImportance iDanger);
+            RadioBannerPolicy.FormatBanner(
+                "Squad Radio: Radioman down — squad cut off from Command Net! (Loot a radio or stay near friendly squads)",
+                false, out string kLost, out string hLost, out string pLost, out RadioBannerCategory cLost, out RadioBannerImportance iLost);
+            RadioBannerPolicy.FormatBanner(
+                "Squad Order: Retreat to friendly lines — 120m SW",
+                false, out string kRet, out string hRet, out _, out RadioBannerCategory cRet, out RadioBannerImportance iRet);
+            RadioBannerPolicy.FormatBanner(
+                "HQ Radio: Order available — Flank Overrun (140m NE) — Shift Axis [Radial]",
+                false, out string kFlk, out string hFlk, out string pFlk, out RadioBannerCategory cFlk, out RadioBannerImportance iFlk);
+            RadioBannerPolicy.FormatBanner(
+                "Squad Radio: Attack Point B — 180m N",
+                false, out string kAtk, out string hAtk, out _, out RadioBannerCategory cAtk, out RadioBannerImportance iAtk);
+            RadioBannerPolicy.FormatBanner(
+                "Squad Radio: Defend Point A — 40m S",
+                false, out string kDef, out string hDef, out _, out RadioBannerCategory cDef, out RadioBannerImportance iDef);
+            RadioBannerPolicy.FormatBanner(
+                "Chain of Command: You are now Acting Squad Leader!",
+                false, out string kSq, out string hSq, out _, out RadioBannerCategory cSq, out RadioBannerImportance iSq);
+            RadioBannerPolicy.FormatBanner(
+                "Straggler linked up — reinforced Baker",
+                false, out _, out _, out _, out _, out RadioBannerImportance iAmb);
+
+            Assert("117. RadioBannerPolicy formats saturated large headlines + subtle kickers + 3-tier filtering",
+                cDanger == RadioBannerCategory.Danger && iDanger == RadioBannerImportance.Urgent && hDanger.IndexOf("#FF2E2E", StringComparison.Ordinal) >= 0 && kDanger.IndexOf("#FFD6D6", StringComparison.Ordinal) >= 0 &&
+                cLost == RadioBannerCategory.RadioLost && iLost == RadioBannerImportance.Urgent && hLost.IndexOf("#FF9500", StringComparison.Ordinal) >= 0 && pLost.IndexOf("LOOT", StringComparison.OrdinalIgnoreCase) < 0 &&
+                cRet == RadioBannerCategory.Retreat && iRet == RadioBannerImportance.Urgent && hRet.IndexOf("#FF4D4D", StringComparison.Ordinal) >= 0 &&
+                cFlk == RadioBannerCategory.Flank && iFlk == RadioBannerImportance.Tactical && hFlk.IndexOf("#22D3FF", StringComparison.Ordinal) >= 0 && pFlk.IndexOf("[RADIAL]", StringComparison.OrdinalIgnoreCase) < 0 &&
+                cAtk == RadioBannerCategory.Attack && iAtk == RadioBannerImportance.Tactical && hAtk.IndexOf("#2EE86C", StringComparison.Ordinal) >= 0 &&
+                cDef == RadioBannerCategory.Defend && iDef == RadioBannerImportance.Tactical && hDef.IndexOf("#FFC400", StringComparison.Ordinal) >= 0 &&
+                cSq == RadioBannerCategory.Squad && iSq == RadioBannerImportance.Urgent && hSq.IndexOf("#8CE99A", StringComparison.Ordinal) >= 0 && kSq.IndexOf("#CBD5E1", StringComparison.Ordinal) >= 0 &&
+                iAmb == RadioBannerImportance.Ambient &&
+                RadioBannerPolicy.ShouldShowBanner(RadioBannerImportance.Tactical, 0) &&
+                !RadioBannerPolicy.ShouldShowBanner(RadioBannerImportance.Ambient, 0) &&
+                RadioBannerPolicy.ShouldShowBanner(RadioBannerImportance.Urgent, 1) &&
+                !RadioBannerPolicy.ShouldShowBanner(RadioBannerImportance.Tactical, 1) &&
+                RadioBannerPolicy.ShouldShowBanner(RadioBannerImportance.Ambient, 2));
+        }
+
+        // 118. AT Weapon Selection holds loaded primary vs distant/soft targets & enforces swap cooldown cleanly
+        {
+            var holdFarArmorRifle = VehicleAndTurretPolicy.DecideAtWeaponSelection(
+                hasTarget: true, targetIsArmoredVehicle: true, dist: 250f,
+                g0IsAt: false, g0HasAmmo: true, g0DamageRange: 300f,
+                stowedAtSlot: 1, stowedAtDamageRange: 150f, stowedNonAtSlot: -1, stowedNonAtDamageRange: 0f);
+            var holdSoftVehRifle = VehicleAndTurretPolicy.DecideAtWeaponSelection(
+                hasTarget: true, targetIsArmoredVehicle: false, dist: 150f,
+                g0IsAt: false, g0HasAmmo: true, g0DamageRange: 300f,
+                stowedAtSlot: 1, stowedAtDamageRange: 150f, stowedNonAtSlot: -1, stowedNonAtDamageRange: 0f);
+            var coolHoldRifle = VehicleAndTurretPolicy.DecideAtWeaponSelection(
+                hasTarget: true, targetIsArmoredVehicle: true, dist: 50f,
+                g0IsAt: false, g0HasAmmo: true, g0DamageRange: 300f,
+                stowedAtSlot: 1, stowedAtDamageRange: 150f, stowedNonAtSlot: -1, stowedNonAtDamageRange: 0f,
+                swapCooldownActive: true);
+            var coolHoldAt = VehicleAndTurretPolicy.DecideAtWeaponSelection(
+                hasTarget: true, targetIsArmoredVehicle: false, dist: 90f,
+                g0IsAt: true, g0HasAmmo: true, g0DamageRange: 150f,
+                stowedAtSlot: -1, stowedAtDamageRange: 0f, stowedNonAtSlot: 1, stowedNonAtDamageRange: 300f,
+                hasCloseInfantryThreat: false, closeInfantryDist: 90f, swapCooldownActive: true);
+            var coolRushCqb = VehicleAndTurretPolicy.DecideAtWeaponSelection(
+                hasTarget: true, targetIsArmoredVehicle: false, dist: 12f,
+                g0IsAt: true, g0HasAmmo: true, g0DamageRange: 150f,
+                stowedAtSlot: -1, stowedAtDamageRange: 0f, stowedNonAtSlot: 1, stowedNonAtDamageRange: 300f,
+                hasCloseInfantryThreat: true, closeInfantryDist: 12f, swapCooldownActive: true);
+            var coolDryAt = VehicleAndTurretPolicy.DecideAtWeaponSelection(
+                hasTarget: true, targetIsArmoredVehicle: false, dist: 90f,
+                g0IsAt: true, g0HasAmmo: false, g0DamageRange: 150f,
+                stowedAtSlot: -1, stowedAtDamageRange: 0f, stowedNonAtSlot: 1, stowedNonAtDamageRange: 300f,
+                swapCooldownActive: true);
+
+            Assert("118. VehicleAndTurretPolicy prevents distant/soft AT swaps and respects swap cooldown w/ CQB & dry-ammo bypass",
+                holdFarArmorRifle.Action == AtWeaponSwitchAction.HoldSlot0AndFinalize && holdFarArmorRifle.TargetSlot == 0 &&
+                holdSoftVehRifle.Action == AtWeaponSwitchAction.HoldSlot0AndFinalize && holdSoftVehRifle.TargetSlot == 0 &&
+                coolHoldRifle.Action == AtWeaponSwitchAction.HoldSlot0AndFinalize &&
+                coolHoldAt.Action == AtWeaponSwitchAction.HoldSlot0AndFinalize &&
+                coolRushCqb.Action == AtWeaponSwitchAction.SwitchToSlotAndFinalize && coolRushCqb.TargetSlot == 1 &&
+                coolDryAt.Action == AtWeaponSwitchAction.SwitchToSlotAndFinalize && coolDryAt.TargetSlot == 1 &&
+                VehicleAndTurretPolicy.ShouldBlockAtSwapLoop(10f, 13.8f, false, true, true, false) &&
+                !VehicleAndTurretPolicy.ShouldBlockAtSwapLoop(10f, 13.8f, false, true, false, false) &&
+                !VehicleAndTurretPolicy.ShouldBlockAtSwapLoop(10f, 13.8f, false, true, true, true) &&
+                !VehicleAndTurretPolicy.ShouldBlockAtSwapLoop(14f, 13.8f, false, true, true, false));
+        }
+
+        // 119. Turret danger-close blast radius exempts smoke & tightens AI direct-fire HE without weakening player safety
+        Assert("119. VehicleAndTurretPolicy ComputeTurretDangerCloseBlastRadius exempts smoke and preserves player safety margins",
+            VehicleAndTurretPolicy.ComputeTurretDangerCloseBlastRadius(true, true, true, 81f, 8f, false) == 0f &&
+            VehicleAndTurretPolicy.ComputeTurretDangerCloseBlastRadius(true, true, true, 81f, 8f, true) == 0f &&
+            VehicleAndTurretPolicy.ComputeTurretDangerCloseBlastRadius(true, true, false, 81f, 8f, false) == 26f &&
+            VehicleAndTurretPolicy.ComputeTurretDangerCloseBlastRadius(true, true, false, 81f, 8f, true) == 32f &&
+            Math.Abs(VehicleAndTurretPolicy.ComputeTurretDangerCloseBlastRadius(false, true, false, 75f, 6f, false) - 6.9f) < 0.05f &&
+            Math.Abs(VehicleAndTurretPolicy.ComputeTurretDangerCloseBlastRadius(false, true, false, 75f, 6f, true) - 11.9f) < 0.05f &&
+            VehicleAndTurretPolicy.ComputeTurretDangerCloseBlastRadius(false, true, false, 37f, 0f, false) == 5.0f &&
+            VehicleAndTurretPolicy.ComputeTurretDangerCloseBlastRadius(false, true, false, 20f, 0f, false) == 3.2f);
+
+        // 120. Direct-fire turret corridor clears overhead trench clearance & tightens precision AP lanes while keeping player safe
+        Assert("120. VehicleAndTurretPolicy IsTurretDirectFireCorridorBlocked clears overhead trenches and narrows AI precision AP lanes",
+            !VehicleAndTurretPolicy.IsTurretDirectFireCorridorBlocked(false, true, false, 45f, 150f, 0.02f, 3.0f, 0f, 1.25f, 1.75f, 0.1f, 1.0f, 4f) &&
+            VehicleAndTurretPolicy.IsTurretDirectFireCorridorBlocked(false, true, false, 45f, 150f, 0.0f, 1.0f, 0f, 1.78f, 0.4f, 0.4f, 0.5f, 4f) &&
+            !VehicleAndTurretPolicy.IsTurretDirectFireCorridorBlocked(false, false, true, 140f, 220f, 0.0f, 1.0f, 0f, 1.78f, 0.4f, 0.4f, 0.5f, 4f) &&
+            !VehicleAndTurretPolicy.IsTurretDirectFireCorridorBlocked(false, false, true, 80f, 220f, 0.0f, 1.0f, 0f, 1.78f, 1.0f, 1.0f, 3.0f, 4f) &&
+            VehicleAndTurretPolicy.IsTurretDirectFireCorridorBlocked(false, false, true, 80f, 220f, 0.0f, 1.0f, 0f, 1.78f, 0.45f, 0.45f, 0.5f, 4f) &&
+            VehicleAndTurretPolicy.IsTurretDirectFireCorridorBlocked(true, false, true, 140f, 220f, 0.0f, 1.0f, 0f, 1.78f, 0.9f, 0.9f, 0.5f, 4f));
+
+        Assert("121. VehicleAndTurretPolicy ComputeVehicleHullDamageTaken and ComputeVehicleHullDamage01 convert remaining life into damage taken",
+            VehicleAndTurretPolicy.ComputeVehicleHullDamageTaken(100, 100, 100) == 0 &&
+            VehicleAndTurretPolicy.ComputeVehicleHullDamage01(100, 100, 100) == 0f &&
+            VehicleAndTurretPolicy.ComputeVehicleHullDamageTaken(700, 700) == 0 &&
+            VehicleAndTurretPolicy.ComputeVehicleHullDamage01(700, 700) == 0f &&
+            VehicleAndTurretPolicy.ComputeVehicleHullDamageTaken(65, 100) == 35 &&
+            Math.Abs(VehicleAndTurretPolicy.ComputeVehicleHullDamage01(65, 100) - 0.35f) < 0.001f &&
+            VehicleAndTurretPolicy.ComputeVehicleHullDamageTaken(0, 700) == 700 &&
+            Math.Abs(VehicleAndTurretPolicy.ComputeVehicleHullDamage01(0, 700) - 1.0f) < 0.001f &&
+            VehicleAndTurretPolicy.ComputeVehicleHullDamageTaken(-5, 700) == 700 &&
+            VehicleAndTurretPolicy.ComputeVehicleHullDamageTaken(150, 100) == 0 &&
+            VehicleAndTurretPolicy.ComputeVehicleHullDamage01(150, 100) == 0f &&
+            VehicleAndTurretPolicy.ComputeVehicleHullDamageTaken(120, 0, 200) == 80 &&
+            Math.Abs(VehicleAndTurretPolicy.ComputeVehicleHullDamage01(120, 0, 200) - 0.40f) < 0.001f &&
+            VehicleAndTurretPolicy.ComputeVehicleHullDamageTaken(50, 0, 0) == 0 &&
+            VehicleAndTurretPolicy.ComputeVehicleHullDamage01(50, 0, 0) == 0f);
+
+        Assert("122. VehicleAndTurretPolicy IsVehicleHullDoomed and ShouldTransportEarlyUnloadForArmor keep undamaged transports embarked",
+            !VehicleAndTurretPolicy.IsVehicleHullDoomed(false, 100, 100, 100, 1.0f) &&
+            !VehicleAndTurretPolicy.ShouldTransportEarlyUnloadForArmor(true, true, false, false, false, 999f, VehicleAndTurretPolicy.ComputeVehicleHullDamageTaken(100, 100, 100)) &&
+            VehicleAndTurretPolicy.ShouldTransportEarlyUnloadForArmor(true, true, false, false, false, 999f, VehicleAndTurretPolicy.ComputeVehicleHullDamageTaken(75, 100, 100)) &&
+            !VehicleAndTurretPolicy.IsVehicleHullDoomed(false, 700, 700) &&
+            !VehicleAndTurretPolicy.IsVehicleHullDoomed(false, 80, 700) &&
+            VehicleAndTurretPolicy.IsVehicleHullDoomed(false, 70, 700) &&
+            VehicleAndTurretPolicy.IsVehicleHullDoomed(false, 0, 700) &&
+            VehicleAndTurretPolicy.IsVehicleHullDoomed(true, 700, 700) &&
+            VehicleAndTurretPolicy.IsVehicleHullDoomed(false, 700, 700, 0, 0.04f));
+
+        Assert("123. CombatAndSupportPolicy ShouldAllowDefenderTacticalSmoke blocks routine defender smoke and permits tactical exceptions",
+            CombatAndSupportPolicy.ShouldAllowDefenderTacticalSmoke(false, false, false, false, false, false) &&
+            !CombatAndSupportPolicy.ShouldAllowDefenderTacticalSmoke(true, false, false, false, false, false) &&
+            CombatAndSupportPolicy.ShouldAllowDefenderTacticalSmoke(true, true, false, false, false, false) &&
+            CombatAndSupportPolicy.ShouldAllowDefenderTacticalSmoke(true, false, true, false, false, false) &&
+            CombatAndSupportPolicy.ShouldAllowDefenderTacticalSmoke(true, false, false, true, false, false) &&
+            CombatAndSupportPolicy.ShouldAllowDefenderTacticalSmoke(true, false, false, false, true, false) &&
+            CombatAndSupportPolicy.ShouldAllowDefenderTacticalSmoke(true, false, false, false, false, true));
+
+        {
+            bool closeScreenOk = CombatAndSupportPolicy.ComputeCrossingSmokeIntercept(
+                0f, 0f, 0f, 0f, 0f, 0f, 40f, 0f, 0f, 28f, isDefensive: true, friendlyMgFireLaneClear: false, out float defLx, out _, out _);
+            bool offScreenOk = CombatAndSupportPolicy.ComputeCrossingSmokeIntercept(
+                0f, 0f, 0f, 0f, 0f, 0f, 40f, 0f, 0f, 28f, isDefensive: false, friendlyMgFireLaneClear: false, out float offLx, out _, out _);
+            Assert("124. CombatAndSupportPolicy WouldSmokePointBlindFriendlyPosition protects emplacements/fire lanes and scales offensive vs close-screen distances",
+                CombatAndSupportPolicy.WouldSmokePointBlindFriendlyPosition(0f, 0f, 0f, 1f, 0f, true, 8f, 0f, 0f, 60f, 0f, 16f, 26f, 10.5f) &&
+                CombatAndSupportPolicy.WouldSmokePointBlindFriendlyPosition(0f, 0f, 0f, 1f, 0f, true, 22f, 0f, 3f, 60f, 0f, 16f, 26f, 10.5f) &&
+                !CombatAndSupportPolicy.WouldSmokePointBlindFriendlyPosition(0f, 0f, 0f, 1f, 0f, true, 38f, 0f, 0f, 60f, 0f, 16f, 26f, 10.5f) &&
+                !CombatAndSupportPolicy.WouldSmokePointBlindFriendlyPosition(0f, 0f, 0f, 1f, 0f, true, 20f, 0f, 16f, 60f, 0f, 16f, 26f, 10.5f) &&
+                !CombatAndSupportPolicy.WouldSmokePointBlindFriendlyPosition(0f, 0f, 0f, 1f, 0f, true, 8f, 9f, 0f, 60f, 0f, 16f, 26f, 10.5f) &&
+                closeScreenOk && defLx >= 5.0f && defLx <= 14.01f &&
+                offScreenOk && offLx >= 18.0f && offLx <= 24.7f);
+        }
+
+        Assert("125. DeathScreenAndHotkeyPolicy ShouldKeepModOverlayLockActive yields mouse-look back if an overlay fails to draw",
+            !DeathScreenAndHotkeyPolicy.ShouldKeepModOverlayLockActive(false, 100, 100, 100) &&
+            DeathScreenAndHotkeyPolicy.ShouldKeepModOverlayLockActive(true, 100, 100, -1) &&
+            DeathScreenAndHotkeyPolicy.ShouldKeepModOverlayLockActive(true, 112, 100, -1) &&
+            DeathScreenAndHotkeyPolicy.ShouldKeepModOverlayLockActive(true, 140, 100, 138) &&
+            !DeathScreenAndHotkeyPolicy.ShouldKeepModOverlayLockActive(true, 115, 100, -1) &&
+            !DeathScreenAndHotkeyPolicy.ShouldKeepModOverlayLockActive(true, 140, 100, 120) &&
+            !DeathScreenAndHotkeyPolicy.ShouldKeepModOverlayLockActive(true, 145, 130, 125));
+
         Console.WriteLine($"VerifyLogicCore: {_passed} passed, {_failed} failed");
         return _failed == 0 ? 0 : 1;
     }

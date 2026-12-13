@@ -1213,7 +1213,7 @@ namespace EasyRed2HumanAI
             }
         }
 
-        private static void ExecuteGoapThrowSmokeScreen(SoldierAI ai, Soldier soldier, Squad sq, IntPtr ptr, AiCore.SoldierFastHandles shGoap, ref SquadBlackboard board, ref BotGoapPlan plan, float suppression, float dist, Vector3 myPos, float now)
+        private static void ExecuteGoapThrowSmokeScreen(SoldierAI ai, Soldier soldier, Squad sq, IntPtr ptr, AiCore.SoldierFastHandles shGoap, ref SquadBlackboard board, ref BotGoapPlan plan, float suppression, float dist, Vector3 myPos, float now, bool isEmergencyScreen = false)
         {
             bool smokeThrown = false;
             float nextSmkThrow = shGoap != null ? shGoap.Goap.NextSmokeGrenadeTime : 0f;
@@ -1249,25 +1249,42 @@ namespace EasyRed2HumanAI
                 if (smokeItem != null)
                 {
                     float dToThreat = Vector3.Distance(myPos, smokeTargetPos);
-                    if (dToThreat >= 12f && dToThreat <= 95.0f &&
-                        TryThrowTacticalSmokeToward(soldier, smokeItem, smokeTargetPos, smokePrimaryTarget, isDefensive: suppression >= 55f, now))
+                    if (dToThreat >= 12f && dToThreat <= 95.0f)
                     {
-                        if (shGoap != null)
-                            shGoap.Goap.NextSmokeGrenadeTime = now + 32.0f;
-                        board.SmokeActiveUntil = now + 22.0f;
-                        board.LastSmokeTargetPos = smokeTargetPos;
-                        board.Suppressor0Ptr = ptr;
-                        board.SuppressHoldUntil = now + 6.5f;
-                        GoapSmokeScreensCount++;
-                        GoapPlansExecutedCount++;
-                        smokeThrown = true;
-                        TrySayTacticalVoice(soldier, sq, VoiceManager.VoiceClip.keepYourHeadDown, 0.1f);
-                        if (VisionConfig.DebugLogging.Value)
+                        bool isDefendingPos = IsSoldierDefendingPosition(soldier, shGoap, myPos, now, out _, out _, out _);
+                        string fac = shGoap != null ? AiCore.GetCachedFaction(shGoap, now) : soldier.faction;
+                        bool isRetreating = IsInIndividualOrGoapFallback(ptr, now) || (sq != null && sq.Pointer != IntPtr.Zero && IsSquadActivelyRetreating(sq.Pointer, now));
+                        bool isBleedingExposed = soldier.isBleeding && !soldier.IsOnCover();
+                        bool isScreeningCasualty = isEmergencyScreen || HasFriendlyInjuredInOpenNear(fac, myPos, 18.0f);
+                        bool isUncounterableArmor = smokePrimaryTarget != null && smokePrimaryTarget.IsWheeledVehicleOrTank() && dToThreat <= 45.0f && !HasUsableAntiTankCapability(soldier);
+                        bool isEmergencyOrRescue = isEmergencyScreen || isRetreating || isBleedingExposed || isScreeningCasualty;
+
+                        if (CombatAndSupportPolicy.ShouldAllowDefenderTacticalSmoke(
+                                isDefendingPosition: isDefendingPos,
+                                isRetreatingOrFallback: isRetreating,
+                                isBleedingExposedNoCover: isBleedingExposed,
+                                isScreeningCasualtyOrMedic: isScreeningCasualty,
+                                isUncounterableCloseArmor: isUncounterableArmor,
+                                isCoveringOpenCrossingToObjective: false) &&
+                            TryThrowTacticalSmokeToward(soldier, smokeItem, smokeTargetPos, smokePrimaryTarget, isDefensive: isEmergencyOrRescue, now, isEmergencyRescueOrRetreat: isEmergencyOrRescue))
                         {
-                            AiCore.LogDebug(
-                                "GoapSmoke",
-                                $"{soldier.faction} {GetPersonality(soldier)} threw smoke screen ({dToThreat:F0}m).",
-                                3.0f);
+                            if (shGoap != null)
+                                shGoap.Goap.NextSmokeGrenadeTime = now + 32.0f;
+                            board.SmokeActiveUntil = now + 22.0f;
+                            board.LastSmokeTargetPos = smokeTargetPos;
+                            board.Suppressor0Ptr = ptr;
+                            board.SuppressHoldUntil = now + 6.5f;
+                            GoapSmokeScreensCount++;
+                            GoapPlansExecutedCount++;
+                            smokeThrown = true;
+                            TrySayTacticalVoice(soldier, sq, VoiceManager.VoiceClip.keepYourHeadDown, 0.1f);
+                            if (VisionConfig.DebugLogging.Value)
+                            {
+                                AiCore.LogDebug(
+                                    "GoapSmoke",
+                                    $"{soldier.faction} {GetPersonality(soldier)} threw smoke screen (def={isDefendingPos}, emerg={isEmergencyOrRescue}, {dToThreat:F0}m).",
+                                    3.0f);
+                            }
                         }
                     }
                 }
@@ -1276,6 +1293,8 @@ namespace EasyRed2HumanAI
             if (!smokeThrown)
             {
                 plan.PlanExpireTime = 0f;
+                if (shGoap != null && shGoap.Goap.NextSmokeGrenadeTime < now + 4.0f)
+                    shGoap.Goap.NextSmokeGrenadeTime = now + 4.0f;
             }
         }
 
@@ -2893,6 +2912,7 @@ namespace EasyRed2HumanAI
                 float attackerMinDwell = CoverAndStancePolicy.ComputeAttackerCoverMinDwell(localThreatBreak, GetCoverDisciplineHoldScale());
                 bool inAttackerMinDwell = covH.Stance.CoverArrivedTime > 0f &&
                                           (now - covH.Stance.CoverArrivedTime) < attackerMinDwell;
+                bool outsideMoveOrderArea = sq != null && !sq.IsInsideMoveOrderArea(myPos);
                 SquadBlackboard bndBoard = default;
                 bool hasBoard = sq != null && sq.Pointer != IntPtr.Zero && _squadBlackboards.TryGetValue(sq.Pointer, out bndBoard);
                 bool smokeOrPin = hasBoard && (now < bndBoard.SmokeActiveUntil || bndBoard.IsThreatBeingPinned(now));
@@ -2901,7 +2921,7 @@ namespace EasyRed2HumanAI
                                            (threatPos - myPos).sqrMagnitude > 42.0f * 42.0f &&
                                            now >= covH.Stance.CoverSettledUntil &&
                                            !inAttackerMinDwell;
-                if (!localThreatBreak && (inAttackerMinDwell || (!smokeOrPin && !desperate && !squadWaveFarFromCap)))
+                if (!localThreatBreak && (inAttackerMinDwell || (!outsideMoveOrderArea && !smokeOrPin && !desperate && !squadWaveFarFromCap)))
                 {
                     plan.PlanExpireTime = Mathf.Max(plan.PlanExpireTime, now + 2.0f);
                     return;
