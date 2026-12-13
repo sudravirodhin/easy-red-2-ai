@@ -31,6 +31,8 @@ There are no aimbots, no 360-degree vision, and no HP bloat. Both teams deal wit
 
 ## Screenshots and Live A/B Showcase
 
+**[Watch the 65s 1440p60 Gameplay & Live `F8` A/B Showcase on YouTube](https://youtu.be/rWWX91Y6pnE)**
+
 | Live `F8` Performance & Mod CPU Proof | Ground H.A.R.M. Inspector (Hard Cover + Smoke) |
 | :---: | :---: |
 | ![Live F8 Perf Proof](docs/images/perf-ab-proof.jpg) | ![Ground H.A.R.M. Inspector](docs/images/ground-harm-inspector.jpg) |
