@@ -1340,6 +1340,44 @@ namespace EasyRed2HumanAI.Logic
             float spacing = baseSpacingMeters > 0.5f ? baseSpacingMeters : 4.5f;
             return dir * band * spacing;
         }
+
+        public static float ComputeSquadOrderReactionDelaySeconds(
+            bool isSquadLeader,
+            float veterancy01,
+            float jitter01,
+            bool isEmergency)
+        {
+            if (isEmergency)
+                return 0.0f;
+
+            float j = LogicMath.Clamp01(jitter01);
+            float vet = LogicMath.Clamp01(veterancy01);
+            if (isSquadLeader)
+                return 0.05f + j * 0.15f;
+
+            float minD = LogicMath.Lerp(0.35f, 0.12f, vet);
+            float maxD = LogicMath.Lerp(0.95f, 0.35f, vet);
+            return minD + j * (maxD - minD);
+        }
+
+        public static float ComputeLandingCraftDashDurationSeconds(
+            float flatDistMeters,
+            float jitter01)
+        {
+            float d = LogicMath.Clamp(flatDistMeters, 6.0f, 24.0f);
+            float baseDur = LogicMath.Clamp((d / 3.8f) + 0.25f, 1.80f, 3.60f);
+            return LogicMath.Clamp(baseDur + LogicMath.Clamp01(jitter01) * 0.65f, 1.80f, 4.10f);
+        }
+
+        public static float ComputeEmergentCommitStaggerSeconds(
+            float jitter01,
+            bool isUrgentAction)
+        {
+            if (isUrgentAction)
+                return 0.0f;
+
+            return LogicMath.Clamp01(jitter01) * 1.35f;
+        }
     }
 
     public enum CloseAmbushSuppressionResponse : byte

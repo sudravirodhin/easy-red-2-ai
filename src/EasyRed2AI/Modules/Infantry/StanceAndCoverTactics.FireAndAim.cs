@@ -1885,6 +1885,9 @@ namespace EasyRed2HumanAI
             return false;
         }
 
+        private static bool _insideSendUnitsToCovers;
+        private static int _sendUnitsToCoversFrame;
+
         [HarmonyPatch(typeof(Squad), nameof(Squad.SendUnitsToCovers))]
         [CompatDomain(CompatYieldFlags.MacroObjectiveDirector)]
         public static class Squad_SendUnitsToCovers_Patch
@@ -1899,6 +1902,9 @@ namespace EasyRed2HumanAI
 
                     if (__instance.Leader != null && !AiCore.IsLocallyOwnedBot(__instance.Leader))
                         return;
+
+                    _insideSendUnitsToCovers = true;
+                    _sendUnitsToCoversFrame = AiCore.FastFrameCount;
 
                     // Keep squad members INSIDE the actual MissionTask capture radius without dogpiling the dead center!
                     if (ModCompat.IsEnabled(VisionConfig.EnableMacroObjectiveDirector, CompatYieldFlags.MacroObjectiveDirector) &&
@@ -1960,9 +1966,111 @@ namespace EasyRed2HumanAI
                 }
             }
 
-            public static void Postfix(long __state)
+            public static void Postfix(Squad __instance, long __state)
             {
-                HitchProfiler.End(HitchBucket.VanSendCovers, __state);
+                try
+                {
+                    if (VisionConfig.EnableMod.Value &&
+                        !ReferenceEquals(__instance, null) &&
+                        !ReferenceEquals(__instance.units, null) &&
+                        (__instance.Leader == null || AiCore.IsLocallyOwnedBot(__instance.Leader)))
+                    {
+                        float now = AiCore.FastTime;
+                        var units = __instance.units;
+                        int count = units.Count;
+                        for (int i = 0; i < count; i++)
+                        {
+                            Soldier u = units[i];
+                            if (!AiCore.IsUnityAlive(u) ||
+                                !AiCore.IsLocallyOwnedBot(u) ||
+                                AiCore.IsSoldierInVehicleOrTransition(u) ||
+                                AiCore.HasSurrendedFast(u))
+                            {
+                                continue;
+                            }
+
+                            AiCore.SoldierFastHandles uh = AiCore.GetOrCreateSoldierHandles(u);
+                            if (ReferenceEquals(uh, null))
+                                continue;
+                            SoldierAI uAi = uh.Ai ?? u.aiController;
+                            if (ReferenceEquals(uAi, null))
+                                continue;
+
+                            // Stagger stationary peel-outs so a quiet squad responds like humans (SL & vets first).
+                            if (!AiCore.HasPathFast(uAi) && !uAi.HasPathRequest && now >= uAi.moveDirectlyToward_end)
+                            {
+                                bool isEmerg = AiCore.GetSuppressionFast(u) >= 18f ||
+                                               u.isBleeding ||
+                                               u.IsCharging() ||
+                                               (AiCore.HasEnemyAndCanFireAtHimFast(uAi) && uAi.distFromTarget <= 16f) ||
+                                               SoldierOrderArbiter.GetActivePriority(in uh.OrderLease, now) >= SoldierOrderPriority.GrenadeEvade;
+                                if (!isEmerg)
+                                {
+                                    float j = ((AiCore.GetDeterministicHash(uh.Ptr, 223) ^ (int)(now * 2f)) & 63) / 63f;
+                                    float delay = CoverAndStancePolicy.ComputeSquadOrderReactionDelaySeconds(
+                                        u.IsSquadLeader(), GetVeterancy01(u), j, false);
+                                    if (delay > 0.05f)
+                                        uAi.LockPathCalculationFor(delay);
+                                }
+                            }
+                        }
+                    }
+                }
+                catch { }
+                finally
+                {
+                    _insideSendUnitsToCovers = false;
+                    HitchProfiler.End(HitchBucket.VanSendCovers, __state);
+                }
+            }
+        }
+
+        [HarmonyPatch(typeof(SoldierAI), nameof(SoldierAI.Stop))]
+        public static class SoldierAI_Stop_Patch
+        {
+            public static bool Prefix(SoldierAI __instance, bool __0)
+            {
+                try
+                {
+                    if (!_insideSendUnitsToCovers ||
+                        __0 ||
+                        _sendUnitsToCoversFrame != AiCore.FastFrameCount ||
+                        ReferenceEquals(__instance, null) ||
+                        __instance.Pointer == IntPtr.Zero)
+                    {
+                        return true;
+                    }
+
+                    AiCore.SoldierFastHandles h = AiCore.GetOrCreateSoldierHandlesByAi(__instance);
+                    if (!AiCore.IsLocallyOwnedBot(h) ||
+                        AiCore.IsSoldierInVehicleOrTransition(h.Ref) ||
+                        !AiCore.HasPathFast(__instance))
+                    {
+                        return true;
+                    }
+
+                    float now = AiCore.FastTime;
+                    if (now < __instance.moveDirectlyToward_end)
+                        return true;
+
+                    bool isEmerg = AiCore.GetSuppressionFast(h.Ref) >= 18f ||
+                                   h.Ref.isBleeding ||
+                                   h.Ref.IsCharging() ||
+                                   (AiCore.HasEnemyAndCanFireAtHimFast(__instance) && __instance.distFromTarget <= 16f) ||
+                                   SoldierOrderArbiter.GetActivePriority(in h.OrderLease, now) >= SoldierOrderPriority.GrenadeEvade;
+                    if (isEmerg)
+                        return true;
+
+                    float j = ((AiCore.GetDeterministicHash(h.Ptr, 193) ^ (int)(now * 2f)) & 63) / 63f;
+                    float delay = CoverAndStancePolicy.ComputeSquadOrderReactionDelaySeconds(
+                        h.Ref.IsSquadLeader(), GetVeterancy01(h.Ref), j, false);
+                    h.Combat.DeferredSquadOrderRepathAt = now + delay;
+                    __instance.pathRefreshTime = AiCore.Max(__instance.pathRefreshTime, now + delay + 0.15f);
+                    SmoothOrderPivotsCount++;
+                    return false;
+                }
+                catch { }
+                return true;
             }
         }
 

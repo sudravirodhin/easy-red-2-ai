@@ -248,6 +248,7 @@ namespace EasyRed2HumanAI
             SafePatch(typeof(VeteranAndTacticsPatches.VehicleRepairTask_OnCoverReached_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Soldier_CoverPosition_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Squad_SendUnitsToCovers_Patch));
+            SafePatch(typeof(VeteranAndTacticsPatches.SoldierAI_Stop_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Soldier_CheckAndOpenDoor_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.AmmoRefillCrate_Start_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Soldier_OnSetPlayer_Patch));

@@ -430,6 +430,8 @@ namespace EasyRed2HumanAI
             public float WitnessHesitateUntil;
             public Vector3 ReservedPathDestPos;
             public float ReservedPathDestUntil;
+            public float DeferredSquadOrderRepathAt;
+            public bool HasLandingDashActive;
         }
 
         internal struct SoldierGoapState

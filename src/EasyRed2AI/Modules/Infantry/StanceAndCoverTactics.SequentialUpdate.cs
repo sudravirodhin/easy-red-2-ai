@@ -205,6 +205,63 @@ namespace EasyRed2HumanAI
                         }
                     }
 
+                    // Smooth transition & anti-lockstep path refreshes (landing-dash handoff, deferred squad order
+                    // pivots, and seamless async periodic refreshes without vanilla's 0x18055EFA9 Stop(true) freeze).
+                    if (!AiCore.IsSoldierInVehicleOrTransition(soldier) &&
+                        !soldier.isInBodyAnimation &&
+                        !AiCore.IsCarryingBodyFast(soldier) &&
+                        !AiCore.HasSurrendedFast(soldier))
+                    {
+                        bool isEmergMove = seqPreSupp >= 18f ||
+                                           soldier.isBleeding ||
+                                           soldier.IsCharging() ||
+                                           (AiCore.HasEnemyAndCanFireAtHimFast(__instance) && __instance.distFromTarget <= 16f) ||
+                                           SoldierOrderArbiter.GetActivePriority(in h.OrderLease, nowSeq) >= SoldierOrderPriority.GrenadeEvade;
+
+                        if (h.Combat.HasLandingDashActive)
+                        {
+                            bool reachedFanSpot = AiCore.IsUnityAlive(h.Tr) &&
+                                                  AiCore.VecDistSq(AiCore.FastGetPosition(h.Tr), h.Combat.ReservedPathDestPos) <= 2.4f * 2.4f;
+                            if (reachedFanSpot || nowSeq >= __instance.moveDirectlyToward_end || !AiCore.HasPathFast(__instance))
+                            {
+                                h.Combat.HasLandingDashActive = false;
+                                if (nowSeq < __instance.moveDirectlyToward_end)
+                                    __instance.moveDirectlyToward_end = 0f;
+
+                                float dashJ = ((AiCore.GetDeterministicHash(h.Ptr, 197) ^ (int)(nowSeq * 2f)) & 63) / 63f;
+                                float stagger = CoverAndStancePolicy.ComputeSquadOrderReactionDelaySeconds(
+                                    soldier.IsSquadLeader(), GetVeterancy01(soldier), dashJ, isEmergMove);
+                                if (stagger <= 0.12f)
+                                {
+                                    AiCore.ResetBotPathLockout(__instance);
+                                    __instance.MoveDestination = __instance.CalculateMoveOrderDestination();
+                                    __instance.UpdatePath();
+                                }
+                                else
+                                {
+                                    h.Combat.DeferredSquadOrderRepathAt = nowSeq + stagger;
+                                    __instance.LockPathCalculationFor(stagger);
+                                }
+                            }
+                        }
+
+                        if (nowSeq >= __instance.moveDirectlyToward_end &&
+                            AiCore.HasPathFast(__instance) &&
+                            !__instance.HasPathRequest &&
+                            !__instance.PathCalculationLocked)
+                        {
+                            bool deferredDue = h.Combat.DeferredSquadOrderRepathAt > 0f && nowSeq >= h.Combat.DeferredSquadOrderRepathAt;
+                            bool periodicDue = nowSeq > __instance.pathRefreshTime;
+                            if (deferredDue || periodicDue)
+                            {
+                                h.Combat.DeferredSquadOrderRepathAt = 0f;
+                                __instance.MoveDestination = __instance.CalculateMoveOrderDestination();
+                                __instance.UpdatePath();
+                                MidStrideRefreshesCount++;
+                            }
+                        }
+                    }
+
                     if (VisionConfig.EnableEmergentDecisionEngine.Value &&
                         soldier.isBleeding &&
                         !(preH != null && preH.Emergent.HasDecision && preH.Emergent.CurrentDecision.Step0 == EmergentEngine.EmergentActionId.SelfBandage))

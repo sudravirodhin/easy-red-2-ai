@@ -2100,7 +2100,18 @@ namespace EasyRed2HumanAI
                         prevForDelib.CommitUntil = 0f;
                     }
                     dec = EmergentEngine.EvaluateDeliberative(in inp, in h.Emergent.Weights, in prevForDelib, now);
-                    h.Emergent.NextPlanTime = now + 0.28f + ((AiCore.GetDeterministicHash(h.Ptr, 17) & 7) * 0.02f);
+                    if (dec.DecideTime == now)
+                    {
+                        bool isUrgentAct = dec.Step0 == EmergentEngine.EmergentActionId.EvadeGrenade ||
+                                           dec.Step0 == EmergentEngine.EmergentActionId.SelfBandage ||
+                                           dec.Step0 == EmergentEngine.EmergentActionId.CloseBreach ||
+                                           dec.Step0 == EmergentEngine.EmergentActionId.HoldAndFight ||
+                                           dec.Step0 == EmergentEngine.EmergentActionId.VehicleBailout ||
+                                           dec.Step0 == EmergentEngine.EmergentActionId.VehicleFieldRepair;
+                        float commitJ = ((AiCore.GetDeterministicHash(h.Ptr, 199) ^ (int)(now * 0.5f)) & 63) / 63f;
+                        dec.CommitUntil += CoverAndStancePolicy.ComputeEmergentCommitStaggerSeconds(commitJ, isUrgentAct);
+                    }
+                    h.Emergent.NextPlanTime = now + 0.28f + ((AiCore.GetDeterministicHash(h.Ptr, 17) & 31) * 0.015f);
                     if (dec.UnsafePrereqRejected)
                     {
                         _unsafeChainsRejectedCount++;

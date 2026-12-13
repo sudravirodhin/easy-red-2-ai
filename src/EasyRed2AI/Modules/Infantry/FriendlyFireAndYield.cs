@@ -119,6 +119,8 @@ namespace EasyRed2HumanAI
             RapidStanceReversalsCount = 0;
             LandingFanOutsCount = 0;
             LaneReservationsShiftedCount = 0;
+            SmoothOrderPivotsCount = 0;
+            MidStrideRefreshesCount = 0;
         }
 
         // =====================================================================

@@ -795,6 +795,27 @@ internal static class VerifyLogicCoreProgram
             Math.Abs(CoverAndStancePolicy.ComputeLaneReservationLateralOffset(0, -1, 4.5f) + 4.5f) < 0.001f &&
             Math.Abs(CoverAndStancePolicy.ComputeLaneReservationLateralOffset(3, -1, 4.5f) - 9.0f) < 0.001f);
 
+        float slDelay = CoverAndStancePolicy.ComputeSquadOrderReactionDelaySeconds(true, 0f, 0.5f, false);
+        float vetDelay = CoverAndStancePolicy.ComputeSquadOrderReactionDelaySeconds(false, 1f, 0.5f, false);
+        float rookieDelay = CoverAndStancePolicy.ComputeSquadOrderReactionDelaySeconds(false, 0f, 0.5f, false);
+        Assert("109. CoverAndStancePolicy.ComputeSquadOrderReactionDelaySeconds bypasses emergencies and staggers SL/vets ahead of rookies",
+            Math.Abs(CoverAndStancePolicy.ComputeSquadOrderReactionDelaySeconds(false, 0f, 0.8f, true)) < 0.001f &&
+            slDelay >= 0.05f && slDelay <= 0.20f &&
+            vetDelay >= 0.12f && vetDelay <= 0.35f &&
+            rookieDelay >= 0.35f && rookieDelay <= 0.95f &&
+            slDelay < vetDelay && vetDelay < rookieDelay);
+
+        float shortDash = CoverAndStancePolicy.ComputeLandingCraftDashDurationSeconds(8.0f, 0.0f);
+        float longDash = CoverAndStancePolicy.ComputeLandingCraftDashDurationSeconds(18.0f, 1.0f);
+        Assert("110. CoverAndStancePolicy.ComputeLandingCraftDashDurationSeconds scales by slot distance plus bounded per-bot jitter",
+            shortDash >= 1.80f && shortDash < 3.0f &&
+            longDash > shortDash && longDash <= 4.10f);
+
+        Assert("111. CoverAndStancePolicy.ComputeEmergentCommitStaggerSeconds skips urgent actions and staggers non-urgent commit windows",
+            Math.Abs(CoverAndStancePolicy.ComputeEmergentCommitStaggerSeconds(1.0f, true)) < 0.001f &&
+            Math.Abs(CoverAndStancePolicy.ComputeEmergentCommitStaggerSeconds(0.0f, false)) < 0.001f &&
+            Math.Abs(CoverAndStancePolicy.ComputeEmergentCommitStaggerSeconds(1.0f, false) - 1.35f) < 0.001f);
+
         Console.WriteLine($"VerifyLogicCore: {_passed} passed, {_failed} failed");
         return _failed == 0 ? 0 : 1;
     }

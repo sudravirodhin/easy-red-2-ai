@@ -105,6 +105,8 @@ namespace EasyRed2HumanAI
         public static int BridgeCrossingsAssistedCount;
         public static int LandingFanOutsCount;
         public static int LaneReservationsShiftedCount;
+        public static int SmoothOrderPivotsCount;
+        public static int MidStrideRefreshesCount;
         public static int GrenadesKickedCount;
         public static int GrenadesEvadedCount;
         public static int ShellShockSurrendersCount;

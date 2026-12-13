@@ -1653,11 +1653,14 @@ namespace EasyRed2HumanAI
                         if (AiCore.IsMovementBlockedByObstacle(rayOrigin, dirFlat, AiCore.Max(0.5f, distFlat - 0.4f)))
                             continue;
 
-                        ai.MoveDirectlyToward(hitPt, 3.6f);
+                        float dashJitter = (AiCore.GetDeterministicHash(__0.Pointer, 211) & 63) / 63f;
+                        float dashDur = CoverAndStancePolicy.ComputeLandingCraftDashDurationSeconds(distFlat, dashJitter);
+                        ai.MoveDirectlyToward(hitPt, dashDur);
                         if (!ReferenceEquals(h, null))
                         {
                             h.Combat.ReservedPathDestPos = hitPt;
                             h.Combat.ReservedPathDestUntil = now + 8.0f;
+                            h.Combat.HasLandingDashActive = true;
                         }
                         LandingFanOutsCount++;
                         if (VisionConfig.DebugLogging.Value && LandingFanOutsCount <= 12)
