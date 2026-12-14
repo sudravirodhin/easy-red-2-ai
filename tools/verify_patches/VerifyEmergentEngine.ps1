@@ -1653,6 +1653,62 @@ $partB
                     decDefBleed.Step1 == EmergentEngine.EmergentActionId.SelfBandage &&
                     (decDefArmor.Step0 == EmergentEngine.EmergentActionId.PopSmoke || decDefArmor.Step0 == EmergentEngine.EmergentActionId.FallbackRegroup),
                     $"t2Def={t2DefSmokeCand.Directive}(req={t2DefSmokeCand.RequestSmoke}), t2Atk={t2AtkSmokeCand.Directive}, t1Def={decDefHoldSmoke.Step0}({decDefHoldSmoke.Reason}), bleed={decDefBleed.Step0}->{decDefBleed.Step1}, armor={decDefArmor.Step0}({decDefArmor.Reason})");
+
+                // 31. Individualism scale, situational FlankManeuver gating, and mid-route defender advance
+                Console.WriteLine("[Group 31] Individualism Scale, Situational Flanking & Defender Mid-Route Advance");
+                var wBal = EmergentEngine.ComputeWeights(in usProf, VeteranAndTacticsPatches.SoldierPersonality.Marksman_Stalker, 0.4f, 991u, individualismScale: 1.0f);
+                var wDisc = EmergentEngine.ComputeWeights(in usProf, VeteranAndTacticsPatches.SoldierPersonality.Marksman_Stalker, 0.4f, 991u, individualismScale: 0.5f);
+                var wOff = EmergentEngine.ComputeWeights(in usProf, VeteranAndTacticsPatches.SoldierPersonality.Marksman_Stalker, 0.4f, 991u, individualismScale: 0.0f);
+
+                var calmFlankInp = new EmergentEngine.EmergentInput
+                {
+                    Now = 150f,
+                    HasObjectiveTask = true,
+                    ObjectiveDist = 80f,
+                    FlankCoverAvailable = true,
+                    HasLastKnownThreat = true,
+                    LastKnownThreatDist = 65f,
+                    SquadCohesionBonus = 0.85f,
+                    SmoothedHarmNow = 0.08f,
+                    SquadDirective = EmergentEngine.Tier2SquadDirective.AdvanceBound
+                };
+                var decCalmInd = EmergentEngine.EvaluateDeliberative(in calmFlankInp, in wBal, default, 150f);
+
+                var reliefFlankInp = calmFlankInp;
+                reliefFlankInp.EnemyRelief = 0.18f;
+                var decReliefInd = EmergentEngine.EvaluateDeliberative(in reliefFlankInp, in wBal, default, 150f);
+
+                var defMarchInp = new EmergentEngine.EmergentInput
+                {
+                    Now = 152f,
+                    InCover = true,
+                    CoverSettledHold = false,
+                    HasObjectiveTask = true,
+                    InsideObjectiveZone = false,
+                    ObjectiveDist = 100f,
+                    ObjectiveUrgency = 0.65f,
+                    IsHomeGroundDefender = true,
+                    HasLastKnownThreat = true,
+                    LastKnownThreatDist = 55f,
+                    EnemyRelief = 0.25f,
+                    SmoothedHarmNow = 0.08f
+                };
+                var decDefMarch = EmergentEngine.EvaluateDeliberative(in defMarchInp, in wDefault, default, 152f);
+
+                var defDigInp = defMarchInp;
+                defDigInp.InsideObjectiveZone = true;
+                defDigInp.ObjectiveDist = 18f;
+                defDigInp.CoverSettledHold = true;
+                var decDefDig = EmergentEngine.EvaluateDeliberative(in defDigInp, in wDefault, default, 152f);
+
+                Check("31. Individualism scale clamps cleanly, solo FlankManeuver requires situational opening, and mid-route defender advances",
+                    wOff.Individualism == 0.0f &&
+                    wDisc.Individualism > 0.0f && wDisc.Individualism < wBal.Individualism &&
+                    decCalmInd.Step0 != EmergentEngine.EmergentActionId.FlankManeuver &&
+                    decReliefInd.Step0 == EmergentEngine.EmergentActionId.FlankManeuver &&
+                    decDefMarch.Step0 == EmergentEngine.EmergentActionId.AdvanceObjective &&
+                    decDefDig.Step0 == EmergentEngine.EmergentActionId.HoldAndFight,
+                    $"ind={wOff.Individualism:F2}/{wDisc.Individualism:F2}/{wBal.Individualism:F2} calm={decCalmInd.Step0} relief={decReliefInd.Step0} march={decDefMarch.Step0} dig={decDefDig.Step0}");
             }
             finally
             {

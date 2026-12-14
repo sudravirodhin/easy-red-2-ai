@@ -1918,7 +1918,8 @@ namespace EasyRed2HumanAI
             float sizePx,
             float angleDeg,
             int texIdx,
-            Color tint)
+            Color tint,
+            bool drawHalo = true)
         {
             if (iconTexs == null || (uint)texIdx >= (uint)iconTexs.Length)
                 return;
@@ -1935,8 +1936,11 @@ namespace EasyRed2HumanAI
                     ApplyScaledGuiRotation(centerLocal, angleDeg);
 
                 // Subtle parchment/cream halo underneath so dark grease-pencil ink remains clear over map contour shading
-                GUI.color = new Color(HqColHalo.r, HqColHalo.g, HqColHalo.b, HqColHalo.a * tint.a * 0.72f);
-                GUI.DrawTexture(new Rect(r.x + 1.0f, r.y + 1.0f, r.width, r.height), tex);
+                if (drawHalo)
+                {
+                    GUI.color = new Color(HqColHalo.r, HqColHalo.g, HqColHalo.b, HqColHalo.a * tint.a * 0.72f);
+                    GUI.DrawTexture(new Rect(r.x + 1.0f, r.y + 1.0f, r.width, r.height), tex);
+                }
 
                 GUI.color = tint;
                 GUI.DrawTexture(r, tex);
@@ -2629,7 +2633,7 @@ namespace EasyRed2HumanAI
                             rmSide = EmergentRuntimeBridge.ResolveSideIndex(rmFac);
                     }
                     string rmArtyLine = GetCachedArtilleryStatus(rmSide, out Color rmArtyCol);
-                    float rmW = Mathf.Min(virtualW - 36f, 510f);
+                    float rmW = Mathf.Min(virtualW - 36f, 540f);
                     Rect rmRect = ComputeCardRectAvoidingPlayerList(mm, activeCam, uiScale, virtualW, virtualH, rmW, 50f);
                     GUI.color = new Color(0.03f, 0.04f, 0.06f, 0.90f);
                     GUI.DrawTexture(rmRect, Texture2D.whiteTexture);
@@ -2661,7 +2665,7 @@ namespace EasyRed2HumanAI
                 PlayerHqMapLinkMode linkMode = ResolveLocalPlayerHqMapLinkMode(lpSol, lpSq, lpFac, out string relaySourceTag);
                 if (linkMode == PlayerHqMapLinkMode.NoSignal)
                 {
-                    float noSigW = Mathf.Min(virtualW - 36f, 470f);
+                    float noSigW = Mathf.Min(virtualW - 36f, 500f);
                     Rect noSigRect = ComputeCardRectAvoidingPlayerList(mm, activeCam, uiScale, virtualW, virtualH, noSigW, 36f);
                     GUI.color = new Color(0.03f, 0.04f, 0.055f, 0.90f);
                     GUI.DrawTexture(noSigRect, Texture2D.whiteTexture);
@@ -2725,8 +2729,8 @@ namespace EasyRed2HumanAI
                         signalTag = !string.IsNullOrEmpty(relaySourceTag) ? $"RELAYED ({callsign} via {relaySourceTag})" : $"RELAYED ({callsign})";
                     else
                         signalTag = $"LINKED ({callsign})";
-                    string viewTag = isZoomedIn ? "SQUAD VIEW" : "CMD VIEW (Zoom in)";
-                    string defTag = snap.HasDefLine ? (snap.DefBreached ? " | BREACH REPLAN" : " | DEF LINE") : string.Empty;
+                    string viewTag = isZoomedIn ? "SQUAD" : "CMD (Zoom)";
+                    string defTag = snap.HasDefLine ? (snap.DefBreached ? " | BREACH" : " | DEF LINE") : string.Empty;
                     _hqCardCache[0] = $"HQ RADIO NET  •  {signalTag}  •  {GetHqAtmosphereShortName(theater.Atmosphere)}";
                     _hqCardCache[1] = $"Tier-3 Directive: {DescribeTier3LeverForRadio((EmergentEngine.Tier3NetLever)snap.ActiveLeverCode)}";
                     _hqCardCache[2] = $"{viewTag} ({snap.SquadCount}) | Push/Anvil/Flank/Garr/Bldg | Hatch=Hazard ?=Sound !=Pin{defTag}";
@@ -2734,20 +2738,50 @@ namespace EasyRed2HumanAI
                     _hqCardArtyColor = artyStatusCol;
                 }
 
-                float cardW = Mathf.Min(virtualW - 36f, 560f);
-                Rect cardRect = ComputeCardRectAvoidingPlayerList(mm, activeCam, uiScale, virtualW, virtualH, cardW, 94f);
+                float cardW = Mathf.Min(virtualW - 36f, 620f);
+                Rect cardRect = ComputeCardRectAvoidingPlayerList(mm, activeCam, uiScale, virtualW, virtualH, cardW, 98f);
                 GUI.color = new Color(0.03f, 0.04f, 0.06f, 0.90f);
                 GUI.DrawTexture(cardRect, Texture2D.whiteTexture);
                 GUI.color = new Color(0.03f, 0.05f, 0.07f, 0.92f);
                 GUI.Box(cardRect, "");
-                GUI.color = new Color(0.98f, 0.88f, 0.42f, 1.0f);
-                GUI.Label(new Rect(cardRect.x + 10f, cardRect.y + 5f, cardW - 20f, 20f), _hqCardCache[0]);
-                GUI.color = new Color(0.55f, 0.94f, 1.0f, 1.0f);
-                GUI.Label(new Rect(cardRect.x + 10f, cardRect.y + 25f, cardW - 20f, 20f), _hqCardCache[1]);
-                GUI.color = new Color(0.84f, 0.88f, 0.92f, 1.0f);
-                GUI.Label(new Rect(cardRect.x + 10f, cardRect.y + 45f, cardW - 20f, 20f), _hqCardCache[2]);
-                GUI.color = _hqCardArtyColor;
-                GUI.Label(new Rect(cardRect.x + 10f, cardRect.y + 65f, cardW - 20f, 20f), _hqCardCache[3]);
+
+                GUIStyle cardLbl = GUI.skin != null ? GUI.skin.label : null;
+                int prevCardSize = 0;
+                TextAnchor prevCardAlign = TextAnchor.UpperLeft;
+                bool prevCardWrap = true;
+                if (cardLbl != null)
+                {
+                    prevCardSize = cardLbl.fontSize;
+                    prevCardAlign = cardLbl.alignment;
+                    prevCardWrap = cardLbl.wordWrap;
+                    cardLbl.wordWrap = false;
+                    cardLbl.alignment = TextAnchor.MiddleCenter;
+                }
+                try
+                {
+                    if (cardLbl != null) cardLbl.fontSize = 13;
+                    GUI.color = new Color(0.98f, 0.88f, 0.42f, 1.0f);
+                    GUI.Label(new Rect(cardRect.x + 10f, cardRect.y + 5f, cardW - 20f, 22f), _hqCardCache[0]);
+                    GUI.color = new Color(0.55f, 0.94f, 1.0f, 1.0f);
+                    GUI.Label(new Rect(cardRect.x + 10f, cardRect.y + 26f, cardW - 20f, 22f), _hqCardCache[1]);
+
+                    if (cardLbl != null) cardLbl.fontSize = 11;
+                    GUI.color = new Color(0.84f, 0.88f, 0.92f, 1.0f);
+                    GUI.Label(new Rect(cardRect.x + 10f, cardRect.y + 48f, cardW - 20f, 20f), _hqCardCache[2]);
+
+                    if (cardLbl != null) cardLbl.fontSize = 13;
+                    GUI.color = _hqCardArtyColor;
+                    GUI.Label(new Rect(cardRect.x + 10f, cardRect.y + 69f, cardW - 20f, 22f), _hqCardCache[3]);
+                }
+                finally
+                {
+                    if (cardLbl != null)
+                    {
+                        cardLbl.fontSize = prevCardSize;
+                        cardLbl.alignment = prevCardAlign;
+                        cardLbl.wordWrap = prevCardWrap;
+                    }
+                }
 
                 if (!snap.HasData || snap.SquadCount <= 0 || snap.Squads == null || (!useTopoMap && !AiCore.IsUnityAlive(mm.unitsContainer)))
                 {
@@ -2880,7 +2914,7 @@ namespace EasyRed2HumanAI
 
                             if (z.Kind == HqMapZoneKind.ArtilleryBarrage)
                             {
-                                Color softArty = new Color(HqColArtyZone.r, HqColArtyZone.g, HqColArtyZone.b, HqColArtyZone.a * underAlpha);
+                                Color softArty = new Color(HqColArtyZone.r, HqColArtyZone.g, HqColArtyZone.b, HqColArtyZone.a * underAlpha * 0.30f);
                                 bool insideFull =
                                     zLocal.x - screenRad >= localBounds.xMin &&
                                     zLocal.x + screenRad <= localBounds.xMax &&
@@ -2888,8 +2922,8 @@ namespace EasyRed2HumanAI
                                     zLocal.y + screenRad <= localBounds.yMax;
                                 if (insideFull)
                                 {
-                                    DrawMapAtlasSprite(iconTexs, zLocal, sizePx, 0f, TexIdxDangerHatched, softArty);
-                                    DrawMapAtlasSprite(iconTexs, zLocal, sizePx, 90f, TexIdxDangerHatched, softArty);
+                                    DrawMapAtlasSprite(iconTexs, zLocal, sizePx, 0f, TexIdxDangerHatched, softArty, drawHalo: false);
+                                    DrawMapAtlasSprite(iconTexs, zLocal, sizePx, 90f, TexIdxDangerHatched, softArty, drawHalo: false);
                                 }
                                 if (isZoomedIn && localBounds.Contains(zLocal))
                                 {
@@ -2899,13 +2933,13 @@ namespace EasyRed2HumanAI
                             }
                             else if (z.Kind == HqMapZoneKind.DangerHotspot)
                             {
-                                Color softDanger = new Color(HqColDangerZone.r, HqColDangerZone.g, HqColDangerZone.b, HqColDangerZone.a * underAlpha);
-                                DrawMapAtlasSprite(iconTexs, zLocal, sizePx, 0f, TexIdxDangerHatched, softDanger);
+                                Color softDanger = new Color(HqColDangerZone.r, HqColDangerZone.g, HqColDangerZone.b, HqColDangerZone.a * underAlpha * 0.44f);
+                                DrawMapAtlasSprite(iconTexs, zLocal, sizePx, 0f, TexIdxDangerHatched, softDanger, drawHalo: false);
                             }
                             else
                             {
-                                Color softSmoke = new Color(HqColSmokeZone.r, HqColSmokeZone.g, HqColSmokeZone.b, HqColSmokeZone.a * underAlpha);
-                                DrawMapAtlasSprite(iconTexs, zLocal, sizePx, 0f, TexIdxDashedCircle, softSmoke);
+                                Color softSmoke = new Color(HqColSmokeZone.r, HqColSmokeZone.g, HqColSmokeZone.b, HqColSmokeZone.a * underAlpha * 0.50f);
+                                DrawMapAtlasSprite(iconTexs, zLocal, sizePx, 0f, TexIdxDashedCircle, softSmoke, drawHalo: false);
                                 if (isZoomedIn && localBounds.Contains(zLocal))
                                 {
                                     Vector2 smkBadgePos = AdjustMapBadgeForPlayerClearance(new Vector2(zLocal.x, zLocal.y - screenRad * 0.25f), hasPlayerLocal, playerLocal, localBounds);

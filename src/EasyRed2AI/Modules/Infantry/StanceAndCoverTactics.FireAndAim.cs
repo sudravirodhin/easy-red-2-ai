@@ -283,6 +283,30 @@ namespace EasyRed2HumanAI
                     int curFrame = AiCore.FastFrameCount;
                     float now = AiCore.FastTime;
 
+                    if (SurrenderPolicy.ShouldBlockAiCombatAfterBattleEnd(BattleManager.isBattleEnded, true, false))
+                    {
+                        __instance.visibleTarget = null;
+                        __instance.allowFireAtEnemy = false;
+                        __instance.targetInWeaponRange = false;
+                        __instance.aimingEnemy = false;
+                        __instance.shotFiresEnd = 0f;
+                        soldier.CurrentVisibleTarget = null;
+                        soldier.SetGunTriggerPressed(false);
+                        __state.BlockFire = true;
+
+                        if (VeteranAndTacticsPatches.IsLosingSideAfterMatchEnd(AiCore.GetCachedFaction(h, now)) &&
+                            soldier.IsAlive &&
+                            !soldier.IsDead &&
+                            !soldier.IsInjured &&
+                            !soldier.HasSurrended() &&
+                            !AiCore.IsSoldierInVehicleOrTransition(soldier) &&
+                            AiCore.TryConsumeBotRpcBudget(0.50f))
+                        {
+                            VeteranAndTacticsPatches.InvokeInternalBypassSurrender(soldier);
+                        }
+                        return false;
+                    }
+
                     if (h.MoveOverride.Kind == AiCore.BotMoveOverrideKind.GrenadeReflex && now < h.MoveOverride.ExpireTime)
                     {
                         ClearCombatTargetingForGrenadeEscape(__instance, soldier, h);

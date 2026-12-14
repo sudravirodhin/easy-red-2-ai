@@ -1960,6 +1960,22 @@ namespace EasyRed2HumanAI
                 bool isDefenderSpread = isDefenderOrGarrison ||
                                         inObjExposedDefender ||
                                         (hasCovSqInit && covSqInit.order == Order.defend);
+                bool hasSlTether = false;
+                Vector3 slAnchorPos = myPos;
+                float curSlDistSq = 0f;
+                float botInd01 = h.Emergent.WeightsInitialized
+                    ? h.Emergent.Weights.Individualism
+                    : (VisionConfig.AiIndividualismScale != null ? AiCore.Clamp01(VisionConfig.AiIndividualismScale.Value) * 0.42f : 0.42f);
+                if (!isDefenderSpread && !inObjExposedDefender && hasCovSqInit && !soldier.IsSquadLeader())
+                {
+                    Soldier covSl = covSqInit.Leader;
+                    if (AiCore.IsUnityAlive(covSl) && covSl.IsAlive && AiCore.IsUnityAlive(covSl.transform))
+                    {
+                        slAnchorPos = AiCore.FastGetPosition(covSl.transform);
+                        curSlDistSq = AiCore.VecDistSq(in myPos, in slAnchorPos);
+                        hasSlTether = curSlDistSq <= 48.0f * 48.0f;
+                    }
+                }
                 IntPtr currentDestPtr = soldier.HasDestinationAssigned ? AiCore.GetRawTargetDestinationPtr(soldier) : IntPtr.Zero;
                 bool hasBldgStrongpoint = false;
                 SquadBlackboard bldgBoard = default;
@@ -2177,6 +2193,17 @@ namespace EasyRed2HumanAI
                                 }
 
                                 float scoreSq = dSq * scoreMult;
+                                if (hasSlTether)
+                                {
+                                    float candSlDistSq = AiCore.VecDistSq(in covPos, in slAnchorPos);
+                                    CoverAndStancePolicy.ComputeSquadTetherCoverPenalty(
+                                        candSlDistSq,
+                                        curSlDistSq,
+                                        botInd01,
+                                        out float tetherMult,
+                                        out float tetherAdd);
+                                    scoreSq = scoreSq * tetherMult + tetherAdd;
+                                }
                                 if (hasActiveWater)
                                 {
                                     if (covPos.y <= activeWaterY + 0.35f)

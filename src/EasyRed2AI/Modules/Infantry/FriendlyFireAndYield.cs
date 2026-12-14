@@ -267,7 +267,7 @@ namespace EasyRed2HumanAI
                 if (gunPos.y >= soldierPos.y + barrelH - 0.16f)
                 {
                     Vector3 toTarget = AiCore.VecSub(in targetPos, in receiverPos);
-                    Vector3 aimDir = AiCore.VecSqrMag(in toTarget) > 0.01f ? AiCore.VecNorm(in toTarget) : shooter.GetFireDir();
+                    Vector3 aimDir = AiCore.VecSqrMag(in toTarget) > 0.01f ? AiCore.VecNorm(in toTarget) : AiCore.GetSafeSoldierFireDir(shooter);
 
                     float maxCheck = AiCore.Min(AiCore.Max(VisionConfig.MuzzleObstructionCheckDist.Value + 0.35f, midLowWallDist), distToTarget - 0.35f);
                     if (maxCheck > 0.25f)
@@ -349,7 +349,7 @@ namespace EasyRed2HumanAI
 
             Vector3 gunPos = shooter.GunPosition();
             Vector3 toTarget = AiCore.VecSub(in targetPos, in gunPos);
-            Vector3 fireDir = AiCore.VecSqrMag(in toTarget) > 0.001f ? AiCore.VecNorm(in toTarget) : shooter.GetFireDir();
+            Vector3 fireDir = AiCore.VecSqrMag(in toTarget) > 0.001f ? AiCore.VecNorm(in toTarget) : AiCore.GetSafeSoldierFireDir(shooter);
 
             float maxCheckDist = AiCore.Min(distToTarget - 0.5f, AiCore.Lerp(40f, 60f, vet01));
             if (maxCheckDist <= 0.5f)
@@ -710,14 +710,14 @@ namespace EasyRed2HumanAI
 
             _nextPlayerCrosshairYieldPassTime = now + 0.12f;
 
-            AiCore.EnsurePlayerAimLanesUpdated();
-            int laneCount = AiCore.ActivePlayerAimLaneCount;
-            if (laneCount <= 0)
-                return;
-
             AiCore.EnsureWorldSnapshot();
             int sqCount = AiCore.WorldSquadCount;
             if (sqCount <= 0)
+                return;
+
+            AiCore.EnsurePlayerAimLanesUpdated();
+            int laneCount = AiCore.ActivePlayerAimLaneCount;
+            if (laneCount <= 0)
                 return;
 
             var squads = AiCore.WorldSquads;

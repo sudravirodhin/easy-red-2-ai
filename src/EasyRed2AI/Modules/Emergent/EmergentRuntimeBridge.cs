@@ -963,17 +963,20 @@ namespace EasyRed2HumanAI
             }
             leaderMoraleDelta = AiCore.Clamp(leaderMoraleDelta, -0.18f, 0.16f);
 
+            float indScale = VisionConfig.AiIndividualismScale != null ? AiCore.Clamp01(VisionConfig.AiIndividualismScale.Value) : 1.0f;
             if (!h.Emergent.WeightsInitialized ||
                 h.Emergent.CachedVetTier != vetTier ||
                 AiCore.Abs(h.Emergent.CachedDesperation - desp) > 0.04f ||
-                AiCore.Abs(h.Emergent.CachedLeaderMorale - leaderMoraleDelta) > 0.025f)
+                AiCore.Abs(h.Emergent.CachedLeaderMorale - leaderMoraleDelta) > 0.025f ||
+                AiCore.Abs(h.Emergent.CachedIndividualismScale - indScale) > 0.01f)
             {
                 uint eHash = (uint)AiCore.GetDeterministicHash(h.Ptr, 73);
-                h.Emergent.Weights = EmergentEngine.ComputeWeights(in facProfile, ctx.Personality, ctx.Vet01, eHash, desp, isSlSelf, soldier.IsRadioman(), leaderMoraleDelta);
+                h.Emergent.Weights = EmergentEngine.ComputeWeights(in facProfile, ctx.Personality, ctx.Vet01, eHash, desp, isSlSelf, soldier.IsRadioman(), leaderMoraleDelta, indScale);
                 h.Emergent.WeightsInitialized = true;
                 h.Emergent.CachedVetTier = vetTier;
                 h.Emergent.CachedDesperation = desp;
                 h.Emergent.CachedLeaderMorale = leaderMoraleDelta;
+                h.Emergent.CachedIndividualismScale = indScale;
             }
 
             if (BotActionTrace.IsEnabled &&
@@ -1483,7 +1486,7 @@ namespace EasyRed2HumanAI
             bool effInsideObjZone = ctx.Board.HasActiveObjectiveTask &&
                 (hasSqTask ? sqTask.IsInsideTaskArea(myPos, 0.92f) : effObjDist <= 18f);
             bool effCapTickingAgainst = ctx.Board.HasActiveObjectiveTask && ctx.Board.IsObjectiveTickingAgainstUs(now);
-            bool effIsHomeGroundDef = AiCore.IsAsymmetricDefender(fac);
+            bool effIsHomeGroundDef = AiCore.IsAsymmetricDefender(fac) && (!ctx.Board.HasActiveObjectiveTask || ctx.Board.IsDefendingObjective);
             float effObjUrgency = ctx.Board.HasActiveObjectiveTask ? AiCore.Clamp01((effCapTickingAgainst ? 0.85f : 0.45f) + ctx.Board.ObjectiveCaptureProgress * 0.55f) : 0f;
             bool effAllowFlank = true;
 

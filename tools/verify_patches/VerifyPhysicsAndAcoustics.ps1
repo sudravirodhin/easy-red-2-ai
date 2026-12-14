@@ -1131,6 +1131,8 @@ namespace EasyRed2HumanAI
                 : null;
         public static Vector3 GetCachedPosition(SoldierFastHandles h, int curFrame) =>
             h != null && h.Tr != null ? h.Tr.position : Vector3.zero;
+        public static Vector3 GetSafeSoldierFireDir(Soldier s, SoldierFastHandles h = null, bool isLocalPlayer = false) =>
+            s != null ? s.GetFireDir() : VecForward;
         public static bool IsSoldierInVehicleOrTransition(Soldier s) => false;
         public static bool MockHasWater;
         public static float MockWaterLevel;

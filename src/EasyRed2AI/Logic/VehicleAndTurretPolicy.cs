@@ -1005,5 +1005,30 @@ namespace EasyRed2HumanAI.Logic
                    (now - reverseStartTime) >= stallDurationSeconds &&
                    movedMetersSinceReverseStart < minMoveMeters;
         }
+
+        public static TankUnstickAction EvaluateTankUnstickDirection(
+            bool forwardBlocked,
+            bool reverseBlocked,
+            float highCenteredDurationSec,
+            bool throttleForward)
+        {
+            if (highCenteredDurationSec < 1.40f)
+                return TankUnstickAction.None;
+
+            if (!forwardBlocked)
+                return TankUnstickAction.ForwardAssist;
+
+            if (throttleForward && !reverseBlocked && highCenteredDurationSec >= 3.0f)
+                return TankUnstickAction.ReverseNudgeAndRepath;
+
+            return TankUnstickAction.None;
+        }
+    }
+
+    public enum TankUnstickAction : byte
+    {
+        None = 0,
+        ForwardAssist = 1,
+        ReverseNudgeAndRepath = 2
     }
 }

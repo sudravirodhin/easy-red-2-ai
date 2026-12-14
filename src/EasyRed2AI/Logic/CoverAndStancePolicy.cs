@@ -1378,6 +1378,34 @@ namespace EasyRed2HumanAI.Logic
 
             return LogicMath.Clamp01(jitter01) * 1.35f;
         }
+
+        /// <summary>
+        /// Softly biases cover selection back toward the squad leader's footprint when a candidate cover
+        /// lies past 16m from the leader and pulls the soldier farther away, scaled by individualism.
+        /// </summary>
+        public static void ComputeSquadTetherCoverPenalty(
+            float candidateDistToAnchorSq,
+            float currentDistToAnchorSq,
+            float individualism01,
+            out float scoreMult,
+            out float scoreAdd)
+        {
+            scoreMult = 1.0f;
+            scoreAdd = 0f;
+            const float tetherStart = 16.0f;
+            if (candidateDistToAnchorSq <= tetherStart * tetherStart ||
+                candidateDistToAnchorSq <= currentDistToAnchorSq + 4.0f)
+            {
+                return;
+            }
+
+            float ind = LogicMath.Clamp01(individualism01);
+            float candDist = LogicMath.Sqrt(candidateDistToAnchorSq);
+            float excess = candDist - tetherStart;
+            float disciplineWeight = 1.25f - 0.65f * ind;
+            scoreMult = 1.0f + LogicMath.Min(excess / 14.0f, 2.2f) * disciplineWeight;
+            scoreAdd = excess * 1.4f * disciplineWeight;
+        }
     }
 
     public enum CloseAmbushSuppressionResponse : byte

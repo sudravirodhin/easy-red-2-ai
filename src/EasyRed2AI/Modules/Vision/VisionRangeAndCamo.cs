@@ -1133,7 +1133,20 @@ namespace EasyRed2HumanAI
                 __state = true;
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value || !VisionConfig.EnableWallShootingPrevention.Value || __instance == null)
+                    if (!VisionConfig.EnableMod.Value || __instance == null)
+                        return true;
+
+                    if (SurrenderPolicy.ShouldBlockAiCombatAfterBattleEnd(
+                            BattleManager.isBattleEnded,
+                            __instance.IsAI(),
+                            AiCore.IsAnyHumanPlayerSoldier(__instance)))
+                    {
+                        __instance.SetGunTriggerPressed(false);
+                        __state = false;
+                        return false;
+                    }
+
+                    if (!VisionConfig.EnableWallShootingPrevention.Value)
                         return true;
 
                     AiCore.SoldierFastHandles h = AiCore.GetOrCreateSoldierHandles(__instance);

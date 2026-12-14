@@ -1131,6 +1131,15 @@ namespace EasyRed2HumanAI
             _turretAiByTurretPtr[turretPtr] = ai;
 
             float now = AiCore.FastTime;
+            if (BattleManager.isBattleEnded &&
+                (!AiCore.IsUnityAlive(gunner) || !AiCore.IsAnyHumanPlayerSoldier(gunner)))
+            {
+                ai.CurrentVisibleTarget = null;
+                ai.targetInWeaponRange = false;
+                turret.SetGunTriggerPressed(false, gunner);
+                ai.nextFireCheckTime = now + 5.0f;
+                return turret;
+            }
             IntPtr curTargetPtr = AiCore.GetRawTurretVisibleTargetPtr(ai);
             if (curTargetPtr != IntPtr.Zero &&
                 !AiCore.TryResolveSpottableByPtr(curTargetPtr, out _, out _, out _))
@@ -1514,6 +1523,9 @@ namespace EasyRed2HumanAI
                         return true;
                     }
 
+                    if (BattleManager.isBattleEnded)
+                        return false;
+
                     AiCore.SoldierFastHandles h = AiCore.GetOrCreateSoldierHandles(__instance);
                     if (h == null || h.Tr == null)
                         return true;
@@ -1745,6 +1757,19 @@ namespace EasyRed2HumanAI
             VehiclePlane vp = vh != null ? vh.Plane : null;
             if (!AiCore.IsUnityAlive(vp) || !AiCore.IsLocallyOwnedVehicle(vp))
                 return vh;
+
+            if (BattleManager.isBattleEnded && !AiCore.IsAnyHumanPlayerInsideVehicle(vp))
+            {
+                try
+                {
+                    vp.DisableAllTurrets();
+                    plane.CancelAttackingTarget();
+                    plane.targetToAttack = null;
+                    vh.IsActiveKamikaze = false;
+                }
+                catch { }
+                return vh;
+            }
 
             // Easter Egg: Imperial Japanese Tokkōtai (Kamikaze) terminal dive when crippled
             if (vh.IsActiveKamikaze || !vh.KamikazeFactionChecked || !vh.CannotBeKamikaze)

@@ -1052,6 +1052,111 @@ internal static class VerifyLogicCoreProgram
             !DeathScreenAndHotkeyPolicy.ShouldKeepModOverlayLockActive(true, 140, 100, 120) &&
             !DeathScreenAndHotkeyPolicy.ShouldKeepModOverlayLockActive(true, 145, 130, 125));
 
+        Assert("126. CommandAndHqPolicy ClassifyConquerAreaObjective keeps secured Operation flags as invader garrison posts and allows defender retake",
+            CommandAndHqPolicy.ClassifyConquerAreaObjective(true, true, 1.0f, out bool opInvHeld, out bool opInvAttr, out float opInvProg) &&
+            opInvHeld && !opInvAttr && opInvProg == 0f &&
+            CommandAndHqPolicy.ClassifyConquerAreaObjective(true, false, 1.0f, out bool opDefRetakeHeld, out bool opDefRetakeAttr, out float opDefRetakeProg) &&
+            !opDefRetakeHeld && opDefRetakeAttr && opDefRetakeProg == 0f &&
+            !CommandAndHqPolicy.ClassifyConquerAreaObjective(true, false, 1.0f, out bool opDefHeld, out bool opDefAttr, out float opDefProg, allowDefenderRetakeWhenSecured: false) &&
+            !opDefHeld && !opDefAttr && opDefProg == 0f &&
+            CommandAndHqPolicy.ClassifyConquerAreaObjective(false, true, 0.35f, out bool opAtkHeld, out bool opAtkAttr, out float opAtkProg) &&
+            !opAtkHeld && opAtkAttr && LogicMath.Abs(opAtkProg - 0.35f) < 1e-4f &&
+            CommandAndHqPolicy.ClassifyConquerAreaObjective(false, false, 0.35f, out bool opHoldHeld, out bool opHoldAttr, out float opHoldProg) &&
+            opHoldHeld && opHoldAttr && LogicMath.Abs(opHoldProg - 0.35f) < 1e-4f);
+
+        Assert("127. CommandAndHqPolicy ComputeConquerAreaSquadTaskProgress inverts held Operation percentage into contest threat",
+            LogicMath.Abs(CommandAndHqPolicy.ComputeConquerAreaSquadTaskProgress(true, true, 1.0f) - 0.0f) < 1e-4f &&
+            LogicMath.Abs(CommandAndHqPolicy.ComputeConquerAreaSquadTaskProgress(true, true, 0.75f) - 0.25f) < 1e-4f &&
+            LogicMath.Abs(CommandAndHqPolicy.ComputeConquerAreaSquadTaskProgress(false, true, 0.75f) - 0.75f) < 1e-4f &&
+            LogicMath.Abs(CommandAndHqPolicy.ComputeConquerAreaSquadTaskProgress(true, false, 0.40f) - 0.40f) < 1e-4f);
+
+        Assert("128. CommandAndHqPolicy CanCandidateBeSelectedForGarrison honors on-flag presence and strict vs fallback passes",
+            CommandAndHqPolicy.CanCandidateBeSelectedForGarrison(false, true, true, true, false, false) &&
+            !CommandAndHqPolicy.CanCandidateBeSelectedForGarrison(false, false, true, false, false, false) &&
+            CommandAndHqPolicy.CanCandidateBeSelectedForGarrison(false, false, true, false, true, false) &&
+            !CommandAndHqPolicy.CanCandidateBeSelectedForGarrison(false, false, true, false, true, true) &&
+            !CommandAndHqPolicy.CanCandidateBeSelectedForGarrison(false, false, false, true, true, false));
+
+        Assert("129. SurrenderPolicy EvaluateSectorOverrunSurrender forces surrender at match end for every fanatic/Eastern faction",
+            SurrenderPolicy.EvaluateSectorOverrunSurrender("Japan", "UnitedStates", false, false, true, true, 1.0f, true, false, 10f, 0.50f, false, isBattleEnded: true) == SectorOverrunSurrenderDecision.AllowSurrender &&
+            SurrenderPolicy.EvaluateSectorOverrunSurrender("Gurkha", "Germany", false, false, true, true, 1.0f, false, false, 10f, 0.50f, false, isBattleEnded: true) == SectorOverrunSurrenderDecision.AllowSurrender &&
+            SurrenderPolicy.EvaluateSectorOverrunSurrender("Finland", "Ussr", false, false, true, true, 1.0f, false, false, 10f, 0.50f, false, isBattleEnded: true) == SectorOverrunSurrenderDecision.AllowSurrender &&
+            SurrenderPolicy.EvaluateSectorOverrunSurrender("Germany", "Ussr", false, false, true, true, 1.0f, false, false, 10f, 0.50f, false, isBattleEnded: true) == SectorOverrunSurrenderDecision.AllowSurrender &&
+            SurrenderPolicy.EvaluateSectorOverrunSurrender("Ussr", "Germany", false, false, true, true, 1.0f, false, false, 10f, 0.50f, false, isBattleEnded: true) == SectorOverrunSurrenderDecision.AllowSurrender);
+
+        Assert("130. SurrenderPolicy ShouldAllowMatchEndVehicleCrewSurrender and ShouldBlockAiCombatAfterBattleEnd guard match-end ceasefire",
+            !SurrenderPolicy.ShouldAllowMatchEndVehicleCrewSurrender(false, false, false, true) &&
+            SurrenderPolicy.ShouldAllowMatchEndVehicleCrewSurrender(true, false, false, true) &&
+            !SurrenderPolicy.ShouldAllowMatchEndVehicleCrewSurrender(true, false, true, true) &&
+            !SurrenderPolicy.ShouldAllowMatchEndVehicleCrewSurrender(true, true, false, true) &&
+            SurrenderPolicy.ShouldAllowMatchEndVehicleCrewSurrender(false, false, false, false) &&
+            SurrenderPolicy.ShouldBlockAiCombatAfterBattleEnd(true, true, false) &&
+            !SurrenderPolicy.ShouldBlockAiCombatAfterBattleEnd(true, true, true) &&
+            !SurrenderPolicy.ShouldBlockAiCombatAfterBattleEnd(true, false, false) &&
+            !SurrenderPolicy.ShouldBlockAiCombatAfterBattleEnd(false, true, false));
+
+        Assert("131. GrenadeAvoidancePolicy ShouldIgnoreFriendlyGrenade never abandons landed or already-evaded friendly grenades",
+            !GrenadeAvoidancePolicy.ShouldIgnoreFriendlyGrenade(false, false, 9.0f, 7.5f, 0.2f, 20.0f, false) &&
+            GrenadeAvoidancePolicy.ShouldIgnoreFriendlyGrenade(true, false, 8.0f, 7.5f, 0.2f, 20.0f, false) &&
+            !GrenadeAvoidancePolicy.ShouldIgnoreFriendlyGrenade(true, false, 8.0f, 7.5f, 0.2f, 20.0f, true) &&
+            !GrenadeAvoidancePolicy.ShouldIgnoreFriendlyGrenade(true, false, 8.0f, 7.5f, 0.8f, 1.0f, false) &&
+            !GrenadeAvoidancePolicy.ShouldIgnoreFriendlyGrenade(true, true, 8.0f, 7.5f, 0.2f, 20.0f, false));
+
+        {
+            float escFragNear = GrenadeAvoidancePolicy.ComputeGrenadeEscapeDistance(2.0f, 7.5f, false);
+            float escFragMid = GrenadeAvoidancePolicy.ComputeGrenadeEscapeDistance(6.0f, 7.5f, false);
+            float escWpNear = GrenadeAvoidancePolicy.ComputeGrenadeEscapeDistance(2.0f, 7.5f, true);
+            Assert("132. GrenadeAvoidancePolicy ComputeGrenadeEscapeDistance clears fragment retention envelope",
+                escFragNear >= 12.0f && escFragNear <= 13.5f &&
+                (2.0f + escFragNear) >= (Math.Max(3.5f, 7.5f) * GrenadeAvoidancePolicy.FragmentsRadiusMult * 0.72f) &&
+                escFragMid >= 8.0f &&
+                escWpNear >= 13.0f && escWpNear <= 13.5f);
+        }
+
+        Assert("133. GrenadeAvoidancePolicy ShouldBraceProneAtEscapeDestination braces on arrival or late fuse inside blast envelope",
+            GrenadeAvoidancePolicy.ShouldBraceProneAtEscapeDestination(11.0f, 7.5f, 1.5f, true, false, false, true) &&
+            GrenadeAvoidancePolicy.ShouldBraceProneAtEscapeDestination(8.0f, 7.5f, 0.65f, true, false, false, false) &&
+            !GrenadeAvoidancePolicy.ShouldBraceProneAtEscapeDestination(8.0f, 7.5f, 1.5f, true, false, false, false) &&
+            !GrenadeAvoidancePolicy.ShouldBraceProneAtEscapeDestination(8.0f, 7.5f, 0.5f, true, true, false, true) &&
+            !GrenadeAvoidancePolicy.ShouldBraceProneAtEscapeDestination(8.0f, 7.5f, 0.5f, true, false, true, true) &&
+            !GrenadeAvoidancePolicy.ShouldBraceProneAtEscapeDestination(8.0f, 7.5f, 0.5f, false, false, false, true) &&
+            !GrenadeAvoidancePolicy.ShouldBraceProneAtEscapeDestination(18.0f, 7.5f, 0.5f, true, false, false, true));
+
+        Assert("134. CommandAndHqPolicy ComputeTargetGarrisonCount balances defender hold/retake and honors invader F6 garrison modes",
+            CommandAndHqPolicy.ComputeTargetGarrisonCount(true, 2, 1, 0, 1, true, 0.22f, -1f, -1) == 1 &&
+            CommandAndHqPolicy.ComputeTargetGarrisonCount(true, 4, 1, 0, 1, true, 0.22f, -1f, -1) == 2 &&
+            CommandAndHqPolicy.ComputeTargetGarrisonCount(true, 6, 1, 1, 2, true, 0.22f, -1f, -1) == 2 &&
+            CommandAndHqPolicy.ComputeTargetGarrisonCount(false, 4, 1, 0, 2, true, 0.22f, -1f, 0) == 0 &&
+            CommandAndHqPolicy.ComputeTargetGarrisonCount(false, 4, 1, 0, 2, true, 0.22f, -1f, 1) == 1 &&
+            CommandAndHqPolicy.ComputeTargetGarrisonCount(false, 4, 1, 0, 2, true, 0.22f, -1f, 2) == 2 &&
+            CommandAndHqPolicy.ComputeTargetGarrisonCount(false, 4, 1, 0, 2, true, 0.22f, 0.0f, -1) == 0 &&
+            CommandAndHqPolicy.ComputeTargetGarrisonCount(false, 4, 1, 0, 2, true, 0.22f, -1f, -1) == 1 &&
+            CommandAndHqPolicy.ComputeTargetGarrisonCount(false, 6, 1, 1, 2, true, 0.22f, -1f, -1) == 2);
+
+        Assert("135. CommandAndHqPolicy freshly lost objective skips distant staging and caps stage duration to 6s",
+            CommandAndHqPolicy.EvaluateCoordinatedCounterattackStaging(true, true, 90f, 110f, false, 100f, 0f, false, freshlyLostObjective: true) == CoordinatedCounterattackAction.DirectPush &&
+            CommandAndHqPolicy.EvaluateCoordinatedCounterattackStaging(true, true, 90f, 110f, false, 100f, 0f, false, freshlyLostObjective: false) == CoordinatedCounterattackAction.StageForReinforcements &&
+            LogicMath.Abs(CommandAndHqPolicy.ComputeCounterattackStageDurationSeconds(true) - 6.0f) < 1e-4f &&
+            LogicMath.Abs(CommandAndHqPolicy.ComputeCounterattackStageDurationSeconds(false) - 15.0f) < 1e-4f);
+
+        {
+            CoverAndStancePolicy.ComputeSquadTetherCoverPenalty(100f, 80f, 0.5f, out float multClose, out float addClose);
+            CoverAndStancePolicy.ComputeSquadTetherCoverPenalty(900f, 256f, 0.0f, out float multOff, out float addOff);
+            CoverAndStancePolicy.ComputeSquadTetherCoverPenalty(900f, 256f, 0.5f, out float multDisc, out float addDisc);
+            CoverAndStancePolicy.ComputeSquadTetherCoverPenalty(900f, 256f, 1.0f, out float multBal, out float addBal);
+            Assert("136. CoverAndStancePolicy ComputeSquadTetherCoverPenalty softly pulls cover search back toward squad leader",
+                multClose == 1.0f && addClose == 0.0f &&
+                multOff > multDisc && multDisc > multBal && multBal > 1.0f &&
+                addOff > addDisc && addDisc > addBal && addBal > 0.0f);
+        }
+
+        Assert("137. VehicleAndTurretPolicy EvaluateTankUnstickDirection falls back to reverse nudge and repath when nose-blocked",
+            VehicleAndTurretPolicy.EvaluateTankUnstickDirection(false, false, 1.3f, true) == TankUnstickAction.None &&
+            VehicleAndTurretPolicy.EvaluateTankUnstickDirection(false, false, 2.0f, true) == TankUnstickAction.ForwardAssist &&
+            VehicleAndTurretPolicy.EvaluateTankUnstickDirection(true, false, 2.5f, true) == TankUnstickAction.None &&
+            VehicleAndTurretPolicy.EvaluateTankUnstickDirection(true, false, 3.2f, true) == TankUnstickAction.ReverseNudgeAndRepath &&
+            VehicleAndTurretPolicy.EvaluateTankUnstickDirection(true, true, 4.0f, true) == TankUnstickAction.None);
+
         Console.WriteLine($"VerifyLogicCore: {_passed} passed, {_failed} failed");
         return _failed == 0 ? 0 : 1;
     }

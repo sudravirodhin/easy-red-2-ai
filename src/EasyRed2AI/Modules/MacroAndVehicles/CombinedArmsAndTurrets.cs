@@ -116,6 +116,13 @@ namespace EasyRed2HumanAI
             _nextCombinedArmsIntelRefreshTime = 0f;
             _nextMacroDirectorTime = 0f;
             _macroDirectorStarvedSince = 0f;
+            _lastFastObjCheckTime = 0f;
+            _lastFastPhasePtr = IntPtr.Zero;
+            _lastFastObjStateHash = 0;
+            _lastSecuredTaskPtrs.Clear();
+            _objectiveLostToInvaderAt.Clear();
+            _reusableOnFlagNoRadioSquads.Clear();
+            _reusableEmptySquadList.Clear();
             _garrisonAssignedObjectiveBySquad.Clear();
             _assignedEmplacementUntil.Clear();
             _assignedEmplacementVehicle.Clear();
@@ -162,6 +169,7 @@ namespace EasyRed2HumanAI
             _reusableActiveFactions.Clear();
             _reusableAllEnemyLeaderPositions.Clear();
             _reusableAssignedGarrisonSquads.Clear();
+            _reusableCutoffGarrisonEntries.Clear();
             if (_sortThreatEnemyPositions != null)
             {
                 _sortThreatEnemyPositions.Clear();
@@ -2681,6 +2689,58 @@ namespace EasyRed2HumanAI
         [CompatDomain(CompatYieldFlags.MacroObjectiveDirector)]
         public static class Squad_TaskCanStillAttract_Patch
         {
+            private static bool ShouldHoldNewCaptureSquadBriefly(Squad sq, string faction, IntPtr taskPtr, MissionObjective capturedObj)
+            {
+                if (VisionConfig.InvaderFlagGarrisonMode != null && VisionConfig.InvaderFlagGarrisonMode.Value == 0)
+                    return false;
+
+                if (AiCore.HasAnyHumanPlayerInSquad(sq) || AiCore.IsTrueVehicleCrewSquad(sq))
+                    return false;
+
+                Soldier leader = sq.Leader;
+                if (leader == null ||
+                    leader.Pointer == IntPtr.Zero ||
+                    !leader.IsAlive ||
+                    leader.transform == null ||
+                    AiCore.IsSoldierInVehicleOrTransition(leader))
+                {
+                    return false;
+                }
+
+                foreach (var kv in _garrisonAssignedObjectiveBySquad)
+                {
+                    if (kv.Value == taskPtr)
+                        return false;
+                }
+
+                Vector3 leaderPos = leader.transform.position;
+                float holdR = Mathf.Max(32.0f, capturedObj.objectiveRadius + 14.0f);
+                if (!capturedObj.IsInsideObjectiveArea(leaderPos, 1.35f) &&
+                    (leaderPos - capturedObj.GetTaskPosition()).sqrMagnitude > holdR * holdR)
+                {
+                    return false;
+                }
+
+                int facGroundSquads = 0;
+                int wsCount = AiCore.WorldSquadCount;
+                var wsArr = AiCore.WorldSquads;
+                for (int s = 0; s < wsCount; s++)
+                {
+                    ref AiCore.SquadSnapshot ws = ref wsArr[s];
+                    if (ws.LeaderIsAlive &&
+                        ws.UnitCount > 0 &&
+                        !ws.IsVehicleCrew &&
+                        !string.IsNullOrEmpty(ws.Faction) &&
+                        AiCore.AreSameSideFactions(faction, ws.Faction))
+                    {
+                        facGroundSquads++;
+                        if (facGroundSquads >= 2)
+                            return true;
+                    }
+                }
+                return false;
+            }
+
             public static void Postfix(Squad __instance, string __0, ref bool __result)
             {
                 try
@@ -2690,8 +2750,9 @@ namespace EasyRed2HumanAI
                     {
                         return;
                     }
+                    bool macroEnabled = ModCompat.IsEnabled(VisionConfig.EnableMacroObjectiveDirector, CompatYieldFlags.MacroObjectiveDirector);
                     bool isGarrisonAssigned =
-                        ModCompat.IsEnabled(VisionConfig.EnableMacroObjectiveDirector, CompatYieldFlags.MacroObjectiveDirector) &&
+                        macroEnabled &&
                         _garrisonAssignedObjectiveBySquad.TryGetValue(__instance.Pointer, out IntPtr garrisonObjPtr) &&
                         taskPtr == garrisonObjPtr;
 
@@ -2724,6 +2785,36 @@ namespace EasyRed2HumanAI
 
                                 if (__result && !string.IsNullOrEmpty(__0) && !sObj.CanAttractFaction(__0))
                                 {
+                                    if (macroEnabled)
+                                    {
+                                        BattleManager sBm = BattleManager.instance;
+                                        BattleData sBd = sBm != null ? sBm.battleData : null;
+                                        if (AiCore.ClassifyMissionObjectiveForFaction(sObj, __0, sBd, out bool sHeld, out _, out _) && sHeld)
+                                        {
+                                            bool hasOtherAttract = false;
+                                            for (int j = 0; j < sCount; j++)
+                                            {
+                                                if (j == i) continue;
+                                                MissionObjectiveScripted other = scriptedList[j];
+                                                if (other != null &&
+                                                    other.Pointer != IntPtr.Zero &&
+                                                    other.IsSettedUp() &&
+                                                    !other.IsSecured() &&
+                                                    other.missionTask != null &&
+                                                    other.missionTask.IsTaskEnabled() &&
+                                                    other.CanAttractFaction(__0))
+                                                {
+                                                    hasOtherAttract = true;
+                                                    break;
+                                                }
+                                            }
+                                            if (hasOtherAttract && ShouldHoldNewCaptureSquadBriefly(__instance, __0, taskPtr, sObj))
+                                            {
+                                                __result = true;
+                                                return;
+                                            }
+                                        }
+                                    }
                                     __result = false;
                                 }
                                 return;
@@ -2734,6 +2825,64 @@ namespace EasyRed2HumanAI
                     if (!__result && isGarrisonAssigned)
                     {
                         __result = true;
+                        return;
+                    }
+
+                    // Close the 0-6s capture-flip window AND keep Defender retake tasks active on Classic Operation
+                    // (MissionTaskConquerArea) while another phase objective remains open.
+                    if (!__result &&
+                        !isGarrisonAssigned &&
+                        !string.IsNullOrEmpty(__0) &&
+                        macroEnabled &&
+                        !AiCore.HasAnyHumanPlayerInSquad(__instance) &&
+                        !AiCore.IsTrueVehicleCrewSquad(__instance))
+                    {
+                        BattleManager bm = BattleManager.instance;
+                        BattlePhase phase = AiCore.TryGetCurrentBattlePhase(bm);
+                        var phaseObjs = phase != null ? phase.objectives : null;
+                        if (phaseObjs != null)
+                        {
+                            MissionObjective matchedObj = null;
+                            bool hasOtherUnheld = false;
+                            int pLen = phaseObjs.Length;
+                            for (int i = 0; i < pLen; i++)
+                            {
+                                MissionObjective o = phaseObjs[i];
+                                if (o == null || o.Pointer == IntPtr.Zero || o.gameObject == null || !o.gameObject.activeInHierarchy)
+                                    continue;
+                                MissionTask ot = o.missionTask;
+                                if (ot == null || ot.Pointer == IntPtr.Zero || !ot.IsTaskEnabled())
+                                    continue;
+
+                                if (ot.Pointer == taskPtr)
+                                    matchedObj = o;
+                                else if (!o.IsSecured())
+                                    hasOtherUnheld = true;
+                            }
+
+                            if (matchedObj != null &&
+                                hasOtherUnheld &&
+                                matchedObj.IsSecured() &&
+                                matchedObj.missionTask.TryCast<MissionTaskConquerArea>() != null)
+                            {
+                                string invFac = matchedObj.GetSecuredFaction();
+                                if (string.IsNullOrEmpty(invFac) && bm != null && bm.battleData != null)
+                                    invFac = bm.battleData.GetInvadersFaction();
+
+                                if (!string.IsNullOrEmpty(invFac))
+                                {
+                                    if (AiCore.AreSameSideFactions(__0, invFac))
+                                    {
+                                        if (ShouldHoldNewCaptureSquadBriefly(__instance, __0, taskPtr, matchedObj))
+                                            __result = true;
+                                    }
+                                    else
+                                    {
+                                        __result = true;
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
                 catch { }

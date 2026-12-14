@@ -2370,14 +2370,24 @@ namespace EasyRed2HumanAI
         [HarmonyPatch(typeof(Soldier), nameof(Soldier.Melee))]
         public static class Soldier_Melee_ReloadCancel_Patch
         {
-            public static void Prefix(Soldier __instance)
+            public static bool Prefix(Soldier __instance)
             {
                 try
                 {
+                    if (VisionConfig.EnableMod.Value &&
+                        SurrenderPolicy.ShouldBlockAiCombatAfterBattleEnd(
+                            BattleManager.isBattleEnded,
+                            __instance != null && __instance.IsAI(),
+                            __instance != null && AiCore.IsAnyHumanPlayerSoldier(__instance)))
+                    {
+                        return false;
+                    }
+
                     if (__instance != null && IsSoldierCurrentlyReloading(__instance, out _))
                         TryCancelLocalPlayerReload(__instance, undeployBipodIfMounted: true, restoreHoldPose: true);
                 }
                 catch { }
+                return true;
             }
 
             public static void Postfix(Soldier __instance)

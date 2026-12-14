@@ -2546,6 +2546,74 @@ namespace EasyRed2HumanAI
                         });
                         break;
                     }
+                    case "InvaderFlagGarrisonMode":
+                    {
+                        int garMode = VisionConfig.InvaderFlagGarrisonMode != null ? VisionConfig.InvaderFlagGarrisonMode.Value : -1;
+                        string garText = garMode == 0
+                            ? "[SET] Invader Flag Garrison: Off [Click to Cycle]"
+                            : (garMode == 1
+                                ? "[SET] Invader Flag Garrison: 1 Squad [Click to Cycle]"
+                                : (garMode == 2
+                                    ? "[SET] Invader Flag Garrison: 2 Squads [Click to Cycle]"
+                                    : "[SET] Invader Flag Garrison: Auto (Doctrine) [Click to Cycle]"));
+                        Color garTint = garMode == 0
+                            ? new Color(1.0f, 0.72f, 0.42f, 1.0f)
+                            : new Color(0.55f, 0.88f, 1.0f, 1.0f);
+                        Action cycleGarrison = () =>
+                        {
+                            if (VisionConfig.InvaderFlagGarrisonMode == null) return;
+                            int cur = VisionConfig.InvaderFlagGarrisonMode.Value;
+                            VisionConfig.InvaderFlagGarrisonMode.Value = cur < 0 ? 1 : (cur == 1 ? 2 : (cur == 2 ? 0 : -1));
+                        };
+                        if (ModCompat.TryGetFlagYieldStatus(CompatYieldFlags.MacroObjectiveDirector, out string garOwner, out bool garOverridden, out _))
+                        {
+                            if (!garOverridden)
+                            {
+                                DrawCycleButton(colX, ref y, colW, rowH, "[YIELDED: " + garOwner + "] Invader Flag Garrison", new Color(0.68f, 0.68f, 0.60f, 0.86f), () =>
+                                {
+                                    if (ModCompat.ToggleFlagSessionOverride(CompatYieldFlags.MacroObjectiveDirector, out string ovOwner, out _))
+                                        ShowToast("Override ON: 'Invader Flag Garrison' forced active alongside " + ovOwner + " (session only; Shift-click to restore Auto-Yield).");
+                                });
+                            }
+                            else
+                            {
+                                DrawCycleButton(colX, ref y, colW, rowH, "[OVERRIDE] " + garText, new Color(1.0f, 0.78f, 0.30f, 1.0f), () =>
+                                {
+                                    if (IsAnyShiftHeld())
+                                    {
+                                        if (ModCompat.ToggleFlagSessionOverride(CompatYieldFlags.MacroObjectiveDirector, out string ovOwner, out _))
+                                            ShowToast("Restored Auto-Yield to " + ovOwner + " for 'Invader Flag Garrison'.");
+                                        return;
+                                    }
+                                    cycleGarrison();
+                                });
+                            }
+                        }
+                        else
+                        {
+                            DrawCycleButton(colX, ref y, colW, rowH, garText, garTint, cycleGarrison);
+                        }
+                        break;
+                    }
+                    case "AiIndividualismScale":
+                    {
+                        float indVal = VisionConfig.AiIndividualismScale != null ? Mathf.Clamp01(VisionConfig.AiIndividualismScale.Value) : 1.0f;
+                        string indText = indVal <= 0.05f
+                            ? "[SET] AI Individualism: Off (Strict Squad 0%) [Click to Cycle]"
+                            : (indVal <= 0.75f
+                                ? "[SET] AI Individualism: Disciplined (50%) [Click to Cycle]"
+                                : "[SET] AI Individualism: Balanced (100%) [Click to Cycle]");
+                        Color indTint = indVal <= 0.05f
+                            ? new Color(0.55f, 0.96f, 0.72f, 1.0f)
+                            : (indVal <= 0.75f ? new Color(0.55f, 0.88f, 1.0f, 1.0f) : new Color(1.0f, 0.78f, 0.42f, 1.0f));
+                        DrawCycleButton(colX, ref y, colW, rowH, indText, indTint, () =>
+                        {
+                            if (VisionConfig.AiIndividualismScale == null) return;
+                            float cur = Mathf.Clamp01(VisionConfig.AiIndividualismScale.Value);
+                            VisionConfig.AiIndividualismScale.Value = cur > 0.75f ? 0.5f : (cur > 0.05f ? 0.0f : 1.0f);
+                        });
+                        break;
+                    }
                 }
             }
 

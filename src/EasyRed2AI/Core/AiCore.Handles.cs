@@ -595,6 +595,8 @@ namespace EasyRed2HumanAI
             public Vector3 UnstickForceVec;
             public float HighCenteredDuration;
             public float NextUnstickCountTime;
+            public float NextUnstickRepathTime;
+            public float ReverseUnstickUntil;
             public Soldier LastHumanOccupant;
             public float LastHumanInsideTime;
             public Vector3 WatchdogAnchorPos;
@@ -2032,6 +2034,62 @@ namespace EasyRed2HumanAI
             return pos;
         }
 
+        /// <summary>
+        /// Safely resolves a soldier's fire direction without calling native <see cref="Soldier.GetFireDir"/> when an FPS
+        /// or remote human player holds no item (where vanilla <c>GetHeldItem(0).transform.forward</c> throws NRE).
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Vector3 GetSafeSoldierFireDir(Soldier s, SoldierFastHandles h = null, bool isLocalPlayer = false)
+        {
+            if (!IsUnityAlive(s))
+                return VecForward;
+
+            SoldierAI ai = (h != null && IsUnityAlive(h.Ai)) ? h.Ai : s.aiController;
+            if (IsUnityAlive(ai))
+                return s.GetFireDir();
+
+            if (isLocalPlayer)
+            {
+                if (!PlayerController.fpsCamera)
+                {
+                    LookParameters lr = s.lookRotation;
+                    if (!ReferenceEquals(lr, null) && lr.Pointer != IntPtr.Zero)
+                        return s.GetFireDir();
+                }
+                else if (IsUnityAlive(s.GetHeldItem()))
+                {
+                    return s.GetFireDir();
+                }
+
+                Camera cam = GetCachedMainCamera(FastTime);
+                if (IsUnityAlive(cam) && IsUnityAlive(cam.transform))
+                    return FastGetForward(cam.transform);
+            }
+            else if (IsUnityAlive(s.GetHeldItem()))
+            {
+                return s.GetFireDir();
+            }
+
+            Transform tr = (h != null && IsUnityAlive(h.Tr)) ? h.Tr : s.transform;
+            return IsUnityAlive(tr) ? FastGetForward(tr) : VecForward;
+        }
+
+        /// <summary>
+        /// Safely resolves a soldier's gun muzzle position, falling back to body height when <c>handHeldItemPos</c> is null.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Vector3 GetSafeSoldierGunPosition(Soldier s, SoldierFastHandles h = null)
+        {
+            if (!IsUnityAlive(s))
+                return VecZero;
+
+            if (IsUnityAlive(s.handHeldItemPos))
+                return s.GunPosition();
+
+            Transform tr = (h != null && IsUnityAlive(h.Tr)) ? h.Tr : s.transform;
+            return IsUnityAlive(tr) ? FastGetPosition(tr) + VecUp * 1.40f : VecZero;
+        }
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static Vector3 GetCachedFireDir(SoldierFastHandles h, int frame)
         {
@@ -2041,7 +2099,7 @@ namespace EasyRed2HumanAI
             if (h.LastFireDirFrame == frame)
                 return h.CachedFireDir;
 
-            Vector3 dir = h.Ref.GetFireDir();
+            Vector3 dir = GetSafeSoldierFireDir(h.Ref, h);
             h.CachedFireDir = dir;
             h.LastFireDirFrame = frame;
             return dir;

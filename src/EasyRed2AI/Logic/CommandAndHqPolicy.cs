@@ -948,7 +948,8 @@ namespace EasyRed2HumanAI.Logic
             bool isAlreadyStaging,
             float now,
             float stageUntil,
-            bool urgentOrOvertime)
+            bool urgentOrOvertime,
+            bool freshlyLostObjective = false)
         {
             if (urgentOrOvertime)
                 return isAlreadyStaging ? CoordinatedCounterattackAction.ReleaseLaunch : CoordinatedCounterattackAction.DirectPush;
@@ -969,6 +970,9 @@ namespace EasyRed2HumanAI.Logic
             if (!objectiveKnownDefended)
                 return CoordinatedCounterattackAction.DirectPush;
 
+            if (freshlyLostObjective && reinforcementGapMeters > 95.0f)
+                return CoordinatedCounterattackAction.DirectPush;
+
             if (hasInboundReinforcementEnRoute &&
                 distToObjective >= 68.0f &&
                 distToObjective <= 135.0f &&
@@ -979,6 +983,11 @@ namespace EasyRed2HumanAI.Logic
             }
 
             return CoordinatedCounterattackAction.DirectPush;
+        }
+
+        public static float ComputeCounterattackStageDurationSeconds(bool freshlyLostObjective)
+        {
+            return freshlyLostObjective ? 6.0f : 15.0f;
         }
 
         public static bool ShouldReleaseStaleSectorCoverLocks(
@@ -2026,6 +2035,136 @@ namespace EasyRed2HumanAI.Logic
                 return true;
 
             return movedDistSqSinceReport >= relocateThresholdMeters * relocateThresholdMeters;
+        }
+
+        /// <summary>
+        /// Classifies a Classic Operation (<c>MissionTaskConquerArea</c>) objective so already-secured
+        /// points remain visible as invader-held garrison posts while uncaptured or defender-retakable points stay active.
+        /// </summary>
+        public static bool ClassifyConquerAreaObjective(
+            bool isSecured,
+            bool isInvaderFaction,
+            float rawCapPct01,
+            out bool isHeldByFaction,
+            out bool canAttractFaction,
+            out float contestOrProgress01,
+            bool allowDefenderRetakeWhenSecured = true)
+        {
+            float pct = rawCapPct01 < 0f ? 0f : (rawCapPct01 > 1f ? 1f : rawCapPct01);
+            if (isSecured)
+            {
+                if (isInvaderFaction)
+                {
+                    isHeldByFaction = true;
+                    canAttractFaction = false;
+                    contestOrProgress01 = 0f;
+                    return true;
+                }
+
+                isHeldByFaction = false;
+                canAttractFaction = allowDefenderRetakeWhenSecured;
+                contestOrProgress01 = 0f;
+                return allowDefenderRetakeWhenSecured;
+            }
+
+            if (!isInvaderFaction)
+            {
+                isHeldByFaction = true;
+                canAttractFaction = true;
+                contestOrProgress01 = pct > 0.05f ? pct : 0f;
+                return true;
+            }
+
+            isHeldByFaction = false;
+            canAttractFaction = true;
+            contestOrProgress01 = pct;
+            return true;
+        }
+
+        /// <summary>
+        /// Computes how many garrison slots a faction should allocate across held objectives when at least
+        /// one held point and one unheld/lost point coexist, balancing Defender anchor vs retake splits
+        /// and honoring the Invader F6 garrison setting.
+        /// </summary>
+        public static int ComputeTargetGarrisonCount(
+            bool isDefenderFaction,
+            int eligibleSquadCount,
+            int heldObjectivesCount,
+            int contestedHeldCount,
+            int enRouteUnheldCount,
+            bool coordEnabled,
+            float doctrineGarrisonRatio,
+            float missionOverrideInvaderGuardRatio,
+            int invaderF6GarrisonMode)
+        {
+            if (heldObjectivesCount <= 0 || eligibleSquadCount < 2)
+                return 0;
+
+            if (isDefenderFaction)
+            {
+                int baseHold = LogicMath.MaxInt(1, LogicMath.RoundToInt(eligibleSquadCount * 0.45f));
+                if (contestedHeldCount > 0 && eligibleSquadCount >= 3)
+                    baseHold = LogicMath.MaxInt(baseHold, LogicMath.MinInt(eligibleSquadCount - 1, contestedHeldCount + 1));
+                int maxDefenderHold = LogicMath.MinInt(eligibleSquadCount - 1, LogicMath.MaxInt(heldObjectivesCount * 2, contestedHeldCount + heldObjectivesCount));
+                return LogicMath.ClampInt(baseHold, 1, LogicMath.MaxInt(1, maxDefenderHold));
+            }
+
+            if (invaderF6GarrisonMode == 0)
+                return 0;
+            if (invaderF6GarrisonMode == 1)
+                return LogicMath.ClampInt(heldObjectivesCount, 1, eligibleSquadCount - 1);
+            if (invaderF6GarrisonMode == 2)
+                return LogicMath.ClampInt(heldObjectivesCount * 2, 1, eligibleSquadCount - 1);
+
+            if (missionOverrideInvaderGuardRatio == 0f)
+                return 0;
+
+            int desired = LogicMath.MaxInt(LogicMath.RoundToInt(eligibleSquadCount * doctrineGarrisonRatio), contestedHeldCount);
+            if (coordEnabled && contestedHeldCount > 0 && enRouteUnheldCount >= 1 && eligibleSquadCount >= 4)
+                desired = LogicMath.MaxInt(desired, LogicMath.MinInt(2, contestedHeldCount + 1));
+            if (missionOverrideInvaderGuardRatio != 0f && eligibleSquadCount >= 3 && desired < 1)
+                desired = 1;
+
+            int maxSlots = (contestedHeldCount > 0 && eligibleSquadCount >= 5)
+                ? LogicMath.MinInt(heldObjectivesCount * 2, eligibleSquadCount - 1)
+                : LogicMath.MinInt(heldObjectivesCount, eligibleSquadCount - 1);
+            return LogicMath.ClampInt(desired, 1, LogicMath.MaxInt(1, maxSlots));
+        }
+
+        /// <summary>
+        /// Normalizes <c>MissionTaskConquerArea</c> completion percentage into a threat/contest progress value
+        /// so invader garrisons treat <c>1.0f</c> (fully held) as <c>0.0f</c> threat instead of a full back-cap.
+        /// </summary>
+        public static float ComputeConquerAreaSquadTaskProgress(
+            bool isInvaderFaction,
+            bool isGarrisonAssigned,
+            float rawCapPct01)
+        {
+            float pct = rawCapPct01 < 0f ? 0f : (rawCapPct01 > 1f ? 1f : rawCapPct01);
+            if (isInvaderFaction && (isGarrisonAssigned || pct >= 0.999f))
+                return 1.0f - pct;
+
+            return pct;
+        }
+
+        /// <summary>
+        /// Determines whether a candidate squad is eligible to hold a garrison slot during the strict or fallback pass.
+        /// </summary>
+        public static bool CanCandidateBeSelectedForGarrison(
+            bool alreadyOnThisGarrison,
+            bool isPhysicallyAtHeldObjective,
+            bool isCommittedToUnheld,
+            bool isLockedInCloseFirefight,
+            bool allowFallbackPass,
+            bool isCloseToUnheldObjective)
+        {
+            if (alreadyOnThisGarrison || isPhysicallyAtHeldObjective)
+                return true;
+
+            if (!allowFallbackPass)
+                return !isCommittedToUnheld && !isLockedInCloseFirefight;
+
+            return !isCloseToUnheldObjective && !isLockedInCloseFirefight;
         }
     }
 }

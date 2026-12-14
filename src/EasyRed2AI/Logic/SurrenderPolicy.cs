@@ -247,9 +247,11 @@ namespace EasyRed2HumanAI.Logic
             bool isKesselEncircledDefender,
             float nearestEnemyDistMeters,
             float deterministicRoll01,
-            bool alreadyUsedLastStand)
+            bool alreadyUsedLastStand,
+            bool isBattleEnded = false)
         {
-            if (alreadyUsedLastStand ||
+            if (isBattleEnded ||
+                alreadyUsedLastStand ||
                 !hasMeleeOrWeapon ||
                 nearestEnemyDistMeters < 0.0f ||
                 nearestEnemyDistMeters > MaxLastStandEnemyRangeMeters)
@@ -278,6 +280,40 @@ namespace EasyRed2HumanAI.Logic
             }
 
             return SectorOverrunSurrenderDecision.LastStandHoldAndFight;
+        }
+
+        /// <summary>
+        /// Allows losing-side ground vehicle and static emplacement crews to surrender at match end
+        /// while keeping mid-battle vehicle/transition protection and airborne plane exclusion intact.
+        /// </summary>
+        public static bool ShouldAllowMatchEndVehicleCrewSurrender(
+            bool isMatchEndSurrender,
+            bool isDead,
+            bool isAirVehicle,
+            bool isInVehicleOrTransition)
+        {
+            if (isDead)
+                return false;
+
+            if (!isInVehicleOrTransition)
+                return true;
+
+            if (!isMatchEndSurrender)
+                return false;
+
+            return !isAirVehicle;
+        }
+
+        /// <summary>
+        /// Returns true when an AI unit should cease all firing, throwing, bombing, and melee actions
+        /// because the battle has already ended.
+        /// </summary>
+        public static bool ShouldBlockAiCombatAfterBattleEnd(
+            bool isBattleEnded,
+            bool isAi,
+            bool isAnyHumanPlayer)
+        {
+            return isBattleEnded && isAi && !isAnyHumanPlayer;
         }
 
         /// <summary>

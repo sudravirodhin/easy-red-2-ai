@@ -568,10 +568,14 @@ namespace EasyRed2HumanAI
                 try
                 {
                     VeteranAndTacticsPatches.SetMatchEndWinSurrenderActive(true);
+                    VeteranAndTacticsPatches.SetMatchEndWinnerFaction(__0);
                     // Pre-surrender surviving losing-side AI soldiers BEFORE native BattleManager.OnWin sends its
                     // SyncWin RPC so final prisoner counts are captured in our pre-OnWin Lua_Globals.set flush and
                     // arrive on remote clients in the exact same Photon outgoing batch as SyncWin!
-                    if (IsOnlineMasterForStatSync() && !string.IsNullOrEmpty(__0))
+                    bool onlineMaster = IsOnlineMasterForStatSync();
+                    bool canSweepLosingAi = !string.IsNullOrEmpty(__0) &&
+                                            (!Photon.Pun.PhotonNetwork.InRoom || onlineMaster);
+                    if (canSweepLosingAi)
                     {
                         var aliveList = Creature.aliveCreatures;
                         if (aliveList != null)
@@ -586,13 +590,46 @@ namespace EasyRed2HumanAI
                                 if (s == null ||
                                     s.Pointer == IntPtr.Zero ||
                                     AiCore.IsAnyHumanPlayerSoldier(s) ||
-                                    s.HasSurrended() ||
                                     AiCore.AreSameSideFactions(s.faction, __0))
                                 {
                                     continue;
                                 }
 
-                                try { s.SurrenderSynched(); } catch { }
+                                if (AiCore.TryGetSoldierHandles(s.Pointer, out AiCore.SoldierFastHandles sh) && sh != null)
+                                {
+                                    sh.SectorOverrunLastStandUntil = 0f;
+                                    sh.SectorOverrunLastStandCharge = false;
+                                }
+
+                                try { s.SetGunTriggerPressed(false); } catch { }
+                                SoldierAI ai = s.aiController;
+                                if (ai != null && ai.Pointer != IntPtr.Zero)
+                                {
+                                    ai.visibleTarget = null;
+                                    ai.allowFireAtEnemy = false;
+                                    ai.shotFiresEnd = 0f;
+                                    ai.knifeCharge = false;
+                                }
+
+                                if (s.IsOnVehicle())
+                                {
+                                    Vehicle v = s.GetCurrentVehicle();
+                                    if (v != null && v.Pointer != IntPtr.Zero)
+                                    {
+                                        try
+                                        {
+                                            v.DisableAllTurrets();
+                                            if (!v.IsAirVehicle())
+                                                v.HoldBrake();
+                                        }
+                                        catch { }
+                                    }
+                                }
+
+                                if (onlineMaster && !s.HasSurrended() && !s.IsInjured)
+                                {
+                                    try { s.SurrenderSynched(); } catch { }
+                                }
                             }
                         }
                     }

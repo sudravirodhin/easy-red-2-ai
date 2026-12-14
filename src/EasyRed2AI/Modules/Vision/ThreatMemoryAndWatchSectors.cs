@@ -2419,7 +2419,7 @@ namespace EasyRed2HumanAI
                             float escDist = AiCore.Sqrt(escDistSq);
                             Vector3 steerDir = __instance.dir;
                             steerDir.y = 0f;
-                            if (!AiCore.HasPathFast(__instance) || AiCore.VecSqrMag(in steerDir) < 0.01f)
+                            if (!AiCore.HasPathFast(__instance) || AiCore.HasPathRequestFast(__instance) || AiCore.VecSqrMag(in steerDir) < 0.01f)
                             {
                                 steerDir = AiCore.VecScale(in toEsc, 1f / escDist);
                                 __instance.dir = steerDir;
@@ -2443,8 +2443,11 @@ namespace EasyRed2HumanAI
 
                         if (__instance.IsMoving())
                             __instance.Stop(false);
-                        if (soldier.m_pose != SoldierPose.Crouch && soldier.m_pose != SoldierPose.Prone)
-                            SetBotPose(__instance, soldier, SoldierPose.Crouch, true);
+                        SoldierPose bracePose = (VisionConfig.EnableBridgeCrossingDiscipline.Value && AiCore.IsOnBridgeOrNarrowCrossing(myPos))
+                            ? SoldierPose.Crouch
+                            : SoldierPose.Prone;
+                        if (soldier.m_pose != bracePose)
+                            SetBotPose(__instance, soldier, bracePose, true);
                         __state.PieHandled = true;
                         h.Vision.LastMovementRoutineCatchUpMode = 0;
                         soldier.StopMove(soldier.m_pose, __0);

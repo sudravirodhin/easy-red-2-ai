@@ -348,6 +348,21 @@ namespace EasyRed2HumanAI
                 return false;
             }
 
+            if (task.TryCast<MissionTaskConquerArea>() != null)
+            {
+                string invFac = obj.GetSecuredFaction();
+                if (string.IsNullOrEmpty(invFac) && bd != null)
+                    invFac = bd.GetInvadersFaction();
+                bool isInvader = !string.IsNullOrEmpty(invFac) && AreSameSideFactions(faction, invFac);
+                return CommandAndHqPolicy.ClassifyConquerAreaObjective(
+                    obj.IsSecured(),
+                    isInvader,
+                    capPct,
+                    out isHeldByFaction,
+                    out canAttractFaction,
+                    out contestOrProgress01);
+            }
+
             if (obj.IsSecured())
                 return false;
 
@@ -433,6 +448,18 @@ namespace EasyRed2HumanAI
             }
 
             bool isInvader = bd != null && bd.IsInvaderFaction(faction);
+            if (curTask.TryCast<MissionTaskConquerArea>() != null)
+            {
+                if (!isInvader && !isGarrisonAssigned && rawPct >= 0.999f)
+                {
+                    isDefending = false;
+                    progressOrContest01 = 1.0f;
+                    return;
+                }
+                isDefending = isGarrisonAssigned || !isInvader;
+                progressOrContest01 = CommandAndHqPolicy.ComputeConquerAreaSquadTaskProgress(isInvader, isGarrisonAssigned, rawPct);
+                return;
+            }
             isDefending = isGarrisonAssigned || !isInvader;
             progressOrContest01 = rawPct;
         }
@@ -2660,14 +2687,14 @@ namespace EasyRed2HumanAI
                 }
                 else
                 {
-                    aimOrigin = p.GunPosition();
-                    aimDir3D = p.GetFireDir();
+                    aimOrigin = GetSafeSoldierGunPosition(p, h);
+                    aimDir3D = GetSafeSoldierFireDir(p, h, isLocalPlayer);
                 }
             }
             else
             {
-                aimOrigin = p.GunPosition();
-                aimDir3D = p.GetFireDir();
+                aimOrigin = GetSafeSoldierGunPosition(p, h);
+                aimDir3D = GetSafeSoldierFireDir(p, h, isLocalPlayer);
             }
 
             if (aimDir3D.sqrMagnitude < 0.001f)
@@ -3775,6 +3802,17 @@ namespace EasyRed2HumanAI
                         continue;
                     }
 
+                    bool intentionalHold = vh.ObjectiveStandoffActive ||
+                                           now < vh.ObjectiveStandoffHoldUntil ||
+                                           (aiVeh.hasEnemy && vh.LastEngagedTargetSeenTime > 0f && (now - vh.LastEngagedTargetSeenTime) <= 6.0f) ||
+                                           VehicleMotionArbiter.GetActivePriority(in vh.MotionLease, now) != VehicleMotionPriority.VanillaDrive;
+                    if (intentionalHold)
+                    {
+                        vh.WatchdogAnchorPos = pos;
+                        vh.WatchdogStationarySince = now;
+                        continue;
+                    }
+
                     if (vh.WatchdogStationarySince <= 0f ||
                         now < vh.WatchdogStationarySince ||
                         (pos - vh.WatchdogAnchorPos).sqrMagnitude > 1.5f * 1.5f)
@@ -3951,7 +3989,10 @@ namespace EasyRed2HumanAI
                             (ws.Pos - h.WatchdogAnchorPos).sqrMagnitude > 0.35f * 0.35f ||
                             IsOnCoverFast(h) ||
                             UsingBipodFast(u) ||
-                            IsSoldierInVehicleOrTransition(u))
+                            IsSoldierInVehicleOrTransition(u) ||
+                            u.isBleeding ||
+                            u.isInHandsAnimation ||
+                            u.isInBodyAnimation)
                         {
                             h.WatchdogAnchorPos = ws.Pos;
                             h.WatchdogStationarySince = now;

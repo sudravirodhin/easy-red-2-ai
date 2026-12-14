@@ -97,6 +97,7 @@ namespace EasyRed2HumanAI
         public static ConfigEntry<bool> EnableBoundingOverwatch;
         public static ConfigEntry<bool> EnableMacroObjectiveDirector;
         public static ConfigEntry<bool> EnableCoordinatedCounterattacks;
+        public static ConfigEntry<int> InvaderFlagGarrisonMode;
         public static ConfigEntry<bool> EnableProactiveEmplacementStaffing;
         public static ConfigEntry<bool> EnableSmartApcDismount;
         public static ConfigEntry<bool> EnableFriendlyVehicleRightOfWay;
@@ -141,6 +142,7 @@ namespace EasyRed2HumanAI
         public static ConfigEntry<bool> EnableVehicleAndPilotPersonalities;
         public static ConfigEntry<bool> VeterancyCuresSkittishness;
         public static ConfigEntry<bool> ShowPersonalityInSquadRoster;
+        public static ConfigEntry<float> AiIndividualismScale;
 
         // 8. Phase 4: Ballistics, Plane Audio De-Throbber & Battlefield Immersion
         public static ConfigEntry<bool> EnablePlaneAudioSmoothing;

@@ -2405,6 +2405,12 @@ namespace EasyRed2HumanAI
                         return true;
                     }
 
+                    if (BattleManager.isBattleEnded)
+                    {
+                        __result = false;
+                        return false;
+                    }
+
                     AiCore.VehicleFastHandles vh = AiCore.GetOrCreateVehicleHandles(__instance);
                     if (vh == null)
                         return true;

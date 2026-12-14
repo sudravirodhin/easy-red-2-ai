@@ -3275,25 +3275,67 @@ namespace EasyRed2HumanAI
             }
             driveDir = AiCore.VecNorm(driveDir);
 
-            if (AiCore.IsDirectionBlockedByEnvironment(AiCore.VecAddScaled(tankPos, AiCore.VecUp, 1.55f), driveDir, 4.2f, vh.RootTr))
+            Vector3 probeOrigin = AiCore.VecAddScaled(tankPos, AiCore.VecUp, 1.55f);
+            bool forwardBlocked = AiCore.IsDirectionBlockedByEnvironment(probeOrigin, driveDir, 4.2f, vh.RootTr);
+            Vector3 revDir = AiCore.Vec3(-driveDir.x, 0f, -driveDir.z);
+            bool reverseBlocked = !forwardBlocked || throttleY <= 0f || vh.HighCenteredDuration < 3.0f
+                ? true
+                : AiCore.IsDirectionBlockedByEnvironment(probeOrigin, revDir, 4.5f, vh.RootTr);
+
+            TankUnstickAction unstickAction = VehicleAndTurretPolicy.EvaluateTankUnstickDirection(
+                forwardBlocked,
+                reverseBlocked,
+                vh.HighCenteredDuration,
+                throttleY > 0f);
+
+            float now = AiCore.FastTime;
+            if (unstickAction == TankUnstickAction.None)
             {
                 vh.UnstickApplyForce = false;
                 return;
             }
 
-            Vector3 forceVec = AiCore.Vec3(driveDir.x * 5.8f, driveDir.y * 5.8f + 1.35f, driveDir.z * 5.8f);
+            Vector3 forceVec;
+            if (unstickAction == TankUnstickAction.ReverseNudgeAndRepath)
+            {
+                if (now < vh.ReverseUnstickUntil)
+                {
+                    forceVec = AiCore.Vec3(revDir.x * 4.2f, revDir.y * 4.2f + 0.65f, revDir.z * 4.2f);
+                }
+                else if (now >= vh.NextUnstickRepathTime)
+                {
+                    vh.ReverseUnstickUntil = now + 0.85f;
+                    vh.NextUnstickRepathTime = now + 8.0f;
+                    forceVec = AiCore.Vec3(revDir.x * 4.2f, revDir.y * 4.2f + 0.65f, revDir.z * 4.2f);
+                    if (AiCore.IsUnityAlive(vh.AiVeh))
+                    {
+                        try { vh.AiVeh.UpdatePath(); } catch { }
+                    }
+                }
+                else
+                {
+                    vh.UnstickApplyForce = false;
+                    return;
+                }
+            }
+            else
+            {
+                forceVec = AiCore.Vec3(driveDir.x * 5.8f, driveDir.y * 5.8f + 1.35f, driveDir.z * 5.8f);
+            }
+
             vh.UnstickApplyForce = true;
             vh.UnstickForceVec = forceVec;
             rb.AddForce(forceVec, ForceMode.Acceleration);
 
-            float now = AiCore.FastTime;
             if (now >= vh.NextUnstickCountTime)
             {
                 vh.NextUnstickCountTime = now + 5.0f;
                 TankRockUnsticksCount++;
                 if (VisionConfig.DebugLogging.Value)
                 {
-                    AiCore.LogDebug("TankUnstick", $"Applied sprocket/track rock-crawl assist to '{tank.name}'.");
+                    AiCore.LogDebug("TankUnstick", unstickAction == TankUnstickAction.ReverseNudgeAndRepath
+                        ? $"Applied reverse unstick & repath assist to '{tank.name}'."
+                        : $"Applied sprocket/track rock-crawl assist to '{tank.name}'.");
                 }
             }
         }

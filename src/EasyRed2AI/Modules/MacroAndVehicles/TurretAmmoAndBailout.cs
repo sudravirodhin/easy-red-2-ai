@@ -2153,13 +2153,20 @@ namespace EasyRed2HumanAI
 
                     if (rootVeh == null)
                         rootVeh = AiCore.GetCachedTurretVehicle(__instance);
+                    Soldier gunner = telOn ? __state.Gunner : (rootVeh != null ? __instance.GetSittedUnit(rootVeh) : null);
+
+                    if (BattleManager.isBattleEnded &&
+                        (gunner == null || !AiCore.IsAnyHumanPlayerSoldier(gunner)))
+                    {
+                        __instance.triggerPressed = false;
+                        return false;
+                    }
+
                     if (rootVeh != null && rootVeh.IsAirVehicle())
                     {
                         __state.Allowed = telOn;
                         return true;
                     }
-
-                    Soldier gunner = telOn ? __state.Gunner : (rootVeh != null ? __instance.GetSittedUnit(rootVeh) : null);
 
                     // Final safety gate right before a shell/mortar leaves the barrel (catches delayed FireOnReloadDone coroutines!)
                     if (VisionConfig.FriendlyFireConeDegrees.Value > 0.1f &&
