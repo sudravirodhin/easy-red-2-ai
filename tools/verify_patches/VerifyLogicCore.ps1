@@ -1294,6 +1294,13 @@ internal static class VerifyLogicCoreProgram
                 VehicleAndTurretPolicy.ShouldTransportDismountForObjectiveApproach(true, true, false, true, true, 160.0f, 30.0f, true, inDefiladeFromObjective: true, distanceScale: 1.3f));
         }
 
+        Assert("152. CommandAndHqPolicy.ShouldUseAllLostRallyFocus disables all-lost rally for Classic Operation invaders while preserving defender & Dynamic Conquest rallies",
+            !CommandAndHqPolicy.ShouldUseAllLostRallyFocus(0, 2, 3, true, isDefenderFaction: false, hasAnyScriptedObjective: false, allUnheldScriptedNeutral: true) &&
+            !CommandAndHqPolicy.ShouldUseAllLostRallyFocus(0, 2, 3, true, isDefenderFaction: false, hasAnyScriptedObjective: false, allUnheldScriptedNeutral: false) &&
+            CommandAndHqPolicy.ShouldUseAllLostRallyFocus(0, 2, 3, true, isDefenderFaction: true, hasAnyScriptedObjective: false, allUnheldScriptedNeutral: false) &&
+            !CommandAndHqPolicy.ShouldUseAllLostRallyFocus(0, 2, 3, true, isDefenderFaction: false, hasAnyScriptedObjective: true, allUnheldScriptedNeutral: true) &&
+            CommandAndHqPolicy.ShouldUseAllLostRallyFocus(0, 2, 3, true, isDefenderFaction: false, hasAnyScriptedObjective: true, allUnheldScriptedNeutral: false));
+
         Console.WriteLine($"VerifyLogicCore: {_passed} passed, {_failed} failed");
         return _failed == 0 ? 0 : 1;
     }

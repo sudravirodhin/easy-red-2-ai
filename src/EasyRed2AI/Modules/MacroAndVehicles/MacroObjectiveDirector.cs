@@ -2384,22 +2384,32 @@ namespace EasyRed2HumanAI
                             ? heldObjectives[0]
                             : null;
 
-                    bool allUnheldNeutral = true;
+                    bool hasAnyScriptedUnheld = false;
+                    bool allUnheldScriptedNeutral = true;
                     for (int i = 0; i < unheldObjectives.Count; i++)
                     {
                         MissionObjective uo = unheldObjectives[i];
                         MissionObjectiveScripted sObj = uo != null ? uo.TryCast<MissionObjectiveScripted>() : null;
-                        if (sObj == null || !string.IsNullOrEmpty(sObj.securedFaction) ||
-                            (uo.missionTask != null && uo.missionTask.GetTaskCompletationPercentage() >= 0.05f))
+                        if (sObj != null)
                         {
-                            allUnheldNeutral = false;
-                            break;
+                            hasAnyScriptedUnheld = true;
+                            if (!string.IsNullOrEmpty(sObj.securedFaction) ||
+                                (uo.missionTask != null && uo.missionTask.GetTaskCompletationPercentage() >= 0.05f))
+                            {
+                                allUnheldScriptedNeutral = false;
+                            }
                         }
                     }
 
                     bool allLostRally = singleNonAttractHeld == null &&
-                                        CommandAndHqPolicy.ShouldUseAllLostRallyFocus(heldObjectives.Count, unheldObjectives.Count, eligibleSquads.Count, coordEnabled) &&
-                                        (isDefenderFaction || !allUnheldNeutral);
+                                        CommandAndHqPolicy.ShouldUseAllLostRallyFocus(
+                                            heldObjectives.Count,
+                                            unheldObjectives.Count,
+                                            eligibleSquads.Count,
+                                            coordEnabled,
+                                            isDefenderFaction,
+                                            hasAnyScriptedUnheld,
+                                            allUnheldScriptedNeutral);
                     MissionObjective rallyObj = allLostRally
                         ? PickReachableRallyObjectiveForFaction(faction, bd, unheldObjectives, eligibleSquads, now)
                         : null;
@@ -2441,7 +2451,6 @@ namespace EasyRed2HumanAI
                     }
 
                     if (!(allLostRally && eligibleSquads.Count <= 4) &&
-                        force.SprawlFactor01 >= 0.25f &&
                         unheldObjectives.Count >= 2 &&
                         eligibleSquads.Count >= 3)
                     {
@@ -3996,7 +4005,6 @@ namespace EasyRed2HumanAI
 
             AiCore.EnsureWorldSnapshot();
             int sqCount = AiCore.WorldSquadCount;
-            _reusableCutoffGarrisonEntries.Clear();
             var worldSquads = AiCore.WorldSquads;
             for (int i = 0; i < sqCount; i++)
             {

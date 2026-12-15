@@ -2236,7 +2236,7 @@ namespace EasyRed2HumanAI
                     __instance.syncDestPos = new Il2CppSystem.Nullable<Vector3>(__0);
                     __instance.syncDestRot = new Il2CppSystem.Nullable<Quaternion>(__1);
                     __instance.syncBraking = __4;
-                    __instance.synchedSpeed = syncVel;
+                    __instance.last_speed_update = clampedSpeed;
                     vp.SetMoveDir(__3);
 
                     Rigidbody rb = vp.rb;

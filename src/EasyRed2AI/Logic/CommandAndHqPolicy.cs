@@ -1066,12 +1066,30 @@ namespace EasyRed2HumanAI.Logic
             int heldObjectivesCount,
             int unheldObjectivesCount,
             int eligibleAiSquadCount,
-            bool enabled)
+            bool enabled,
+            bool isDefenderFaction = true,
+            bool hasAnyScriptedObjective = true,
+            bool allUnheldScriptedNeutral = false)
         {
-            return enabled &&
-                   heldObjectivesCount == 0 &&
-                   unheldObjectivesCount >= 2 &&
-                   eligibleAiSquadCount >= 2;
+            if (!enabled ||
+                heldObjectivesCount != 0 ||
+                unheldObjectivesCount < 2 ||
+                eligibleAiSquadCount < 2)
+            {
+                return false;
+            }
+
+            if (isDefenderFaction)
+                return true;
+
+            // Classic Operation invaders (MissionTaskConquerArea) naturally start every phase with 0 held flags:
+            // spread across all open objectives instead of funneling every squad onto Point A.
+            if (!hasAnyScriptedObjective)
+                return false;
+
+            // Dynamic Conquest / Push the Frontline (MissionObjectiveScripted): only rally when
+            // enemies hold/contest the flags (not during the neutral opening rush).
+            return !allUnheldScriptedNeutral;
         }
 
         public static bool ShouldAllowMacroTaskAssignment(bool isSquadRetreating)

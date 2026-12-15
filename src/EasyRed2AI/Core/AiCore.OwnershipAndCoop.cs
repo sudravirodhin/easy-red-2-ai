@@ -474,7 +474,7 @@ namespace EasyRed2HumanAI
         /// <summary>
         /// Returns an accurate velocity vector for both locally simulated vehicles (<c>rb.velocity</c>)
         /// and remote Co-op client vehicles whose Rigidbodies are driven via network transform updates
-        /// (<see cref="SyncVehicle.last_speed_update"/> / <see cref="SyncVehiclePlane.synchedSpeed"/>).
+        /// (<see cref="SyncVehicle.last_speed_update"/> / <see cref="VehicleFastHandles.RemotePlaneSyncVel"/>).
         /// </summary>
         public static Vector3 GetEffectiveVehicleVelocity(Vehicle veh)
         {
@@ -493,17 +493,12 @@ namespace EasyRed2HumanAI
                         return vel;
                 }
 
+                if (vh != null && vh.HasRemotePlaneSync && VecSqrMag(in vh.RemotePlaneSyncVel) > 0.04f)
+                    return vh.RemotePlaneSyncVel;
+
                 SyncVehicle sv = vh != null ? GetCachedVehicleSyncher(vh) : veh.vehicleSyncher;
                 if (IsUnityAlive(sv))
                 {
-                    SyncVehiclePlane svp = sv.TryCast<SyncVehiclePlane>();
-                    if (!ReferenceEquals(svp, null) && IsUnityAlive(svp))
-                    {
-                        Vector3 synVel = svp.synchedSpeed;
-                        if (VecSqrMag(in synVel) > 0.04f)
-                            return synVel;
-                    }
-
                     float spd = sv.last_speed_update;
                     if (Abs(spd) > 0.2f && IsUnityAlive(veh.transform))
                         return VecScale(FastGetForward(veh.transform), spd);

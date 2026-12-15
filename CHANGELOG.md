@@ -5,6 +5,27 @@ For pre-compiled downloads, see **[GitHub Releases](https://github.com/sudraviro
 
 ---
 
+## `v1.2.3` — Steam `publicbeta` Compatibility & Classic Operation Objective Spread Hotfix
+
+> **TL;DR:** Quick hotfix for the latest Easy Red 2 public beta and a Classic Operation bug where attacking squads could tunnel-vision a single flag on two-objective phases instead of splitting across both points.
+> - Fixed Steam public beta compatibility after the latest aircraft network-sync update (works on both Steam Stable and publicbeta from the same universal DLL)
+> - Fixed Classic Operation attacking squads funneling onto a single objective on multi-flag phases instead of spreading across open objectives (thanks to NeptuneTheGreat for reporting)
+> - Fixed an internal garrison list reset that could undercount cut-off garrisons during force evaluation
+
+### 1. Steam `publicbeta` (`27387985`) Compatibility (`AircraftTactics.cs`, `AiCore.OwnershipAndCoop.cs`)
+* **Removed `SyncVehiclePlane.synchedSpeed` reference:** Updated `SyncVehiclePlane` remote speed syncing and `AiCore.GetEffectiveVehicleVelocity` to use base `SyncVehicle.last_speed_update` and cached `VehicleFastHandles.RemotePlaneSyncVel`, keeping the single universal DLL compatible across both Steam `public` (Stable, `Build 921`) and Steam `publicbeta` (`27387985`).
+
+### 2. Classic Operation Invader Objective Spread & Garrison Snapshot Fix (`NeptuneTheGreat` — `Logic/CommandAndHqPolicy.cs`, `MacroObjectiveDirector.cs`, `VerifyLogicCore.ps1`)
+* **Multi-flag invader spread on Classic Operations:** Updated `CommandAndHqPolicy.ShouldUseAllLostRallyFocus` (adding `isDefenderFaction`, `hasAnyScriptedObjective`, and `allUnheldScriptedNeutral` parameters, covered by new Pure Logic Core assertion #152) so Classic Operation (`MissionTaskConquerArea`) invaders starting a phase with `0` held flags no longer trigger the "all flags lost" single-objective rally, while preserving defender all-lost rallies and Dynamic Conquest / Push the Frontline rallies once enemies contest/hold scripted flags.
+* **1.0x match pure-attack rebalance & garrison list fix:** Removed the `force.SprawlFactor01 >= 0.25f` gate on pure-attack `TrySpreadOversaturatedAttackers` so normal `1.0x` Bot Scale matches rebalance attackers cleanly across multi-objective phases, and removed a stray `_reusableCutoffGarrisonEntries.Clear()` inside `GetFactionForceSnapshot`.
+
+### Verification (`v1.2.3`)
+* **Automated (`.\build.ps1 -Test`):** `60` C# files (`16` pure `Logic` files, `143` `FeatureDescriptor` bindings), **`250` HarmonyPatch signatures**, `20` Win64 `INativeDetour` hooks, `390` TypeRefs, and `2,163` MemberRefs verified across **both `stable_interop` (`Build 921`) and `beta_interop` (`publicbeta` `27387985`) (`0` mismatches)**; `10` Animator literals (`0` mismatches); `67` static `IntPtr` dicts & `32` sets (`0` leaks); **`152/152` Pure Logic Core Contract tests**; **`96/96` Emergent H.A.R.M. tests**; **`1,107` Physics/Geometry/Vision/Armor/Compat assertions (`0` failures)**; **`732` deterministic battles** (`0` loss events, `8/8` determinism); Path Auditor `CRITICAL:0 HIGH:0 MEDIUM:0 INFO:0`.
+* **Live Steam `publicbeta` (`27387985`, `1920x1080`, `1.0x` Bot Scale, `230/230` patches OK, `20/20` NativeDetours, `PatchErrs: 0`, `0` mod exceptions):**
+  * **`Clearing Villeroux's Hills` (`sp_ME_Belgian Ardennes_7p6mo6v7`, `13,816` frames):** **`279.6 FPS`** (`3.58ms` avg, `P99 135 FPS / 7.4ms`, Max `360.6ms`, `2` hitches `>28ms`, **`0.31 ms/f` Mod CPU** / `1.9%` of 60 FPS, `Net6 1.58 KB/f`, `IL2CPP 27.5 KB/f`, live Path Audit `CRITICAL:0 HIGH:0 MEDIUM:0` across `2,541` trace lines).
+
+---
+
 ## `v1.2.2` — Realistic Grenade Evasion, Tiered Transport Dismounts & F6 Standoff Preset, Engagement-Scoped Voice Callouts & Locomotion Unstick Fixes
 
 > **TL;DR:** Smarter grenade cover evasion, earlier transport dismounts behind cover with a new F6 standoff preset, quieter mid-firefight voice spam, and smoother wall vaulting and trench pathing.
