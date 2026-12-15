@@ -132,7 +132,7 @@ All plugins below are binary-verified `BepInEx 6 IL2CPP` plugins with clean Harm
 * **UngodlyGFX** (`com.stixsworldhd.easyred2.ungodlygfx`, `F8`)
 * **Sgoti68's Sound Mod (`SSM v2.0.0`)** (`#65`, uses `easyred2.customaudio`) & **SSM v2 Async Optimizer** (`local.ssm.asyncoptimizer`)
 * **Post Scriptum Sound Mod** (`#120`, uses `easyred2.customaudio` `1.3.1`, `Audio Workbench` `0.1.16`, `Custom Kill Sound Framework` `1.0.0`)
-* **ER2 Audio Workbench** (`liam.easyred2.audio.workbench`, `F6`/`F7`) & **Custom Kill Sound Framework** (`#154`)
+* **ER2 Audio Workbench** (`liam.easyred2.audio.workbench`, `F11`/`F12`) & **Custom Kill Sound Framework** (`#154`)
 * **Killstreak Announcer** (`com.stixsworldhd.easyred2.killstreakannouncer`)
 * **Stalingrad Loudspeakers** (`#190`, `1.0.0`, `ER2_stalingradloudspeakers`)
 * **Faction & Voice Changer** (`#44`, `1.0`, `er2.voiceChanger`, `F8`)

@@ -22,6 +22,8 @@ Deterministic Micro-Variance (Aggression, Caution, Reaction Jitter, Suppression 
   * `EnableFactionNetDoctrines` (Factions, sub-factions, era & terrain modifiers)
   * `EnableBattleAtmosphereDirectives` (9 historical theater directives + spawn `[HQ Dispatch]` chat line)
   * `EnableRolePersonalities` / `EnableInfantryPersonalities` / `EnableVehicleAndPilotPersonalities`
+  * `AiIndividualismScale` (`0.0 = Off / Strict Squad 0%`, `0.5 = Disciplined 50%`, `1.0 = Balanced 100%`; gates solo `FlankManeuver` onto real tactical openings and pairs with soft squad-leader tether cover scoring)
+  * `InvaderFlagGarrisonMode` (`-1 = Auto [Doctrine]`, `0 = Off`, `1 = 1 Squad`, `2 = 2 Squads` held on captured objectives)
   * `EnableVeteranSystem` (`VeteranFullMaturitySeconds = 900s`, `EnableStartingTourVeterans`, `VeterancyCuresSkittishness`)
 
 ---
@@ -171,7 +173,7 @@ Generated zero-allocation via MurmurHash3 (`BotMicroVariance.FromSoldier(IntPtr)
 * **`CautionCostMult`**: `0.85x – 1.15x` (speed to seek emergency cover, wall shelter, and suppressive pinning)
 * **`ReactionJitterSeconds`**: `0.00s – 0.38s` (desynchronizes squadmate replan ticks so squads never move in robotic lockstep)
 * **`SuppressionJitter`**: `-2.2 – +2.2` (individual nerve variance around suppression thresholds)
-* **Voice Pitch**: `0.92x – 1.08x` deterministic per-soldier pitch scaling across radio/combat callouts
+* **Voice Pitch & Timbre**: `0.92x – 1.08x` deterministic bell-curved per-soldier pitch (`VoicePitchSpread`) paired with FMOD vocal timbre warmth/crispness, suppressed grit, and enclosed armor intercom EQ across radio/combat callouts
 
 ---
 
