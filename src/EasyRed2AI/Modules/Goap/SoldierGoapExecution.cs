@@ -93,6 +93,36 @@ namespace EasyRed2HumanAI
 
             if (now < st.UnstickOverrideUntil)
             {
+                if (st.UnstickIsPathDetour)
+                {
+                    if (CoverAndStancePolicy.ShouldEndUnstickPathDetour(
+                            AiCore.VecDistSq(in st.UnstickDest, in myPos),
+                            now - st.AnchorTime,
+                            ai.IsMoving(),
+                            AiCore.HasPathRequestFast(ai)))
+                    {
+                        st.UnstickOverrideUntil = 0f;
+                        st.UnstickIsPathDetour = false;
+                        st.CliffStepOffUntil = 0f;
+                        st.AnchorPos = myPos;
+                        st.AnchorTime = now;
+                        if (stuckH != null)
+                        {
+                            stuckH.Goap.FootStuck = st;
+                            AiCore.ClearBotMoveOverride(stuckH, AiCore.BotMoveOverrideKind.UnstickSidestep);
+                        }
+                        if (ai.moveDirectlyToward_end > now)
+                            ai.moveDirectlyToward_end = 0f;
+                        AiCore.ResetBotPathLockout(ai);
+                        ai.UpdatePath();
+                        return false;
+                    }
+
+                    if (!ai.HasEnemyAndCanFireAtHim || targetDist <= 6.2f)
+                        SetBotPose(ai, soldier, suppression >= 35f ? SoldierPose.Crouch : SoldierPose.Idle, soldier.m_pose == SoldierPose.Prone);
+                    return true;
+                }
+
                 bool isCliffStepOff = now < st.CliffStepOffUntil;
                 bool allowStepDown = onVehicleHull ||
                                      isCliffStepOff ||
@@ -109,6 +139,7 @@ namespace EasyRed2HumanAI
                         isCliffStepOff ? 6.2f : (onVehicleHull ? 4.2f : (allowStepDown ? 2.90f : 0.75f))))
                 {
                     st.UnstickOverrideUntil = 0f;
+                    st.UnstickIsPathDetour = false;
                     st.CliffStepOffUntil = 0f;
                     st.AnchorPos = myPos;
                     st.AnchorTime = now;
@@ -243,7 +274,7 @@ namespace EasyRed2HumanAI
                     return false;
                 }
 
-                if (soldier.CanVault(out Vector3 vaultPos) &&
+                if (TryCanVaultForBot(ai, soldier, solTr, out Vector3 vaultPos, out bool stoodUpFromCrouch) &&
                     IsValidVaultObstacle(ai, soldier, ptr, solTr, ref vaultPos, now, out string vaultReason) &&
                     AiCore.TryConsumeBotRpcBudget(0.35f))
                 {
@@ -254,6 +285,8 @@ namespace EasyRed2HumanAI
                     }
                     if (stuckH != null)
                         stuckH.Goap.FootStuck = st;
+                    if (stoodUpFromCrouch)
+                        SetBotPose(ai, soldier, SoldierPose.Idle, forceImmediate: true);
                     soldier.Vault(vaultPos);
                     WallsVaulted++;
                     FootBotUnsticksCount++;
@@ -398,6 +431,7 @@ namespace EasyRed2HumanAI
                 st.CliffStepOffUntil = steepCliffDrop ? (now + stepDuration) : 0f;
                 st.UnstickDest = candPos;
                 st.UnstickOverrideUntil = now + stepDuration;
+                st.UnstickIsPathDetour = false;
                 st.NextUnstickTime = now + stepDuration + 0.5f;
                 if (stuckH != null)
                 {
@@ -417,6 +451,7 @@ namespace EasyRed2HumanAI
                 st.CliffStepOffUntil = 0f;
                 st.UnstickDest = levelFallbackCand;
                 st.UnstickOverrideUntil = now + 1.35f;
+                st.UnstickIsPathDetour = false;
                 if (stuckH != null)
                 {
                     stuckH.Goap.FootStuck = st;
@@ -480,6 +515,7 @@ namespace EasyRed2HumanAI
 
                     st.UnstickDest = hopPos;
                     st.UnstickOverrideUntil = now + 4.5f;
+                    st.UnstickIsPathDetour = true;
                     st.NextUnstickTime = now + 4.8f;
                     if (stuckH != null)
                     {
@@ -537,6 +573,7 @@ namespace EasyRed2HumanAI
                         st.CliffStepOffUntil = steepCliffDrop ? (now + duration) : 0f;
                         st.UnstickDest = snappedDropDest;
                         st.UnstickOverrideUntil = now + duration;
+                        st.UnstickIsPathDetour = false;
                         st.NextUnstickTime = now + duration + 0.6f;
                         if (stuckH != null)
                         {
@@ -557,6 +594,7 @@ namespace EasyRed2HumanAI
 
                     st.CliffStepOffUntil = 0f;
                     st.UnstickOverrideUntil = 0f;
+                    st.UnstickIsPathDetour = false;
                     st.NextUnstickTime = now + 2.6f;
                     if (stuckH != null)
                     {
@@ -611,6 +649,7 @@ namespace EasyRed2HumanAI
                 st.CliffStepOffUntil = 0f;
                 st.UnstickDest = levelFallbackCand;
                 st.UnstickOverrideUntil = now + 1.35f;
+                st.UnstickIsPathDetour = false;
                 if (stuckH != null)
                 {
                     stuckH.Goap.FootStuck = st;

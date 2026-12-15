@@ -100,6 +100,7 @@ namespace EasyRed2HumanAI
         public static ConfigEntry<int> InvaderFlagGarrisonMode;
         public static ConfigEntry<bool> EnableProactiveEmplacementStaffing;
         public static ConfigEntry<bool> EnableSmartApcDismount;
+        public static ConfigEntry<float> TransportDismountDistanceScale;
         public static ConfigEntry<bool> EnableFriendlyVehicleRightOfWay;
         public static ConfigEntry<bool> EnableFullVehicleTakeover;
         public static ConfigEntry<bool> PreventSmallArmsFireAtTanks;

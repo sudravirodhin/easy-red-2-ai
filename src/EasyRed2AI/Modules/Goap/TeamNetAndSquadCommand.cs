@@ -509,6 +509,12 @@ namespace EasyRed2HumanAI
             if (voiceH != null && now < voiceH.Goap.NextSoldierVoiceTime)
                 return;
 
+            if (ClassifyVoiceClip(clip) == Logic.VoiceCalloutClass.TacticalNonUrgent &&
+                !TryConsumeCrossSquadNonUrgentVoice(soldier, clip))
+            {
+                return;
+            }
+
             if (squad != null && squad.Pointer != IntPtr.Zero)
             {
                 IntPtr sqPtr = squad.Pointer;

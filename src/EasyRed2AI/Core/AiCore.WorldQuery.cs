@@ -4279,6 +4279,26 @@ namespace EasyRed2HumanAI
             return info.IsValid || info.IsPressureMine || info.IsSatchelOrHeavyDemo;
         }
 
+        public static float GetActiveExplosionRadiusMultiplier()
+        {
+            try
+            {
+                MatchDifficultySettings diff = MatchData.Difficulty;
+                if (diff == null)
+                    return 1.0f;
+
+                ProtectedFloat pf = diff.explosionRadiusMultiplier;
+                float decoded = BitConverter.Int32BitsToSingle(pf.hiddenValue ^ pf.cryptoKey);
+                if (!float.IsNaN(decoded) && !float.IsInfinity(decoded) && Mathf.Approximately(decoded, pf.fakeValue))
+                    return Mathf.Clamp(decoded, 0.50f, 2.50f);
+
+                if (!float.IsNaN(pf.fakeValue) && !float.IsInfinity(pf.fakeValue))
+                    return Mathf.Clamp(pf.fakeValue, 0.50f, 2.50f);
+            }
+            catch { }
+            return 1.0f;
+        }
+
         private static readonly Dictionary<string, (bool HasVehicles, float ExpireTime)> _enemyGroundVehiclesCache =
             new Dictionary<string, (bool HasVehicles, float ExpireTime)>(16, StringComparer.Ordinal);
 

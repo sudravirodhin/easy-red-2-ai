@@ -3799,6 +3799,9 @@ namespace EasyRed2HumanAI
             public float NextKickAllowedTime;
             public IntPtr AssignedKickerPtr;
             public float AssignedKickerUntil;
+            public float PeakSpeedSq;
+            public bool HasImpacted;
+            public bool IsImpactFuse;
         }
 
         private static readonly List<LiveGrenadeEntry> _activeLiveGrenades = new List<LiveGrenadeEntry>(16);
@@ -3873,8 +3876,16 @@ namespace EasyRed2HumanAI
                     if (!ModCompat.IsEnabled(VisionConfig.EnableLiveGrenadeReflexes, CompatYieldFlags.LiveGrenadeReflexes))
                         return;
 
-                    if (__instance.grenadeType == GrenadeType.smokeGrenade)
+                    bool isSmoke = __instance.grenadeType == GrenadeType.smokeGrenade;
+                    bool isPhosphorus = __instance.grenadeType == GrenadeType.phosporusGrenade;
+                    if (!Logic.GrenadeAvoidancePolicy.ShouldTrackLiveGrenade(
+                            isSmoke,
+                            isPhosphorus,
+                            __instance.explosionDamage,
+                            IsIncendiaryGrenadeObject(__instance)))
+                    {
                         return;
+                    }
 
                     FuseType fuse = __instance.fuseType;
                     if (fuse != FuseType.TimeFuse &&
@@ -3889,11 +3900,17 @@ namespace EasyRed2HumanAI
                     Vector3 throwOrigin = (__0 != null && __0.transform != null) ? __0.transform.position : pos;
                     string throwerFaction = __0 != null ? AiCore.GetCachedFaction(__0) : string.Empty;
 
+                    bool isImpactFuse = fuse == FuseType.ExplodeOnImpact;
                     float rawFuse = __instance.explodeAfter;
-                    float fuseSeconds = Mathf.Clamp(rawFuse > 0.1f ? rawFuse : 4.0f, 0.8f, 12.0f);
-                    float blastRadius = Mathf.Clamp(__instance.explosionRadius > 1.0f ? __instance.explosionRadius : 7.5f, 5.5f, 11.5f);
+                    float fuseSeconds = isImpactFuse
+                        ? 1.6f
+                        : Mathf.Clamp(rawFuse > 0.1f ? rawFuse : 4.0f, 0.8f, 12.0f);
+                    float rawBlast = __instance.explosionRadius > 0.1f ? __instance.explosionRadius : 6.5f;
+                    float blastRadius = Mathf.Clamp(rawBlast * AiCore.GetActiveExplosionRadiusMultiplier(), Logic.GrenadeAvoidancePolicy.MinTrackedBlastRadiusMeters, 16.0f);
+                    Rigidbody initRb = __instance.RB;
+                    Vector3 initVel = AiCore.IsUnityAlive(initRb) ? initRb.velocity : Vector3.zero;
+                    float initSpeedSq = AiCore.VecSqrMag(in initVel);
 
-                    bool isPhosphorus = __instance.grenadeType == GrenadeType.phosporusGrenade;
                     IntPtr ptr = __instance.Pointer;
                     for (int i = 0; i < _activeLiveGrenades.Count; i++)
                     {
@@ -3907,8 +3924,8 @@ namespace EasyRed2HumanAI
                             existing.ActivatedTime = now;
                             existing.ExpectedExplodeTime = now + fuseSeconds;
                             existing.BlastRadius = blastRadius;
-                            existing.Vel = Vector3.zero;
-                            existing.SpeedSq = 0f;
+                            existing.Vel = initVel;
+                            existing.SpeedSq = initSpeedSq;
                             existing.IsKickable = fuse == FuseType.TimeFuse;
                             existing.CanDamageLocal = __1;
                             existing.IsPhosphorus = isPhosphorus;
@@ -3916,7 +3933,11 @@ namespace EasyRed2HumanAI
                             existing.NextKickAllowedTime = 0f;
                             existing.AssignedKickerPtr = IntPtr.Zero;
                             existing.AssignedKickerUntil = 0f;
+                            existing.PeakSpeedSq = initSpeedSq;
+                            existing.HasImpacted = false;
+                            existing.IsImpactFuse = isImpactFuse;
                             _activeLiveGrenades[i] = existing;
+                            _nextLiveGrenadeRefreshTime = 0f;
                             return;
                         }
                     }
@@ -3934,19 +3955,66 @@ namespace EasyRed2HumanAI
                         ActivatedTime = now,
                         ExpectedExplodeTime = now + fuseSeconds,
                         BlastRadius = blastRadius,
-                        SpeedSq = 0f,
+                        Vel = initVel,
+                        SpeedSq = initSpeedSq,
                         IsKickable = fuse == FuseType.TimeFuse,
                         CanDamageLocal = __1,
                         IsPhosphorus = isPhosphorus,
                         WasKicked = false,
                         NextKickAllowedTime = 0f,
                         AssignedKickerPtr = IntPtr.Zero,
-                        AssignedKickerUntil = 0f
+                        AssignedKickerUntil = 0f,
+                        PeakSpeedSq = initSpeedSq,
+                        HasImpacted = false,
+                        IsImpactFuse = isImpactFuse
                     });
+                    _nextLiveGrenadeRefreshTime = 0f;
                 }
                 catch (Exception ex)
                 {
                     AiCore.ReportPatchException("Grenade.Activate", ex);
+                }
+            }
+        }
+
+        private static bool IsActiveLiveGrenadePtr(IntPtr ptr)
+        {
+            if (ptr == IntPtr.Zero)
+                return false;
+            for (int i = 0; i < _activeLiveGrenades.Count; i++)
+            {
+                if (_activeLiveGrenades[i].Ptr == ptr)
+                    return true;
+            }
+            return false;
+        }
+
+        private static void ClearExpiredGrenadeReflexes(float now)
+        {
+            AiCore.EnsureWorldSnapshot();
+            int solCount = AiCore.WorldSoldierCount;
+            var soldiers = AiCore.WorldSoldiers;
+            for (int i = 0; i < solCount; i++)
+            {
+                ref AiCore.SoldierSnapshot s = ref soldiers[i];
+                if (s.IsPlayer || ReferenceEquals(s.Ref, null))
+                    continue;
+
+                AiCore.SoldierFastHandles h = s.Handles;
+                if (h == null && !AiCore.TryGetSoldierHandles(s.Ref.Pointer, out h))
+                    continue;
+
+                if (h == null || h.MoveOverride.Kind != AiCore.BotMoveOverrideKind.GrenadeReflex || !AiCore.IsLocallyOwnedBot(h))
+                    continue;
+
+                if (_activeLiveGrenades.Count == 0 || !IsActiveLiveGrenadePtr(h.Combat.LastEvadedGrenadePtr))
+                {
+                    AiCore.ClearBotMoveOverride(h, AiCore.BotMoveOverrideKind.GrenadeReflex);
+                    SoldierOrderArbiter.Release(ref h.OrderLease, SoldierOrderPriority.GrenadeEvade);
+                    h.Combat.GrenadeBraceProne = false;
+                    h.Combat.GrenadeEscapeDirectLine = false;
+                    h.Combat.GrenadeEscapeDestShielded = false;
+                    h.Stance.PostGrenadeCoverReselectUntil = Mathf.Max(h.Stance.PostGrenadeCoverReselectUntil, now + 3.0f);
                 }
             }
         }
@@ -3961,19 +4029,24 @@ namespace EasyRed2HumanAI
                 return;
 
             _nextLiveGrenadeRefreshTime = now + 0.08f;
+            bool anyRemoved = false;
 
             for (int i = _activeLiveGrenades.Count - 1; i >= 0; i--)
             {
                 LiveGrenadeEntry g = _activeLiveGrenades[i];
-                if (!AiCore.IsUnityAlive(g.Ref) || now > g.ExpectedExplodeTime + 1.5f)
+                if (!AiCore.IsUnityAlive(g.Ref) ||
+                    now > g.ExpectedExplodeTime + 1.5f ||
+                    (g.IsImpactFuse && g.Ref.exploded))
                 {
                     _activeLiveGrenades.RemoveAt(i);
+                    anyRemoved = true;
                     continue;
                 }
                 GameObject gGo = g.Ref.gameObject;
                 if (!AiCore.IsUnityAlive(gGo) || !gGo.activeInHierarchy)
                 {
                     _activeLiveGrenades.RemoveAt(i);
+                    anyRemoved = true;
                     continue;
                 }
 
@@ -3985,6 +4058,15 @@ namespace EasyRed2HumanAI
                 Vector3 vel = AiCore.IsUnityAlive(rb) ? rb.velocity : Vector3.zero;
                 g.Vel = vel;
                 g.SpeedSq = AiCore.VecSqrMag(in vel);
+                if (g.SpeedSq > g.PeakSpeedSq)
+                    g.PeakSpeedSq = g.SpeedSq;
+
+                if (!g.HasImpacted &&
+                    ((g.PeakSpeedSq >= 9.0f && g.SpeedSq <= g.PeakSpeedSq * 0.45f) ||
+                     ((now - g.ActivatedTime) >= 0.35f && g.SpeedSq <= 12.25f)))
+                {
+                    g.HasImpacted = true;
+                }
 
                 if (g.AssignedKickerPtr != IntPtr.Zero &&
                     (now > g.AssignedKickerUntil ||
@@ -3998,6 +4080,9 @@ namespace EasyRed2HumanAI
 
                 _activeLiveGrenades[i] = g;
             }
+
+            if (anyRemoved)
+                ClearExpiredGrenadeReflexes(now);
 
             WakeThreatenedBotsForLiveGrenades(now);
         }
@@ -4028,8 +4113,8 @@ namespace EasyRed2HumanAI
                     continue;
 
                 float maxThreat = Mathf.Max(
-                    g.IsPhosphorus ? 14.0f : 9.5f,
-                    g.BlastRadius * Logic.GrenadeAvoidancePolicy.FragmentsRadiusMult + 2.0f);
+                    11.0f,
+                    g.BlastRadius * Logic.GrenadeAvoidancePolicy.FragmentsRadiusMult + 3.0f);
                 float maxThreatSq = maxThreat * maxThreat;
 
                 for (int sIdx = 0; sIdx < solCount; sIdx++)
@@ -4221,46 +4306,124 @@ namespace EasyRed2HumanAI
             return TryFindSafeGrenadeKickDirection(g.Pos, myPos, g.ThrowOrigin, myFaction, h.Tr.root, out kickDir);
         }
 
+        private static bool IsEscapeSpotShieldedFromBlast(Vector3 candPos, Vector3 grenProbePos, Transform ignoreRoot)
+        {
+            Vector3 toGrenHoriz = new Vector3(grenProbePos.x - candPos.x, 0f, grenProbePos.z - candPos.z);
+            float horizSq = toGrenHoriz.sqrMagnitude;
+            if (horizSq < 0.25f)
+                return false;
+
+            float invLen = 1f / Mathf.Sqrt(horizSq);
+            Vector3 perp = new Vector3(-toGrenHoriz.z * invLen, 0f, toGrenHoriz.x * invLen);
+            Vector3 low = candPos + Vector3.up * 0.35f;
+            Vector3 high = candPos + Vector3.up * 1.15f;
+            Vector3 midCenter = candPos + Vector3.up * 0.85f;
+            Vector3 midLeft = midCenter - perp * 0.32f;
+            Vector3 midRight = midCenter + perp * 0.32f;
+
+            return AiCore.LinecastEnvironment(low, grenProbePos, ignoreRoot, out _, ignoreVehicles: true) &&
+                   AiCore.LinecastEnvironment(high, grenProbePos, ignoreRoot, out _, ignoreVehicles: true) &&
+                   AiCore.LinecastEnvironment(midLeft, grenProbePos, ignoreRoot, out _, ignoreVehicles: true) &&
+                   AiCore.LinecastEnvironment(midRight, grenProbePos, ignoreRoot, out _, ignoreVehicles: true);
+        }
+
         private static bool TryFindGrenadeEscapePosition(
             Vector3 myPos,
             Vector3 grenPos,
             Vector3 awayDir,
             float escapeDist,
+            float baseBlastRadius,
+            float fuseRemainingSec,
+            bool isPhosphorus,
             bool isOnBridge,
             Transform ignoreRoot,
             out Vector3 bestEscPos,
-            out Vector3 bestEscDir)
+            out Vector3 bestEscDir,
+            out bool bestDirectLine,
+            out bool bestShielded)
         {
-            bestEscPos = Vector3.zero;
-            bestEscDir = awayDir;
+            Vector3 bestEscPosLocal = Vector3.zero;
+            Vector3 bestEscDirLocal = awayDir;
+            bool bestDirectLineLocal = false;
+            bool bestShieldedLocal = false;
+            bool bestReachableSafeLocal = false;
             float bestScore = -999f;
             bool found = false;
 
-            const float cos40 = 0.7660444f;
-            const float sin40 = 0.6427876f;
-            const float cos80 = 0.1736482f;
-            const float sin80 = 0.9848078f;
+            const float cos30 = 0.8660254f;
+            const float sin30 = 0.50f;
+            const float cos60 = 0.50f;
+            const float sin60 = 0.8660254f;
+            const float cos95 = -0.08715574f;
+            const float sin95 = 0.9961947f;
+            const float cos120 = -0.50f;
+            const float sin120 = 0.8660254f;
 
+            float effectiveBlastR = Mathf.Max(Logic.GrenadeAvoidancePolicy.MinTrackedBlastRadiusMeters, baseBlastRadius) * Logic.GrenadeAvoidancePolicy.FragmentsRadiusMult;
+            float reachableSprint = Logic.GrenadeAvoidancePolicy.EstimateHumanSprintReachMeters(fuseRemainingSec);
             bool hasWater = AiCore.TryGetActiveWaterLevel(out float waterY);
             Vector3 waist = myPos + Vector3.up * 0.55f;
+            Vector3 chest = myPos + Vector3.up * 0.78f;
             Vector3 grenProbePos = grenPos + Vector3.up * 0.35f;
+            Vector3 offset = new Vector3(myPos.x - grenPos.x, 0f, myPos.z - grenPos.z);
 
-            for (int a = 0; a < 5; a++)
+            void EvaluateCandidate(Vector3 candGround, Vector3 escDir, int dirIndex, bool directLine, bool isTwoLegCorner, float scoreBias)
+            {
+                if (AiCore.TryGetNearbyKnownMine(candGround, 4.0f, false, out _))
+                    return;
+
+                float candDistFromGren = Vector3.Distance(candGround, grenPos);
+                float botStepDist = Vector3.Distance(myPos, candGround);
+                bool shielded = candDistFromGren < effectiveBlastR &&
+                                IsEscapeSpotShieldedFromBlast(candGround, grenProbePos, ignoreRoot);
+                float score = Logic.GrenadeAvoidancePolicy.ScoreGrenadeEscapeCandidateV2(
+                    directLine,
+                    shielded,
+                    candDistFromGren,
+                    baseBlastRadius,
+                    effectiveBlastR,
+                    dirIndex,
+                    isTwoLegCorner,
+                    botStepDist,
+                    reachableSprint) + scoreBias;
+
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    bestEscPosLocal = candGround;
+                    bestEscDirLocal = escDir;
+                    bestDirectLineLocal = directLine;
+                    bestShieldedLocal = shielded;
+                    bestReachableSafeLocal = ((candDistFromGren >= effectiveBlastR) ||
+                                              (shielded && candDistFromGren >= Mathf.Max(2.4f, baseBlastRadius * 0.45f))) &&
+                                             botStepDist <= reachableSprint + 0.75f;
+                    found = true;
+                }
+            }
+
+            // 1. Primary 7-direction full-distance search with law-of-cosines angle compensation
+            for (int a = 0; a < 7; a++)
             {
                 Vector3 escDir = a == 0
                     ? awayDir
                     : (a == 1
-                        ? RotateHorizontalDirection(awayDir, cos40, sin40)
+                        ? RotateHorizontalDirection(awayDir, cos30, sin30)
                         : (a == 2
-                            ? RotateHorizontalDirection(awayDir, cos40, -sin40)
+                            ? RotateHorizontalDirection(awayDir, cos30, -sin30)
                             : (a == 3
-                                ? RotateHorizontalDirection(awayDir, cos80, sin80)
-                                : RotateHorizontalDirection(awayDir, cos80, -sin80))));
+                                ? RotateHorizontalDirection(awayDir, cos60, sin60)
+                                : (a == 4
+                                    ? RotateHorizontalDirection(awayDir, cos60, -sin60)
+                                    : (a == 5
+                                        ? RotateHorizontalDirection(awayDir, cos95, sin95)
+                                        : RotateHorizontalDirection(awayDir, cos95, -sin95))))));
 
                 if (AiCore.IsMovementBlockedByObstacle(waist, escDir, 1.8f))
                     continue;
 
-                Vector3 rawCand = myPos + escDir * escapeDist;
+                float stepDist = Logic.GrenadeAvoidancePolicy.ComputeDirectionalEscapeStepDistance(
+                    offset.x, offset.z, escDir.x, escDir.z, baseBlastRadius, isPhosphorus);
+                Vector3 rawCand = myPos + escDir * stepDist;
                 Vector3 snappedEsc;
                 if (isOnBridge)
                 {
@@ -4272,42 +4435,52 @@ namespace EasyRed2HumanAI
                     continue;
                 }
 
-                // YM #65: Validate FULL segment from bot to snapped escape spot against solid walls/obstacles
-                Vector3 candWaist = snappedEsc + Vector3.up * 0.55f;
-                Vector3 seg = candWaist - waist;
+                Vector3 candChest = snappedEsc + Vector3.up * 0.78f;
+                Vector3 seg = candChest - chest;
                 float segLen = seg.magnitude;
-                bool fullSegClear = segLen <= 0.35f || !AiCore.RaycastEnvironment(waist, seg / segLen, segLen - 0.20f, ignoreRoot, out _);
-                if (!fullSegClear)
-                    continue;
-
-                if (AiCore.TryGetNearbyKnownMine(snappedEsc, 4.0f, false, out _))
-                    continue;
-
-                Vector3 shieldOrigin = snappedEsc + Vector3.up * 0.75f;
-                Vector3 toGren = grenProbePos - shieldOrigin;
-                float gDist = toGren.magnitude;
-                bool shielded = gDist > 0.5f && AiCore.RaycastEnvironment(shieldOrigin, toGren / gDist, gDist, ignoreRoot, out _);
-
-                float score = CombatAndSupportPolicy.ScoreGrenadeEscapeCandidate(true, shielded, (snappedEsc - grenPos).sqrMagnitude, a, isTwoLegCorner: false);
-                if (score > bestScore)
+                if (segLen <= 0.35f)
                 {
-                    bestScore = score;
-                    bestEscPos = snappedEsc;
-                    bestEscDir = escDir;
-                    found = true;
+                    EvaluateCandidate(snappedEsc, escDir, a, directLine: true, isTwoLegCorner: false, scoreBias: 0f);
+                    continue;
+                }
+
+                if (!AiCore.RaycastEnvironment(chest, seg / segLen, segLen - 0.20f, ignoreRoot, out RaycastHit segHit))
+                {
+                    EvaluateCandidate(snappedEsc, escDir, a, directLine: true, isTwoLegCorner: false, scoreBias: 0f);
+                    continue;
+                }
+
+                if (segHit.distance >= 4.5f)
+                {
+                    Vector3 horizDelta = new Vector3(snappedEsc.x - myPos.x, 0f, snappedEsc.z - myPos.z);
+                    float hLen = horizDelta.magnitude;
+                    Vector3 horizDir = hLen > 0.1f ? horizDelta / hLen : escDir;
+                    Vector3 rawBack = myPos + horizDir * (segHit.distance - 1.0f);
+                    Vector3 snappedBack;
+                    bool snappedBackOk = isOnBridge
+                        ? AiCore.IsSafeBridgeDeckStep(myPos, rawBack, out snappedBack)
+                        : AiCore.TrySnapWalkableGroundProbe(myPos, rawBack, 4.5f, 9.5f, 0.58f, 2.2f, hasWater, waterY, out snappedBack);
+                    if (snappedBackOk)
+                    {
+                        Vector3 backSeg = (snappedBack + Vector3.up * 0.78f) - chest;
+                        float backLen = backSeg.magnitude;
+                        if (backLen <= 0.35f || !AiCore.RaycastEnvironment(chest, backSeg / backLen, backLen - 0.18f, ignoreRoot, out _))
+                        {
+                            EvaluateCandidate(snappedBack, escDir, a, directLine: true, isTwoLegCorner: false, scoreBias: 0f);
+                        }
+                    }
+                }
+
+                if (!isOnBridge)
+                {
+                    EvaluateCandidate(snappedEsc, escDir, a, directLine: false, isTwoLegCorner: false, scoreBias: 0f);
                 }
             }
 
-            // Shorter lateral sandbag/trench-hugging fallback when full straight escapes are blocked
+            // 2. Medium/short lateral sandbag/trench-hugging fallback only when no primary path resolved
             if (!isOnBridge && !found)
             {
-                const float cos60 = 0.50f;
-                const float sin60 = 0.8660254f;
-                const float cos95 = -0.08715574f;
-                const float sin95 = 0.9961947f;
-                const float cos120 = -0.50f;
-                const float sin120 = 0.8660254f;
-                float shortDist = Mathf.Clamp(escapeDist * 0.55f, 3.0f, 5.2f);
+                float fallbackDist = Mathf.Clamp(escapeDist * 0.65f, 4.5f, 7.5f);
 
                 for (int a = 0; a < 7; a++)
                 {
@@ -4328,39 +4501,25 @@ namespace EasyRed2HumanAI
                     if (AiCore.IsMovementBlockedByObstacle(waist, escDir, 1.45f))
                         continue;
 
-                    Vector3 rawCand = myPos + escDir * shortDist;
-                    if (!AiCore.TrySnapWalkableGroundProbe(myPos, rawCand, 3.0f, 6.2f, 0.55f, 2.0f, hasWater, waterY, out Vector3 snappedShort))
+                    Vector3 rawCand = myPos + escDir * fallbackDist;
+                    if (!AiCore.TrySnapWalkableGroundProbe(myPos, rawCand, 3.5f, 7.5f, 0.55f, 2.0f, hasWater, waterY, out Vector3 snappedShort))
                         continue;
 
-                    Vector3 candWaist = snappedShort + Vector3.up * 0.55f;
-                    Vector3 seg = candWaist - waist;
+                    Vector3 candChest = snappedShort + Vector3.up * 0.78f;
+                    Vector3 seg = candChest - chest;
                     float segLen = seg.magnitude;
-                    if (segLen > 0.35f && AiCore.RaycastEnvironment(waist, seg / segLen, segLen - 0.18f, ignoreRoot, out _))
+                    if (segLen > 0.35f && AiCore.RaycastEnvironment(chest, seg / segLen, segLen - 0.18f, ignoreRoot, out _))
                         continue;
 
-                    if (AiCore.TryGetNearbyKnownMine(snappedShort, 4.0f, false, out _))
-                        continue;
-
-                    Vector3 shieldOrigin = snappedShort + Vector3.up * 0.75f;
-                    Vector3 toGren = grenProbePos - shieldOrigin;
-                    float gDist = toGren.magnitude;
-                    bool shielded = gDist > 0.5f && AiCore.RaycastEnvironment(shieldOrigin, toGren / gDist, gDist, ignoreRoot, out _);
-
-                    float score = CombatAndSupportPolicy.ScoreGrenadeEscapeCandidate(true, shielded, (snappedShort - grenPos).sqrMagnitude, a, isTwoLegCorner: false) - 4.0f;
-                    if (score > bestScore)
-                    {
-                        bestScore = score;
-                        bestEscPos = snappedShort;
-                        bestEscDir = escDir;
-                        found = true;
-                    }
+                    EvaluateCandidate(snappedShort, escDir, a, directLine: true, isTwoLegCorner: false, scoreBias: -6.0f);
                 }
             }
 
-            // YM #65: Probe 2-leg L-bend corner / doorway detours when straight-line options are blocked or unshielded
-            if (!isOnBridge && bestScore < 20.0f)
+            // 3. 2-leg L-bend corner / doorway detour when straight lines remain unreachable or exposed inside blast envelope
+            if (!isOnBridge && (!found || !bestReachableSafeLocal))
             {
                 Vector3 right = new Vector3(-awayDir.z, 0f, awayDir.x);
+                float leg2Dist = Mathf.Clamp(Mathf.Min(escapeDist * 0.70f, Mathf.Max(3.5f, reachableSprint - 3.0f)), 3.5f, 8.0f);
                 for (int side = 0; side < 2; side++)
                 {
                     Vector3 latDir = side == 0 ? right : -right;
@@ -4368,45 +4527,34 @@ namespace EasyRed2HumanAI
                     if (!AiCore.TrySnapWalkableGroundProbe(myPos, leg1Raw, 4.0f, 6.0f, 0.58f, 2.0f, hasWater, waterY, out Vector3 midSnapped))
                         continue;
 
-                    Vector3 midWaist = midSnapped + Vector3.up * 0.55f;
-                    Vector3 seg1 = midWaist - waist;
+                    Vector3 midChest = midSnapped + Vector3.up * 0.78f;
+                    Vector3 seg1 = midChest - chest;
                     float len1 = seg1.magnitude;
-                    if (len1 > 0.35f && AiCore.RaycastEnvironment(waist, seg1 / len1, len1 - 0.20f, ignoreRoot, out _))
+                    if (len1 > 0.35f && AiCore.RaycastEnvironment(chest, seg1 / len1, len1 - 0.20f, ignoreRoot, out _))
                         continue;
 
                     for (int bend = 0; bend < 2; bend++)
                     {
                         Vector3 leg2Dir = bend == 0 ? awayDir : Vector3.Normalize(awayDir + latDir * 0.5f);
-                        Vector3 leg2Raw = midSnapped + leg2Dir * 4.2f;
-                        if (!AiCore.TrySnapWalkableGroundProbe(midSnapped, leg2Raw, 4.0f, 7.5f, 0.58f, 2.0f, hasWater, waterY, out Vector3 leg2Snapped))
+                        Vector3 leg2Raw = midSnapped + leg2Dir * leg2Dist;
+                        if (!AiCore.TrySnapWalkableGroundProbe(midSnapped, leg2Raw, 4.0f, 8.5f, 0.58f, 2.2f, hasWater, waterY, out Vector3 leg2Snapped))
                             continue;
 
-                        Vector3 leg2Waist = leg2Snapped + Vector3.up * 0.55f;
-                        Vector3 seg2 = leg2Waist - midWaist;
+                        Vector3 leg2Chest = leg2Snapped + Vector3.up * 0.78f;
+                        Vector3 seg2 = leg2Chest - midChest;
                         float len2 = seg2.magnitude;
-                        if (len2 > 0.35f && AiCore.RaycastEnvironment(midWaist, seg2 / len2, len2 - 0.20f, ignoreRoot, out _))
+                        if (len2 > 0.35f && AiCore.RaycastEnvironment(midChest, seg2 / len2, len2 - 0.20f, ignoreRoot, out _))
                             continue;
 
-                        if (AiCore.TryGetNearbyKnownMine(leg2Snapped, 4.0f, false, out _))
-                            continue;
-
-                        Vector3 shieldOrigin = leg2Snapped + Vector3.up * 0.75f;
-                        Vector3 toGren = grenProbePos - shieldOrigin;
-                        float gDist = toGren.magnitude;
-                        bool shielded = gDist > 0.5f && AiCore.RaycastEnvironment(shieldOrigin, toGren / gDist, gDist, ignoreRoot, out _);
-
-                        float score = CombatAndSupportPolicy.ScoreGrenadeEscapeCandidate(true, shielded, (leg2Snapped - grenPos).sqrMagnitude, side, isTwoLegCorner: true);
-                        if (score > bestScore)
-                        {
-                            bestScore = score;
-                            bestEscPos = midSnapped;
-                            bestEscDir = latDir;
-                            found = true;
-                        }
+                        EvaluateCandidate(leg2Snapped, latDir, side, directLine: false, isTwoLegCorner: true, scoreBias: 0f);
                     }
                 }
             }
 
+            bestEscPos = bestEscPosLocal;
+            bestEscDir = bestEscDirLocal;
+            bestDirectLine = bestDirectLineLocal;
+            bestShielded = bestShieldedLocal;
             return found;
         }
 
@@ -4626,8 +4774,8 @@ namespace EasyRed2HumanAI
                 float dz = entry.Pos.z - myPos.z;
                 float dSq = dx * dx + dz * dz;
                 float maxThreat = Mathf.Max(
-                    entry.IsPhosphorus ? 14.0f : 9.5f,
-                    entry.BlastRadius * Logic.GrenadeAvoidancePolicy.FragmentsRadiusMult + 1.5f);
+                    6.5f,
+                    entry.BlastRadius * Logic.GrenadeAvoidancePolicy.FragmentsRadiusMult + 2.0f);
                 if (dSq > maxThreat * maxThreat)
                     continue;
 
@@ -4647,13 +4795,15 @@ namespace EasyRed2HumanAI
                         entry.BlastRadius,
                         now - entry.ActivatedTime,
                         entry.SpeedSq,
-                        movingTowardBot))
+                        movingTowardBot,
+                        hasImpacted: entry.HasImpacted,
+                        fuseRemainingSec: fuseRem))
                 {
                     continue;
                 }
 
-                // Non-omniscient grenade perception gate for new detections: forward FOV+LOS, audible close clink (<=9.5m),
-                // or warned ally nearby (<=13m). Skip on already-evading bots so turning away to sprint causes zero amnesia.
+                // Non-omniscient grenade perception gate for new detections: forward FOV+LOS, audible close clink (<=11.5m),
+                // or warned ally nearby (<=16m). Skip on already-evading bots so turning away to sprint causes zero amnesia.
                 bool inFovWithLos = false;
                 Vector3 grenProbePos = entry.Pos + Vector3.up * 0.25f;
                 if (!alreadyEvadingThisGrenade)
@@ -4673,7 +4823,7 @@ namespace EasyRed2HumanAI
                         }
                     }
 
-                    bool landedRecently = (now - entry.ActivatedTime) >= 0.45f && entry.SpeedSq <= 6.25f;
+                    bool landedRecently = entry.HasImpacted || ((now - entry.ActivatedTime) >= 0.40f && entry.SpeedSq <= 12.25f);
                     float nearestWarnedAllyDist = -1f;
                     if (!inFovWithLos && !(landedRecently && distNow <= Logic.GrenadeAvoidancePolicy.AudibleClinkRadiusMeters))
                     {
@@ -4799,7 +4949,12 @@ namespace EasyRed2HumanAI
             if (soldier.m_Animator != null)
                 soldier.m_Animator.SetBool("Suppress", false);
             if (soldier.suppress_time_end > now)
+            {
+                float prevSuppEnd = soldier.suppress_time_end;
                 soldier.suppress_time_end = 0f;
+                if (soldier.stopBodyAnim_end > now && soldier.stopBodyAnim_end <= prevSuppEnd + 0.08f)
+                    soldier.stopBodyAnim_end = now - 0.01f;
+            }
 
             TrySayTacticalVoice(soldier, soldier.joinedSquad, VoiceManager.VoiceClip.granade, 0.55f);
             h.Stance.LocalCoverProtectedUntil = 0f;
@@ -4824,10 +4979,26 @@ namespace EasyRed2HumanAI
                 float botToDest = Vector3.Distance(myPos, h.MoveOverride.Dest);
                 float refreshedExpire = Mathf.Max(h.MoveOverride.ExpireTime, Mathf.Min(g.ExpectedExplodeTime + 0.5f, now + 3.2f));
                 bool arrivedAtLockedEsc = botToDest <= 1.25f;
+                float effBlastR = Mathf.Max(Logic.GrenadeAvoidancePolicy.MinTrackedBlastRadiusMeters, g.BlastRadius) * Logic.GrenadeAvoidancePolicy.FragmentsRadiusMult;
+                bool alreadySafeNow = dist >= effBlastR + 1.0f || (!bestHasBlastLos && dist > Mathf.Max(2.2f, g.BlastRadius * 0.40f));
 
-                if (Logic.GrenadeAvoidancePolicy.ShouldBraceProneAtEscapeDestination(
-                        dist, g.BlastRadius, bestFuseRem, bestHasBlastLos, g.IsPhosphorus, isOnBridge, arrivedAtLockedEsc))
+                if (arrivedAtLockedEsc && alreadySafeNow)
                 {
+                    h.Combat.GrenadeBraceProne = false;
+                    if (ai.IsMoving() || ai.moveDirectlyToward_end > now)
+                        ai.Stop(true);
+                    AiCore.SetBotMoveOverride(h, AiCore.BotMoveOverrideKind.GrenadeReflex, myPos, refreshedExpire);
+                    SetBotPose(ai, soldier, SoldierPose.Crouch, true);
+                    return true;
+                }
+
+                bool canContinueFleeing = canMoveNow && bestFuseRem > Logic.GrenadeAvoidancePolicy.LastChanceBraceFuseSeconds;
+                if (Logic.GrenadeAvoidancePolicy.ShouldBraceProneAtEscapeDestination(
+                        dist, g.BlastRadius, bestFuseRem, bestHasBlastLos, g.IsPhosphorus, isOnBridge, arrivedAtLockedEsc, canContinueFleeing))
+                {
+                    h.Combat.GrenadeBraceProne = true;
+                    h.Combat.GrenadeEscapeDirectLine = false;
+                    h.Combat.GrenadeEscapeDestShielded = false;
                     if (ai.IsMoving() || ai.moveDirectlyToward_end > now)
                         ai.Stop(true);
                     AiCore.SetBotMoveOverride(h, AiCore.BotMoveOverrideKind.GrenadeReflex, myPos, refreshedExpire);
@@ -4835,15 +5006,18 @@ namespace EasyRed2HumanAI
                     return true;
                 }
 
-                if (Logic.GrenadeAvoidancePolicy.ShouldRetainCommittedEscapeDestination(
+                if ((!arrivedAtLockedEsc || alreadySafeNow) &&
+                    Logic.GrenadeAvoidancePolicy.ShouldRetainCommittedEscapeDestination(
                         true,
                         true,
                         destDistFromGren,
                         g.BlastRadius,
                         g.IsPhosphorus,
                         bestFuseRem,
-                        botToDest))
+                        botToDest,
+                        h.Combat.GrenadeEscapeDestShielded))
                 {
+                    h.Combat.GrenadeBraceProne = false;
                     Vector3 lockedEsc = h.MoveOverride.Dest;
                     AiCore.SetBotMoveOverride(h, AiCore.BotMoveOverrideKind.GrenadeReflex, lockedEsc, refreshedExpire);
                     if (canMoveNow && !arrivedAtLockedEsc)
@@ -4871,7 +5045,7 @@ namespace EasyRed2HumanAI
                 BotActionTrace.RecordEvent(
                     soldier,
                     BotTraceEventKind.GrenadeEvade,
-                    bestFuseRem <= 0.75f ? "dive_prone" : "sprint_evade",
+                    bestFuseRem <= Logic.GrenadeAvoidancePolicy.LastChanceBraceFuseSeconds ? "dive_prone" : "sprint_evade",
                     dist,
                     bestFuseRem);
             }
@@ -4879,8 +5053,24 @@ namespace EasyRed2HumanAI
             Vector3 awayDir = AiCore.HorizontalDirectionOrFallback(g.Pos, myPos, myFwd);
             float escapeDist = Logic.GrenadeAvoidancePolicy.ComputeGrenadeEscapeDistance(dist, g.BlastRadius, g.IsPhosphorus);
             Vector3 escPos = Vector3.zero;
-            bool foundEsc = canMoveNow && bestFuseRem > 0.65f &&
-                            TryFindGrenadeEscapePosition(myPos, g.Pos, awayDir, escapeDist, isOnBridge, myRoot, out escPos, out _);
+            bool directLine = false;
+            bool destShielded = false;
+            bool foundEsc = canMoveNow &&
+                            bestFuseRem > Logic.GrenadeAvoidancePolicy.LastChanceBraceFuseSeconds &&
+                            TryFindGrenadeEscapePosition(
+                                myPos,
+                                g.Pos,
+                                awayDir,
+                                escapeDist,
+                                g.BlastRadius,
+                                bestFuseRem,
+                                g.IsPhosphorus,
+                                isOnBridge,
+                                myRoot,
+                                out escPos,
+                                out _,
+                                out directLine,
+                                out destShielded);
 
             Logic.GrenadeAvoidanceAction action = Logic.GrenadeAvoidancePolicy.EvaluateGrenadeAvoidanceAction(
                 dist,
@@ -4901,6 +5091,9 @@ namespace EasyRed2HumanAI
 
             if (action == Logic.GrenadeAvoidanceAction.DiveProne || !foundEsc)
             {
+                h.Combat.GrenadeBraceProne = !isOnBridge;
+                h.Combat.GrenadeEscapeDirectLine = false;
+                h.Combat.GrenadeEscapeDestShielded = false;
                 AiCore.SetBotMoveOverride(
                     h,
                     AiCore.BotMoveOverrideKind.GrenadeReflex,
@@ -4912,6 +5105,9 @@ namespace EasyRed2HumanAI
                 return true;
             }
 
+            h.Combat.GrenadeBraceProne = false;
+            h.Combat.GrenadeEscapeDirectLine = directLine;
+            h.Combat.GrenadeEscapeDestShielded = destShielded;
             SetBotPose(ai, soldier, SoldierPose.Idle, true);
             AiCore.SetBotMoveOverride(
                 h,

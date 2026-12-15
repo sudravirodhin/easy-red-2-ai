@@ -2419,7 +2419,10 @@ namespace EasyRed2HumanAI
                             float escDist = AiCore.Sqrt(escDistSq);
                             Vector3 steerDir = __instance.dir;
                             steerDir.y = 0f;
-                            if (!AiCore.HasPathFast(__instance) || AiCore.HasPathRequestFast(__instance) || AiCore.VecSqrMag(in steerDir) < 0.01f)
+                            if (h.Combat.GrenadeEscapeDirectLine ||
+                                !AiCore.HasPathFast(__instance) ||
+                                AiCore.HasPathRequestFast(__instance) ||
+                                AiCore.VecSqrMag(in steerDir) < 0.01f)
                             {
                                 steerDir = AiCore.VecScale(in toEsc, 1f / escDist);
                                 __instance.dir = steerDir;
@@ -2434,6 +2437,9 @@ namespace EasyRed2HumanAI
                                     turnDeg = AiCore.VecAngle(in fwd, in steerDir);
                             }
 
+                            if (turnDeg > 55.0f)
+                                AiCore.RotateSoldierClamped(soldier, steerDir, __0, 540f);
+
                             bool shouldSprint = Logic.GrenadeAvoidancePolicy.ShouldSprintDuringGrenadeEscape(turnDeg, escDist);
                             __state.PieHandled = true;
                             h.Vision.LastMovementRoutineCatchUpMode = shouldSprint ? (byte)1 : (byte)2;
@@ -2443,9 +2449,10 @@ namespace EasyRed2HumanAI
 
                         if (__instance.IsMoving())
                             __instance.Stop(false);
-                        SoldierPose bracePose = (VisionConfig.EnableBridgeCrossingDiscipline.Value && AiCore.IsOnBridgeOrNarrowCrossing(myPos))
-                            ? SoldierPose.Crouch
-                            : SoldierPose.Prone;
+                        SoldierPose bracePose = (h.Combat.GrenadeBraceProne &&
+                                                 !(VisionConfig.EnableBridgeCrossingDiscipline.Value && AiCore.IsOnBridgeOrNarrowCrossing(myPos)))
+                            ? SoldierPose.Prone
+                            : SoldierPose.Crouch;
                         if (soldier.m_pose != bracePose)
                             SetBotPose(__instance, soldier, bracePose, true);
                         __state.PieHandled = true;

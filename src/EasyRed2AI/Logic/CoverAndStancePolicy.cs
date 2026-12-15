@@ -1406,6 +1406,35 @@ namespace EasyRed2HumanAI.Logic
             scoreMult = 1.0f + LogicMath.Min(excess / 14.0f, 2.2f) * disciplineWeight;
             scoreAdd = excess * 1.4f * disciplineWeight;
         }
+
+        /// <summary>
+        /// Ends a long-range (18-24m) Pass 1b A* detour only once the bot reaches the detour waypoint
+        /// or stalls without an active movement/path request after the initial grace window.
+        /// </summary>
+        public static bool ShouldEndUnstickPathDetour(
+            float distSqToDest,
+            float elapsedSinceStartSec,
+            bool isMoving,
+            bool hasPathRequest)
+        {
+            if (distSqToDest <= 2.2f * 2.2f)
+                return true;
+
+            return elapsedSinceStartSec >= 1.4f && !isMoving && !hasPathRequest;
+        }
+
+        /// <summary>
+        /// Allows trench rim step-off evaluation either while actively moving or when vanilla A*
+        /// has failed to generate a path (`pathCreationFails &gt; 0`) for an unanchored foot soldier.
+        /// </summary>
+        public static bool ShouldAllowTrenchStepOffCheck(
+            bool isMoving,
+            int pathCreationFails,
+            bool isOnCover,
+            bool usingBipod)
+        {
+            return isMoving || (pathCreationFails > 0 && !isOnCover && !usingBipod);
+        }
     }
 
     public enum CloseAmbushSuppressionResponse : byte

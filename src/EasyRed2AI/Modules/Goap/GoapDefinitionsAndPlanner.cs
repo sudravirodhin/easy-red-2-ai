@@ -1089,6 +1089,7 @@ namespace EasyRed2HumanAI
             public float RoomTrapSince;
             public float CliffStepOffUntil;
             public bool SurrenderedFromTrap;
+            public bool UnstickIsPathDetour;
         }
 
         public static void ClearGoapCaches()

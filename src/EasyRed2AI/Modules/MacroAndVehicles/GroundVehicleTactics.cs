@@ -2975,6 +2975,7 @@ namespace EasyRed2HumanAI
 
             if (!AiCore.IsLocallyOwnedVehicle(veh) ||
                 !veh.IsTransportVehicle() ||
+                veh.TryCast<AutoTransportVehicle>() != null ||
                 veh.IsAirVehicle() ||
                 AiCore.IsAnyHumanPlayerDriving(veh) ||
                 AiCore.IsAnyHumanPlayerInsideVehicle(veh))
@@ -3008,11 +3009,22 @@ namespace EasyRed2HumanAI
                 return;
 
             bool hasDismountablePassengers = false;
+            bool isUnarmedTransport = true;
             string faction = null;
             for (int i = 0; i < seats.Length; i++)
             {
                 Seats s = seats[i];
-                if (ReferenceEquals(s, null) || s.Pointer == IntPtr.Zero || AiCore.IsDriverSeatIndex(veh, i) || s.hasTurret)
+                if (ReferenceEquals(s, null) || s.Pointer == IntPtr.Zero)
+                    continue;
+
+                if (s.hasTurret)
+                {
+                    if (AiCore.IsUnityAlive(s.connectedTurret) && s.connectedTurret.WeaponsCount() > 0)
+                        isUnarmedTransport = false;
+                    continue;
+                }
+
+                if (AiCore.IsDriverSeatIndex(veh, i))
                     continue;
 
                 Soldier passenger = s.unitSet;
@@ -3024,12 +3036,14 @@ namespace EasyRed2HumanAI
                     hasDismountablePassengers = true;
                     if (string.IsNullOrEmpty(faction))
                         faction = AiCore.GetCachedFaction(passenger);
-                    break;
                 }
             }
 
             if (!hasDismountablePassengers)
                 return;
+
+            float maxHullArmorMm = GetVehicleMaxHullArmorMm(veh, vh);
+            bool isSoftSkinnedUnarmed = isUnarmedTransport && maxHullArmorMm < 8.0f;
 
             bool hasAiVeh = AiCore.IsUnityAlive(aiVeh);
             bool closeEnemyTank = false;
@@ -3053,38 +3067,50 @@ namespace EasyRed2HumanAI
 
             Squad sqInsidePre = veh.GetSquadInside();
             bool hasRadioLink = !ReferenceEquals(sqInsidePre, null) && sqInsidePre.Pointer != IntPtr.Zero && HasLiveRadioOrRelayLink(sqInsidePre);
+            Vector3 fwd = vehFwd;
+            fwd.y = 0f;
+            float fwdSq = AiCore.VecSqrMag(in fwd);
+            if (fwdSq > 0.01f)
+                fwd = AiCore.VecNorm(in fwd);
+
             bool hasArmorAhead = false;
             float bestArmorAheadDist = 999f;
+            bool hasRadioEnemyClusterAhead = false;
+            float bestRadioEnemyClusterDist = 999f;
             if (!closeEnemyTank && !string.IsNullOrEmpty(faction))
             {
                 RefreshCombinedArmsIntelIfNeeded();
-                Vector3 fwd = vehFwd;
-                fwd.y = 0f;
-                float fwdSq = AiCore.VecSqrMag(in fwd);
-                if (fwdSq > 0.01f)
-                    fwd = AiCore.VecNorm(in fwd);
                 float maxArmorRange = hasRadioLink ? 125.0f : 60.0f;
-                float maxArmorSq = maxArmorRange * maxArmorRange;
+                float maxRadioInfRange = isSoftSkinnedUnarmed ? 105.0f : 65.0f;
+                float maxScanRange = Mathf.Max(maxArmorRange, hasRadioLink ? maxRadioInfRange : 0f);
+                float maxScanSq = maxScanRange * maxScanRange;
                 for (int c = 0; c < _knownEnemyClusters.Count; c++)
                 {
                     KnownEnemyCluster cl = _knownEnemyClusters[c];
-                    if (ReferenceEquals(cl.VehicleTarget, null) || cl.VehicleTarget.Pointer == IntPtr.Zero || !AiCore.AreEnemyFactions(faction, cl.Faction))
+                    if (!AiCore.AreEnemyFactions(faction, cl.Faction))
                         continue;
 
                     Vector3 toCl = AiCore.VecSub(in cl.Position, in vehPos);
                     toCl.y = 0f;
                     float dSq = AiCore.VecSqrMag(in toCl);
-                    if (dSq > maxArmorSq || dSq < 1.0f)
+                    if (dSq > maxScanSq || dSq < 1.0f)
                         continue;
 
                     float d = AiCore.Sqrt(dSq);
                     if (fwdSq > 0.01f && AiCore.VecDot(in fwd, in toCl) / d < 0.35f)
                         continue;
 
-                    if (d < bestArmorAheadDist)
+                    if (!ReferenceEquals(cl.VehicleTarget, null) && cl.VehicleTarget.Pointer != IntPtr.Zero &&
+                        d <= maxArmorRange && d < bestArmorAheadDist)
                     {
                         bestArmorAheadDist = d;
                         hasArmorAhead = true;
+                    }
+
+                    if (hasRadioLink && d <= maxRadioInfRange && d < bestRadioEnemyClusterDist)
+                    {
+                        bestRadioEnemyClusterDist = d;
+                        hasRadioEnemyClusterAhead = true;
                     }
                 }
             }
@@ -3100,36 +3126,196 @@ namespace EasyRed2HumanAI
 
             bool aiSuppressed = hasAiVeh && aiVeh.SomeoneIsSuppressed();
             bool combatHit = hasAiVeh && aiVeh.hasEnemy && vehDmgTaken > 0;
-            bool nearInfantryThreat = false;
+            bool objectiveApproachDismount = false;
+            bool objectiveInDefilade = false;
+            bool nonOmniscientContactDismount = false;
             bool shouldDismount = forcedBySuppression ||
                                   closeEnemyTank ||
                                   earlyArmorUnload ||
                                   aiSuppressed ||
                                   combatHit;
 
-            if (!shouldDismount && !string.IsNullOrEmpty(faction))
+            if (!shouldDismount && !string.IsNullOrEmpty(faction) &&
+                !ReferenceEquals(sqInsidePre, null) && sqInsidePre.Pointer != IntPtr.Zero)
             {
-                const float threatRadiusSq = 48.0f * 48.0f;
-
-                AiCore.EnsureWorldSnapshot();
-                int sqCount = AiCore.WorldSquadCount;
-                var squads = AiCore.WorldSquads;
-                for (int s = 0; s < sqCount; s++)
+                SquadTask curTask = sqInsidePre.currentTask;
+                if (!ReferenceEquals(curTask, null) && curTask.Pointer != IntPtr.Zero)
                 {
-                    ref AiCore.SquadSnapshot sqSnap = ref squads[s];
-                    if (sqSnap.UnitCount == 0 ||
-                        sqSnap.RefOnPlane ||
-                        string.IsNullOrEmpty(sqSnap.Faction) ||
-                        AiCore.AreSameSideFactions(sqSnap.Faction, faction))
-                        continue;
-
-                    if (AiCore.VecDistSq(in sqSnap.RefPos, in vehPos) <= threatRadiusSq)
+                    Vector3 objCenter = curTask.GetTaskDestination();
+                    float objRadius = Mathf.Clamp(curTask.GetTaskAreaRadius(), 14.0f, 45.0f);
+                    float distToObj = AiCore.VecDist(in vehPos, in objCenter);
+                    float dismountScale = VisionConfig.TransportDismountDistanceScale != null
+                        ? VehicleAndTurretPolicy.ClampTransportDismountDistanceScale(VisionConfig.TransportDismountDistanceScale.Value)
+                        : 1.0f;
+                    float mandatoryStandoff = VehicleAndTurretPolicy.ComputeTransportObjectiveDismountStandoff(objRadius, isSoftSkinnedUnarmed, dismountScale);
+                    float outerDefiladeBand = VehicleAndTurretPolicy.ComputeTransportDefiladeOuterBand(dismountScale);
+                    if (distToObj <= mandatoryStandoff + outerDefiladeBand)
                     {
-                        nearInfantryThreat = true;
-                        shouldDismount = true;
-                        break;
+                        BattleData bd = null;
+                        try { bd = BattleManager.GetCurrentBattleData(); } catch { }
+                        AiCore.EvaluateSquadTaskForFaction(
+                            curTask,
+                            faction,
+                            bd,
+                            _garrisonAssignedObjectiveBySquad.ContainsKey(sqInsidePre.Pointer),
+                            out bool isDefendingObj,
+                            out float objCapProg);
+
+                        bool objHostileOrHot = !isDefendingObj || objCapProg > 0.05f;
+                        if (!objHostileOrHot)
+                        {
+                            float objHotRadius = objRadius + 55.0f;
+                            if (VisionPatches.TryGetDominantEnemyGunfireDirection(objCenter, faction, objHotRadius, 6.0f, out _, out _))
+                            {
+                                objHostileOrHot = true;
+                            }
+                            else if (hasRadioLink)
+                            {
+                                float hotSq = objHotRadius * objHotRadius;
+                                for (int c = 0; c < _knownEnemyClusters.Count; c++)
+                                {
+                                    KnownEnemyCluster cl = _knownEnemyClusters[c];
+                                    if (AiCore.AreEnemyFactions(faction, cl.Faction) &&
+                                        AiCore.VecDistSq(in cl.Position, in objCenter) <= hotSq)
+                                    {
+                                        objHostileOrHot = true;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+
+                        if (objHostileOrHot && distToObj > mandatoryStandoff)
+                        {
+                            objectiveInDefilade = AiCore.LinecastEnvironment(
+                                vehPos + Vector3.up * 2.0f,
+                                objCenter + Vector3.up * 1.5f,
+                                vehTr.root,
+                                out _,
+                                ignoreVehicles: true);
+                        }
+
+                        objectiveApproachDismount = VehicleAndTurretPolicy.ShouldTransportDismountForObjectiveApproach(
+                            isLocalAiTransport: true,
+                            hasPassengers: true,
+                            inWaterOrAfloat: !shoreUsable,
+                            hasObjectiveTask: true,
+                            objectiveIsHostileOrHot: objHostileOrHot,
+                            distToObjectiveMeters: distToObj,
+                            objectiveRadiusMeters: objRadius,
+                            isSoftSkinnedUnarmed: isSoftSkinnedUnarmed,
+                            inDefiladeFromObjective: objectiveInDefilade,
+                            distanceScale: dismountScale);
+                        if (objectiveApproachDismount)
+                            shouldDismount = true;
                     }
                 }
+            }
+
+            if (!shouldDismount && !string.IsNullOrEmpty(faction))
+            {
+                bool hasDirectVisualEnemy = false;
+                float directVisualEnemyDist = 999f;
+                if (hasAiVeh && aiVeh.hasEnemy)
+                {
+                    hasDirectVisualEnemy = true;
+                    Spottable visEnemy = veh.CurrentVisibleTarget;
+                    if (!ReferenceEquals(visEnemy, null) &&
+                        visEnemy.Pointer != IntPtr.Zero &&
+                        AiCore.TryGetSpottableCenter(visEnemy, out Vector3 visEnemyPos))
+                    {
+                        directVisualEnemyDist = AiCore.VecDist(in visEnemyPos, in vehPos);
+                    }
+                    else
+                    {
+                        directVisualEnemyDist = 90.0f;
+                    }
+                }
+
+                bool hasAudibleGunfire = false;
+                float audibleGunfireDist = -1f;
+                if (VisionPatches.TryGetDominantEnemyGunfireDirection(
+                        vehPos,
+                        faction,
+                        isSoftSkinnedUnarmed ? 105.0f : 70.0f,
+                        4.5f,
+                        out Vector3 gfDir,
+                        out float gfDist))
+                {
+                    float allAroundCap = isSoftSkinnedUnarmed ? 65.0f : 45.0f;
+                    if (gfDist <= allAroundCap || fwdSq <= 0.01f || AiCore.VecDot(in fwd, in gfDir) >= -0.20f)
+                    {
+                        hasAudibleGunfire = true;
+                        audibleGunfireDist = gfDist;
+                    }
+                }
+
+                bool hasCloseLosEnemy = false;
+                float closeLosEnemyDist = 999f;
+                if (!VehicleAndTurretPolicy.ShouldTransportDismountForNonOmniscientContact(
+                        isLocalAiTransport: true,
+                        hasPassengers: true,
+                        inWaterOrAfloat: !shoreUsable,
+                        isSoftSkinnedUnarmed: isSoftSkinnedUnarmed,
+                        hasDirectVisualEnemy: hasDirectVisualEnemy,
+                        directVisualEnemyDistMeters: directVisualEnemyDist,
+                        hasAudibleEnemyGunfire: hasAudibleGunfire,
+                        audibleEnemyGunfireDistMeters: audibleGunfireDist,
+                        hasRadioEnemyClusterAhead: hasRadioEnemyClusterAhead,
+                        radioEnemyClusterDistMeters: bestRadioEnemyClusterDist,
+                        hasCloseLosEnemyInfantry: false,
+                        closeLosEnemyInfantryDistMeters: 999f))
+                {
+                    const float closeAmbushSq = 45.0f * 45.0f;
+                    AiCore.EnsureWorldSnapshot();
+                    int solCount = AiCore.WorldSoldierCount;
+                    var soldiers = AiCore.WorldSoldiers;
+                    int losChecks = 0;
+                    Vector3 vehEye = vehPos + Vector3.up * 1.85f;
+                    for (int i = 0; i < solCount && losChecks < 4; i++)
+                    {
+                        ref AiCore.SoldierSnapshot sSnap = ref soldiers[i];
+                        if (sSnap.HasSurrendered ||
+                            sSnap.IsInjured ||
+                            string.IsNullOrEmpty(sSnap.Faction) ||
+                            AiCore.AreSameSideFactions(sSnap.Faction, faction) ||
+                            Mathf.Abs(sSnap.Pos.y - vehPos.y) > 14.0f)
+                        {
+                            continue;
+                        }
+
+                        float dSq = AiCore.VecDistSq(in sSnap.Pos, in vehPos);
+                        if (dSq > closeAmbushSq)
+                            continue;
+
+                        losChecks++;
+                        if (!AiCore.LinecastEnvironment(vehEye, sSnap.Pos + Vector3.up * 1.25f, vehTr.root, out _, ignoreVehicles: true))
+                        {
+                            float d = AiCore.Sqrt(dSq);
+                            if (d < closeLosEnemyDist)
+                            {
+                                closeLosEnemyDist = d;
+                                hasCloseLosEnemy = true;
+                            }
+                        }
+                    }
+                }
+
+                nonOmniscientContactDismount = VehicleAndTurretPolicy.ShouldTransportDismountForNonOmniscientContact(
+                    isLocalAiTransport: true,
+                    hasPassengers: true,
+                    inWaterOrAfloat: !shoreUsable,
+                    isSoftSkinnedUnarmed: isSoftSkinnedUnarmed,
+                    hasDirectVisualEnemy: hasDirectVisualEnemy,
+                    directVisualEnemyDistMeters: directVisualEnemyDist,
+                    hasAudibleEnemyGunfire: hasAudibleGunfire,
+                    audibleEnemyGunfireDistMeters: audibleGunfireDist,
+                    hasRadioEnemyClusterAhead: hasRadioEnemyClusterAhead,
+                    radioEnemyClusterDistMeters: bestRadioEnemyClusterDist,
+                    hasCloseLosEnemyInfantry: hasCloseLosEnemy,
+                    closeLosEnemyInfantryDistMeters: closeLosEnemyDist);
+                if (nonOmniscientContactDismount)
+                    shouldDismount = true;
             }
 
             if (shouldDismount)
@@ -3146,25 +3332,6 @@ namespace EasyRed2HumanAI
                     aiVeh.resumeDriveTime = now + 3.0f;
                 }
 
-                bool isUnarmedTransport = true;
-                try
-                {
-                    var dismountSeats = veh.seats;
-                    if (dismountSeats != null)
-                    {
-                        for (int i = 0; i < dismountSeats.Length; i++)
-                        {
-                            Seats s = dismountSeats[i];
-                            if (!ReferenceEquals(s, null) && s.Pointer != IntPtr.Zero && s.hasTurret && AiCore.IsUnityAlive(s.connectedTurret) && s.connectedTurret.WeaponsCount() > 0)
-                            {
-                                isUnarmedTransport = false;
-                                break;
-                            }
-                        }
-                    }
-                }
-                catch { }
-
                 if (isUnarmedTransport)
                 {
                     TrySwapTransportCrewSeats(veh, seats);
@@ -3175,10 +3342,14 @@ namespace EasyRed2HumanAI
                     TrySwapTransportCrewSeats(veh, seats);
                     veh.DropInfantry(false);
                 }
-                Squad sqInside = veh.GetSquadInside();
-                if (!ReferenceEquals(sqInside, null) && sqInside.Pointer != IntPtr.Zero && !AiCore.HasAnyHumanPlayerInSquad(sqInside))
+
+                if (VehicleAndTurretPolicy.ShouldIssueSquadOrderLeaveVehicleAfterDismount(isUnarmedTransport, hullDoomed))
                 {
-                    sqInside.OrderLeaveVehicle(veh, false);
+                    Squad sqInside = veh.GetSquadInside();
+                    if (!ReferenceEquals(sqInside, null) && sqInside.Pointer != IntPtr.Zero && !AiCore.HasAnyHumanPlayerInSquad(sqInside))
+                    {
+                        sqInside.OrderLeaveVehicle(veh, false);
+                    }
                 }
 
                 SmartApcDismountsCount++;
@@ -3186,7 +3357,7 @@ namespace EasyRed2HumanAI
                 {
                     AiCore.LogDebug(
                         "ApcDismount",
-                        $"Transport '{veh.name}' dismounted infantry (dmg={vehDmgTaken}, forced={forcedBySuppression}, tank={closeEnemyTank}, early={earlyArmorUnload}, suppr={aiSuppressed}, hit={combatHit}, nearInf={nearInfantryThreat}).");
+                        $"Transport '{veh.name}' dismounted infantry (softSkin={isSoftSkinnedUnarmed}, dmg={vehDmgTaken}, forced={forcedBySuppression}, tank={closeEnemyTank}, early={earlyArmorUnload}, suppr={aiSuppressed}, hit={combatHit}, objApproach={objectiveApproachDismount}, defilade={objectiveInDefilade}, contact={nonOmniscientContactDismount}).");
                 }
             }
         }

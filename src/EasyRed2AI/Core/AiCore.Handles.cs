@@ -154,6 +154,9 @@ namespace EasyRed2HumanAI
             public bool VoiceIdentityHashComputed;
             public uint VoiceLineCounter;
             public uint VoiceTakeCounter;
+            public int LastSpotVoiceEvalClip;
+            public float LastSpotVoiceEvalTime;
+            public bool LastSpotVoiceEvalAllowed;
             public AudioLowPassFilter CachedVoiceLowPass;
             public AudioHighPassFilter CachedVoiceHighPass;
             public AudioDistortionFilter CachedVoiceDistortion;
@@ -403,6 +406,9 @@ namespace EasyRed2HumanAI
             public VeteranAndTacticsPatches.VehicleAimCache VehicleAim;
             public IntPtr LastEvadedGrenadePtr;
             public float GrenadeReflexCooldownUntil;
+            public bool GrenadeBraceProne;
+            public bool GrenadeEscapeDirectLine;
+            public bool GrenadeEscapeDestShielded;
             public Vector3 PendingSmokeAimPoint;
             public float PendingSmokeAimUntil;
             public IntPtr PendingSmokePrefabPtr;
@@ -509,7 +515,15 @@ namespace EasyRed2HumanAI
         internal static void ClearBotMoveOverride(SoldierFastHandles h, BotMoveOverrideKind kind)
         {
             if (h != null && h.MoveOverride.Kind == kind)
+            {
                 h.MoveOverride = default;
+                if (kind == BotMoveOverrideKind.GrenadeReflex)
+                {
+                    h.Combat.GrenadeBraceProne = false;
+                    h.Combat.GrenadeEscapeDirectLine = false;
+                    h.Combat.GrenadeEscapeDestShielded = false;
+                }
+            }
         }
 
         internal static string GetMoveOverrideShortLabel(BotMoveOverrideKind kind)

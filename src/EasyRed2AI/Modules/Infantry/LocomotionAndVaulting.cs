@@ -893,6 +893,79 @@ namespace EasyRed2HumanAI
             return true;
         }
 
+        private static bool TryCanVaultForBot(
+            SoldierAI ai,
+            Soldier soldier,
+            Transform solTr,
+            out Vector3 vaultPos,
+            out bool stoodUpFromCrouch)
+        {
+            vaultPos = default;
+            stoodUpFromCrouch = false;
+            if (ReferenceEquals(soldier, null) || soldier == null || soldier.Pointer == IntPtr.Zero)
+                return false;
+
+            SoldierPose curPose = soldier.m_pose;
+            if (curPose == SoldierPose.Idle)
+                return soldier.CanVault(out vaultPos);
+
+            if (curPose != SoldierPose.Crouch ||
+                !AiCore.IsUnityAlive(solTr) ||
+                soldier.IsOnCover() ||
+                AiCore.UsingBipodFast(soldier) ||
+                AiCore.IsReloadingFast(soldier) ||
+                soldier.isInHandsAnimation ||
+                soldier.isInBodyAnimation)
+            {
+                return false;
+            }
+
+            Vector3 myPos = AiCore.FastGetPosition(solTr);
+            if (AiCore.HasLowCeilingOverhead(myPos, 2.0f))
+                return false;
+
+            Vector3 rawFwd = !ReferenceEquals(ai, null) ? ai.dir : AiCore.VecZero;
+            Vector3 dir = AiCore.Vec3(rawFwd.x, 0f, rawFwd.z);
+            float dirSq = AiCore.VecSqrMag(in dir);
+            if (dirSq < 0.01f)
+            {
+                Vector3 trFwd = solTr.forward;
+                dir = AiCore.Vec3(trFwd.x, 0f, trFwd.z);
+                dirSq = AiCore.VecSqrMag(in dir);
+            }
+            if (dirSq < 0.01f)
+                return false;
+            dir = AiCore.VecScale(in dir, 1f / AiCore.Sqrt(dirSq));
+
+            Vector3 waistOrig = AiCore.Vec3(myPos.x, myPos.y + 0.65f, myPos.z);
+            Vector3 headOrig = AiCore.Vec3(myPos.x, myPos.y + 1.55f, myPos.z);
+            if (!AiCore.RaycastEnvironment(waistOrig, dir, 1.25f, solTr, out _, ignoreVehicles: true) ||
+                AiCore.RaycastEnvironment(headOrig, dir, 1.35f, solTr, out _, ignoreVehicles: true))
+            {
+                return false;
+            }
+
+            bool ok = false;
+            try
+            {
+                soldier.m_pose = SoldierPose.Idle;
+                ok = soldier.CanVault(out vaultPos);
+            }
+            finally
+            {
+                soldier.m_pose = SoldierPose.Crouch;
+            }
+
+            if (ok)
+            {
+                stoodUpFromCrouch = true;
+                return true;
+            }
+
+            vaultPos = default;
+            return false;
+        }
+
         /// <summary>
         /// Allows grounded dry foot bots on a trench rim to step directly off the side into a trench
         /// (<c>0.65m..2.65m</c> drop onto a walkable trench floor) when native <c>CPathFinding</c>
@@ -1095,8 +1168,7 @@ namespace EasyRed2HumanAI
 
                     h.Combat.NextVaultCheckTime = now + 0.50f;
 
-                    if (!AiCore.IsMovingFast(h, __instance, now) ||
-                        soldier.m_pose == SoldierPose.Prone ||
+                    if (soldier.m_pose == SoldierPose.Prone ||
                         AiCore.IsInBodyAnimationFast(soldier, now) ||
                         AiCore.IsJumpingFast(soldier, now) ||
                         AiCore.IsCarryingBodyFast(soldier) ||
@@ -1106,7 +1178,8 @@ namespace EasyRed2HumanAI
                         return;
                     }
 
-                    if (soldier.CanVault(out Vector3 vaultPos))
+                    bool isMoving = AiCore.IsMovingFast(h, __instance, now);
+                    if (isMoving && TryCanVaultForBot(__instance, soldier, h.Tr, out Vector3 vaultPos, out bool stoodUpFromCrouch))
                     {
                         if (!IsValidVaultObstacle(__instance, soldier, ptr, h.Tr, ref vaultPos, now, out string vaultOrRejectReason))
                         {
@@ -1134,6 +1207,8 @@ namespace EasyRed2HumanAI
                         h.Combat.ConsecutiveSlopeVaultRejects = 0;
                         if (AiCore.TryConsumeBotRpcBudget(0.35f))
                         {
+                            if (stoodUpFromCrouch)
+                                SetBotPose(__instance, soldier, SoldierPose.Idle, forceImmediate: true);
                             soldier.Vault(vaultPos);
                             h.Combat.NextVaultCheckTime = now + 2.20f;
                             WallsVaulted++;
@@ -1142,8 +1217,15 @@ namespace EasyRed2HumanAI
                         return;
                     }
 
-                    h.Combat.ConsecutiveSlopeVaultRejects = 0;
-                    TryStepOffIntoTrench(__instance, soldier, h, now);
+                    if (CoverAndStancePolicy.ShouldAllowTrenchStepOffCheck(
+                            isMoving,
+                            __instance.pathCreationFails,
+                            soldier.IsOnCover(),
+                            AiCore.UsingBipodFast(soldier)))
+                    {
+                        h.Combat.ConsecutiveSlopeVaultRejects = 0;
+                        TryStepOffIntoTrench(__instance, soldier, h, now);
+                    }
             }
 
             // Native SoldierAI.nodeReachedDist (0.30m) is 3D Euclidean; when terrain/rubble/trenches cause

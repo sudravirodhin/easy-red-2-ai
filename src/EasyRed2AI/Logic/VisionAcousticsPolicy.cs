@@ -10,6 +10,34 @@ namespace EasyRed2HumanAI.Logic
         Prone = 2
     }
 
+    internal enum VoiceCalloutClass : byte
+    {
+        Other = 0,
+        SpotInfantry = 1,
+        SpotArmor = 2,
+        SpotArtillery = 3,
+        CombatUrgent = 4,
+        TacticalNonUrgent = 5
+    }
+
+    internal struct VoiceEngagementCluster
+    {
+        public float X;
+        public float Z;
+        public float LastCombatTime;
+        public float InfantrySpottedTime;
+        public float ArmorSpottedTime;
+        public float ArtillerySpottedTime;
+        public float LastNonUrgentBarkX;
+        public float LastNonUrgentBarkZ;
+        public float LastNonUrgentBarkTime;
+        public bool Active;
+        public bool HasInfantrySpotted;
+        public bool HasArmorSpotted;
+        public bool HasArtillerySpotted;
+        public bool HasNonUrgentBark;
+    }
+
     internal struct RecentGunfireEntry
     {
         public IntPtr ShooterPtr;
@@ -704,6 +732,224 @@ namespace EasyRed2HumanAI.Logic
                 return baseIdx;
 
             return (baseIdx + (int)(takeSeq & 1u)) % clipCount;
+        }
+
+        private static int FindNearestActiveVoiceCluster(
+            VoiceEngagementCluster[] clusters,
+            float now,
+            float posX,
+            float posZ,
+            float radiusMeters,
+            float lullExpireSec,
+            out int allocIdx)
+        {
+            allocIdx = -1;
+            int bestIdx = -1;
+            float bestDistSq = radiusMeters * radiusMeters;
+            float oldestTime = float.MaxValue;
+            int oldestIdx = 0;
+
+            for (int i = 0; i < clusters.Length; i++)
+            {
+                ref VoiceEngagementCluster c = ref clusters[i];
+                if (c.Active && (now < c.LastCombatTime || (now - c.LastCombatTime) > lullExpireSec))
+                    c.Active = false;
+
+                if (!c.Active)
+                {
+                    if (allocIdx < 0)
+                        allocIdx = i;
+                    continue;
+                }
+
+                if (c.LastCombatTime < oldestTime)
+                {
+                    oldestTime = c.LastCombatTime;
+                    oldestIdx = i;
+                }
+
+                float dx = c.X - posX;
+                float dz = c.Z - posZ;
+                float dSq = dx * dx + dz * dz;
+                if (dSq <= bestDistSq)
+                {
+                    bestDistSq = dSq;
+                    bestIdx = i;
+                }
+            }
+
+            if (allocIdx < 0)
+                allocIdx = oldestIdx;
+            return bestIdx;
+        }
+
+        /// <summary>
+        /// Evaluates whether an AI spotting callout should play for a same-side engagement cluster
+        /// across all nearby squads (~50m, re-arming after a ~22s combat lull or on first armor/artillery escalation).
+        /// </summary>
+        internal static bool EvaluateAndRecordSpottingCallout(
+            VoiceEngagementCluster[] clusters,
+            float now,
+            float posX,
+            float posZ,
+            VoiceCalloutClass spotClass,
+            bool activeEmergentCombatNearby,
+            float clusterRadiusMeters = 50.0f,
+            float lullExpireSec = 22.0f)
+        {
+            if (clusters == null || clusters.Length == 0 || now < 0f)
+                return true;
+
+            int idx = FindNearestActiveVoiceCluster(
+                clusters,
+                now,
+                posX,
+                posZ,
+                clusterRadiusMeters,
+                lullExpireSec,
+                out int allocIdx);
+
+            if (idx < 0)
+            {
+                idx = allocIdx;
+                clusters[idx] = new VoiceEngagementCluster
+                {
+                    X = posX,
+                    Z = posZ,
+                    LastCombatTime = now,
+                    Active = true
+                };
+            }
+
+            ref VoiceEngagementCluster cl = ref clusters[idx];
+            cl.LastCombatTime = now;
+
+            if (spotClass == VoiceCalloutClass.SpotArmor)
+            {
+                if (cl.HasArmorSpotted)
+                    return false;
+                cl.HasArmorSpotted = true;
+                cl.ArmorSpottedTime = now;
+                return true;
+            }
+
+            if (spotClass == VoiceCalloutClass.SpotArtillery)
+            {
+                if (cl.HasArtillerySpotted)
+                    return false;
+                cl.HasArtillerySpotted = true;
+                cl.ArtillerySpottedTime = now;
+                return true;
+            }
+
+            if (cl.HasInfantrySpotted || activeEmergentCombatNearby)
+            {
+                cl.HasInfantrySpotted = true;
+                if (cl.InfantrySpottedTime <= 0f)
+                    cl.InfantrySpottedTime = now;
+                return false;
+            }
+
+            cl.HasInfantrySpotted = true;
+            cl.InfantrySpottedTime = now;
+            return true;
+        }
+
+        /// <summary>
+        /// Refreshes the combat activity timestamp of the enclosing engagement cluster when gunfire/damage/urgent barks occur.
+        /// </summary>
+        internal static void TouchEngagementClusterCombat(
+            VoiceEngagementCluster[] clusters,
+            float now,
+            float posX,
+            float posZ,
+            float clusterRadiusMeters = 50.0f,
+            float lullExpireSec = 22.0f)
+        {
+            if (clusters == null || clusters.Length == 0 || now < 0f)
+                return;
+
+            int idx = FindNearestActiveVoiceCluster(
+                clusters,
+                now,
+                posX,
+                posZ,
+                clusterRadiusMeters,
+                lullExpireSec,
+                out int allocIdx);
+
+            if (idx >= 0)
+            {
+                clusters[idx].LastCombatTime = now;
+                return;
+            }
+
+            clusters[allocIdx] = new VoiceEngagementCluster
+            {
+                X = posX,
+                Z = posZ,
+                LastCombatTime = now,
+                Active = true
+            };
+        }
+
+        /// <summary>
+        /// Spaces out non-urgent same-side AI tactical barks across adjacent squads within <paramref name="spacingRadiusMeters"/>
+        /// while leaving urgent combat/grenade/medic lines unaffected.
+        /// </summary>
+        internal static bool TryConsumeSpatialNonUrgentBark(
+            VoiceEngagementCluster[] clusters,
+            float now,
+            float posX,
+            float posZ,
+            float spacingRadiusMeters = 32.0f,
+            float spacingCooldownSec = 2.75f,
+            float lullExpireSec = 22.0f)
+        {
+            if (clusters == null || clusters.Length == 0 || now < 0f)
+                return true;
+
+            float spacingSq = spacingRadiusMeters * spacingRadiusMeters;
+            for (int i = 0; i < clusters.Length; i++)
+            {
+                ref VoiceEngagementCluster c = ref clusters[i];
+                if (!c.Active || now < c.LastCombatTime || (now - c.LastCombatTime) > lullExpireSec)
+                    continue;
+                if (!c.HasNonUrgentBark || now < c.LastNonUrgentBarkTime || (now - c.LastNonUrgentBarkTime) >= spacingCooldownSec)
+                    continue;
+
+                float dx = c.LastNonUrgentBarkX - posX;
+                float dz = c.LastNonUrgentBarkZ - posZ;
+                if ((dx * dx + dz * dz) <= spacingSq)
+                    return false;
+            }
+
+            int idx = FindNearestActiveVoiceCluster(
+                clusters,
+                now,
+                posX,
+                posZ,
+                50.0f,
+                lullExpireSec,
+                out int allocIdx);
+            if (idx < 0)
+            {
+                idx = allocIdx;
+                clusters[idx] = new VoiceEngagementCluster
+                {
+                    X = posX,
+                    Z = posZ,
+                    Active = true
+                };
+            }
+
+            ref VoiceEngagementCluster cl = ref clusters[idx];
+            cl.LastCombatTime = now;
+            cl.LastNonUrgentBarkX = posX;
+            cl.LastNonUrgentBarkZ = posZ;
+            cl.LastNonUrgentBarkTime = now;
+            cl.HasNonUrgentBark = true;
+            return true;
         }
     }
 }

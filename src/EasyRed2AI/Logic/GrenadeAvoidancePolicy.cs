@@ -21,9 +21,32 @@ namespace EasyRed2HumanAI.Logic
     public static class GrenadeAvoidancePolicy
     {
         public const float FragmentsRadiusMult = 2.0f;
-        public const float AudibleClinkRadiusMeters = 9.5f;
-        public const float AlliedCalloutRadiusMeters = 13.0f;
+        public const float AudibleClinkRadiusMeters = 11.5f;
+        public const float AlliedCalloutRadiusMeters = 16.0f;
         public const float CowerCancelRampSeconds = 0.35f;
+        public const float LastChanceBraceFuseSeconds = 0.50f;
+        public const float MinTrackedBlastRadiusMeters = 2.0f;
+        public const float HumanSprintSpeedMetersPerSec = 5.2f;
+
+        /// <summary>
+        /// Filters thrown/placed ordnance for AI evasion: ignores pure smoke canisters, tracks
+        /// white phosphorus and incendiary devices (which deal friendly-fire blast damage and ignite soldiers),
+        /// and ignores zero-damage non-incendiary devices while tracking live explosive ordnance.
+        /// </summary>
+        public static bool ShouldTrackLiveGrenade(
+            bool isSmokeGrenade,
+            bool isPhosphorusSmoke,
+            float explosionDamage,
+            bool isIncendiaryObject)
+        {
+            if (isSmokeGrenade)
+                return false;
+
+            if (isPhosphorusSmoke || isIncendiaryObject)
+                return true;
+
+            return explosionDamage > 0.1f;
+        }
 
         /// <summary>
         /// Computes reaction delay (0.16s..0.38s scaled by veterancy, halved within 2.5m).
@@ -39,7 +62,7 @@ namespace EasyRed2HumanAI.Logic
 
         /// <summary>
         /// Non-omniscient grenade perception gate: a soldier only detects a live grenade if they have
-        /// forward FOV + line of sight, heard a recent ground clink (&lt;= 9.5m), or heard a nearby ally warning (&lt;= 13m).
+        /// forward FOV + line of sight, heard a recent ground clink (&lt;= 11.5m), or heard a nearby ally warning (&lt;= 16m).
         /// </summary>
         public static bool EvaluateGrenadePerceivedAlert(
             bool inFovWithLos,
@@ -70,12 +93,10 @@ namespace EasyRed2HumanAI.Logic
             bool canFleeSafe,
             bool isPhosphorus = false)
         {
-            float effectiveBlastRadius = Math.Max(3.5f, baseExplosionRadiusMeters) * FragmentsRadiusMult;
-            if (isPhosphorus && effectiveBlastRadius < 12.0f)
-                effectiveBlastRadius = 12.0f;
+            float effectiveBlastRadius = Math.Max(MinTrackedBlastRadiusMeters, baseExplosionRadiusMeters) * FragmentsRadiusMult;
 
             // Outside max fragment envelope: safe.
-            if (distNowMeters > effectiveBlastRadius + (isPhosphorus ? 3.0f : 1.5f))
+            if (distNowMeters > effectiveBlastRadius + (isPhosphorus ? 2.0f : 1.5f))
                 return GrenadeAvoidanceAction.None;
 
             // Completely shielded behind solid walls/trenches across all 3 ray heights outside point-blank overpressure.
@@ -86,7 +107,7 @@ namespace EasyRed2HumanAI.Logic
                 return GrenadeAvoidanceAction.Kick;
 
             // Too little fuse left to relocate outside cover/run away: drop prone immediately.
-            if (fuseRemainingSec <= 0.65f && distNowMeters > 1.8f && !isPhosphorus)
+            if (fuseRemainingSec <= LastChanceBraceFuseSeconds && distNowMeters > 1.8f && !isPhosphorus)
                 return GrenadeAvoidanceAction.DiveProne;
 
             if (hasCoverWithinRange && !isPhosphorus)
@@ -127,19 +148,21 @@ namespace EasyRed2HumanAI.Logic
             float baseExplosionRadiusMeters,
             bool isPhosphorus,
             float fuseRemainingSec,
-            float botDistToDestMeters)
+            float botDistToDestMeters,
+            bool destShieldedFromBlast = false)
         {
             if (!hasActiveGrenadeMoveOverride || !sameGrenade)
                 return false;
 
-            float effectiveBlastRadius = Math.Max(3.5f, baseExplosionRadiusMeters) * FragmentsRadiusMult;
-            if (isPhosphorus && effectiveBlastRadius < 12.0f)
-                effectiveBlastRadius = 12.0f;
+            float effectiveBlastRadius = Math.Max(MinTrackedBlastRadiusMeters, baseExplosionRadiusMeters) * FragmentsRadiusMult;
 
-            if (destDistFromGrenadeMeters < effectiveBlastRadius * 0.72f)
+            float minSafeDist = destShieldedFromBlast
+                ? Math.Max(2.4f, baseExplosionRadiusMeters * 0.45f)
+                : effectiveBlastRadius * 0.95f;
+            if (destDistFromGrenadeMeters < minSafeDist)
                 return false;
 
-            if (!isPhosphorus && fuseRemainingSec <= 0.65f && botDistToDestMeters > 1.8f)
+            if (!isPhosphorus && fuseRemainingSec <= LastChanceBraceFuseSeconds && botDistToDestMeters > 1.8f)
                 return false;
 
             return true;
@@ -155,8 +178,9 @@ namespace EasyRed2HumanAI.Logic
         }
 
         /// <summary>
-        /// Only ignores a same-side throw while it is still fast in early air flight heading away from the bot
-        /// outside 85% of base blast radius; landed or slow friendly grenades near a bot trigger full evasion.
+        /// Ignores same-side throws while still fast and un-bounced in mid-air outside final short-fuse danger (&gt; 1.2s),
+        /// plus early fast friendly throws moving away outside 85% of base blast radius; landed, bounced,
+        /// or short-fuse friendly grenades near a bot trigger full evasion, and enemy throws stay detectable in flight.
         /// </summary>
         public static bool ShouldIgnoreFriendlyGrenade(
             bool isSameSideThrower,
@@ -165,16 +189,39 @@ namespace EasyRed2HumanAI.Logic
             float baseExplosionRadiusMeters,
             float elapsedSinceActivatedSec,
             float speedSq,
-            bool movingTowardBot)
+            bool movingTowardBot,
+            bool hasImpacted = true,
+            float fuseRemainingSec = 2.0f)
         {
             if (!isSameSideThrower || alreadyEvadingThisGrenade)
                 return false;
+
+            if (!hasImpacted && speedSq > 9.0f && fuseRemainingSec > 1.2f)
+                return true;
 
             bool inEarlyFastFlight = elapsedSinceActivatedSec < 0.45f && speedSq > 9.0f;
             if (!inEarlyFastFlight || movingTowardBot)
                 return false;
 
-            return distNowMeters > Math.Max(3.5f, baseExplosionRadiusMeters) * 0.85f;
+            return distNowMeters > Math.Max(MinTrackedBlastRadiusMeters, baseExplosionRadiusMeters) * 0.85f;
+        }
+
+        /// <summary>
+        /// Computes the safe standoff distance from a live grenade's center to clear its lethal fragment envelope.
+        /// </summary>
+        public static float ComputeTargetSafeDistance(float baseExplosionRadiusMeters, bool isPhosphorus)
+        {
+            float baseR = Math.Max(MinTrackedBlastRadiusMeters, baseExplosionRadiusMeters);
+            return baseR * FragmentsRadiusMult + (isPhosphorus ? 2.0f : 2.5f);
+        }
+
+        /// <summary>
+        /// Estimates how far a bot can realistically sprint at 1.0x human speed before detonation after reaction overhead.
+        /// </summary>
+        public static float EstimateHumanSprintReachMeters(float fuseRemainingSec)
+        {
+            float usableSec = fuseRemainingSec - 0.35f;
+            return usableSec > 0f ? usableSec * HumanSprintSpeedMetersPerSec : 0f;
         }
 
         /// <summary>
@@ -185,21 +232,71 @@ namespace EasyRed2HumanAI.Logic
             float baseExplosionRadiusMeters,
             bool isPhosphorus)
         {
-            float baseR = Math.Max(3.5f, baseExplosionRadiusMeters);
-            float targetSafeDist = isPhosphorus
-                ? Math.Max(baseR * 1.85f + 2.5f, 15.0f)
-                : Math.Max(baseR * 1.65f + 2.0f, 13.0f);
+            float targetSafeDist = ComputeTargetSafeDistance(baseExplosionRadiusMeters, isPhosphorus);
             float needed = targetSafeDist - distNowMeters;
-            if (needed < 5.5f)
-                return 5.5f;
-            if (needed > 13.5f)
-                return 13.5f;
+            if (needed < 4.5f)
+                return 4.5f;
+            if (needed > 18.0f)
+                return 18.0f;
             return needed;
         }
 
         /// <summary>
-        /// Returns true when an evading bot should drop flat prone and brace until detonation, either after
-        /// reaching its escape spot or once the remaining fuse enters the final detonation window.
+        /// Solves via law of cosines how far along unit horizontal <paramref name="escDirX"/>/<paramref name="escDirZ"/>
+        /// a bot at (<paramref name="offsetX"/>, <paramref name="offsetZ"/>) relative to the grenade must run to reach safe standoff.
+        /// </summary>
+        public static float ComputeDirectionalEscapeStepDistance(
+            float offsetX,
+            float offsetZ,
+            float escDirX,
+            float escDirZ,
+            float baseExplosionRadiusMeters,
+            bool isPhosphorus)
+        {
+            float dSq = offsetX * offsetX + offsetZ * offsetZ;
+            float dot = offsetX * escDirX + offsetZ * escDirZ;
+            float targetR = ComputeTargetSafeDistance(baseExplosionRadiusMeters, isPhosphorus);
+            float disc = targetR * targetR - dSq + dot * dot;
+            float s = disc > 0f ? (-dot + (float)Math.Sqrt(disc)) : 4.5f;
+            if (s < 4.5f)
+                return 4.5f;
+            if (s > 18.0f)
+                return 18.0f;
+            return s;
+        }
+
+        /// <summary>
+        /// Ranks candidate grenade escape positions at honest 1.0x sprint reach, favoring reachable verified
+        /// multi-ray blast-shielded cover over unreachable open-field sprints, then full blast clearance.
+        /// </summary>
+        public static float ScoreGrenadeEscapeCandidateV2(
+            bool directLineClear,
+            bool shieldedFromBlast,
+            float candDistFromGrenMeters,
+            float baseExplosionRadiusMeters,
+            float effectiveBlastRadiusMeters,
+            int dirIndex,
+            bool isTwoLegCorner,
+            float botStepDistMeters = 0f,
+            float reachableSprintMeters = 99.0f)
+        {
+            bool reachableInTime = botStepDistMeters <= reachableSprintMeters + 0.75f;
+            bool outsideBlast = candDistFromGrenMeters >= effectiveBlastRadiusMeters;
+            bool validShield = shieldedFromBlast && candDistFromGrenMeters >= Math.Max(2.4f, baseExplosionRadiusMeters * 0.45f);
+            float clampedDist = candDistFromGrenMeters > effectiveBlastRadiusMeters + 6.0f
+                ? effectiveBlastRadiusMeters + 6.0f
+                : candDistFromGrenMeters;
+            return (validShield ? (reachableInTime ? 78.0f : 28.0f) : 0f) +
+                   (outsideBlast ? (reachableInTime ? 68.0f : 22.0f) : 0f) +
+                   (directLineClear ? 14.0f : 0f) +
+                   clampedDist * 1.4f -
+                   dirIndex * 1.2f -
+                   (isTwoLegCorner ? 3.5f : 0f);
+        }
+
+        /// <summary>
+        /// Returns true when an evading bot should drop flat prone and brace until detonation, either once
+        /// the remaining fuse enters the final detonation window or after arriving when unable to flee further.
         /// </summary>
         public static bool ShouldBraceProneAtEscapeDestination(
             float distNowMeters,
@@ -208,19 +305,20 @@ namespace EasyRed2HumanAI.Logic
             bool hasBlastLos,
             bool isPhosphorus,
             bool isOnBridge,
-            bool arrivedAtEscapeDest)
+            bool arrivedAtEscapeDest,
+            bool canContinueFleeing = false)
         {
             if (isPhosphorus || isOnBridge)
                 return false;
 
-            float effectiveBlastRadius = Math.Max(3.5f, baseExplosionRadiusMeters) * FragmentsRadiusMult;
+            float effectiveBlastRadius = Math.Max(MinTrackedBlastRadiusMeters, baseExplosionRadiusMeters) * FragmentsRadiusMult;
             if (distNowMeters > effectiveBlastRadius + 1.5f)
                 return false;
 
             if (!hasBlastLos && distNowMeters > Math.Max(2.2f, baseExplosionRadiusMeters * 0.40f))
                 return false;
 
-            return arrivedAtEscapeDest || fuseRemainingSec <= 0.70f;
+            return fuseRemainingSec <= LastChanceBraceFuseSeconds || (arrivedAtEscapeDest && !canContinueFleeing);
         }
     }
 }

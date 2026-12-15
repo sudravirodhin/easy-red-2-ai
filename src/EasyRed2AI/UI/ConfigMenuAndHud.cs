@@ -2431,6 +2431,57 @@ namespace EasyRed2HumanAI
                         });
                         break;
                     }
+                    case "TransportDismountDistanceScale":
+                    {
+                        float dScale = VisionConfig.TransportDismountDistanceScale != null
+                            ? VehicleAndTurretPolicy.ClampTransportDismountDistanceScale(VisionConfig.TransportDismountDistanceScale.Value)
+                            : 1.0f;
+                        string dText = Mathf.Abs(dScale - 0.75f) <= 0.02f
+                            ? "[SET] Transport Dismount Range: Close (0.75x) [Click to Cycle]"
+                            : (Mathf.Abs(dScale - 1.00f) <= 0.02f
+                                ? "[SET] Transport Dismount Range: Balanced (1.0x) [Click to Cycle]"
+                                : (Mathf.Abs(dScale - 1.30f) <= 0.02f
+                                    ? "[SET] Transport Dismount Range: Cautious (1.3x) [Click to Cycle]"
+                                    : $"[SET] Transport Dismount Range: Custom ({dScale:F2}x) [Click to Cycle]"));
+                        Color dTint = dScale < 0.90f
+                            ? new Color(1.0f, 0.72f, 0.42f, 1.0f)
+                            : (dScale > 1.15f ? new Color(0.55f, 0.96f, 0.72f, 1.0f) : new Color(0.55f, 0.88f, 1.0f, 1.0f));
+                        Action cycleDismountScale = () =>
+                        {
+                            if (VisionConfig.TransportDismountDistanceScale == null) return;
+                            float cur = VehicleAndTurretPolicy.ClampTransportDismountDistanceScale(VisionConfig.TransportDismountDistanceScale.Value);
+                            VisionConfig.TransportDismountDistanceScale.Value = cur < 0.90f ? 1.0f : (cur < 1.15f ? 1.3f : 0.75f);
+                        };
+                        if (ModCompat.TryGetFlagYieldStatus(CompatYieldFlags.SmartApcDismount, out string apcOwner, out bool apcOverridden, out _))
+                        {
+                            if (!apcOverridden)
+                            {
+                                DrawCycleButton(colX, ref y, colW, rowH, "[YIELDED: " + apcOwner + "] Transport Dismount Range", new Color(0.68f, 0.68f, 0.60f, 0.86f), () =>
+                                {
+                                    if (ModCompat.ToggleFlagSessionOverride(CompatYieldFlags.SmartApcDismount, out string ovOwner, out _))
+                                        ShowToast("Override ON: 'Transport Dismount Range' forced active alongside " + ovOwner + " (session only; Shift-click to restore Auto-Yield).");
+                                });
+                            }
+                            else
+                            {
+                                DrawCycleButton(colX, ref y, colW, rowH, "[OVERRIDE] " + dText, new Color(1.0f, 0.78f, 0.30f, 1.0f), () =>
+                                {
+                                    if (IsAnyShiftHeld())
+                                    {
+                                        if (ModCompat.ToggleFlagSessionOverride(CompatYieldFlags.SmartApcDismount, out string ovOwner, out _))
+                                            ShowToast("Restored Auto-Yield to " + ovOwner + " for 'Transport Dismount Range'.");
+                                        return;
+                                    }
+                                    cycleDismountScale();
+                                });
+                            }
+                        }
+                        else
+                        {
+                            DrawCycleButton(colX, ref y, colW, rowH, dText, dTint, cycleDismountScale);
+                        }
+                        break;
+                    }
                     case "AiArtilleryFactionCooldownSeconds":
                     {
                         float artyCd = VisionConfig.AiArtilleryFactionCooldownSeconds != null ? VisionConfig.AiArtilleryFactionCooldownSeconds.Value : 75f;

@@ -55,6 +55,8 @@ namespace EasyRed2HumanAI
         private static readonly List<AiCore.SoldierFastHandles> _activeVoiceFilterHandles = new List<AiCore.SoldierFastHandles>(16);
         private static readonly Dictionary<string, VoiceManager> _voiceManagerByFaction = new Dictionary<string, VoiceManager>(12, StringComparer.Ordinal);
         private static readonly Dictionary<VoiceClipCacheKey, int> _voiceClipCountByVmAndClip = new Dictionary<VoiceClipCacheKey, int>(128);
+        private static readonly Logic.VoiceEngagementCluster[] _side0VoiceClusters = new Logic.VoiceEngagementCluster[16];
+        private static readonly Logic.VoiceEngagementCluster[] _side1VoiceClusters = new Logic.VoiceEngagementCluster[16];
         private static float _nextVoiceFilterSweepUnscaledTime;
         private static Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<RaycastHit> _overPenHits;
 
@@ -400,7 +402,128 @@ namespace EasyRed2HumanAI
             _activeVoiceFilterHandles.Clear();
             _voiceManagerByFaction.Clear();
             _voiceClipCountByVmAndClip.Clear();
+            Array.Clear(_side0VoiceClusters, 0, _side0VoiceClusters.Length);
+            Array.Clear(_side1VoiceClusters, 0, _side1VoiceClusters.Length);
             _nextVoiceFilterSweepUnscaledTime = 0f;
+        }
+
+        internal static Logic.VoiceCalloutClass ClassifyVoiceClip(VoiceManager.VoiceClip clip)
+        {
+            switch (clip)
+            {
+                case VoiceManager.VoiceClip.enemyInfantrySpotted:
+                    return Logic.VoiceCalloutClass.SpotInfantry;
+                case VoiceManager.VoiceClip.enemyTankSpotted:
+                    return Logic.VoiceCalloutClass.SpotArmor;
+                case VoiceManager.VoiceClip.enemyArtillerySpotted:
+                    return Logic.VoiceCalloutClass.SpotArtillery;
+                case VoiceManager.VoiceClip.iVeBeenHit:
+                case VoiceManager.VoiceClip.medic:
+                case VoiceManager.VoiceClip.imReloading:
+                case VoiceManager.VoiceClip.imUnderFire:
+                case VoiceManager.VoiceClip.AAAAAH:
+                case VoiceManager.VoiceClip.scream_long:
+                case VoiceManager.VoiceClip.watchYourFire:
+                case VoiceManager.VoiceClip.enemyDown:
+                case VoiceManager.VoiceClip.granade:
+                case VoiceManager.VoiceClip.iSurrender:
+                case VoiceManager.VoiceClip.radiomanIsDead:
+                case VoiceManager.VoiceClip.gunnerIsDead:
+                case VoiceManager.VoiceClip.commanderIsDead:
+                case VoiceManager.VoiceClip.driverIsDead:
+                case VoiceManager.VoiceClip.getOutTankOnFire:
+                case VoiceManager.VoiceClip.getOutTankDestroyed:
+                    return Logic.VoiceCalloutClass.CombatUrgent;
+                case VoiceManager.VoiceClip.thankYou:
+                case VoiceManager.VoiceClip.coveringFire:
+                case VoiceManager.VoiceClip.imMoving:
+                case VoiceManager.VoiceClip.imCharging:
+                case VoiceManager.VoiceClip.imTakingTheLead:
+                case VoiceManager.VoiceClip.moveThere:
+                case VoiceManager.VoiceClip.attackThere:
+                case VoiceManager.VoiceClip.charge:
+                case VoiceManager.VoiceClip.attackThatTank:
+                case VoiceManager.VoiceClip.attackThatVehicle:
+                case VoiceManager.VoiceClip.followMe:
+                case VoiceManager.VoiceClip.letsSpreadOut:
+                case VoiceManager.VoiceClip.timeToRetreat:
+                case VoiceManager.VoiceClip.keepYourHeadDown:
+                    return Logic.VoiceCalloutClass.TacticalNonUrgent;
+                default:
+                    return Logic.VoiceCalloutClass.Other;
+            }
+        }
+
+        internal static bool ShouldAllowAiVoiceCallout(
+            Soldier s,
+            VoiceManager.VoiceClip clip,
+            bool isSyncSay,
+            bool applyNonUrgentSpatialSpacing)
+        {
+            if (!VisionConfig.EnableMod.Value || ReferenceEquals(s, null) || s == null || s.Pointer == IntPtr.Zero)
+                return true;
+            if (AiCore.IsAnyHumanPlayerSoldier(s) || !s.IsAI())
+                return true;
+
+            Logic.VoiceCalloutClass cls = ClassifyVoiceClip(clip);
+            if (cls == Logic.VoiceCalloutClass.Other)
+                return true;
+
+            AiCore.SoldierFastHandles h = AiCore.GetOrCreateSoldierHandles(s);
+            float now = AiCore.FastTime;
+            int clipInt = (int)clip;
+
+            if (h != null &&
+                h.LastSpotVoiceEvalTime > 0f &&
+                now >= h.LastSpotVoiceEvalTime &&
+                (now - h.LastSpotVoiceEvalTime) <= 0.25f &&
+                h.LastSpotVoiceEvalClip == clipInt)
+            {
+                return h.LastSpotVoiceEvalAllowed;
+            }
+
+            Transform tr = (h != null && AiCore.IsUnityAlive(h.Tr)) ? h.Tr : s.transform;
+            Vector3 pos = AiCore.IsUnityAlive(tr) ? AiCore.FastGetPosition(tr) : AiCore.VecZero;
+            string fac = h != null ? AiCore.GetCachedFaction(h, now) : AiCore.GetCachedFaction(s);
+            Logic.VoiceEngagementCluster[] clusters = EmergentRuntimeBridge.ResolveSideIndex(fac) == 0
+                ? _side0VoiceClusters
+                : _side1VoiceClusters;
+
+            bool allowed;
+            if (cls == Logic.VoiceCalloutClass.SpotInfantry ||
+                cls == Logic.VoiceCalloutClass.SpotArmor ||
+                cls == Logic.VoiceCalloutClass.SpotArtillery)
+            {
+                bool activeCombat = EmergentRuntimeBridge.HasActiveEmergentCombatNear(fac, pos, now);
+                allowed = Logic.VisionAcousticsPolicy.EvaluateAndRecordSpottingCallout(clusters, now, pos.x, pos.z, cls, activeCombat);
+            }
+            else if (cls == Logic.VoiceCalloutClass.CombatUrgent)
+            {
+                Logic.VisionAcousticsPolicy.TouchEngagementClusterCombat(clusters, now, pos.x, pos.z);
+                return true;
+            }
+            else
+            {
+                if (!applyNonUrgentSpatialSpacing)
+                {
+                    Logic.VisionAcousticsPolicy.TouchEngagementClusterCombat(clusters, now, pos.x, pos.z);
+                    return true;
+                }
+                allowed = Logic.VisionAcousticsPolicy.TryConsumeSpatialNonUrgentBark(clusters, now, pos.x, pos.z);
+            }
+
+            if (h != null)
+            {
+                h.LastSpotVoiceEvalClip = clipInt;
+                h.LastSpotVoiceEvalTime = now;
+                h.LastSpotVoiceEvalAllowed = allowed;
+            }
+            return allowed;
+        }
+
+        internal static bool TryConsumeCrossSquadNonUrgentVoice(Soldier s, VoiceManager.VoiceClip clip)
+        {
+            return ShouldAllowAiVoiceCallout(s, clip, isSyncSay: false, applyNonUrgentSpatialSpacing: true);
         }
 
         public static void TickExpiredVoiceFiltersIfDue()
@@ -447,6 +570,9 @@ namespace EasyRed2HumanAI
 
                 if (VisionConfig.EnableMod.Value)
                 {
+                    if (!ShouldAllowAiVoiceCallout(__instance, __0, isSyncSay: false, applyNonUrgentSpatialSpacing: __0 == VoiceManager.VoiceClip.coveringFire))
+                        return false;
+
                     __0 = AiCore.ResolveSafeVoiceClip(__instance, __0, allowYesVariation: true);
                     if (__2 < 0)
                     {
@@ -479,6 +605,9 @@ namespace EasyRed2HumanAI
 
                 if (VisionConfig.EnableMod.Value)
                 {
+                    if (!ShouldAllowAiVoiceCallout(__instance, __0, isSyncSay: true, applyNonUrgentSpatialSpacing: __0 == VoiceManager.VoiceClip.coveringFire))
+                        return false;
+
                     __0 = AiCore.ResolveSafeVoiceClip(__instance, __0, allowYesVariation: false);
                     if (__1 < 0)
                     {

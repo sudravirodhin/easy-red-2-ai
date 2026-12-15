@@ -476,6 +476,119 @@ namespace EasyRed2HumanAI.Logic
             return hasKnownArmorAhead && armorDistMeters <= 125.0f;
         }
 
+        public const float TransportDefiladeOuterBandMeters = 35.0f;
+        public const float TransportDismountScaleMin = 0.50f;
+        public const float TransportDismountScaleMax = 1.80f;
+
+        /// <summary>
+        /// Clamps user-configured transport dismount distance scaling to [0.50, 1.80] (defaulting NaN/Inf to 1.0).
+        /// </summary>
+        public static float ClampTransportDismountDistanceScale(float scale)
+        {
+            if (float.IsNaN(scale) || float.IsInfinity(scale))
+                return 1.0f;
+            return LogicMath.Clamp(scale, TransportDismountScaleMin, TransportDismountScaleMax);
+        }
+
+        /// <summary>
+        /// Computes the scaled outer defilade band beyond mandatory standoff where covered transports unload early.
+        /// </summary>
+        public static float ComputeTransportDefiladeOuterBand(float distanceScale = 1.0f)
+        {
+            return TransportDefiladeOuterBandMeters * ClampTransportDismountDistanceScale(distanceScale);
+        }
+
+        /// <summary>
+        /// Computes mandatory objective-approach dismount distance based on vehicle survivability and user preset:
+        /// soft-skinned unarmed trucks unload outside small-arms/MG range (85-120m at 1.0x), whereas
+        /// armored halftracks/armed APCs push closer (55-80m at 1.0x).
+        /// </summary>
+        public static float ComputeTransportObjectiveDismountStandoff(
+            float objectiveRadiusMeters,
+            bool isSoftSkinnedUnarmed,
+            float distanceScale = 1.0f)
+        {
+            float clampedObjR = LogicMath.Clamp(objectiveRadiusMeters, 14.0f, 45.0f);
+            float baseStandoff = isSoftSkinnedUnarmed
+                ? LogicMath.Clamp(clampedObjR + 65.0f, 85.0f, 120.0f)
+                : LogicMath.Clamp(clampedObjR + 35.0f, 55.0f, 80.0f);
+            return baseStandoff * ClampTransportDismountDistanceScale(distanceScale);
+        }
+
+        /// <summary>
+        /// Determines whether an AI transport approaching an enemy, contested, or active-combat objective
+        /// should dismount inside its scaled mandatory standoff ring or within the scaled +35m outer defilade band behind cover.
+        /// Quiet friendly rear objectives allow full drive-up without premature unloading.
+        /// </summary>
+        public static bool ShouldTransportDismountForObjectiveApproach(
+            bool isLocalAiTransport,
+            bool hasPassengers,
+            bool inWaterOrAfloat,
+            bool hasObjectiveTask,
+            bool objectiveIsHostileOrHot,
+            float distToObjectiveMeters,
+            float objectiveRadiusMeters,
+            bool isSoftSkinnedUnarmed,
+            bool inDefiladeFromObjective,
+            float distanceScale = 1.0f)
+        {
+            if (!isLocalAiTransport || !hasPassengers || inWaterOrAfloat || !hasObjectiveTask || !objectiveIsHostileOrHot)
+                return false;
+
+            float mandatoryStandoff = ComputeTransportObjectiveDismountStandoff(objectiveRadiusMeters, isSoftSkinnedUnarmed, distanceScale);
+            if (distToObjectiveMeters <= mandatoryStandoff)
+                return true;
+
+            float outerBand = ComputeTransportDefiladeOuterBand(distanceScale);
+            return inDefiladeFromObjective && distToObjectiveMeters <= mandatoryStandoff + outerBand;
+        }
+
+        /// <summary>
+        /// Non-omniscient threat-triggered dismount gate: combines direct sight on unarmored trucks,
+        /// audible nearby gunfire, radio-net confirmed enemy clusters ahead, and a tight 45m LOS ambush fallback.
+        /// </summary>
+        public static bool ShouldTransportDismountForNonOmniscientContact(
+            bool isLocalAiTransport,
+            bool hasPassengers,
+            bool inWaterOrAfloat,
+            bool isSoftSkinnedUnarmed,
+            bool hasDirectVisualEnemy,
+            float directVisualEnemyDistMeters,
+            bool hasAudibleEnemyGunfire,
+            float audibleEnemyGunfireDistMeters,
+            bool hasRadioEnemyClusterAhead,
+            float radioEnemyClusterDistMeters,
+            bool hasCloseLosEnemyInfantry,
+            float closeLosEnemyInfantryDistMeters)
+        {
+            if (!isLocalAiTransport || !hasPassengers || inWaterOrAfloat)
+                return false;
+
+            if (isSoftSkinnedUnarmed && hasDirectVisualEnemy && directVisualEnemyDistMeters <= 115.0f)
+                return true;
+
+            float maxGunfireDist = isSoftSkinnedUnarmed ? 95.0f : 60.0f;
+            if (hasAudibleEnemyGunfire && audibleEnemyGunfireDistMeters >= 0f && audibleEnemyGunfireDistMeters <= maxGunfireDist)
+                return true;
+
+            float maxRadioDist = isSoftSkinnedUnarmed ? 105.0f : 65.0f;
+            if (hasRadioEnemyClusterAhead && radioEnemyClusterDistMeters <= maxRadioDist)
+                return true;
+
+            return hasCloseLosEnemyInfantry && closeLosEnemyInfantryDistMeters <= 45.0f;
+        }
+
+        /// <summary>
+        /// Only issue a full-squad OrderLeaveVehicle on unarmed transports or doomed hulls so armed
+        /// halftracks/APCs retain their swapped-in driver &amp; MG gunner after DropInfantry(false).
+        /// </summary>
+        public static bool ShouldIssueSquadOrderLeaveVehicleAfterDismount(
+            bool isUnarmedTransport,
+            bool hullDoomed)
+        {
+            return isUnarmedTransport || hullDoomed;
+        }
+
         public static bool ShouldSwapPriorityRoleBeforeTransportUnload(
             bool occupantIsLeaderOrRadioman,
             bool passengerIsEligibleRifleman)

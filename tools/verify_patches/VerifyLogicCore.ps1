@@ -125,12 +125,12 @@ internal static class VerifyLogicCoreProgram
         float gClose = GrenadeAvoidancePolicy.EvaluateGrenadeReflexReactionDelay(1f, 2f);
         Assert("16. Grenade reaction delay scales smoothly with veterancy & halves inside 2.5m",
             Math.Abs(gRookie - 0.38f) < 0.01f && Math.Abs(gVet - 0.16f) < 0.01f && Math.Abs(gClose - 0.08f) < 0.01f);
-        Assert("17. Non-omniscient grenade alert gating (FOV+LOS / <=9.5m clink / <=13m ally shout)",
+        Assert("17. Non-omniscient grenade alert gating (FOV+LOS / <=11.5m clink / <=16m ally shout)",
             GrenadeAvoidancePolicy.EvaluateGrenadePerceivedAlert(true, 18f, false, -1f) &&
-            GrenadeAvoidancePolicy.EvaluateGrenadePerceivedAlert(false, 9.0f, true, -1f) &&
-            !GrenadeAvoidancePolicy.EvaluateGrenadePerceivedAlert(false, 10.5f, true, -1f) &&
-            GrenadeAvoidancePolicy.EvaluateGrenadePerceivedAlert(false, 11f, false, 12.5f) &&
-            !GrenadeAvoidancePolicy.EvaluateGrenadePerceivedAlert(false, 11f, false, 15f));
+            GrenadeAvoidancePolicy.EvaluateGrenadePerceivedAlert(false, 11.0f, true, -1f) &&
+            !GrenadeAvoidancePolicy.EvaluateGrenadePerceivedAlert(false, 12.5f, true, -1f) &&
+            GrenadeAvoidancePolicy.EvaluateGrenadePerceivedAlert(false, 14f, false, 15.5f) &&
+            !GrenadeAvoidancePolicy.EvaluateGrenadePerceivedAlert(false, 14f, false, 17.5f));
         Assert("18. Blast-LOS gating, kick/prone/cover/flee triage & phosphorus lethality",
             GrenadeAvoidancePolicy.EvaluateGrenadeAvoidanceAction(5f, 6f, 2f, false, false, true, true, false) == GrenadeAvoidanceAction.None &&
             GrenadeAvoidancePolicy.EvaluateGrenadeAvoidanceAction(2f, 6f, 1.5f, true, true, true, true, false) == GrenadeAvoidanceAction.Kick &&
@@ -209,12 +209,13 @@ internal static class VerifyLogicCoreProgram
             DeathScreenAndHotkeyPolicy.ShouldAutoReopenFieldGuide(0, 2) &&
             DeathScreenAndHotkeyPolicy.ShouldAutoReopenFieldGuide(1, 2) &&
             !DeathScreenAndHotkeyPolicy.ShouldAutoReopenFieldGuide(2, 2));
-        Assert("33. Committed grenade escape spot stays locked unless invalidated by bounce/roll or <0.65s short-fuse dive",
-            GrenadeAvoidancePolicy.ShouldRetainCommittedEscapeDestination(true, true, 9.0f, 5.0f, false, 1.5f, 4.0f) &&
-            !GrenadeAvoidancePolicy.ShouldRetainCommittedEscapeDestination(true, false, 9.0f, 5.0f, false, 1.5f, 4.0f) &&
-            !GrenadeAvoidancePolicy.ShouldRetainCommittedEscapeDestination(true, true, 5.0f, 5.0f, false, 1.5f, 4.0f) &&
-            !GrenadeAvoidancePolicy.ShouldRetainCommittedEscapeDestination(true, true, 9.0f, 5.0f, false, 0.5f, 3.0f) &&
-            GrenadeAvoidancePolicy.ShouldRetainCommittedEscapeDestination(true, true, 9.0f, 5.0f, false, 0.5f, 1.4f));
+        Assert("33. Committed grenade escape spot stays locked outside 0.95x blast (or solid cover) unless <0.50s short-fuse dive",
+            GrenadeAvoidancePolicy.ShouldRetainCommittedEscapeDestination(true, true, 10.0f, 5.0f, false, 1.5f, 4.0f) &&
+            !GrenadeAvoidancePolicy.ShouldRetainCommittedEscapeDestination(true, false, 10.0f, 5.0f, false, 1.5f, 4.0f) &&
+            !GrenadeAvoidancePolicy.ShouldRetainCommittedEscapeDestination(true, true, 7.5f, 5.0f, false, 1.5f, 4.0f) &&
+            GrenadeAvoidancePolicy.ShouldRetainCommittedEscapeDestination(true, true, 7.5f, 5.0f, false, 1.5f, 4.0f, destShieldedFromBlast: true) &&
+            !GrenadeAvoidancePolicy.ShouldRetainCommittedEscapeDestination(true, true, 10.0f, 5.0f, false, 0.4f, 3.0f) &&
+            GrenadeAvoidancePolicy.ShouldRetainCommittedEscapeDestination(true, true, 10.0f, 5.0f, false, 0.4f, 1.4f));
         Assert("34. Grenade escape drops sprint during >55 deg pivot and inside 1.25m arrival",
             GrenadeAvoidancePolicy.ShouldSprintDuringGrenadeEscape(25f, 4.0f) &&
             !GrenadeAvoidancePolicy.ShouldSprintDuringGrenadeEscape(95f, 4.0f) &&
@@ -1095,32 +1096,36 @@ internal static class VerifyLogicCoreProgram
             !SurrenderPolicy.ShouldBlockAiCombatAfterBattleEnd(true, false, false) &&
             !SurrenderPolicy.ShouldBlockAiCombatAfterBattleEnd(false, true, false));
 
-        Assert("131. GrenadeAvoidancePolicy ShouldIgnoreFriendlyGrenade never abandons landed or already-evaded friendly grenades",
-            !GrenadeAvoidancePolicy.ShouldIgnoreFriendlyGrenade(false, false, 9.0f, 7.5f, 0.2f, 20.0f, false) &&
-            GrenadeAvoidancePolicy.ShouldIgnoreFriendlyGrenade(true, false, 8.0f, 7.5f, 0.2f, 20.0f, false) &&
-            !GrenadeAvoidancePolicy.ShouldIgnoreFriendlyGrenade(true, false, 8.0f, 7.5f, 0.2f, 20.0f, true) &&
-            !GrenadeAvoidancePolicy.ShouldIgnoreFriendlyGrenade(true, false, 8.0f, 7.5f, 0.8f, 1.0f, false) &&
-            !GrenadeAvoidancePolicy.ShouldIgnoreFriendlyGrenade(true, true, 8.0f, 7.5f, 0.2f, 20.0f, false));
+        Assert("131. GrenadeAvoidancePolicy ShouldIgnoreFriendlyGrenade waits out fast un-bounced airborne friendly throws while keeping enemy/landed/short-fuse throws reactive",
+            !GrenadeAvoidancePolicy.ShouldIgnoreFriendlyGrenade(false, false, 9.0f, 7.5f, 0.2f, 20.0f, false, hasImpacted: false, fuseRemainingSec: 3.0f) &&
+            GrenadeAvoidancePolicy.ShouldIgnoreFriendlyGrenade(true, false, 8.0f, 7.5f, 0.2f, 20.0f, true, hasImpacted: false, fuseRemainingSec: 3.0f) &&
+            !GrenadeAvoidancePolicy.ShouldIgnoreFriendlyGrenade(true, false, 8.0f, 7.5f, 0.2f, 20.0f, true, hasImpacted: false, fuseRemainingSec: 1.0f) &&
+            GrenadeAvoidancePolicy.ShouldIgnoreFriendlyGrenade(true, false, 8.0f, 7.5f, 0.2f, 20.0f, false, hasImpacted: true, fuseRemainingSec: 2.0f) &&
+            !GrenadeAvoidancePolicy.ShouldIgnoreFriendlyGrenade(true, false, 8.0f, 7.5f, 0.2f, 20.0f, true, hasImpacted: true, fuseRemainingSec: 2.0f) &&
+            !GrenadeAvoidancePolicy.ShouldIgnoreFriendlyGrenade(true, false, 8.0f, 7.5f, 0.8f, 1.0f, false, hasImpacted: true, fuseRemainingSec: 2.0f) &&
+            !GrenadeAvoidancePolicy.ShouldIgnoreFriendlyGrenade(true, true, 8.0f, 7.5f, 0.2f, 20.0f, false, hasImpacted: false, fuseRemainingSec: 3.0f));
 
         {
             float escFragNear = GrenadeAvoidancePolicy.ComputeGrenadeEscapeDistance(2.0f, 7.5f, false);
             float escFragMid = GrenadeAvoidancePolicy.ComputeGrenadeEscapeDistance(6.0f, 7.5f, false);
-            float escWpNear = GrenadeAvoidancePolicy.ComputeGrenadeEscapeDistance(2.0f, 7.5f, true);
-            Assert("132. GrenadeAvoidancePolicy ComputeGrenadeEscapeDistance clears fragment retention envelope",
-                escFragNear >= 12.0f && escFragNear <= 13.5f &&
-                (2.0f + escFragNear) >= (Math.Max(3.5f, 7.5f) * GrenadeAvoidancePolicy.FragmentsRadiusMult * 0.72f) &&
-                escFragMid >= 8.0f &&
-                escWpNear >= 13.0f && escWpNear <= 13.5f);
+            float escWpSmall = GrenadeAvoidancePolicy.ComputeGrenadeEscapeDistance(2.0f, 3.0f, true);
+            Assert("132. GrenadeAvoidancePolicy ComputeGrenadeEscapeDistance clears 2.0x fragments without inflating small WP/incendiary blasts",
+                escFragNear >= 15.0f && escFragNear <= 18.0f &&
+                (2.0f + escFragNear) >= (Math.Max(GrenadeAvoidancePolicy.MinTrackedBlastRadiusMeters, 7.5f) * GrenadeAvoidancePolicy.FragmentsRadiusMult + 2.5f - 0.01f) &&
+                escFragMid >= 11.0f &&
+                (2.0f + escWpSmall) <= 8.5f &&
+                escWpSmall >= 4.5f);
         }
 
-        Assert("133. GrenadeAvoidancePolicy ShouldBraceProneAtEscapeDestination braces on arrival or late fuse inside blast envelope",
-            GrenadeAvoidancePolicy.ShouldBraceProneAtEscapeDestination(11.0f, 7.5f, 1.5f, true, false, false, true) &&
-            GrenadeAvoidancePolicy.ShouldBraceProneAtEscapeDestination(8.0f, 7.5f, 0.65f, true, false, false, false) &&
-            !GrenadeAvoidancePolicy.ShouldBraceProneAtEscapeDestination(8.0f, 7.5f, 1.5f, true, false, false, false) &&
-            !GrenadeAvoidancePolicy.ShouldBraceProneAtEscapeDestination(8.0f, 7.5f, 0.5f, true, true, false, true) &&
-            !GrenadeAvoidancePolicy.ShouldBraceProneAtEscapeDestination(8.0f, 7.5f, 0.5f, true, false, true, true) &&
-            !GrenadeAvoidancePolicy.ShouldBraceProneAtEscapeDestination(8.0f, 7.5f, 0.5f, false, false, false, true) &&
-            !GrenadeAvoidancePolicy.ShouldBraceProneAtEscapeDestination(18.0f, 7.5f, 0.5f, true, false, false, true));
+        Assert("133. GrenadeAvoidancePolicy ShouldBraceProneAtEscapeDestination avoids premature prone while able to flee, bracing at <=0.50s or when pinned",
+            !GrenadeAvoidancePolicy.ShouldBraceProneAtEscapeDestination(11.0f, 7.5f, 1.5f, true, false, false, true, canContinueFleeing: true) &&
+            GrenadeAvoidancePolicy.ShouldBraceProneAtEscapeDestination(11.0f, 7.5f, 1.5f, true, false, false, true, canContinueFleeing: false) &&
+            GrenadeAvoidancePolicy.ShouldBraceProneAtEscapeDestination(8.0f, 7.5f, 0.45f, true, false, false, false, canContinueFleeing: true) &&
+            !GrenadeAvoidancePolicy.ShouldBraceProneAtEscapeDestination(8.0f, 7.5f, 1.5f, true, false, false, false, canContinueFleeing: true) &&
+            !GrenadeAvoidancePolicy.ShouldBraceProneAtEscapeDestination(8.0f, 7.5f, 0.45f, true, true, false, true, canContinueFleeing: false) &&
+            !GrenadeAvoidancePolicy.ShouldBraceProneAtEscapeDestination(8.0f, 7.5f, 0.45f, true, false, true, true, canContinueFleeing: false) &&
+            !GrenadeAvoidancePolicy.ShouldBraceProneAtEscapeDestination(8.0f, 7.5f, 0.45f, false, false, false, true, canContinueFleeing: false) &&
+            !GrenadeAvoidancePolicy.ShouldBraceProneAtEscapeDestination(18.0f, 7.5f, 0.45f, true, false, false, true, canContinueFleeing: false));
 
         Assert("134. CommandAndHqPolicy ComputeTargetGarrisonCount balances defender hold/retake and honors invader F6 garrison modes",
             CommandAndHqPolicy.ComputeTargetGarrisonCount(true, 2, 1, 0, 1, true, 0.22f, -1f, -1) == 1 &&
@@ -1156,6 +1161,138 @@ internal static class VerifyLogicCoreProgram
             VehicleAndTurretPolicy.EvaluateTankUnstickDirection(true, false, 2.5f, true) == TankUnstickAction.None &&
             VehicleAndTurretPolicy.EvaluateTankUnstickDirection(true, false, 3.2f, true) == TankUnstickAction.ReverseNudgeAndRepath &&
             VehicleAndTurretPolicy.EvaluateTankUnstickDirection(true, true, 4.0f, true) == TankUnstickAction.None);
+
+        {
+            var clusters = new VoiceEngagementCluster[16];
+            bool firstContact = VisionAcousticsPolicy.EvaluateAndRecordSpottingCallout(clusters, 10.0f, 0f, 0f, VoiceCalloutClass.SpotInfantry, false);
+            bool sameClusterRepeat = VisionAcousticsPolicy.EvaluateAndRecordSpottingCallout(clusters, 15.0f, 35f, 0f, VoiceCalloutClass.SpotInfantry, false);
+            bool newFlankContact = VisionAcousticsPolicy.EvaluateAndRecordSpottingCallout(clusters, 16.0f, 75f, 0f, VoiceCalloutClass.SpotInfantry, false);
+            Assert("138. VisionAcousticsPolicy engagement cluster fires SpotInfantry once per 50m cluster across squads and allows new flanks >50m",
+                firstContact && !sameClusterRepeat && newFlankContact);
+
+            VisionAcousticsPolicy.TouchEngagementClusterCombat(clusters, 25.0f, 5f, 0f);
+            bool stillInActiveFight = VisionAcousticsPolicy.EvaluateAndRecordSpottingCallout(clusters, 38.0f, 10f, 0f, VoiceCalloutClass.SpotInfantry, false);
+            bool rearmedAfterLull = VisionAcousticsPolicy.EvaluateAndRecordSpottingCallout(clusters, 62.0f, 10f, 0f, VoiceCalloutClass.SpotInfantry, false);
+            Assert("139. VisionAcousticsPolicy combat touches extend the 22s engagement lull window and re-arm after >22s silence",
+                !stillInActiveFight && rearmedAfterLull);
+        }
+
+        {
+            var clusters2 = new VoiceEngagementCluster[16];
+            bool emergentBlocksLateContact = VisionAcousticsPolicy.EvaluateAndRecordSpottingCallout(clusters2, 10.0f, 0f, 0f, VoiceCalloutClass.SpotInfantry, true);
+            bool firstArmorEscalation = VisionAcousticsPolicy.EvaluateAndRecordSpottingCallout(clusters2, 12.0f, 12f, 0f, VoiceCalloutClass.SpotArmor, true);
+            bool repeatArmorSuppressed = VisionAcousticsPolicy.EvaluateAndRecordSpottingCallout(clusters2, 16.0f, 20f, 0f, VoiceCalloutClass.SpotArmor, true);
+            bool firstArtyEscalation = VisionAcousticsPolicy.EvaluateAndRecordSpottingCallout(clusters2, 18.0f, 15f, 0f, VoiceCalloutClass.SpotArtillery, true);
+            bool repeatArtySuppressed = VisionAcousticsPolicy.EvaluateAndRecordSpottingCallout(clusters2, 20.0f, 18f, 0f, VoiceCalloutClass.SpotArtillery, true);
+            Assert("140. VisionAcousticsPolicy active Emergent combat blocks late SpotInfantry while SpotArmor and SpotArtillery each escalate once",
+                !emergentBlocksLateContact && firstArmorEscalation && !repeatArmorSuppressed && firstArtyEscalation && !repeatArtySuppressed);
+
+            bool bark1 = VisionAcousticsPolicy.TryConsumeSpatialNonUrgentBark(clusters2, 30.0f, 0f, 0f);
+            bool bark2TooClose = VisionAcousticsPolicy.TryConsumeSpatialNonUrgentBark(clusters2, 31.5f, 20f, 0f);
+            bool bark3Distant = VisionAcousticsPolicy.TryConsumeSpatialNonUrgentBark(clusters2, 31.6f, 45f, 0f);
+            bool bark4AfterCooldown = VisionAcousticsPolicy.TryConsumeSpatialNonUrgentBark(clusters2, 33.0f, 10f, 0f);
+            Assert("141. VisionAcousticsPolicy spaces non-urgent barks within 32m / 2.75s while allowing distant >32m squads",
+                bark1 && !bark2TooClose && bark3Distant && bark4AfterCooldown);
+        }
+
+        Assert("142. CoverAndStancePolicy ShouldEndUnstickPathDetour keeps 18-24m A* detours active while moving or requesting a path",
+            !CoverAndStancePolicy.ShouldEndUnstickPathDetour(100.0f, 0.5f, false, false) &&
+            !CoverAndStancePolicy.ShouldEndUnstickPathDetour(100.0f, 2.0f, true, false) &&
+            !CoverAndStancePolicy.ShouldEndUnstickPathDetour(100.0f, 2.0f, false, true) &&
+            CoverAndStancePolicy.ShouldEndUnstickPathDetour(4.0f, 0.5f, true, false) &&
+            CoverAndStancePolicy.ShouldEndUnstickPathDetour(100.0f, 1.5f, false, false));
+
+        Assert("143. CoverAndStancePolicy ShouldAllowTrenchStepOffCheck enables pathCreationFails > 0 step-off when stalled outside cover",
+            CoverAndStancePolicy.ShouldAllowTrenchStepOffCheck(true, 0, false, false) &&
+            CoverAndStancePolicy.ShouldAllowTrenchStepOffCheck(false, 2, false, false) &&
+            !CoverAndStancePolicy.ShouldAllowTrenchStepOffCheck(false, 0, false, false) &&
+            !CoverAndStancePolicy.ShouldAllowTrenchStepOffCheck(false, 2, true, false) &&
+            !CoverAndStancePolicy.ShouldAllowTrenchStepOffCheck(false, 2, false, true));
+
+        Assert("144. GrenadeAvoidancePolicy ShouldTrackLiveGrenade excludes pure smoke and zero-damage non-incendiaries while tracking lethal, phosphorus, and incendiary grenades",
+            !GrenadeAvoidancePolicy.ShouldTrackLiveGrenade(true, false, 0f, false) &&
+            !GrenadeAvoidancePolicy.ShouldTrackLiveGrenade(true, true, 50f, true) &&
+            GrenadeAvoidancePolicy.ShouldTrackLiveGrenade(false, true, 50f, false) &&
+            !GrenadeAvoidancePolicy.ShouldTrackLiveGrenade(false, false, 0f, false) &&
+            GrenadeAvoidancePolicy.ShouldTrackLiveGrenade(false, false, 120f, false) &&
+            GrenadeAvoidancePolicy.ShouldTrackLiveGrenade(false, false, 0f, true));
+
+        {
+            float step0 = GrenadeAvoidancePolicy.ComputeDirectionalEscapeStepDistance(3.0f, 0f, 1.0f, 0f, 7.5f, false);
+            float step60 = GrenadeAvoidancePolicy.ComputeDirectionalEscapeStepDistance(3.0f, 0f, 0.5f, 0.8660254f, 7.5f, false);
+            double endX = 3.0 + step60 * 0.5;
+            double endZ = step60 * 0.8660254;
+            double endDist = Math.Sqrt(endX * endX + endZ * endZ);
+            Assert("145. GrenadeAvoidancePolicy ComputeDirectionalEscapeStepDistance compensates angled escape bearings via law of cosines to clear targetSafeDist from grenade",
+                step60 > step0 &&
+                endDist >= GrenadeAvoidancePolicy.ComputeTargetSafeDistance(7.5f, false) - 0.05);
+        }
+
+        {
+            float sFullClear = GrenadeAvoidancePolicy.ScoreGrenadeEscapeCandidateV2(true, false, 16.0f, 7.5f, 15.0f, 0, false);
+            float sExposedClose = GrenadeAvoidancePolicy.ScoreGrenadeEscapeCandidateV2(true, false, 7.0f, 7.5f, 15.0f, 0, false);
+            float sSolidShield = GrenadeAvoidancePolicy.ScoreGrenadeEscapeCandidateV2(false, true, 6.0f, 7.5f, 15.0f, 1, false);
+            float sPointBlankShield = GrenadeAvoidancePolicy.ScoreGrenadeEscapeCandidateV2(true, true, 2.0f, 7.5f, 15.0f, 0, false);
+            Assert("146. GrenadeAvoidancePolicy ScoreGrenadeEscapeCandidateV2 ranks safe full-clearance and solidly shielded spots above exposed or point-blank spots",
+                sFullClear > sExposedClose &&
+                sSolidShield > sExposedClose &&
+                sFullClear > sPointBlankShield);
+        }
+
+        {
+            float reach18 = GrenadeAvoidancePolicy.EstimateHumanSprintReachMeters(1.8f);
+            float sReachableCover = GrenadeAvoidancePolicy.ScoreGrenadeEscapeCandidateV2(false, true, 6.0f, 7.5f, 15.0f, 1, false, botStepDistMeters: 5.0f, reachableSprintMeters: reach18);
+            float sUnreachableOpen = GrenadeAvoidancePolicy.ScoreGrenadeEscapeCandidateV2(true, false, 16.0f, 7.5f, 15.0f, 0, false, botStepDistMeters: 14.0f, reachableSprintMeters: reach18);
+            Assert("147. GrenadeAvoidancePolicy prefers reachable hard cover over unreachable open sprints at honest 1.0x human speed",
+                reach18 > 7.0f && reach18 < 8.5f &&
+                sReachableCover > sUnreachableOpen);
+        }
+
+        {
+            float softStandoff = VehicleAndTurretPolicy.ComputeTransportObjectiveDismountStandoff(30.0f, isSoftSkinnedUnarmed: true);
+            float apcStandoff = VehicleAndTurretPolicy.ComputeTransportObjectiveDismountStandoff(30.0f, isSoftSkinnedUnarmed: false);
+            Assert("148. VehicleAndTurretPolicy enforces tiered objective dismount standoffs, outer +35m defilade unload, and quiet-flag / water holds",
+                softStandoff >= 85.0f && softStandoff <= 120.0f &&
+                apcStandoff >= 55.0f && apcStandoff <= 80.0f &&
+                softStandoff > apcStandoff &&
+                VehicleAndTurretPolicy.ShouldTransportDismountForObjectiveApproach(true, true, false, true, true, 90.0f, 30.0f, true, false) &&
+                !VehicleAndTurretPolicy.ShouldTransportDismountForObjectiveApproach(true, true, false, true, true, 90.0f, 30.0f, false, false) &&
+                !VehicleAndTurretPolicy.ShouldTransportDismountForObjectiveApproach(true, true, false, true, true, 120.0f, 30.0f, true, false) &&
+                VehicleAndTurretPolicy.ShouldTransportDismountForObjectiveApproach(true, true, false, true, true, 120.0f, 30.0f, true, inDefiladeFromObjective: true) &&
+                !VehicleAndTurretPolicy.ShouldTransportDismountForObjectiveApproach(true, true, false, true, objectiveIsHostileOrHot: false, 40.0f, 30.0f, true, true) &&
+                !VehicleAndTurretPolicy.ShouldTransportDismountForObjectiveApproach(true, true, inWaterOrAfloat: true, true, true, 40.0f, 30.0f, true, true));
+        }
+
+        Assert("149. VehicleAndTurretPolicy triggers non-omniscient transport dismount on direct sight, gunfire, radio intel, or close LOS while ignoring hidden non-LOS ambushes",
+            VehicleAndTurretPolicy.ShouldTransportDismountForNonOmniscientContact(true, true, false, true, true, 100.0f, false, -1f, false, 999f, false, 999f) &&
+            !VehicleAndTurretPolicy.ShouldTransportDismountForNonOmniscientContact(true, true, false, false, true, 100.0f, false, -1f, false, 999f, false, 999f) &&
+            VehicleAndTurretPolicy.ShouldTransportDismountForNonOmniscientContact(true, true, false, true, false, 999f, true, 85.0f, false, 999f, false, 999f) &&
+            !VehicleAndTurretPolicy.ShouldTransportDismountForNonOmniscientContact(true, true, false, false, false, 999f, true, 85.0f, false, 999f, false, 999f) &&
+            VehicleAndTurretPolicy.ShouldTransportDismountForNonOmniscientContact(true, true, false, false, false, 999f, true, 55.0f, false, 999f, false, 999f) &&
+            VehicleAndTurretPolicy.ShouldTransportDismountForNonOmniscientContact(true, true, false, true, false, 999f, false, -1f, true, 95.0f, false, 999f) &&
+            !VehicleAndTurretPolicy.ShouldTransportDismountForNonOmniscientContact(true, true, false, false, false, 999f, false, -1f, true, 95.0f, false, 999f) &&
+            VehicleAndTurretPolicy.ShouldTransportDismountForNonOmniscientContact(true, true, false, false, false, 999f, false, -1f, false, 999f, true, 40.0f) &&
+            !VehicleAndTurretPolicy.ShouldTransportDismountForNonOmniscientContact(true, true, false, true, false, 999f, false, -1f, false, 999f, false, 999f));
+
+        Assert("150. VehicleAndTurretPolicy limits full-squad OrderLeaveVehicle to unarmed or doomed transports so armed halftracks keep crew",
+            VehicleAndTurretPolicy.ShouldIssueSquadOrderLeaveVehicleAfterDismount(true, false) &&
+            VehicleAndTurretPolicy.ShouldIssueSquadOrderLeaveVehicleAfterDismount(false, true) &&
+            !VehicleAndTurretPolicy.ShouldIssueSquadOrderLeaveVehicleAfterDismount(false, false));
+
+        {
+            float softClose = VehicleAndTurretPolicy.ComputeTransportObjectiveDismountStandoff(30.0f, true, 0.75f);
+            float softBal = VehicleAndTurretPolicy.ComputeTransportObjectiveDismountStandoff(30.0f, true, 1.0f);
+            float softCaut = VehicleAndTurretPolicy.ComputeTransportObjectiveDismountStandoff(30.0f, true, 1.3f);
+            Assert("151. VehicleAndTurretPolicy TransportDismountDistanceScale clamps [0.50, 1.80] and scales objective standoff & outer defilade band cleanly across Close/Balanced/Cautious",
+                Math.Abs(VehicleAndTurretPolicy.ClampTransportDismountDistanceScale(0.10f) - 0.50f) < 0.001f &&
+                Math.Abs(VehicleAndTurretPolicy.ClampTransportDismountDistanceScale(3.00f) - 1.80f) < 0.001f &&
+                Math.Abs(VehicleAndTurretPolicy.ClampTransportDismountDistanceScale(float.NaN) - 1.00f) < 0.001f &&
+                softClose < softBal && softBal < softCaut &&
+                VehicleAndTurretPolicy.ComputeTransportDefiladeOuterBand(1.3f) > VehicleAndTurretPolicy.ComputeTransportDefiladeOuterBand(1.0f) &&
+                !VehicleAndTurretPolicy.ShouldTransportDismountForObjectiveApproach(true, true, false, true, true, 85.0f, 30.0f, true, false, distanceScale: 0.75f) &&
+                VehicleAndTurretPolicy.ShouldTransportDismountForObjectiveApproach(true, true, false, true, true, 120.0f, 30.0f, true, false, distanceScale: 1.3f) &&
+                VehicleAndTurretPolicy.ShouldTransportDismountForObjectiveApproach(true, true, false, true, true, 160.0f, 30.0f, true, inDefiladeFromObjective: true, distanceScale: 1.3f));
+        }
 
         Console.WriteLine($"VerifyLogicCore: {_passed} passed, {_failed} failed");
         return _failed == 0 ? 0 : 1;

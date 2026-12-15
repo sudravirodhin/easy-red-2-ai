@@ -282,6 +282,27 @@ namespace EasyRed2HumanAI
         private static EmergentEngine.DangerStampRing GetRing(int sideIdx) => sideIdx == 0 ? _side0Stamps : _side1Stamps;
         private static EmergentEngine.IntentBoard GetIntents(int sideIdx) => sideIdx == 0 ? _side0Intents : _side1Intents;
 
+        internal static bool HasActiveEmergentCombatNear(string faction, Vector3 pos, float now)
+        {
+            if (string.IsNullOrEmpty(faction))
+                return false;
+
+            int sideIdx = ResolveSideIndex(faction);
+            float projHarm = GetRing(sideIdx).EvaluateSpotProjectedHarm(
+                pos,
+                pos,
+                0L,
+                true,
+                false,
+                false,
+                EmergentEngine.EmergentTier.Individual,
+                now,
+                out int activeStamps,
+                out _,
+                out _);
+            return activeStamps > 0 || projHarm >= 0.12f;
+        }
+
         internal static bool TryGetNearestDangerStampDirection(
             string faction,
             Vector3 myPos,
