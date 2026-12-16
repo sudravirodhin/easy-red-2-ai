@@ -5,6 +5,26 @@ For pre-compiled downloads, see **[GitHub Releases](https://github.com/sudraviro
 
 ---
 
+## `v1.2.4` — Held-in-Hand & First-Impact Friendly Grenade Avoidance Hotfix
+
+> **TL;DR:** Quick hotfix so friendly bots stop panicking when you pull the pin on a grenade in your hand or lob one over their heads, while still reacting right away if a friendly grenade bounces near them or gets kicked back.
+> - Friendly bots now ignore grenades still held in your hand during throw windup (unless the thrower goes down mid-throw or the fuse is almost up)
+> - Friendly throws in mid-air are now ignored until first ground or wall impact, so a clean lob over teammates will not scatter your squad while a bad ricochet off a doorframe still triggers immediate evasion
+> - Enemy throws stay reactive in mid-air if bots see them coming, and kicked grenades properly reset impact tracking and ownership
+
+### 1. Held-in-Hand Windup, Exact First-Impact & Kick Tracking (`lovlxshed` — `Logic/GrenadeAvoidancePolicy.cs`, `CloseCombatAndSupport.cs`, `Plugin.cs`, `VerifyLogicCore.ps1`, `VerifyPhysicsAndAcoustics.ps1`)
+* **Held-in-hand grenade grace (`ShouldIgnoreHeldGrenade`):** Tracked `IsHeldInHand`, `ReleasedTime`, and `Activator` from `ItemGrenade.ActivateGrenade` so first-person throw windups attached to a living thrower's hand do not scatter nearby friendlies or enter kick auctions until released, while immediately turning reactive if the thrower goes down/incapacitated or the remaining fuse drops to `<= 1.2s`.
+* **Exact physics first-impact & kick tracking (`ItemGrenade_OnCollisionEnter_Patch`, `ItemGrenade_Kick_Patch`, `ShouldInferGrenadeImpactFallback`):** Added a `SafePatch` Postfix on `ItemGrenade.OnCollisionEnter` to mark `HasImpacted = true` on the exact physics collision frame (replacing the noisy `PeakSpeedSq` speed-drop heuristic with a conservative post-release near-rest fallback `>= 0.65s` and `speedSq <= 2.25f`). Added `ItemGrenade.Kick` tracking (synced with Co-op remote kick events) to reset `IsHeldInHand = false`, `HasImpacted = false`, `ReleasedTime = now`, `ContinuousDynamic`, and updated `Activator`/`ThrowerFaction`/`ThrowOrigin`.
+* **Hybrid friendly-arc vs. enemy-flight evasion (`ShouldIgnoreFriendlyGrenade`):** Ignored un-impacted same-side throws throughout mid-air flight (including slow high-arc lobs) while `fuseRemainingSec > 1.2f`, triggering immediate evasion on first ground/wall bounce so bad ricochets keep almost the full fuse, while keeping enemy airborne throws reactive. Covered by new Pure Logic Core assertions `#153–#155` (`155/155`) and a `VerifyPhysicsAndAcoustics.ps1` regression guard.
+
+### Verification (`v1.2.4`)
+* **Automated (`.\build.ps1 -Test`):** `60` C# files (`16` pure `Logic` files, `143` `FeatureDescriptor` bindings), **`252` HarmonyPatch signatures**, `20` Win64 `INativeDetour` hooks, `390` TypeRefs, and `2,163` MemberRefs verified across **both `stable_interop` (`Build 921`) and `beta_interop` (`publicbeta` `27387985`) (`0` mismatches)**; `10` Animator literals (`0` mismatches); `67` static `IntPtr` dicts & `32` sets (`0` leaks); **`155/155` Pure Logic Core Contract tests**; **`96/96` Emergent H.A.R.M. tests**; **`1,107` Physics/Geometry/Vision/Armor/Compat assertions (`0` failures)**; **`738` deterministic battles** (`246` scenarios × `3` seeds across `232` real `StreamingAssets` missions, `0` loss events, `8/8` determinism); Path Auditor `CRITICAL:0 HIGH:0 MEDIUM:0 INFO:0`.
+* **Live Steam `publicbeta` Singleplayer & Firing Range Verification (`232/232` patches OK, `20/20` NativeDetours, `PatchErrs: 0`, `0` mod exceptions):**
+  * **Full matches (`stalingradV2_14` `669s` + Nanking / `Purple Mountain Last Stand` `1,267s`, locked `60 FPS`):** **`0.34–0.47 ms/f` Mod CPU** (`2.1%–2.8%` of 60 FPS), `9` grenade kicks / `542` evades, Telemetry Ratio & Anomaly Gate `OK`, `0` bandage-in-open deaths, `96%` advance/flank progression.
+  * **Firing Range friendly-grenade check (`4` close throws, `0.19 ms/f` Mod CPU):** `0` premature windup or mid-air panics; all `21/21` friendly `grenade_evade` triggers fired cleanly right after ground impact (`2.2s–2.5s` fuse left), with `18/21` bots surviving.
+
+---
+
 ## `v1.2.3` — Steam `publicbeta` Compatibility & Classic Operation Objective Spread Hotfix
 
 > **TL;DR:** Quick hotfix for the latest Easy Red 2 public beta and a Classic Operation bug where attacking squads could tunnel-vision a single flag on two-objective phases instead of splitting across both points.

@@ -111,7 +111,7 @@ namespace EasyRed2HumanAI
     {
         public const string PluginGuid = "com.antigravity.easyred2.humanai";
         public const string PluginName = "Easy Red 2 - Battle Hardened";
-        public const string PluginVersion = "1.2.3";
+        public const string PluginVersion = "1.2.4";
         public const string DisplayVersion = PluginVersion;
 
         internal static Plugin Instance;
@@ -402,6 +402,8 @@ namespace EasyRed2HumanAI
             SafePatch(typeof(VeteranAndTacticsPatches.ResourcesManager_FactionCanDamageFaction_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.BodyPart_TryDamageWithExplosion_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.ItemGrenade_ActivateGrenade_Patch));
+            SafePatch(typeof(VeteranAndTacticsPatches.ItemGrenade_OnCollisionEnter_Patch));
+            SafePatch(typeof(VeteranAndTacticsPatches.ItemGrenade_Kick_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.ItemGrenade_ExplodeAfter_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.VehicleDamageableTrackPart_TryDamageWithExplosion_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.VehicleDamagablePart_TryDamageWithExplosion_Patch));

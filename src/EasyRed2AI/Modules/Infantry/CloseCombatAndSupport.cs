@@ -3784,14 +3784,17 @@ namespace EasyRed2HumanAI
         {
             public IntPtr Ptr;
             public ItemGrenade Ref;
+            public Soldier Activator;
             public Vector3 Pos;
             public Vector3 ThrowOrigin;
             public string ThrowerFaction;
             public float ActivatedTime;
+            public float ReleasedTime;
             public float ExpectedExplodeTime;
             public float BlastRadius;
             public Vector3 Vel;
             public float SpeedSq;
+            public bool IsHeldInHand;
             public bool IsKickable;
             public bool CanDamageLocal;
             public bool IsPhosphorus;
@@ -3799,7 +3802,6 @@ namespace EasyRed2HumanAI
             public float NextKickAllowedTime;
             public IntPtr AssignedKickerPtr;
             public float AssignedKickerUntil;
-            public float PeakSpeedSq;
             public bool HasImpacted;
             public bool IsImpactFuse;
         }
@@ -3811,6 +3813,11 @@ namespace EasyRed2HumanAI
         {
             _activeLiveGrenades.Clear();
             _nextLiveGrenadeRefreshTime = 0f;
+        }
+
+        private static bool IsThrowerAliveAndActive(Soldier activator)
+        {
+            return AiCore.IsAliveFast(activator) && !AiCore.IsInjuredFast(activator);
         }
 
         internal static void RegisterCloseCombatSceneResets()
@@ -3895,10 +3902,14 @@ namespace EasyRed2HumanAI
                         return;
                     }
 
-                    float now = Time.time;
-                    Vector3 pos = __instance.transform != null ? __instance.transform.position : Vector3.zero;
-                    Vector3 throwOrigin = (__0 != null && __0.transform != null) ? __0.transform.position : pos;
-                    string throwerFaction = __0 != null ? AiCore.GetCachedFaction(__0) : string.Empty;
+                    float now = AiCore.FastTime;
+                    Transform gTr = __instance.transform;
+                    Vector3 pos = AiCore.IsUnityAlive(gTr) ? AiCore.FastGetPosition(gTr) : Vector3.zero;
+                    bool isHeldInHand = (AiCore.IsUnityAlive(gTr) && gTr.parent != null) || !__instance.IsPhysicEnabled();
+                    Vector3 throwOrigin = AiCore.IsUnityAlive(__0) && AiCore.IsUnityAlive(__0.transform)
+                        ? AiCore.FastGetPosition(__0.transform)
+                        : pos;
+                    string throwerFaction = AiCore.IsUnityAlive(__0) ? AiCore.GetCachedFaction(__0) : string.Empty;
 
                     bool isImpactFuse = fuse == FuseType.ExplodeOnImpact;
                     float rawFuse = __instance.explodeAfter;
@@ -3918,14 +3929,17 @@ namespace EasyRed2HumanAI
                         {
                             LiveGrenadeEntry existing = _activeLiveGrenades[i];
                             existing.Ref = __instance;
+                            existing.Activator = __0;
                             existing.Pos = pos;
                             existing.ThrowOrigin = throwOrigin;
                             existing.ThrowerFaction = throwerFaction;
                             existing.ActivatedTime = now;
+                            existing.ReleasedTime = now;
                             existing.ExpectedExplodeTime = now + fuseSeconds;
                             existing.BlastRadius = blastRadius;
                             existing.Vel = initVel;
                             existing.SpeedSq = initSpeedSq;
+                            existing.IsHeldInHand = isHeldInHand;
                             existing.IsKickable = fuse == FuseType.TimeFuse;
                             existing.CanDamageLocal = __1;
                             existing.IsPhosphorus = isPhosphorus;
@@ -3933,7 +3947,6 @@ namespace EasyRed2HumanAI
                             existing.NextKickAllowedTime = 0f;
                             existing.AssignedKickerPtr = IntPtr.Zero;
                             existing.AssignedKickerUntil = 0f;
-                            existing.PeakSpeedSq = initSpeedSq;
                             existing.HasImpacted = false;
                             existing.IsImpactFuse = isImpactFuse;
                             _activeLiveGrenades[i] = existing;
@@ -3949,14 +3962,17 @@ namespace EasyRed2HumanAI
                     {
                         Ptr = ptr,
                         Ref = __instance,
+                        Activator = __0,
                         Pos = pos,
                         ThrowOrigin = throwOrigin,
                         ThrowerFaction = throwerFaction,
                         ActivatedTime = now,
+                        ReleasedTime = now,
                         ExpectedExplodeTime = now + fuseSeconds,
                         BlastRadius = blastRadius,
                         Vel = initVel,
                         SpeedSq = initSpeedSq,
+                        IsHeldInHand = isHeldInHand,
                         IsKickable = fuse == FuseType.TimeFuse,
                         CanDamageLocal = __1,
                         IsPhosphorus = isPhosphorus,
@@ -3964,7 +3980,6 @@ namespace EasyRed2HumanAI
                         NextKickAllowedTime = 0f,
                         AssignedKickerPtr = IntPtr.Zero,
                         AssignedKickerUntil = 0f,
-                        PeakSpeedSq = initSpeedSq,
                         HasImpacted = false,
                         IsImpactFuse = isImpactFuse
                     });
@@ -3973,6 +3988,152 @@ namespace EasyRed2HumanAI
                 catch (Exception ex)
                 {
                     AiCore.ReportPatchException("Grenade.Activate", ex);
+                }
+            }
+        }
+
+        [HarmonyPatch(typeof(ItemGrenade), nameof(ItemGrenade.OnCollisionEnter))]
+        [CompatDomain(CompatYieldFlags.LiveGrenadeReflexes)]
+        public static class ItemGrenade_OnCollisionEnter_Patch
+        {
+            public static void Postfix(ItemGrenade __instance)
+            {
+                try
+                {
+                    if (_activeLiveGrenades.Count == 0 ||
+                        !VisionConfig.EnableMod.Value ||
+                        !ModCompat.IsEnabled(VisionConfig.EnableLiveGrenadeReflexes, CompatYieldFlags.LiveGrenadeReflexes) ||
+                        ReferenceEquals(__instance, null))
+                    {
+                        return;
+                    }
+
+                    IntPtr ptr = __instance.Pointer;
+                    if (ptr == IntPtr.Zero)
+                        return;
+
+                    for (int i = 0; i < _activeLiveGrenades.Count; i++)
+                    {
+                        if (_activeLiveGrenades[i].Ptr != ptr)
+                            continue;
+
+                        LiveGrenadeEntry g = _activeLiveGrenades[i];
+                        float now = AiCore.FastTime;
+                        bool newlyImpacted = !g.HasImpacted;
+
+                        if (g.IsHeldInHand)
+                        {
+                            g.IsHeldInHand = false;
+                            g.ReleasedTime = now;
+                            if (AiCore.IsUnityAlive(g.Activator) && AiCore.IsUnityAlive(g.Activator.transform))
+                                g.ThrowOrigin = AiCore.FastGetPosition(g.Activator.transform);
+                        }
+
+                        g.HasImpacted = true;
+
+                        Transform gTr = __instance.transform;
+                        if (AiCore.IsUnityAlive(gTr))
+                            g.Pos = AiCore.FastGetPosition(gTr);
+
+                        Rigidbody rb = __instance.RB;
+                        Vector3 vel = AiCore.IsUnityAlive(rb) ? rb.velocity : Vector3.zero;
+                        g.Vel = vel;
+                        g.SpeedSq = AiCore.VecSqrMag(in vel);
+
+                        _activeLiveGrenades[i] = g;
+                        if (newlyImpacted)
+                            _nextLiveGrenadeRefreshTime = 0f;
+                        return;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    AiCore.ReportPatchException("Grenade.OnCollisionEnter", ex);
+                }
+            }
+        }
+
+        [HarmonyPatch(typeof(ItemGrenade), nameof(ItemGrenade.Kick))]
+        [CompatDomain(CompatYieldFlags.LiveGrenadeReflexes)]
+        public static class ItemGrenade_Kick_Patch
+        {
+            public static void Postfix(ItemGrenade __instance, GameObject __0)
+            {
+                try
+                {
+                    if (_activeLiveGrenades.Count == 0 ||
+                        !VisionConfig.EnableMod.Value ||
+                        !ModCompat.IsEnabled(VisionConfig.EnableLiveGrenadeReflexes, CompatYieldFlags.LiveGrenadeReflexes) ||
+                        ReferenceEquals(__instance, null))
+                    {
+                        return;
+                    }
+
+                    IntPtr ptr = __instance.Pointer;
+                    if (ptr == IntPtr.Zero)
+                        return;
+
+                    for (int i = 0; i < _activeLiveGrenades.Count; i++)
+                    {
+                        if (_activeLiveGrenades[i].Ptr != ptr)
+                            continue;
+
+                        LiveGrenadeEntry g = _activeLiveGrenades[i];
+                        float now = AiCore.FastTime;
+                        g.IsHeldInHand = false;
+                        g.HasImpacted = false;
+                        g.ReleasedTime = now;
+                        g.WasKicked = true;
+                        g.AssignedKickerPtr = IntPtr.Zero;
+                        g.AssignedKickerUntil = 0f;
+                        g.NextKickAllowedTime = now + 1.2f;
+
+                        if (AiCore.IsUnityAlive(__0))
+                        {
+                            Soldier kickerSol = __0.GetComponent<Soldier>();
+                            if (!AiCore.IsUnityAlive(kickerSol))
+                            {
+                                Transform kickerTr = __0.transform;
+                                Transform kickerRoot = AiCore.IsUnityAlive(kickerTr) ? kickerTr.root : null;
+                                if (AiCore.IsUnityAlive(kickerRoot))
+                                    kickerSol = kickerRoot.GetComponent<Soldier>();
+                            }
+                            if (AiCore.IsUnityAlive(kickerSol))
+                            {
+                                g.Activator = kickerSol;
+                                g.ThrowerFaction = AiCore.GetCachedFaction(kickerSol);
+                                if (AiCore.IsUnityAlive(kickerSol.transform))
+                                    g.ThrowOrigin = AiCore.FastGetPosition(kickerSol.transform);
+                            }
+                        }
+
+                        Transform gTr = __instance.transform;
+                        if (AiCore.IsUnityAlive(gTr))
+                            g.Pos = AiCore.FastGetPosition(gTr);
+
+                        Rigidbody rb = __instance.RB;
+                        if (AiCore.IsUnityAlive(rb))
+                        {
+                            if (!rb.isKinematic)
+                                rb.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+                            Vector3 vel = rb.velocity;
+                            g.Vel = vel;
+                            g.SpeedSq = AiCore.VecSqrMag(in vel);
+                        }
+                        else
+                        {
+                            g.Vel = Vector3.zero;
+                            g.SpeedSq = 0f;
+                        }
+
+                        _activeLiveGrenades[i] = g;
+                        _nextLiveGrenadeRefreshTime = 0f;
+                        return;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    AiCore.ReportPatchException("Grenade.Kick", ex);
                 }
             }
         }
@@ -4055,15 +4216,29 @@ namespace EasyRed2HumanAI
                     g.Pos = AiCore.FastGetPosition(gTr);
 
                 Rigidbody rb = g.Ref.RB;
+                if (g.IsHeldInHand)
+                {
+                    bool stillHeld = (AiCore.IsUnityAlive(gTr) && gTr.parent != null) || !g.Ref.IsPhysicEnabled();
+                    if (!stillHeld)
+                    {
+                        g.IsHeldInHand = false;
+                        g.ReleasedTime = now;
+                        if (AiCore.IsUnityAlive(g.Activator) && AiCore.IsUnityAlive(g.Activator.transform))
+                            g.ThrowOrigin = AiCore.FastGetPosition(g.Activator.transform);
+                        if (AiCore.IsUnityAlive(rb) && !rb.isKinematic)
+                            rb.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+                    }
+                }
+
                 Vector3 vel = AiCore.IsUnityAlive(rb) ? rb.velocity : Vector3.zero;
                 g.Vel = vel;
                 g.SpeedSq = AiCore.VecSqrMag(in vel);
-                if (g.SpeedSq > g.PeakSpeedSq)
-                    g.PeakSpeedSq = g.SpeedSq;
 
-                if (!g.HasImpacted &&
-                    ((g.PeakSpeedSq >= 9.0f && g.SpeedSq <= g.PeakSpeedSq * 0.45f) ||
-                     ((now - g.ActivatedTime) >= 0.35f && g.SpeedSq <= 12.25f)))
+                if (Logic.GrenadeAvoidancePolicy.ShouldInferGrenadeImpactFallback(
+                        g.IsHeldInHand,
+                        g.HasImpacted,
+                        now - g.ReleasedTime,
+                        g.SpeedSq))
                 {
                     g.HasImpacted = true;
                 }
@@ -4109,7 +4284,15 @@ namespace EasyRed2HumanAI
                 LiveGrenadeEntry g = _activeLiveGrenades[gIdx];
                 if (ReferenceEquals(g.Ref, null) || g.Ref == null || now > g.ExpectedExplodeTime)
                     continue;
-                if (g.SpeedSq > 36.0f && (now - g.ActivatedTime) < 0.25f)
+                float fuseRem = Mathf.Max(0f, g.ExpectedExplodeTime - now);
+                if (Logic.GrenadeAvoidancePolicy.ShouldIgnoreHeldGrenade(
+                        g.IsHeldInHand,
+                        IsThrowerAliveAndActive(g.Activator),
+                        fuseRem))
+                {
+                    continue;
+                }
+                if (!g.HasImpacted && g.SpeedSq > 36.0f && (now - g.ReleasedTime) < 0.25f)
                     continue;
 
                 float maxThreat = Mathf.Max(
@@ -4252,6 +4435,7 @@ namespace EasyRed2HumanAI
             kickDir = Vector3.zero;
             bool alreadyClaimedByMe = g.AssignedKickerPtr == h.Ptr;
             if (!g.IsKickable ||
+                g.IsHeldInHand ||
                 g.WasKicked ||
                 now < g.NextKickAllowedTime ||
                 g.SpeedSq > 22.0f ||
@@ -4658,6 +4842,7 @@ namespace EasyRed2HumanAI
                         if (syn != null && syn.ViewID == kickerViewId)
                         {
                             target.Ref.activator = s;
+                            target.Activator = s;
                             target.ThrowerFaction = soldiers[i].Faction;
                             target.ThrowOrigin = soldiers[i].Pos;
                             break;
@@ -4665,9 +4850,15 @@ namespace EasyRed2HumanAI
                     }
                 }
 
+                float now = AiCore.FastTime;
+                target.IsHeldInHand = false;
+                target.HasImpacted = false;
+                target.ReleasedTime = now;
+                target.Vel = kickVel;
+                target.SpeedSq = AiCore.VecSqrMag(in kickVel);
                 target.WasKicked = true;
                 target.AssignedKickerPtr = IntPtr.Zero;
-                target.NextKickAllowedTime = Time.time + 1.2f;
+                target.NextKickAllowedTime = now + 1.2f;
                 _activeLiveGrenades[bestIdx] = target;
             }
             catch (Exception ex)
@@ -4767,6 +4958,13 @@ namespace EasyRed2HumanAI
                     continue;
 
                 float fuseRem = Mathf.Max(0f, entry.ExpectedExplodeTime - now);
+                if (Logic.GrenadeAvoidancePolicy.ShouldIgnoreHeldGrenade(
+                        entry.IsHeldInHand,
+                        IsThrowerAliveAndActive(entry.Activator),
+                        fuseRem))
+                {
+                    continue;
+                }
                 if (dy > 2.4f && fuseRem > 1.2f)
                     continue;
 
@@ -4781,7 +4979,8 @@ namespace EasyRed2HumanAI
 
                 float distNow = Mathf.Sqrt(dSq);
                 float reactDelay = Logic.GrenadeAvoidancePolicy.EvaluateGrenadeReflexReactionDelay(vet01, distNow);
-                if (now < entry.ActivatedTime + reactDelay)
+                float sinceReleased = Mathf.Max(0f, now - entry.ReleasedTime);
+                if (sinceReleased < reactDelay)
                     continue;
 
                 bool alreadyEvadingThisGrenade = h.Combat.LastEvadedGrenadePtr == entry.Ptr;
@@ -4793,10 +4992,10 @@ namespace EasyRed2HumanAI
                         alreadyEvadingThisGrenade,
                         distNow,
                         entry.BlastRadius,
-                        now - entry.ActivatedTime,
+                        sinceReleased,
                         entry.SpeedSq,
                         movingTowardBot,
-                        hasImpacted: entry.HasImpacted,
+                        hasImpacted: entry.HasImpacted || entry.IsHeldInHand,
                         fuseRemainingSec: fuseRem))
                 {
                     continue;
@@ -4823,7 +5022,7 @@ namespace EasyRed2HumanAI
                         }
                     }
 
-                    bool landedRecently = entry.HasImpacted || ((now - entry.ActivatedTime) >= 0.40f && entry.SpeedSq <= 12.25f);
+                    bool landedRecently = entry.HasImpacted || entry.IsHeldInHand;
                     float nearestWarnedAllyDist = -1f;
                     if (!inFovWithLos && !(landedRecently && distNow <= Logic.GrenadeAvoidancePolicy.AudibleClinkRadiusMeters))
                     {
@@ -4907,6 +5106,12 @@ namespace EasyRed2HumanAI
                         rb.velocity = kickVel;
 
                     g.Ref.activator = soldier;
+                    g.Activator = soldier;
+                    g.IsHeldInHand = false;
+                    g.HasImpacted = false;
+                    g.ReleasedTime = now;
+                    g.Vel = kickVel;
+                    g.SpeedSq = AiCore.VecSqrMag(in kickVel);
                     g.WasKicked = true;
                     g.NextKickAllowedTime = now + 1.2f;
                     g.AssignedKickerPtr = IntPtr.Zero;

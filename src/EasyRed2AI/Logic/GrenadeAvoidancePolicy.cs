@@ -27,6 +27,9 @@ namespace EasyRed2HumanAI.Logic
         public const float LastChanceBraceFuseSeconds = 0.50f;
         public const float MinTrackedBlastRadiusMeters = 2.0f;
         public const float HumanSprintSpeedMetersPerSec = 5.2f;
+        public const float HeldGrenadeShortFuseDangerSeconds = 1.2f;
+        public const float FallbackRestImpactMinElapsedSec = 0.65f;
+        public const float FallbackRestImpactMaxSpeedSq = 2.25f;
 
         /// <summary>
         /// Filters thrown/placed ordnance for AI evasion: ignores pure smoke canisters, tracks
@@ -178,16 +181,52 @@ namespace EasyRed2HumanAI.Logic
         }
 
         /// <summary>
-        /// Ignores same-side throws while still fast and un-bounced in mid-air outside final short-fuse danger (&gt; 1.2s),
-        /// plus early fast friendly throws moving away outside 85% of base blast radius; landed, bounced,
-        /// or short-fuse friendly grenades near a bot trigger full evasion, and enemy throws stay detectable in flight.
+        /// Ignores a live grenade still held in the thrower's hand (e.g. player first-person throw windup)
+        /// while the thrower remains alive and active and the fuse stays above the short-fuse danger margin.
+        /// </summary>
+        public static bool ShouldIgnoreHeldGrenade(
+            bool isHeldInHand,
+            bool throwerAliveAndActive,
+            float fuseRemainingSec)
+        {
+            if (!isHeldInHand)
+                return false;
+
+            if (!throwerAliveAndActive)
+                return false;
+
+            return fuseRemainingSec > HeldGrenadeShortFuseDangerSeconds;
+        }
+
+        /// <summary>
+        /// Conservative post-release near-rest fallback for marking impact when a physics collision event was missed
+        /// (never fires while held in hand or already impacted).
+        /// </summary>
+        public static bool ShouldInferGrenadeImpactFallback(
+            bool isHeldInHand,
+            bool hasImpacted,
+            float elapsedSinceReleasedSec,
+            float speedSq)
+        {
+            if (isHeldInHand || hasImpacted)
+                return false;
+
+            return elapsedSinceReleasedSec >= FallbackRestImpactMinElapsedSec &&
+                   speedSq <= FallbackRestImpactMaxSpeedSq;
+        }
+
+        /// <summary>
+        /// Ignores same-side throws while un-bounced in mid-air outside final short-fuse danger (&gt; 1.2s),
+        /// plus early fast post-impact friendly bounces moving outward outside 85% of base blast radius;
+        /// impacted, inbound, or short-fuse friendly grenades near a bot trigger full evasion, while enemy
+        /// throws remain detectable in flight.
         /// </summary>
         public static bool ShouldIgnoreFriendlyGrenade(
             bool isSameSideThrower,
             bool alreadyEvadingThisGrenade,
             float distNowMeters,
             float baseExplosionRadiusMeters,
-            float elapsedSinceActivatedSec,
+            float elapsedSinceReleasedSec,
             float speedSq,
             bool movingTowardBot,
             bool hasImpacted = true,
@@ -196,10 +235,10 @@ namespace EasyRed2HumanAI.Logic
             if (!isSameSideThrower || alreadyEvadingThisGrenade)
                 return false;
 
-            if (!hasImpacted && speedSq > 9.0f && fuseRemainingSec > 1.2f)
+            if (!hasImpacted && fuseRemainingSec > HeldGrenadeShortFuseDangerSeconds)
                 return true;
 
-            bool inEarlyFastFlight = elapsedSinceActivatedSec < 0.45f && speedSq > 9.0f;
+            bool inEarlyFastFlight = elapsedSinceReleasedSec < 0.45f && speedSq > 9.0f;
             if (!inEarlyFastFlight || movingTowardBot)
                 return false;
 

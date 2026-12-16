@@ -1301,6 +1301,28 @@ internal static class VerifyLogicCoreProgram
             !CommandAndHqPolicy.ShouldUseAllLostRallyFocus(0, 2, 3, true, isDefenderFaction: false, hasAnyScriptedObjective: true, allUnheldScriptedNeutral: true) &&
             CommandAndHqPolicy.ShouldUseAllLostRallyFocus(0, 2, 3, true, isDefenderFaction: false, hasAnyScriptedObjective: true, allUnheldScriptedNeutral: false));
 
+        Assert("153. GrenadeAvoidancePolicy ShouldIgnoreHeldGrenade ignores live held grenades only while thrower is alive/active and fuse > 1.2s",
+            GrenadeAvoidancePolicy.ShouldIgnoreHeldGrenade(true, true, 3.0f) &&
+            !GrenadeAvoidancePolicy.ShouldIgnoreHeldGrenade(false, true, 3.0f) &&
+            !GrenadeAvoidancePolicy.ShouldIgnoreHeldGrenade(true, false, 3.0f) &&
+            !GrenadeAvoidancePolicy.ShouldIgnoreHeldGrenade(true, true, 1.2f) &&
+            !GrenadeAvoidancePolicy.ShouldIgnoreHeldGrenade(true, true, 0.8f));
+
+        Assert("154. GrenadeAvoidancePolicy ShouldIgnoreFriendlyGrenade ignores slow high-arc un-impacted friendly lobs until first bounce while keeping enemy throws reactive",
+            GrenadeAvoidancePolicy.ShouldIgnoreFriendlyGrenade(true, false, 4.0f, 7.5f, 0.5f, 2.0f, true, hasImpacted: false, fuseRemainingSec: 2.8f) &&
+            !GrenadeAvoidancePolicy.ShouldIgnoreFriendlyGrenade(true, false, 3.0f, 7.5f, 0.1f, 2.0f, true, hasImpacted: true, fuseRemainingSec: 2.8f) &&
+            !GrenadeAvoidancePolicy.ShouldIgnoreFriendlyGrenade(true, false, 3.0f, 7.5f, 0.1f, 12.0f, true, hasImpacted: true, fuseRemainingSec: 2.8f) &&
+            !GrenadeAvoidancePolicy.ShouldIgnoreFriendlyGrenade(false, false, 8.0f, 7.5f, 0.2f, 2.0f, true, hasImpacted: false, fuseRemainingSec: 2.8f) &&
+            !GrenadeAvoidancePolicy.ShouldIgnoreFriendlyGrenade(false, false, 8.0f, 7.5f, 0.2f, 20.0f, true, hasImpacted: false, fuseRemainingSec: 2.8f));
+
+        Assert("155. GrenadeAvoidancePolicy ShouldInferGrenadeImpactFallback skips held grenades, already-impacted throws, and parabolic arc apexes while catching settled grenades",
+            !GrenadeAvoidancePolicy.ShouldInferGrenadeImpactFallback(isHeldInHand: true, hasImpacted: false, elapsedSinceReleasedSec: 1.0f, speedSq: 0.0f) &&
+            !GrenadeAvoidancePolicy.ShouldInferGrenadeImpactFallback(isHeldInHand: false, hasImpacted: true, elapsedSinceReleasedSec: 1.0f, speedSq: 0.0f) &&
+            !GrenadeAvoidancePolicy.ShouldInferGrenadeImpactFallback(isHeldInHand: false, hasImpacted: false, elapsedSinceReleasedSec: 0.80f, speedSq: 6.0f) &&
+            !GrenadeAvoidancePolicy.ShouldInferGrenadeImpactFallback(isHeldInHand: false, hasImpacted: false, elapsedSinceReleasedSec: 0.40f, speedSq: 0.5f) &&
+            GrenadeAvoidancePolicy.ShouldInferGrenadeImpactFallback(isHeldInHand: false, hasImpacted: false, elapsedSinceReleasedSec: 0.65f, speedSq: 2.25f) &&
+            GrenadeAvoidancePolicy.ShouldInferGrenadeImpactFallback(isHeldInHand: false, hasImpacted: false, elapsedSinceReleasedSec: 0.90f, speedSq: 0.2f));
+
         Console.WriteLine($"VerifyLogicCore: {_passed} passed, {_failed} failed");
         return _failed == 0 ? 0 : 1;
     }

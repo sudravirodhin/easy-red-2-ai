@@ -228,6 +228,19 @@ if ($dsRaw -notmatch 'DeathPanel_IsSkipping_Patch' -or
 if ($cqbText -notmatch 'ItemGrenade_ActivateGrenade_Patch[\s\S]{0,1200}!AiCore\.IsAnyHumanPlayerSoldier\(__0\)') {
     throw "Regression: CloseCombatAndSupport.cs ItemGrenade_ActivateGrenade_Patch must skip wall-pullback for human players!"
 }
+$onCollisionFnText = ([regex]::Match($cqbText, 'class ItemGrenade_OnCollisionEnter_Patch[\s\S]*?\r?\n        \}')).Value
+if ($cqbText -notmatch 'class ItemGrenade_OnCollisionEnter_Patch' -or
+    $cqbText -notmatch 'class ItemGrenade_Kick_Patch' -or
+    $cqbText -notmatch 'ShouldIgnoreHeldGrenade\(' -or
+    $cqbText -notmatch 'ShouldInferGrenadeImpactFallback\(' -or
+    $cqbText -notmatch 'IsEligibleToKickGrenade[\s\S]{0,600}g\.IsHeldInHand' -or
+    $cqbText -match 'PeakSpeedSq' -or
+    [string]::IsNullOrEmpty($onCollisionFnText) -or
+    $onCollisionFnText -match '__instance\.activated' -or
+    $pluginRaw -notmatch 'SafePatch\(typeof\(VeteranAndTacticsPatches\.ItemGrenade_OnCollisionEnter_Patch\)\)' -or
+    $pluginRaw -notmatch 'SafePatch\(typeof\(VeteranAndTacticsPatches\.ItemGrenade_Kick_Patch\)\)') {
+    throw "Regression: Held-grenade / OnCollisionEnter / Kick patches in CloseCombatAndSupport.cs and Plugin.cs failed invariant check!"
+}
 if ($stRaw -notmatch '_microCoverFanAngles' -or
     $stRaw -notmatch 'TryFindProceduralMicroCoverSpot[\s\S]{0,800}IsFrameSpike\(0\.032f\)' -or
     $stRaw -notmatch 'TryFindProceduralMicroCoverSpot[\s\S]{0,1000}_microCoverCallsThisFrame\s*>=\s*2') {
