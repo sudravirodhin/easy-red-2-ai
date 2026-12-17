@@ -551,6 +551,79 @@ namespace EasyRed2HumanAI.Logic
             return 1;
         }
 
+        public static bool ShouldEnqueueUnderFireWake(
+            bool hasVisibleTarget,
+            bool alreadyTargetingAttacker,
+            bool isFireBlocked,
+            bool directHit,
+            float incomingDistMeters,
+            float curTargetDistMeters,
+            float now,
+            float lastWakeTime)
+        {
+            if (!hasVisibleTarget)
+                return true;
+
+            if (alreadyTargetingAttacker)
+                return false;
+
+            if (lastWakeTime > 0f && now >= lastWakeTime && (now - lastWakeTime) < 0.45f)
+                return false;
+
+            if (isFireBlocked || directHit)
+                return true;
+
+            return incomingDistMeters > 0f &&
+                   incomingDistMeters <= 32.0f &&
+                   (curTargetDistMeters > incomingDistMeters + 4.0f || curTargetDistMeters > 22.0f);
+        }
+
+        public static bool ShouldAllowUnderFireTurnWhileFireBlocked(
+            bool hasFireableEnemy,
+            bool underFireActive,
+            bool ffBlocked,
+            bool wallBlocked,
+            bool alreadyTargetingAttacker)
+        {
+            return hasFireableEnemy &&
+                   underFireActive &&
+                   (ffBlocked || wallBlocked) &&
+                   !alreadyTargetingAttacker;
+        }
+
+        public static bool ShouldEnqueuePostTurnUnderFireWake(
+            bool underFireActive,
+            bool hasVisibleTarget,
+            bool blockedUnderFireOverride,
+            float angleToWatchDirDeg,
+            bool wasTurningToWatch,
+            float now,
+            float underFireStartedAt,
+            float lastWakeStamp,
+            float lastPostTurnWakeTime)
+        {
+            if (!underFireActive || angleToWatchDirDeg > 26.0f)
+                return false;
+
+            if (hasVisibleTarget && !blockedUnderFireOverride)
+                return false;
+
+            bool initialWindowElapsed = underFireStartedAt > 0f &&
+                                        now >= underFireStartedAt &&
+                                        (now - underFireStartedAt) >= 0.38f;
+            if (!wasTurningToWatch && !initialWindowElapsed)
+                return false;
+
+            if (lastPostTurnWakeTime > 0f && now >= lastPostTurnWakeTime && (now - lastPostTurnWakeTime) < 0.75f)
+                return false;
+
+            bool newBurst = underFireStartedAt > 0f && Math.Abs(underFireStartedAt - lastWakeStamp) > 0.05f;
+            bool refreshWindow = lastPostTurnWakeTime <= 0f ||
+                                 now < lastPostTurnWakeTime ||
+                                 (now - lastPostTurnWakeTime) >= 1.25f;
+            return newBurst || refreshWindow;
+        }
+
         // ============================================================================
         // VOICE INDIVIDUALISM ("FULL VOCAL PERSONA")
         // Pure deterministic pitch bell-curve, personal timbre/volume, stress/armor

@@ -682,8 +682,12 @@ namespace EasyRed2HumanAI
                 sliderMult = Clamp(sliderMult, 0.35f, 2.0f);
                 NightLightSliderMultiplier = sliderMult;
 
+                float dayCurve = !ReferenceEquals(dnc.dayNightPower, null)
+                    ? Clamp01(dnc.DayMultiplier)
+                    : Clamp01(dnc.DayLinearValue);
+
                 VisionAcousticsPolicy.ComputeNightDarknessAndSightFloor(
-                    dnc.currentDayMultiplier,
+                    dayCurve,
                     nv,
                     dnc.cloudsAmount,
                     Corvostudio.SuperDayNightCycle.DayNightCycle.lightningStrength,

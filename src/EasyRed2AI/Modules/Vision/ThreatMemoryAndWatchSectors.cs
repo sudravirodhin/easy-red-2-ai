@@ -167,12 +167,34 @@ namespace EasyRed2HumanAI
                     victim.suppress_time_end = savedSuppressEnd;
             }
 
-            if (vh.Ai != null && AiCore.GetRawVisibleTargetPtr(vh.Ai) == IntPtr.Zero)
+            if (vh.Ai != null)
             {
-                float vet01 = GetVeterancy01(victim);
-                float baseWake = directHit ? Mathf.Lerp(0.18f, 0.10f, vet01) : Mathf.Lerp(0.32f, 0.18f, vet01);
-                float jitter = (AiCore.GetDeterministicHash(vh.Ptr, 313) & 15) * 0.012f;
-                AiCore.EnqueueUrgentUnderFireWake(vh, now + baseWake + jitter);
+                IntPtr visPtr = AiCore.GetRawVisibleTargetPtr(vh.Ai);
+                bool hasVis = visPtr != IntPtr.Zero;
+                bool alreadyTargeting = hasVis && vh.Vision.UnderFireAttackerPtr != IntPtr.Zero && visPtr == vh.Vision.UnderFireAttackerPtr;
+                bool isFireBlocked = now < vh.Combat.FFBlockedUntil || now < vh.Stance.WallBlockedUntil;
+                float incomingDist = fromDistSq < 9998f ? Mathf.Sqrt(fromDistSq) : 999f;
+                float curTgtDist = hasVis && vh.Ai.distFromTarget > 0.1f ? vh.Ai.distFromTarget : 999f;
+                if (VisionAcousticsPolicy.ShouldEnqueueUnderFireWake(
+                        hasVis,
+                        alreadyTargeting,
+                        isFireBlocked,
+                        directHit,
+                        incomingDist,
+                        curTgtDist,
+                        now,
+                        vh.Vision.LastProximityWakeTime))
+                {
+                    float vet01 = GetVeterancy01(victim);
+                    float baseWake = directHit ? Mathf.Lerp(0.18f, 0.10f, vet01) : Mathf.Lerp(0.32f, 0.18f, vet01);
+                    float jitter = (AiCore.GetDeterministicHash(vh.Ptr, 313) & 15) * 0.012f;
+                    AiCore.EnqueueUrgentUnderFireWake(vh, now + baseWake + jitter);
+                    if (hasVis)
+                    {
+                        vh.Vision.LastProximityWakeTime = now;
+                        AiCore.TotalCqbTargetSwitchWakes++;
+                    }
+                }
             }
         }
 
@@ -1910,6 +1932,61 @@ namespace EasyRed2HumanAI
             return AiCore.VecSqrMag(in watchDir) > 0.01f;
         }
 
+        private static bool IsBotSeekingCoverOrFallback(
+            AiCore.SoldierFastHandles h,
+            AiCore.CachedDestKind destKind,
+            float now)
+        {
+            if (h == null)
+                return false;
+
+            if (destKind == AiCore.CachedDestKind.CombatCover && !AiCore.IsOnCoverFast(h))
+                return true;
+
+            if (now < h.MoveOverride.ExpireTime &&
+                (h.MoveOverride.Kind == AiCore.BotMoveOverrideKind.EmergencyFallback ||
+                 h.MoveOverride.Kind == AiCore.BotMoveOverrideKind.VehicleEvade ||
+                 h.MoveOverride.Kind == AiCore.BotMoveOverrideKind.GrenadeReflex))
+            {
+                return true;
+            }
+
+            if (h.Emergent.HasDecision)
+            {
+                var step0 = h.Emergent.CurrentDecision.Step0;
+                if (step0 == EmergentEngine.EmergentActionId.SeekCover ||
+                    step0 == EmergentEngine.EmergentActionId.RepositionWallSide ||
+                    step0 == EmergentEngine.EmergentActionId.FallbackRegroup ||
+                    step0 == EmergentEngine.EmergentActionId.EvadeGrenade ||
+                    (step0 == EmergentEngine.EmergentActionId.PopSmoke &&
+                     h.Emergent.CurrentDecision.Step1 == EmergentEngine.EmergentActionId.FallbackRegroup))
+                {
+                    return true;
+                }
+            }
+
+            if (now < h.Goap.Plan.PlanExpireTime && h.Goap.Plan.IsEvacuatingBailedCrew)
+                return true;
+
+            return IsInIndividualOrGoapFallback(h.Ptr, now);
+        }
+
+        private static bool IsCloseAssaultWeaponFast(Soldier soldier)
+        {
+            if (!AiCore.IsUnityAlive(soldier))
+                return false;
+
+            GenericGun gun = soldier.GetHeldGun();
+            if (!AiCore.IsUnityAlive(gun))
+                return false;
+
+            if (gun.automaticFire && !soldier.hasMg && !soldier.IsGunner())
+                return true;
+
+            BulletData bd = gun.GetBulletData();
+            return !ReferenceEquals(bd, null) && bd.Pointer != IntPtr.Zero && AiCore.IsBulletShotgunFast(bd);
+        }
+
         private static bool TryGetActiveCornerPieDirection(
             SoldierAI ai,
             AiCore.SoldierFastHandles h,
@@ -1963,17 +2040,14 @@ namespace EasyRed2HumanAI
                 return false;
             }
 
-            bool alerted = now < soldier.alertEndTime || AiCore.GetSuppressionFast(soldier) > 0f;
             bool indoor = AiCore.HasLowCeilingOverhead(myPos, 4.2f);
-            bool hasThreatContact = HasActiveThreatSectorContact(soldier);
-            raiseRifle = indoor || (alerted && hasThreatContact);
-            if (!raiseRifle)
+            if (!indoor)
             {
-                // Never override MovementRoutine with angled MoveFPSOptimized when the rifle is lowered;
-                // Easy Red 2's un-aimed TPS walk tree has no lateral strafe blend and causes sideways foot-sliding.
+                // Restrict CornerPie strictly to indoor rooms/corridors so outdoor terrain/hedges never trigger sideways strafing.
                 h.Vision.CornerPie = new CornerPieState { NextRefreshTime = now + 0.34f, IsPieing = false };
                 return false;
             }
+            raiseRifle = true;
 
             float distToCorner = AiCore.Sqrt(distToCornerSq);
             Vector3 seg0 = AiCore.VecScale(in toCorner, 1f / distToCorner);
@@ -2461,6 +2535,26 @@ namespace EasyRed2HumanAI
                         return false;
                     }
 
+                    // Yield/Hold-Short for actively firing or mounted friendly player sightline
+                    if (now < h.Combat.PlayerFireLaneHoldUntil &&
+                        !AiCore.IsChargingFast(h, now) &&
+                        !soldier.isBleeding &&
+                        !hasActiveEscapeMove &&
+                        !AiCore.IsCarryingBodyFast(soldier))
+                    {
+                        if (__instance.IsMoving())
+                            __instance.Stop(false);
+                        if (soldier.m_pose == SoldierPose.Idle && AiCore.CanBotChangePoseAutonomously(soldier))
+                            SetBotPose(__instance, soldier, SoldierPose.Crouch, true);
+                        soldier.StopMove(soldier.m_pose, __0);
+                        __state.PieHandled = true;
+                        h.Vision.LastMovementRoutineCatchUpMode = 0;
+                        return false;
+                    }
+
+                    bool isChargingMoveFire = AiCore.IsChargingFast(h, now);
+                    bool seekingCoverOrFallback = IsBotSeekingCoverOrFallback(h, destKind, now);
+
                     // Frame-1 Prone-Crawl Recovery: never keep belly-crawling while moving once hands/bandage lock ends.
                     // Lift straight to Idle (or Crouch for short shifts, reloads, repair, stealth, or < 0.8m overhangs).
                     if (soldier.m_pose == SoldierPose.Prone)
@@ -2504,7 +2598,14 @@ namespace EasyRed2HumanAI
                         }
                     }
                     // Frame-1 Rise from Crouch to Upright Sprint when starting or resuming a bound (eliminates 0.8s crouch-waddle lag)
-                    else if (remDistSq > 8.0f * 8.0f &&
+                    else if (CoverAndStancePolicy.ShouldRiseFromCrouchOnMoveStart(
+                                 remDistSq,
+                                 AiCore.HasEnemyAndCanFireAtHimFast(__instance) &&
+                                 !seekingCoverOrFallback &&
+                                 !isChargingMoveFire &&
+                                 __instance.distFromTarget > 0.1f &&
+                                 __instance.distFromTarget <= 14.0f,
+                                 isChargingMoveFire) &&
                              destKind != AiCore.CachedDestKind.VehicleRepair &&
                              !__instance.knifeCharge &&
                              (AiCore.HasPathFast(__instance) || __instance.moveDirectlyToward_end > now) &&
@@ -2514,7 +2615,6 @@ namespace EasyRed2HumanAI
                              now >= h.Stance.PostDuckCrouchFloorUntil &&
                              now >= h.Stance.PoseLockUntil &&
                              now >= h.Combat.NextFriendlyStepAsideTime &&
-                             (!AiCore.HasEnemyAndCanFireAtHimFast(__instance) || AiCore.IsChargingFast(h, now)) &&
                              (soldier.m_pose != SoldierPose.Idle || __instance.actualPose != SoldierPose.Idle) &&
                              !AiCore.IsInHandsAnimationFast(soldier, now) &&
                              !AiCore.IsReloadingFast(soldier))
@@ -2559,26 +2659,36 @@ namespace EasyRed2HumanAI
                                 }
                                 Vector3 toMdEnemy = AiCore.Vec3(mdEnemyPos.x - myPos.x, 0f, mdEnemyPos.z - myPos.z);
                                 float mdDistSq = AiCore.VecSqrMag(in toMdEnemy);
-                                if (mdDistSq > 0.01f && mdDistSq <= 14.0f * 14.0f &&
-                                    AiCore.VecSqrMag(in mdFwd) > 0.01f &&
-                                    AiCore.VecAngle(in mdFwd, in toMdEnemy) <= 78f)
+                                if (mdDistSq > 0.01f && mdDistSq <= 16.0f * 16.0f &&
+                                    AiCore.VecSqrMag(in mdFwd) > 0.01f)
                                 {
-                                    __instance.moveLookingTarget = true;
-                                    if (mdSnapshotPause)
+                                    float mdAngle = AiCore.VecAngle(in mdFwd, in toMdEnemy);
+                                    bool useMdSnapshot = mdSnapshotPause && mdDistSq <= 14.0f * 14.0f && mdAngle <= 78f;
+                                    bool useMdStrafe = !mdSnapshotPause && CoverAndStancePolicy.ShouldUseCqbMovingFireStrafe(
+                                        mdAngle,
+                                        mdDistSq,
+                                        IsCloseAssaultWeaponFast(soldier),
+                                        isChargingMoveFire,
+                                        seekingCoverOrFallback);
+                                    if (useMdSnapshot || useMdStrafe)
                                     {
-                                        if (__instance.IsMoving())
-                                            __instance.Stop(false);
-                                        soldier.StopMove(soldier.m_pose, __0);
+                                        __instance.moveLookingTarget = true;
+                                        if (useMdSnapshot)
+                                        {
+                                            if (__instance.IsMoving())
+                                                __instance.Stop(false);
+                                            soldier.StopMove(soldier.m_pose, __0);
+                                            __instance.RotateAndFireToward(mdEnemyPos, __0);
+                                            return false;
+                                        }
+                                        h.Combat.MovingFireSpeedMult = 0.72f;
+                                        h.Combat.MovingFireTargetPos = mdEnemyPos;
+                                        h.Vision.LastMovementRoutineCatchUpMode = 5;
+                                        __state.PieHandled = true;
+                                        __instance.MoveFPSOptimized(0.72f, __0);
                                         __instance.RotateAndFireToward(mdEnemyPos, __0);
                                         return false;
                                     }
-                                    h.Combat.MovingFireSpeedMult = 0.72f;
-                                    h.Combat.MovingFireTargetPos = mdEnemyPos;
-                                    h.Vision.LastMovementRoutineCatchUpMode = 5;
-                                    __state.PieHandled = true;
-                                    __instance.MoveFPSOptimized(0.72f, __0);
-                                    __instance.RotateAndFireToward(mdEnemyPos, __0);
-                                    return false;
                                 }
                             }
                         }
@@ -2624,9 +2734,8 @@ namespace EasyRed2HumanAI
                         return true;
                     }
 
-                    // Permit moving CQB fire (<= 14m, or <= 16m when charging) inside a natural 78-degree forward arc,
-                    // driving MoveFPSOptimized + RotateAndFireToward directly so vanilla's 2s OFF parity gate is bypassed.
-                    bool isChargingMoveFire = AiCore.IsChargingFast(h, now);
+                    // Permit moving CQB fire inside a forward assault cone (<= 40 deg rifles/MGs, <= 52 deg SMGs/shotguns/charging),
+                    // suppressed while actively seeking cover, repositioning, or falling back.
                     if (AiCore.HasEnemyAndCanFireAtHimFast(__instance) &&
                         soldier.m_pose != SoldierPose.Prone &&
                         AiCore.IsUnityAlive(h.Tr) &&
@@ -2649,9 +2758,8 @@ namespace EasyRed2HumanAI
                         if (cqbCanMoveFire || cqbSnapshotPause)
                         {
                             Vector3 toCqb = AiCore.Vec3(cqbPos.x - myPos.x, 0f, cqbPos.z - myPos.z);
-                            float cqbMax = isChargingMoveFire ? 16.0f : 14.0f;
                             float cqbDistSq = AiCore.VecSqrMag(in toCqb);
-                            if (cqbDistSq > 0.01f && cqbDistSq <= cqbMax * cqbMax)
+                            if (cqbDistSq > 0.01f && cqbDistSq <= 16.0f * 16.0f)
                             {
                                 Vector3 fwdRef = __instance.dir;
                                 fwdRef.y = 0f;
@@ -2661,25 +2769,36 @@ namespace EasyRed2HumanAI
                                     fwdRef.y = 0f;
                                 }
 
-                                if (AiCore.VecSqrMag(in fwdRef) > 0.01f && AiCore.VecAngle(in fwdRef, in toCqb) <= 78f)
+                                if (AiCore.VecSqrMag(in fwdRef) > 0.01f)
                                 {
-                                    __instance.moveLookingTarget = true;
-                                    if (cqbSnapshotPause)
+                                    float cqbAngle = AiCore.VecAngle(in fwdRef, in toCqb);
+                                    bool useCqbSnapshot = cqbSnapshotPause && cqbDistSq <= 14.0f * 14.0f && cqbAngle <= 78f;
+                                    bool useCqbStrafe = !cqbSnapshotPause && CoverAndStancePolicy.ShouldUseCqbMovingFireStrafe(
+                                        cqbAngle,
+                                        cqbDistSq,
+                                        IsCloseAssaultWeaponFast(soldier),
+                                        isChargingMoveFire,
+                                        seekingCoverOrFallback);
+                                    if (useCqbSnapshot || useCqbStrafe)
                                     {
-                                        if (__instance.IsMoving())
-                                            __instance.Stop(false);
-                                        soldier.StopMove(soldier.m_pose, __0);
+                                        __instance.moveLookingTarget = true;
+                                        if (useCqbSnapshot)
+                                        {
+                                            if (__instance.IsMoving())
+                                                __instance.Stop(false);
+                                            soldier.StopMove(soldier.m_pose, __0);
+                                            __instance.RotateAndFireToward(cqbPos, __0);
+                                            return false;
+                                        }
+                                        float spdMult = isChargingMoveFire ? 1.0f : 0.72f;
+                                        h.Combat.MovingFireSpeedMult = spdMult;
+                                        h.Combat.MovingFireTargetPos = cqbPos;
+                                        h.Vision.LastMovementRoutineCatchUpMode = 5;
+                                        __state.PieHandled = true;
+                                        __instance.MoveFPSOptimized(spdMult, __0);
                                         __instance.RotateAndFireToward(cqbPos, __0);
                                         return false;
                                     }
-                                    float spdMult = isChargingMoveFire ? 1.0f : 0.72f;
-                                    h.Combat.MovingFireSpeedMult = spdMult;
-                                    h.Combat.MovingFireTargetPos = cqbPos;
-                                    h.Vision.LastMovementRoutineCatchUpMode = 5;
-                                    __state.PieHandled = true;
-                                    __instance.MoveFPSOptimized(spdMult, __0);
-                                    __instance.RotateAndFireToward(cqbPos, __0);
-                                    return false;
                                 }
                             }
                         }
@@ -2691,7 +2810,9 @@ namespace EasyRed2HumanAI
 
                     if (VisionConfig.EnableThreatSectorConcentration.Value &&
                         !AiCore.HasEnemyAndCanFireAtHimFast(__instance) &&
-                        !AiCore.IsChargingFast(h, now) &&
+                        !isChargingMoveFire &&
+                        !seekingCoverOrFallback &&
+                        now >= h.Vision.UnderFireUntil &&
                         !AiCore.IsCarryingBodyFast(soldier) &&
                         !soldier.isTowardWallTps &&
                         soldier.m_pose != SoldierPose.Prone &&
@@ -2726,7 +2847,9 @@ namespace EasyRed2HumanAI
                     // dropping sprint during sharp (>55 deg) turns so bots do not orbit waypoints.
                     if (remDistSq > 1.65f * 1.65f &&
                         !AiCore.IsCarryingBodyFast(soldier) &&
-                        (AiCore.HasEnemyAndCanFireAtHimFast(__instance) || (nodesCount >= 0 && nodesCount < 2)))
+                        (AiCore.HasEnemyAndCanFireAtHimFast(__instance) ||
+                         AiCore.GetRawVisibleTargetPtr(__instance) != IntPtr.Zero ||
+                         (nodesCount >= 0 && nodesCount < 2)))
                     {
                         __state.PieHandled = true;
                         soldier.SetGunTriggerPressed(false);
@@ -2895,10 +3018,19 @@ namespace EasyRed2HumanAI
                         }
                     }
 
+                    bool hasFireableEnemy = AiCore.HasEnemyAndCanFireAtHimFast(__instance);
+                    IntPtr curVisWatchPtr = hasFireableEnemy ? AiCore.GetRawVisibleTargetPtr(__instance) : IntPtr.Zero;
+                    bool blockedUnderFireOverride = VisionAcousticsPolicy.ShouldAllowUnderFireTurnWhileFireBlocked(
+                        hasFireableEnemy,
+                        now < h.Vision.UnderFireUntil,
+                        now < h.Combat.FFBlockedUntil,
+                        now < h.Stance.WallBlockedUntil,
+                        h.Vision.UnderFireAttackerPtr != IntPtr.Zero && h.Vision.UnderFireAttackerPtr == curVisWatchPtr);
+
                     if (__state.DestKind == AiCore.CachedDestKind.VehicleRepair ||
                         __state.DestKind == AiCore.CachedDestKind.MedicHeal ||
                         isMovingNow ||
-                        AiCore.HasEnemyAndCanFireAtHimFast(__instance) ||
+                        (hasFireableEnemy && !blockedUnderFireOverride) ||
                         AiCore.HasHeldMortarCached(h, __instance, now) ||
                         AiCore.IsSoldierInVehicleOrTransition(soldier) ||
                         AiCore.IsInBodyAnimationFast(soldier, now) ||
@@ -2921,6 +3053,7 @@ namespace EasyRed2HumanAI
 
                     // Last-Known Position Suppressive Fire for stationary gunners / automatic weapons
                     if (VisionConfig.EnableLastKnownSuppression.Value &&
+                        !blockedUnderFireOverride &&
                         AiCore.GetRawVisibleTargetPtr(__instance) == IntPtr.Zero &&
                         TryMaintainSuppressiveFireOnLastKnown(__instance, soldier, __0))
                     {
@@ -2979,7 +3112,7 @@ namespace EasyRed2HumanAI
                             }
                         }
 
-                        if (!hasWatchDir)
+                        if (!hasWatchDir && !blockedUnderFireOverride)
                         {
                             Vector3 acousticPos = AiCore.VecZero;
                             bool heardCloseAcoustic = !string.IsNullOrEmpty(obsFac) &&
@@ -3011,7 +3144,7 @@ namespace EasyRed2HumanAI
                             }
                         }
 
-                        if (!hasWatchDir)
+                        if (!hasWatchDir && !blockedUnderFireOverride)
                         {
                             hasWatchDir = TryGetKnownThreatSectorDirection(soldier, out watchDir, out hasActiveWatchContact) && AiCore.VecSqrMag(in watchDir) > 0.01f;
                             if (!hasActiveWatchContact &&
@@ -3156,10 +3289,18 @@ namespace EasyRed2HumanAI
 
                     if (hasWatchDir)
                     {
+                        if (blockedUnderFireOverride &&
+                            soldier.m_pose == SoldierPose.Idle &&
+                            AiCore.CanBotChangePoseAutonomously(soldier))
+                        {
+                            SetBotPose(__instance, soldier, SoldierPose.Crouch);
+                        }
+
                         float angle = AiCore.HorizontalAngleToDirection(soldier, watchDir);
                         bool underFireWatch = now < h.Vision.UnderFireUntil;
                         float turnDt = underFireWatch ? (__0 * 1.35f) : __0;
                         float maxWatchDegPerSec = underFireWatch ? 290f : 210f;
+                        bool wasTurning = h.Vision.IsTurningToWatchSector;
                         if (h.Vision.IsTurningToWatchSector)
                         {
                             if (angle <= 4.0f)
@@ -3176,6 +3317,24 @@ namespace EasyRed2HumanAI
                             h.Vision.IsTurningToWatchSector = true;
                             ThreatSectorOrientationsCount++;
                             AiCore.RotateBodyWithoutRaisingGun(soldier, watchDir, turnDt, maxWatchDegPerSec);
+                        }
+
+                        if (VisionAcousticsPolicy.ShouldEnqueuePostTurnUnderFireWake(
+                                underFireWatch,
+                                AiCore.GetRawVisibleTargetPtr(__instance) != IntPtr.Zero,
+                                blockedUnderFireOverride,
+                                angle,
+                                wasTurning,
+                                now,
+                                h.Vision.UnderFireStartedAt,
+                                h.Vision.UnderFireTurnWakeStamp,
+                                h.Vision.LastPostTurnUnderFireWakeTime))
+                        {
+                            AiCore.EnqueueUrgentUnderFireWake(h, now + 0.04f);
+                            h.Vision.UnderFireTurnWakeStamp = h.Vision.UnderFireStartedAt;
+                            h.Vision.LastPostTurnUnderFireWakeTime = now;
+                            if (blockedUnderFireOverride)
+                                AiCore.TotalCqbTargetSwitchWakes++;
                         }
                     }
                 }

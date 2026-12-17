@@ -2493,7 +2493,8 @@ namespace EasyRed2HumanAI
                         bd,
                         _garrisonAssignedObjectiveBySquad.ContainsKey(sqPtr),
                         out board.IsDefendingObjective,
-                        out board.ObjectiveCaptureProgress);
+                        out board.ObjectiveCaptureProgress,
+                        recentlyLostToInvaders: IsObjectiveRecentlyLostToInvaders(curTask.Pointer, now));
                     if (ConquestEconomy.IsActive)
                     {
                         board.IsInvaderFaction = !board.IsDefendingObjective;
@@ -5180,6 +5181,31 @@ namespace EasyRed2HumanAI
                 }
                 catch { }
             }
+        }
+
+        internal static bool IsSquadActivelyDefendingHeldObjective(Squad sq, string faction)
+        {
+            bool isAsymDef = !string.IsNullOrEmpty(faction) && AiCore.IsAsymmetricDefender(faction);
+            if (sq == null || sq.Pointer == IntPtr.Zero)
+                return isAsymDef;
+
+            bool isOrderDefend = sq.order == Order.defend;
+            bool isGarrisonAssigned = _garrisonAssignedObjectiveBySquad.TryGetValue(sq.Pointer, out IntPtr garPtr) &&
+                                      AiCore.GetRawSquadCurrentTaskPtr(sq) == garPtr;
+            bool hasActiveObjTask = false;
+            bool isDefendingObj = false;
+            if (_squadBlackboards.TryGetValue(sq.Pointer, out SquadBlackboard b))
+            {
+                hasActiveObjTask = b.HasActiveObjectiveTask;
+                isDefendingObj = b.IsDefendingObjective;
+            }
+
+            return CoverAndStancePolicy.IsActivelyDefendingHeldPosition(
+                isAsymDef,
+                isOrderDefend,
+                isGarrisonAssigned,
+                hasActiveObjTask,
+                isDefendingObj);
         }
     }
 }

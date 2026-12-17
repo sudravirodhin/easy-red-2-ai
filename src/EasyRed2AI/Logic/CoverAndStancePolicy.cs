@@ -917,6 +917,37 @@ namespace EasyRed2HumanAI.Logic
             laneJustCleared = currentlyBlocked && now < existingBlockedUntil;
         }
 
+        public static bool ShouldSidestepFriendlyFireBlock(
+            bool lineStillBlocked,
+            float now,
+            float blockedSince,
+            float nextSidestepTime,
+            bool isMoving,
+            bool isProne,
+            bool usingBipod,
+            bool onBridge,
+            bool inPointBlankMelee,
+            bool blockingFriendAnchoredOrPlayer)
+        {
+            if (!lineStillBlocked || isMoving || isProne || usingBipod || onBridge || inPointBlankMelee)
+                return false;
+
+            if (now < nextSidestepTime || blockedSince <= 0f || now < blockedSince)
+                return false;
+
+            float minWait = blockingFriendAnchoredOrPlayer ? 0.55f : 0.95f;
+            return (now - blockedSince) >= minWait;
+        }
+
+        public static bool ShouldDropBlockedStandingPoseUnderFire(
+            bool ffBlocked,
+            bool wallBlocked,
+            bool underFireActive,
+            float suppression)
+        {
+            return (ffBlocked || wallBlocked) && (underFireActive || suppression >= 15.0f);
+        }
+
         public static bool EvaluatePostDismountShotTimerClamp(
             bool inPostDismountWindow,
             float now,
@@ -1434,6 +1465,150 @@ namespace EasyRed2HumanAI.Logic
             bool usingBipod)
         {
             return isMoving || (pathCreationFails > 0 && !isOnCover && !usingBipod);
+        }
+
+        /// <summary>
+        /// Constrains close-range moving fire (MoveFPSOptimized) to a forward assault cone and disables
+        /// sideways strafing while a bot is actively seeking cover, repositioning, or falling back.
+        /// </summary>
+        public static bool ShouldUseCqbMovingFireStrafe(
+            float angleDeg,
+            float distSq,
+            bool isCloseAssaultWeapon,
+            bool isCharging,
+            bool isSeekingCoverOrFallback)
+        {
+            if (distSq <= 0.01f || (isSeekingCoverOrFallback && !isCharging))
+                return false;
+
+            float maxDist = isCharging ? 16.0f : 14.0f;
+            if (distSq > maxDist * maxDist)
+                return false;
+
+            float maxAngle = (isCharging || isCloseAssaultWeapon) ? 52.0f : 40.0f;
+            return angleDeg <= maxAngle;
+        }
+
+        /// <summary>
+        /// Keeps covered defenders anchored on shelter: forbids stepping &gt; +0.45m up out of a trench,
+        /// restricts indoor covered sidesteps indoors, and requires solid front cover for outdoor steps.
+        /// </summary>
+        public static bool ShouldAllowCoveredBotSidestep(
+            bool isOnCover,
+            bool isInRecessedTrench,
+            bool startIndoors,
+            bool stepStaysIndoors,
+            bool stepHasFrontCover,
+            float stepDeltaY)
+        {
+            if ((isOnCover || isInRecessedTrench) && stepDeltaY > 0.45f)
+                return false;
+
+            if (!isOnCover)
+                return true;
+
+            if (startIndoors)
+                return stepStaysIndoors;
+
+            return stepHasFrontCover;
+        }
+
+        /// <summary>
+        /// Prevents bots on CombatCover from abandoning shelter to investigate nearby sounds while
+        /// defending an objective or during active squad combat.
+        /// </summary>
+        public static bool ShouldAllowCloseAcousticInvestigateFromCover(
+            bool isOnCover,
+            bool isDefenderRole,
+            bool isSquadEnemyAware,
+            bool hasActiveBoardThreat)
+        {
+            if (!isOnCover)
+                return true;
+
+            return !isDefenderRole && !isSquadEnemyAware && !hasActiveBoardThreat;
+        }
+
+        /// <summary>
+        /// Holds a crossing friendly bot short of an actively firing or mounted player's line of fire
+        /// when detouring behind the player fails, bounded by a 2.5s deadlock timeout.
+        /// </summary>
+        public static bool ShouldHoldShortForPlayerFireLane(
+            bool laneIsActivelyFiringOrMounted,
+            float crossFwd,
+            float maxHoldDist,
+            bool passBehindSucceeded,
+            float now,
+            float holdStartedAt,
+            float holdCooldownUntil)
+        {
+            if (!laneIsActivelyFiringOrMounted || passBehindSucceeded || crossFwd < 0.35f || crossFwd > maxHoldDist)
+                return false;
+
+            if (now < holdCooldownUntil)
+                return false;
+
+            if (holdStartedAt > 0f && now >= holdStartedAt && (now - holdStartedAt) >= 2.5f)
+                return false;
+
+            return true;
+        }
+
+        /// <summary>
+        /// Allows crouched bots to stand up immediately on bounds longer than the 6.2m deadband
+        /// whenever not actively committed to a non-charging moving-fire strafe.
+        /// </summary>
+        public static bool ShouldRiseFromCrouchOnMoveStart(
+            float remDistSq,
+            bool isMovingFireActive,
+            bool isCharging)
+        {
+            return remDistSq > 6.2f * 6.2f && (!isMovingFireActive || isCharging);
+        }
+
+        /// <summary>
+        /// Distinguishes defenders actively holding a friendly objective from defenders counterattacking
+        /// an unheld/lost objective so counterattackers behave as offensive assault squads.
+        /// </summary>
+        public static bool IsActivelyDefendingHeldPosition(
+            bool isAsymmetricDefender,
+            bool isOrderDefend,
+            bool isGarrisonAssigned,
+            bool hasActiveObjectiveTask,
+            bool isDefendingObjective)
+        {
+            if (isGarrisonAssigned)
+                return true;
+
+            if (hasActiveObjectiveTask && !isDefendingObjective)
+                return false;
+
+            return isAsymmetricDefender || isOrderDefend;
+        }
+
+        /// <summary>
+        /// Releases mid-field cover locks for attackers, counterattacking defenders, en-route reinforcements,
+        /// and outer-ring defenders when a held objective is actively ticking against their side.
+        /// </summary>
+        public static bool ShouldReleaseDefenderCoverLockToContest(
+            bool isActivelyDefendingPosition,
+            bool isInsideMoveOrderArea,
+            bool isInsideObjectiveZone,
+            bool objectiveTickingAgainst,
+            bool engagedOrUnderFire,
+            bool holdingMinDwell,
+            bool keepSpecialTask)
+        {
+            if (keepSpecialTask || holdingMinDwell)
+                return false;
+
+            if (!isActivelyDefendingPosition)
+                return !isInsideMoveOrderArea && !engagedOrUnderFire;
+
+            if (objectiveTickingAgainst && !isInsideObjectiveZone)
+                return true;
+
+            return !isInsideMoveOrderArea && !isInsideObjectiveZone && !engagedOrUnderFire;
         }
     }
 

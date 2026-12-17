@@ -2088,7 +2088,13 @@ namespace EasyRed2HumanAI
                         sh.Combat.FireAndMovement = default;
                         sh.Stance.LocalCoverProtectedUntil = 0f;
                         sh.Combat.FFBlockedUntil = 0f;
+                        sh.Combat.FFBlockedSince = 0f;
+                        sh.Combat.PlayerFireLaneHoldUntil = 0f;
+                        sh.Combat.PlayerFireLaneHoldStartedAt = 0f;
+                        sh.Combat.PlayerFireLaneHoldCooldownUntil = 0f;
                         sh.Stance.WallBlockedUntil = 0f;
+                        sh.Vision.UnderFireTurnWakeStamp = 0f;
+                        sh.Vision.LastPostTurnUnderFireWakeTime = 0f;
                         sh.Combat.PendingSmokeAimUntil = 0f;
                         sh.Combat.PendingSmokePrefabPtr = IntPtr.Zero;
                         sh.Combat.PendingLethalAimUntil = 0f;

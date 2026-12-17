@@ -4021,6 +4021,29 @@ namespace EasyRed2HumanAI
                 ? h.RootTr
                 : (s.transform != null ? s.transform.root : null);
             bool exposed = IsPositionOnExposedSideOfWall(pos, resolvedThreatDir, ignoreRoot, out RaycastHit rearHit);
+            if (exposed && onIntactCombatCover && h != null && h.CachedCover != null)
+            {
+                if (string.IsNullOrEmpty(faction))
+                    faction = AiCore.GetCachedFaction(h, now);
+                bool isDefender = VeteranAndTacticsPatches.IsSquadActivelyDefendingHeldObjective(sq, faction);
+                if (isDefender && IsPositionInRecessedTrench(pos, ignoreRoot))
+                {
+                    Vector3 covFwd = GetOrCacheStaticCoverMeta(h.CachedCover, h.CachedCover.Pointer).FwdFlat;
+                    bool threatBehindCover = covFwd.sqrMagnitude > 0.001f && Vector3.Dot(covFwd, resolvedThreatDir) < -0.25f;
+                    bool closeUnshielded = false;
+                    if (!threatBehindCover && !IsPositionShelteredByFrontCover(pos, resolvedThreatDir, ignoreRoot, 2.35f))
+                    {
+                        if (visTarget != null && AiCore.TryGetSpottableCenter(visTarget, out Vector3 visPos) && (visPos - pos).sqrMagnitude <= 14.0f * 14.0f)
+                            closeUnshielded = true;
+                        else if (now < h.Vision.UnderFireUntil && (h.Vision.UnderFireFromPos - pos).sqrMagnitude <= 14.0f * 14.0f)
+                            closeUnshielded = true;
+                        else if (h.Vision.LastKnownTarget.LastSeenTime > 0f && now - h.Vision.LastKnownTarget.LastSeenTime <= 5.0f && (h.Vision.LastKnownTarget.LastSeenPos - pos).sqrMagnitude <= 14.0f * 14.0f)
+                            closeUnshielded = true;
+                    }
+                    if (!threatBehindCover && !closeUnshielded)
+                        exposed = false;
+                }
+            }
             rearWallPoint = exposed ? rearHit.point : Vector3.zero;
 
             if (h != null)

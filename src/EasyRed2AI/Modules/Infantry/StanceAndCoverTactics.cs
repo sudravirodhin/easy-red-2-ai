@@ -1499,9 +1499,7 @@ namespace EasyRed2HumanAI
             }
 
             string fac = AiCore.GetCachedFaction(h, now);
-            isDefenderOrGarrison = AiCore.IsAsymmetricDefender(fac) ||
-                                   task == null ||
-                                   sq.order == Order.defend;
+            isDefenderOrGarrison = IsSquadActivelyDefendingHeldObjective(sq, fac) || task == null;
 
             if (!isDefenderOrGarrison && !isOverwatchRole)
                 return false;
@@ -1932,7 +1930,7 @@ namespace EasyRed2HumanAI
                                             !ReferenceEquals(initTask, null) &&
                                             initTask.Pointer != IntPtr.Zero &&
                                             initTask.IsInsideTaskArea(myPos, 1.15f) &&
-                                            (AiCore.IsAsymmetricDefender(myFaction) || covSqInit.order == Order.defend);
+                                            IsSquadActivelyDefendingHeldObjective(covSqInit, myFaction);
                 bool hasActiveWater = AiCore.TryGetActiveWaterLevel(out float activeWaterY);
                 bool nearBeachOrWaterline = hasActiveWater && myPos.y <= activeWaterY + 4.5f;
                 bool onDryGroundAboveWater = hasActiveWater && myPos.y > activeWaterY + 0.55f;
@@ -1959,7 +1957,7 @@ namespace EasyRed2HumanAI
 
                 bool isDefenderSpread = isDefenderOrGarrison ||
                                         inObjExposedDefender ||
-                                        (hasCovSqInit && covSqInit.order == Order.defend);
+                                        (hasCovSqInit && IsSquadActivelyDefendingHeldObjective(covSqInit, myFaction));
                 bool hasSlTether = false;
                 Vector3 slAnchorPos = myPos;
                 float curSlDistSq = 0f;
@@ -2676,6 +2674,8 @@ namespace EasyRed2HumanAI
             Transform myRoot = AiCore.IsUnityAlive(sh.RootTr) ? sh.RootTr : sh.Tr.root;
             bool preferRight = (AiCore.GetDeterministicHash(ptr, 61) & 1) == 0;
             bool startIndoors = AiCore.HasLowCeilingOverhead(curPos, 5.5f);
+            bool isOnCover = soldier.IsOnCover();
+            bool inTrench = !startIndoors && IsPositionInRecessedTrench(curPos, myRoot);
             bool hasAlt = AiCore.VecSqrMag(in altTargetPos) > 0.01f && AiCore.VecDistSq(in altTargetPos, in targetPos) > 1e-6f;
 
             int envMask = AiCore.GetSolidEnvironmentMask();
@@ -2700,9 +2700,18 @@ namespace EasyRed2HumanAI
                     if (AiCore.Abs(stepPos.y - curPos.y) > 1.20f)
                         continue;
 
-                    // Never sidestep a building defender out through a doorway/wall into the open
-                    if (startIndoors && !AiCore.HasLowCeilingOverhead(stepPos, 5.5f))
+                    bool stepStaysIndoors = startIndoors && AiCore.HasLowCeilingOverhead(stepPos, 5.5f);
+                    bool stepHasFrontCover = !startIndoors && IsPositionShelteredByFrontCover(stepPos, toTargetXZ, myRoot, 2.25f);
+                    if (!CoverAndStancePolicy.ShouldAllowCoveredBotSidestep(
+                            isOnCover,
+                            inTrench,
+                            startIndoors,
+                            stepStaysIndoors,
+                            stepHasFrontCover,
+                            stepPos.y - curPos.y))
+                    {
                         continue;
+                    }
 
                     bool crouchStepClear = HasClearLineOfFireAndSightFromPosition(stepPos, myRoot, targetPos, dist, 0.64f, 0.78f, 18.0f, 1.04f, 2.8f, targetIsVehicle) ||
                                            (hasAlt && HasClearLineOfFireAndSightFromPosition(stepPos, myRoot, altTargetPos, dist, 0.64f, 0.78f, 18.0f, 1.04f, 2.8f, targetIsVehicle));
@@ -3087,6 +3096,39 @@ namespace EasyRed2HumanAI
             return false;
         }
 
+        internal static bool IsPositionInRecessedTrench(Vector3 pos, Transform ignoreRoot)
+        {
+            if (AiCore.HasLowCeilingOverhead(pos, 6.5f))
+                return false;
+
+            Vector3 waist = AiCore.Vec3(pos.x, pos.y + 0.62f, pos.z);
+            if ((AiCore.IsMovementBlockedByObstacle(waist, Vector3.forward, 2.45f) &&
+                 AiCore.IsMovementBlockedByObstacle(waist, Vector3.back, 2.45f)) ||
+                (AiCore.IsMovementBlockedByObstacle(waist, Vector3.right, 2.45f) &&
+                 AiCore.IsMovementBlockedByObstacle(waist, Vector3.left, 2.45f)))
+            {
+                return true;
+            }
+
+            int envMask = AiCore.GetSolidEnvironmentMask();
+            const float topOffset = 1.65f;
+            const float rayLen = 2.20f;
+            const float minStepUp = 0.55f;
+
+            if (Physics.Raycast(AiCore.Vec3(pos.x, pos.y + topOffset, pos.z + 2.0f), AiCore.VecDown, out RaycastHit zPlusHit, rayLen, envMask, QueryTriggerInteraction.Ignore) &&
+                zPlusHit.point.y >= pos.y + minStepUp &&
+                Physics.Raycast(AiCore.Vec3(pos.x, pos.y + topOffset, pos.z - 2.0f), AiCore.VecDown, out RaycastHit zMinusHit, rayLen, envMask, QueryTriggerInteraction.Ignore) &&
+                zMinusHit.point.y >= pos.y + minStepUp)
+            {
+                return true;
+            }
+
+            return Physics.Raycast(AiCore.Vec3(pos.x + 2.0f, pos.y + topOffset, pos.z), AiCore.VecDown, out RaycastHit xPlusHit, rayLen, envMask, QueryTriggerInteraction.Ignore) &&
+                   xPlusHit.point.y >= pos.y + minStepUp &&
+                   Physics.Raycast(AiCore.Vec3(pos.x - 2.0f, pos.y + topOffset, pos.z), AiCore.VecDown, out RaycastHit xMinusHit, rayLen, envMask, QueryTriggerInteraction.Ignore) &&
+                   xMinusHit.point.y >= pos.y + minStepUp;
+        }
+
         private static bool IsPositionOnExposedSideOfWall(Vector3 pos, Vector3 threatDir, Transform ignoreRoot, out RaycastHit rearWallHit)
             => IsPositionOnExposedSideOfWall(pos, threatDir, ignoreRoot, out rearWallHit, out _);
 
@@ -3097,7 +3139,8 @@ namespace EasyRed2HumanAI
             if (threatDir.sqrMagnitude < 0.001f)
                 return false;
 
-            if (IsPositionShelteredByFrontCover(pos, threatDir, ignoreRoot))
+            if (IsPositionShelteredByFrontCover(pos, threatDir, ignoreRoot, 2.35f) ||
+                IsCombatCoverPhysicallySheltered(pos, threatDir))
             {
                 isFrontSheltered = true;
                 return false;
@@ -3128,6 +3171,9 @@ namespace EasyRed2HumanAI
                 return false;
             }
 
+            if (IsPositionInRecessedTrench(pos, ignoreRoot))
+                return false;
+
             return true;
         }
 
@@ -3137,7 +3183,8 @@ namespace EasyRed2HumanAI
             Vector3 threatDir,
             Transform ignoreRoot,
             bool currentIsOutdoor,
-            out Vector3 validPos)
+            out Vector3 validPos,
+            bool blockTrenchClimbOut = false)
         {
             validPos = Vector3.zero;
             int groundMask = AiCore.GetSolidEnvironmentMask();
@@ -3150,6 +3197,8 @@ namespace EasyRed2HumanAI
 
             Vector3 candidatePos = groundHit.point;
             if (Mathf.Abs(candidatePos.y - currentPos.y) > 1.50f)
+                return false;
+            if (blockTrenchClimbOut && candidatePos.y - currentPos.y > 0.45f)
                 return false;
 
             int obsMask = AiCore.GetMovementObstacleMask();
@@ -3202,6 +3251,7 @@ namespace EasyRed2HumanAI
             }
 
             bool currentIsOutdoor = !AiCore.IsDirectionBlockedByEnvironment(currentPos + Vector3.up * 0.85f, Vector3.up, 6.0f, ignoreRoot);
+            bool blockTrenchClimb = currentIsOutdoor && IsPositionInRecessedTrench(currentPos, ignoreRoot);
             int obsMask = AiCore.GetMovementObstacleMask();
 
             // 1. Direct Leeward Step-Behind for walls, sandbag parapets, fences, and earthen berms up to 2.85m thick
@@ -3212,7 +3262,7 @@ namespace EasyRed2HumanAI
                 if (wallThickness >= 0.03f && wallThickness <= 2.85f)
                 {
                     Vector3 candidateXZ = backFaceHit.point - threatDir * 0.85f;
-                    if (TryValidateLeewardCandidateGround(currentPos, candidateXZ, threatDir, ignoreRoot, currentIsOutdoor, out shelteredPos))
+                    if (TryValidateLeewardCandidateGround(currentPos, candidateXZ, threatDir, ignoreRoot, currentIsOutdoor, out shelteredPos, blockTrenchClimb))
                         return true;
                 }
             }
@@ -3229,7 +3279,7 @@ namespace EasyRed2HumanAI
                         break;
 
                     Vector3 wrapXZ = currentPos + latDir * latDist - threatDir * 1.35f;
-                    if (TryValidateLeewardCandidateGround(currentPos, wrapXZ, threatDir, ignoreRoot, currentIsOutdoor, out shelteredPos))
+                    if (TryValidateLeewardCandidateGround(currentPos, wrapXZ, threatDir, ignoreRoot, currentIsOutdoor, out shelteredPos, blockTrenchClimb))
                         return true;
                 }
             }

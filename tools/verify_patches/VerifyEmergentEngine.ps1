@@ -1709,6 +1709,26 @@ $partB
                     decDefMarch.Step0 == EmergentEngine.EmergentActionId.AdvanceObjective &&
                     decDefDig.Step0 == EmergentEngine.EmergentActionId.HoldAndFight,
                     $"ind={wOff.Individualism:F2}/{wDisc.Individualism:F2}/{wBal.Individualism:F2} calm={decCalmInd.Step0} relief={decReliefInd.Step0} march={decDefMarch.Step0} dig={decDefDig.Step0}");
+
+                var defContestOuterInp = new EmergentEngine.EmergentInput
+                {
+                    Now = 154f,
+                    InCover = true,
+                    CoverSettledHold = false,
+                    HasObjectiveTask = true,
+                    InsideObjectiveZone = false,
+                    ObjectiveDist = 34f,
+                    ObjectiveUrgency = 0.75f,
+                    ObjectiveTickingAgainstUs = true,
+                    IsHomeGroundDefender = true,
+                    HasLastKnownThreat = true,
+                    LastKnownThreatDist = 45f,
+                    SmoothedHarmNow = 0.10f
+                };
+                var decDefContestOuter = EmergentEngine.EvaluateDeliberative(in defContestOuterInp, in wDefault, default, 154f);
+                Check("32. Outer-ring defender steps forward into cap when ObjectiveTickingAgainstUs is active",
+                    decDefContestOuter.Step0 == EmergentEngine.EmergentActionId.AdvanceObjective,
+                    $"step0={decDefContestOuter.Step0} ({decDefContestOuter.Reason})");
             }
             finally
             {

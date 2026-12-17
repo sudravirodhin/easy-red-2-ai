@@ -278,6 +278,8 @@ namespace EasyRed2HumanAI
             public float UnderFireUntil;
             public float UnderFireStartedAt;
             public float UnderFireWakeAt;
+            public float UnderFireTurnWakeStamp;
+            public float LastPostTurnUnderFireWakeTime;
             public float LastProximityWakeTime;
             public float NextNearMissAlertTime;
             public float NextIncomingFireSuppressTime;
@@ -361,6 +363,8 @@ namespace EasyRed2HumanAI
         {
             public float NextFFCheckTime;
             public float FFBlockedUntil;
+            public float FFBlockedSince;
+            public float NextFFSidestepTime;
             public float NextAntiStackTime;
             public float NextVaultCheckTime;
             public float LiberateMoveStartTime;
@@ -379,6 +383,9 @@ namespace EasyRed2HumanAI
             public float NextMeleeSuppressCountTime;
             public float NextTankDisciplineCountTime;
             public float NextFriendlyStepAsideTime;
+            public float PlayerFireLaneHoldUntil;
+            public float PlayerFireLaneHoldStartedAt;
+            public float PlayerFireLaneHoldCooldownUntil;
             public IntPtr LastBayonetCheckedGunPtr;
             public int LastMeleeEvalFrame;
             public bool CachedInPointBlankMelee;

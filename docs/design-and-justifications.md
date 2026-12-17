@@ -1,6 +1,6 @@
-# Why Everything Was Changed — Vanilla Root Causes & Engineering Justifications (`v1.2.4`)
+# Why Everything Was Changed — Vanilla Root Causes & Engineering Justifications (`v1.2.5`)
 
-This document explains **what vanilla *Easy Red 2* (Game Build `921` Public & Steam `publicbeta` `27387985`, `GameAssembly.dll`) does under the hood**, **why each behavior caused gameplay, fairness, Co-op, or performance issues**, and **how [`EasyRed2HumanAI`](../src/EasyRed2AI/Plugin.cs) (`v1.2.4`, H.A.R.M. Unified Decision Engine, `60` modular C# files including `16` pure `Logic` files and `143` `FeatureDescriptor` bindings, `252` verified HarmonyPatch signatures across `235` `SafePatch` calls + `20` Win64 native `INativeDetour` hot-path hooks)** solves it.
+This document explains **what vanilla *Easy Red 2* (Game Build `921` Public & Steam `publicbeta` `27415746`, `GameAssembly.dll`) does under the hood**, **why each behavior caused gameplay, fairness, Co-op, or performance issues**, and **how [`EasyRed2HumanAI`](../src/EasyRed2AI/Plugin.cs) (`v1.2.5`, H.A.R.M. Unified Decision Engine, `60` modular C# files including `16` pure `Logic` files and `143` `FeatureDescriptor` bindings, `252` verified HarmonyPatch signatures across `235` `SafePatch` calls + `20` Win64 native `INativeDetour` hot-path hooks)** solves it.
 
 ---
 

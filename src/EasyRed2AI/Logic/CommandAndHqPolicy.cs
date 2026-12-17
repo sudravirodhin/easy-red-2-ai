@@ -951,7 +951,7 @@ namespace EasyRed2HumanAI.Logic
             bool urgentOrOvertime,
             bool freshlyLostObjective = false)
         {
-            if (urgentOrOvertime)
+            if (urgentOrOvertime || freshlyLostObjective)
                 return isAlreadyStaging ? CoordinatedCounterattackAction.ReleaseLaunch : CoordinatedCounterattackAction.DirectPush;
 
             if (isAlreadyStaging)
@@ -959,8 +959,8 @@ namespace EasyRed2HumanAI.Logic
                 if (!objectiveKnownDefended ||
                     now >= stageUntil ||
                     !hasInboundReinforcementEnRoute ||
-                    reinforcementGapMeters <= 45.0f ||
-                    distToObjective <= 55.0f)
+                    reinforcementGapMeters <= 50.0f ||
+                    distToObjective <= 62.0f)
                 {
                     return CoordinatedCounterattackAction.ReleaseLaunch;
                 }
@@ -970,13 +970,10 @@ namespace EasyRed2HumanAI.Logic
             if (!objectiveKnownDefended)
                 return CoordinatedCounterattackAction.DirectPush;
 
-            if (freshlyLostObjective && reinforcementGapMeters > 95.0f)
-                return CoordinatedCounterattackAction.DirectPush;
-
             if (hasInboundReinforcementEnRoute &&
                 distToObjective >= 68.0f &&
                 distToObjective <= 135.0f &&
-                reinforcementGapMeters > 45.0f &&
+                reinforcementGapMeters > 50.0f &&
                 reinforcementGapMeters <= 170.0f)
             {
                 return CoordinatedCounterattackAction.StageForReinforcements;
@@ -987,7 +984,7 @@ namespace EasyRed2HumanAI.Logic
 
         public static float ComputeCounterattackStageDurationSeconds(bool freshlyLostObjective)
         {
-            return freshlyLostObjective ? 6.0f : 15.0f;
+            return freshlyLostObjective ? 0f : 8.0f;
         }
 
         public static bool ShouldReleaseStaleSectorCoverLocks(
@@ -1917,6 +1914,20 @@ namespace EasyRed2HumanAI.Logic
             return squadHasRadioOrRelay;
         }
 
+        /// <summary>
+        /// Resolves which side's HQ Command Net snapshot may be shown on the map without leaking the enemy side.
+        /// </summary>
+        public static int ResolveHqOverlaySideIndex(int knownPlayerSide, bool hasSide0Data, bool hasSide1Data)
+        {
+            if (knownPlayerSide == 0)
+                return hasSide0Data ? 0 : -1;
+            if (knownPlayerSide == 1)
+                return hasSide1Data ? 1 : -1;
+            if (knownPlayerSide < 0)
+                return hasSide0Data ? 0 : (hasSide1Data ? 1 : -1);
+            return -1;
+        }
+
         public static float ComputeSquadHeaderAnchoredY(
             int activeRowCount,
             float rowHeight,
@@ -2120,10 +2131,10 @@ namespace EasyRed2HumanAI.Logic
 
             if (isDefenderFaction)
             {
-                int baseHold = LogicMath.MaxInt(1, LogicMath.RoundToInt(eligibleSquadCount * 0.45f));
-                if (contestedHeldCount > 0 && eligibleSquadCount >= 3)
+                int baseHold = LogicMath.MaxInt(1, LogicMath.RoundToInt(eligibleSquadCount * 0.35f));
+                if (contestedHeldCount > 0 && eligibleSquadCount >= 4)
                     baseHold = LogicMath.MaxInt(baseHold, LogicMath.MinInt(eligibleSquadCount - 1, contestedHeldCount + 1));
-                int maxDefenderHold = LogicMath.MinInt(eligibleSquadCount - 1, LogicMath.MaxInt(heldObjectivesCount * 2, contestedHeldCount + heldObjectivesCount));
+                int maxDefenderHold = LogicMath.MinInt(eligibleSquadCount - 1, LogicMath.MaxInt(heldObjectivesCount, contestedHeldCount + heldObjectivesCount));
                 return LogicMath.ClampInt(baseHold, 1, LogicMath.MaxInt(1, maxDefenderHold));
             }
 
@@ -2163,6 +2174,33 @@ namespace EasyRed2HumanAI.Logic
                 return 1.0f - pct;
 
             return pct;
+        }
+
+        /// <summary>
+        /// Determines whether a defender squad on a <c>MissionTaskConquerArea</c> objective is actively
+        /// counterattacking an invader-held or recently lost flag rather than defending a held point.
+        /// </summary>
+        public static bool ShouldTreatConquerAreaAsDefenderRetake(
+            bool isInvaderFaction,
+            bool isGarrisonAssigned,
+            float rawCapPct01,
+            bool recentlyLostToInvaders)
+        {
+            if (isInvaderFaction || isGarrisonAssigned)
+                return false;
+
+            float pct = rawCapPct01 < 0f ? 0f : (rawCapPct01 > 1f ? 1f : rawCapPct01);
+            return pct >= 0.999f || (recentlyLostToInvaders && pct >= 0.35f);
+        }
+
+        /// <summary>
+        /// Determines whether a defender-held objective is actively pressed enough to warrant extra garrison priority.
+        /// </summary>
+        public static bool IsHeldObjectiveActivelyPressedForGarrison(
+            float closestEnemyDistSq,
+            float captureUrgency)
+        {
+            return captureUrgency >= 0.08f || closestEnemyDistSq <= 75.0f * 75.0f;
         }
 
         /// <summary>

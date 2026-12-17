@@ -1127,11 +1127,12 @@ namespace EasyRed2HumanAI
         private static string _hqCardLastRelayTag = string.Empty;
         private static string _hqCardLastCallsign = string.Empty;
         private static BattleAtmosphereArchetype _hqCardLastAtmo = BattleAtmosphereArchetype.None;
+        private static string _hqLastKnownLocalPlayerFaction = string.Empty;
 
-        // WWII grease-pencil tactical map inks (navy, ochre, crimson, slate, olive, charcoal) + soft backing halo
+        // WWII grease-pencil tactical map inks (navy, ochre, violet, slate, olive, charcoal) + soft backing halo
         private static readonly Color HqColAdvance = new Color(0.08f, 0.24f, 0.58f, 0.96f);
         private static readonly Color HqColAnvil = new Color(0.64f, 0.32f, 0.05f, 0.96f);
-        private static readonly Color HqColFlank = new Color(0.68f, 0.11f, 0.16f, 0.96f);
+        private static readonly Color HqColFlank = new Color(0.44f, 0.14f, 0.58f, 0.96f);
         private static readonly Color HqColGarrison = new Color(0.11f, 0.36f, 0.44f, 0.96f);
         private static readonly Color HqColBuilding = new Color(0.13f, 0.42f, 0.21f, 0.96f);
         private static readonly Color HqColWithdraw = new Color(0.24f, 0.22f, 0.21f, 0.94f);
@@ -1194,6 +1195,7 @@ namespace EasyRed2HumanAI
             _hqCardLastZoomedIn = false;
             _hqCardLastLinkMode = PlayerHqMapLinkMode.NoSignal;
             _hqCardLastRelayTag = string.Empty;
+            _hqLastKnownLocalPlayerFaction = string.Empty;
             _hqCardCache[0] = null;
             _hqCardCache[1] = null;
             _hqCardCache[2] = null;
@@ -2587,6 +2589,83 @@ namespace EasyRed2HumanAI
             return card;
         }
 
+        private static bool TryResolveValidBattleSide(string faction, out int sideIdx)
+        {
+            sideIdx = -1;
+            if (AiCore.IsNeutralFaction(faction) ||
+                string.Equals(faction, Soldier.UnknownFaction, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            AiCore.BattleTheaterSnapshot t = AiCore.GetBattleTheaterSnapshot();
+            if (!string.IsNullOrEmpty(t.InvadersFactionId) && AiCore.AreSameSideFactions(faction, t.InvadersFactionId))
+            {
+                sideIdx = 0;
+                return true;
+            }
+            if (!string.IsNullOrEmpty(t.DefendersFactionId) && AiCore.AreSameSideFactions(faction, t.DefendersFactionId))
+            {
+                sideIdx = 1;
+                return true;
+            }
+            if (string.IsNullOrEmpty(t.InvadersFactionId) &&
+                string.IsNullOrEmpty(t.DefendersFactionId) &&
+                (faction.EndsWith("_axis", StringComparison.OrdinalIgnoreCase) ||
+                 faction.EndsWith("_allies", StringComparison.OrdinalIgnoreCase)))
+            {
+                sideIdx = EmergentRuntimeBridge.ResolveSideIndex(faction);
+                return true;
+            }
+
+            return false;
+        }
+
+        private static int ResolveKnownLocalPlayerSideIndex(Soldier lpSol, Squad lpSq, bool playerAlive, out string resolvedFac)
+        {
+            resolvedFac = null;
+
+            if (playerAlive)
+            {
+                string fac = (lpSq != null && AiCore.TryGetSquadSnapshot(lpSq.Pointer, out AiCore.SquadSnapshot lpSqSnap) && !string.IsNullOrEmpty(lpSqSnap.Faction))
+                    ? lpSqSnap.Faction
+                    : AiCore.GetCachedFaction(AiCore.GetOrCreateSoldierHandles(lpSol), Time.time);
+                if (TryResolveValidBattleSide(fac, out int liveSide))
+                {
+                    _hqLastKnownLocalPlayerFaction = fac;
+                    resolvedFac = fac;
+                    return liveSide;
+                }
+            }
+
+            string bmFac = null;
+            try { bmFac = BattleManager.PlayerFaction; } catch { }
+            if (TryResolveValidBattleSide(bmFac, out int bmSide))
+            {
+                _hqLastKnownLocalPlayerFaction = bmFac;
+                resolvedFac = bmFac;
+                return bmSide;
+            }
+
+            if (!playerAlive && lpSol != null && lpSol.Pointer != IntPtr.Zero)
+            {
+                string deadFac = AiCore.GetCachedFaction(AiCore.GetOrCreateSoldierHandles(lpSol), Time.time);
+                if (TryResolveValidBattleSide(deadFac, out int deadSide))
+                {
+                    resolvedFac = deadFac;
+                    return deadSide;
+                }
+            }
+
+            if (TryResolveValidBattleSide(_hqLastKnownLocalPlayerFaction, out int cachedSide))
+            {
+                resolvedFac = _hqLastKnownLocalPlayerFaction;
+                return cachedSide;
+            }
+
+            return -1;
+        }
+
         internal static void DrawRadioMapHqOverlay(float virtualW, float virtualH)
         {
             try
@@ -2620,18 +2699,12 @@ namespace EasyRed2HumanAI
                 bool playerAlive = lpSol != null && lpSol.Pointer != IntPtr.Zero && lpSol.IsAlive;
                 Squad lpSq = playerAlive ? lpSol.joinedSquad : null;
                 bool isSpectator = !playerAlive;
+                int knownPlayerSide = ResolveKnownLocalPlayerSideIndex(lpSol, lpSq, playerAlive, out string lpFac);
+                bool isPureSpectator = isSpectator && knownPlayerSide < 0;
 
                 if (radioMenuOnly)
                 {
-                    int rmSide = 0;
-                    if (!isSpectator)
-                    {
-                        string rmFac = (lpSq != null && AiCore.TryGetSquadSnapshot(lpSq.Pointer, out AiCore.SquadSnapshot rmSqSnap) && !string.IsNullOrEmpty(rmSqSnap.Faction))
-                            ? rmSqSnap.Faction
-                            : AiCore.GetCachedFaction(AiCore.GetOrCreateSoldierHandles(lpSol), Time.time);
-                        if (!string.IsNullOrEmpty(rmFac))
-                            rmSide = EmergentRuntimeBridge.ResolveSideIndex(rmFac);
-                    }
+                    int rmSide = knownPlayerSide >= 0 ? knownPlayerSide : 0;
                     string rmArtyLine = GetCachedArtilleryStatus(rmSide, out Color rmArtyCol);
                     float rmW = Mathf.Min(virtualW - 36f, 540f);
                     Rect rmRect = ComputeCardRectAvoidingPlayerList(mm, activeCam, uiScale, virtualW, virtualH, rmW, 50f);
@@ -2645,21 +2718,6 @@ namespace EasyRed2HumanAI
                     GUI.Label(new Rect(rmRect.x + 10f, rmRect.y + 25f, rmW - 20f, 20f), rmArtyLine);
                     GUI.color = Color.white;
                     return;
-                }
-
-                string lpFac = null;
-                int sideIdx = 0;
-                if (!isSpectator)
-                {
-                    lpFac = (lpSq != null && AiCore.TryGetSquadSnapshot(lpSq.Pointer, out AiCore.SquadSnapshot lpSqSnap) && !string.IsNullOrEmpty(lpSqSnap.Faction))
-                        ? lpSqSnap.Faction
-                        : AiCore.GetCachedFaction(AiCore.GetOrCreateSoldierHandles(lpSol), Time.time);
-                    if (!string.IsNullOrEmpty(lpFac))
-                        sideIdx = EmergentRuntimeBridge.ResolveSideIndex(lpFac);
-                }
-                else if (!_hqNetSide0.HasData && _hqNetSide1.HasData)
-                {
-                    sideIdx = 1;
                 }
 
                 PlayerHqMapLinkMode linkMode = ResolveLocalPlayerHqMapLinkMode(lpSol, lpSq, lpFac, out string relaySourceTag);
@@ -2677,9 +2735,10 @@ namespace EasyRed2HumanAI
                     return;
                 }
 
+                int resolvedSide = CommandAndHqPolicy.ResolveHqOverlaySideIndex(knownPlayerSide, _hqNetSide0.HasData, _hqNetSide1.HasData);
+                int sideIdx = resolvedSide >= 0 ? resolvedSide : (knownPlayerSide >= 0 ? knownPlayerSide : 0);
                 ref HqMapNetSnapshot snap = ref (sideIdx == 0 ? ref _hqNetSide0 : ref _hqNetSide1);
-                if (!snap.HasData && sideIdx == 0 && _hqNetSide1.HasData)
-                    snap = ref _hqNetSide1;
+                bool hasOwnSnapData = resolvedSide >= 0 && snap.HasData;
 
                 float mapZoom = useTopoMap
                     ? Mathf.Max(1f, topoZoom)
@@ -2692,15 +2751,21 @@ namespace EasyRed2HumanAI
                     : (lpSq != null ? (AiCore.FormatSquadPhoneticCallsign(lpSq) ?? "Squad") : "Lone Soldier");
                 AiCore.BattleTheaterSnapshot theater = AiCore.GetBattleTheaterSnapshot();
                 string artyStatusLine = GetCachedArtilleryStatus(sideIdx, out Color artyStatusCol);
+                EmergentEngine.Tier3NetLever shownLever = hasOwnSnapData
+                    ? (EmergentEngine.Tier3NetLever)snap.ActiveLeverCode
+                    : EmergentEngine.Tier3NetLever.None;
+                int shownSquadCount = hasOwnSnapData ? snap.SquadCount : 0;
+                bool shownHasDef = hasOwnSnapData && snap.HasDefLine;
+                bool shownDefBreached = hasOwnSnapData && snap.DefBreached;
 
                 if (uNow >= _hqCardLastBuildTime + 0.5f ||
                     _hqCardLastSide != sideIdx ||
-                    _hqCardLastLever != (EmergentEngine.Tier3NetLever)snap.ActiveLeverCode ||
-                    _hqCardLastSquadCount != snap.SquadCount ||
+                    _hqCardLastLever != shownLever ||
+                    _hqCardLastSquadCount != shownSquadCount ||
                     _hqCardLastSpectator != isSpectator ||
                     _hqCardLastZoomedIn != isZoomedIn ||
-                    _hqCardLastHasDef != snap.HasDefLine ||
-                    _hqCardLastDefBreached != snap.DefBreached ||
+                    _hqCardLastHasDef != shownHasDef ||
+                    _hqCardLastDefBreached != shownDefBreached ||
                     _hqCardLastLinkMode != linkMode ||
                     !string.Equals(_hqCardLastRelayTag, relaySourceTag, StringComparison.Ordinal) ||
                     _hqCardLastAtmo != theater.Atmosphere ||
@@ -2709,12 +2774,12 @@ namespace EasyRed2HumanAI
                 {
                     _hqCardLastBuildTime = uNow;
                     _hqCardLastSide = sideIdx;
-                    _hqCardLastLever = (EmergentEngine.Tier3NetLever)snap.ActiveLeverCode;
-                    _hqCardLastSquadCount = snap.SquadCount;
+                    _hqCardLastLever = shownLever;
+                    _hqCardLastSquadCount = shownSquadCount;
                     _hqCardLastSpectator = isSpectator;
                     _hqCardLastZoomedIn = isZoomedIn;
-                    _hqCardLastHasDef = snap.HasDefLine;
-                    _hqCardLastDefBreached = snap.DefBreached;
+                    _hqCardLastHasDef = shownHasDef;
+                    _hqCardLastDefBreached = shownDefBreached;
                     _hqCardLastLinkMode = linkMode;
                     _hqCardLastRelayTag = relaySourceTag;
                     _hqCardLastAtmo = theater.Atmosphere;
@@ -2730,10 +2795,10 @@ namespace EasyRed2HumanAI
                     else
                         signalTag = $"LINKED ({callsign})";
                     string viewTag = isZoomedIn ? "SQUAD" : "CMD (Zoom)";
-                    string defTag = snap.HasDefLine ? (snap.DefBreached ? " | BREACH" : " | DEF LINE") : string.Empty;
+                    string defTag = shownHasDef ? (shownDefBreached ? " | BREACH" : " | DEF LINE") : string.Empty;
                     _hqCardCache[0] = $"HQ RADIO NET  •  {signalTag}  •  {GetHqAtmosphereShortName(theater.Atmosphere)}";
-                    _hqCardCache[1] = $"Tier-3 Directive: {DescribeTier3LeverForRadio((EmergentEngine.Tier3NetLever)snap.ActiveLeverCode)}";
-                    _hqCardCache[2] = $"{viewTag} ({snap.SquadCount}) | Push/Anvil/Flank/Garr/Bldg | Hatch=Hazard ?=Sound !=Pin{defTag}";
+                    _hqCardCache[1] = $"Tier-3 Directive: {DescribeTier3LeverForRadio(shownLever)}";
+                    _hqCardCache[2] = $"Friendly {viewTag} ({shownSquadCount}) | Push/Anvil/Flank/Garr/Bldg | Hatch=Hazard ?=Sound !=Pin{defTag}";
                     _hqCardCache[3] = artyStatusLine;
                     _hqCardArtyColor = artyStatusCol;
                 }
@@ -2783,7 +2848,7 @@ namespace EasyRed2HumanAI
                     }
                 }
 
-                if (!snap.HasData || snap.SquadCount <= 0 || snap.Squads == null || (!useTopoMap && !AiCore.IsUnityAlive(mm.unitsContainer)))
+                if (!hasOwnSnapData || snap.SquadCount <= 0 || snap.Squads == null || (!useTopoMap && !AiCore.IsUnityAlive(mm.unitsContainer)))
                 {
                     GUI.color = Color.white;
                     return;
@@ -2864,7 +2929,7 @@ namespace EasyRed2HumanAI
                     // Underlayer 1: Front Line Seam (#1/#3 curved crimson frontline with enemy-facing ticks)
                     bool hasFront = snap.HasFrontLine;
                     float fx0 = snap.FrontX0, fz0 = snap.FrontZ0, fx1 = snap.FrontX1, fz1 = snap.FrontZ1, fdx = snap.FrontDirX, fdz = snap.FrontDirZ;
-                    if (!hasFront && isSpectator && _hqNetSide0.HasData && _hqNetSide1.HasData && _hqNetSide0.SquadCount > 0 && _hqNetSide1.SquadCount > 0)
+                    if (!hasFront && isPureSpectator && _hqNetSide0.HasData && _hqNetSide1.HasData && _hqNetSide0.SquadCount > 0 && _hqNetSide1.SquadCount > 0)
                     {
                         int n0 = Math.Min(_hqNetSide0.SquadCount, _hqScratchFriendlyXZ.Length);
                         for (int i = 0; i < n0; i++)

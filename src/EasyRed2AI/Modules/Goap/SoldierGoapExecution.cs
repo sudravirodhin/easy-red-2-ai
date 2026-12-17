@@ -1438,7 +1438,8 @@ namespace EasyRed2HumanAI
                 bool stealthFlank = !soldier.IsSpotted &&
                                     suppression < 15f &&
                                     !VisionPatches.HasFiredRecently(soldier, 4.0f) &&
-                                    (shGoap == null || now >= shGoap.Vision.UnderFireUntil);
+                                    (shGoap == null || now >= shGoap.Vision.UnderFireUntil) &&
+                                    (sq == null || !sq.IsEnemyAwareOfThisSquad);
                 if (stealthFlank)
                 {
                     bool nightDark = VisionConfig.EnableRealisticNightDarkness != null &&
@@ -2531,6 +2532,17 @@ namespace EasyRed2HumanAI
 
             if (soldier.IsOnCover() && h != null && now < h.Stance.CoverSettledUntil)
                 return false;
+
+            string invFac = h != null ? AiCore.GetCachedFaction(h, now) : AiCore.GetCachedFaction(soldier);
+            bool isDefenderRole = IsSquadActivelyDefendingHeldObjective(sq, invFac);
+            if (!CoverAndStancePolicy.ShouldAllowCloseAcousticInvestigateFromCover(
+                    soldier.IsOnCover(),
+                    isDefenderRole,
+                    sq.IsEnemyAwareOfThisSquad,
+                    board.HasActiveThreat))
+            {
+                return false;
+            }
 
             if (h != null && h.MoveOverride.Kind != AiCore.BotMoveOverrideKind.None && now < h.MoveOverride.ExpireTime)
                 return false;

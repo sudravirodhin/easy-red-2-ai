@@ -362,8 +362,8 @@ if ($wqRaw -notmatch 'ShouldTriggerCloseProximityWake\(' -or
 }
 if ($thmRaw -notmatch 'TryEnqueueAcousticUrgentWake\(' -or
     $thmRaw -notmatch 'case 5:[\s\S]*?MoveFPSOptimized\(h\.Combat\.MovingFireSpeedMult' -or
-    $thmRaw -notmatch 'VecAngle\(in fwdRef,\s*in toCqb\)\s*<=\s*78f') {
-    throw "Regression: ThreatMemoryAndWatchSectors.cs must invoke TryEnqueueAcousticUrgentWake, handle catch-up mode 5, and allow 78f forward moving CQB fire!"
+    $thmRaw -notmatch 'CoverAndStancePolicy\.ShouldUseCqbMovingFireStrafe\(') {
+    throw "Regression: ThreatMemoryAndWatchSectors.cs must invoke TryEnqueueAcousticUrgentWake, handle catch-up mode 5, and gate forward moving CQB fire via CoverAndStancePolicy.ShouldUseCqbMovingFireStrafe!"
 }
 if ($aiCoreRaw -notmatch 'ShouldProcessUrgentWakeFrame\(' -or
     $aiCoreRaw -notmatch 'ComputeMaxUrgentWakesThisFrame\(') {

@@ -1127,9 +1127,12 @@ internal static class VerifyLogicCoreProgram
             !GrenadeAvoidancePolicy.ShouldBraceProneAtEscapeDestination(8.0f, 7.5f, 0.45f, false, false, false, true, canContinueFleeing: false) &&
             !GrenadeAvoidancePolicy.ShouldBraceProneAtEscapeDestination(18.0f, 7.5f, 0.45f, true, false, false, true, canContinueFleeing: false));
 
-        Assert("134. CommandAndHqPolicy ComputeTargetGarrisonCount balances defender hold/retake and honors invader F6 garrison modes",
+        Assert("134. CommandAndHqPolicy ComputeTargetGarrisonCount balances lean defender hold/retake and honors invader F6 garrison modes",
             CommandAndHqPolicy.ComputeTargetGarrisonCount(true, 2, 1, 0, 1, true, 0.22f, -1f, -1) == 1 &&
-            CommandAndHqPolicy.ComputeTargetGarrisonCount(true, 4, 1, 0, 1, true, 0.22f, -1f, -1) == 2 &&
+            CommandAndHqPolicy.ComputeTargetGarrisonCount(true, 3, 1, 0, 1, true, 0.22f, -1f, -1) == 1 &&
+            CommandAndHqPolicy.ComputeTargetGarrisonCount(true, 3, 1, 1, 2, true, 0.22f, -1f, -1) == 1 &&
+            CommandAndHqPolicy.ComputeTargetGarrisonCount(true, 4, 1, 0, 1, true, 0.22f, -1f, -1) == 1 &&
+            CommandAndHqPolicy.ComputeTargetGarrisonCount(true, 4, 1, 1, 2, true, 0.22f, -1f, -1) == 2 &&
             CommandAndHqPolicy.ComputeTargetGarrisonCount(true, 6, 1, 1, 2, true, 0.22f, -1f, -1) == 2 &&
             CommandAndHqPolicy.ComputeTargetGarrisonCount(false, 4, 1, 0, 2, true, 0.22f, -1f, 0) == 0 &&
             CommandAndHqPolicy.ComputeTargetGarrisonCount(false, 4, 1, 0, 2, true, 0.22f, -1f, 1) == 1 &&
@@ -1138,11 +1141,11 @@ internal static class VerifyLogicCoreProgram
             CommandAndHqPolicy.ComputeTargetGarrisonCount(false, 4, 1, 0, 2, true, 0.22f, -1f, -1) == 1 &&
             CommandAndHqPolicy.ComputeTargetGarrisonCount(false, 6, 1, 1, 2, true, 0.22f, -1f, -1) == 2);
 
-        Assert("135. CommandAndHqPolicy freshly lost objective skips distant staging and caps stage duration to 6s",
-            CommandAndHqPolicy.EvaluateCoordinatedCounterattackStaging(true, true, 90f, 110f, false, 100f, 0f, false, freshlyLostObjective: true) == CoordinatedCounterattackAction.DirectPush &&
+        Assert("135. CommandAndHqPolicy freshly lost objective skips staging and caps non-fresh stage duration to 8s",
+            CommandAndHqPolicy.EvaluateCoordinatedCounterattackStaging(true, true, 90f, 60f, false, 100f, 0f, false, freshlyLostObjective: true) == CoordinatedCounterattackAction.DirectPush &&
             CommandAndHqPolicy.EvaluateCoordinatedCounterattackStaging(true, true, 90f, 110f, false, 100f, 0f, false, freshlyLostObjective: false) == CoordinatedCounterattackAction.StageForReinforcements &&
-            LogicMath.Abs(CommandAndHqPolicy.ComputeCounterattackStageDurationSeconds(true) - 6.0f) < 1e-4f &&
-            LogicMath.Abs(CommandAndHqPolicy.ComputeCounterattackStageDurationSeconds(false) - 15.0f) < 1e-4f);
+            LogicMath.Abs(CommandAndHqPolicy.ComputeCounterattackStageDurationSeconds(true) - 0.0f) < 1e-4f &&
+            LogicMath.Abs(CommandAndHqPolicy.ComputeCounterattackStageDurationSeconds(false) - 8.0f) < 1e-4f);
 
         {
             CoverAndStancePolicy.ComputeSquadTetherCoverPenalty(100f, 80f, 0.5f, out float multClose, out float addClose);
@@ -1322,6 +1325,129 @@ internal static class VerifyLogicCoreProgram
             !GrenadeAvoidancePolicy.ShouldInferGrenadeImpactFallback(isHeldInHand: false, hasImpacted: false, elapsedSinceReleasedSec: 0.40f, speedSq: 0.5f) &&
             GrenadeAvoidancePolicy.ShouldInferGrenadeImpactFallback(isHeldInHand: false, hasImpacted: false, elapsedSinceReleasedSec: 0.65f, speedSq: 2.25f) &&
             GrenadeAvoidancePolicy.ShouldInferGrenadeImpactFallback(isHeldInHand: false, hasImpacted: false, elapsedSinceReleasedSec: 0.90f, speedSq: 0.2f));
+
+        Assert("156. CommandAndHqPolicy ResolveHqOverlaySideIndex blocks cross-side leaks for known teams while keeping pure spectator fallbacks",
+            CommandAndHqPolicy.ResolveHqOverlaySideIndex(knownPlayerSide: 0, hasSide0Data: false, hasSide1Data: true) == -1 &&
+            CommandAndHqPolicy.ResolveHqOverlaySideIndex(knownPlayerSide: 1, hasSide0Data: true, hasSide1Data: false) == -1 &&
+            CommandAndHqPolicy.ResolveHqOverlaySideIndex(knownPlayerSide: 0, hasSide0Data: true, hasSide1Data: true) == 0 &&
+            CommandAndHqPolicy.ResolveHqOverlaySideIndex(knownPlayerSide: 1, hasSide0Data: true, hasSide1Data: true) == 1 &&
+            CommandAndHqPolicy.ResolveHqOverlaySideIndex(knownPlayerSide: -1, hasSide0Data: true, hasSide1Data: true) == 0 &&
+            CommandAndHqPolicy.ResolveHqOverlaySideIndex(knownPlayerSide: -1, hasSide0Data: false, hasSide1Data: true) == 1 &&
+            CommandAndHqPolicy.ResolveHqOverlaySideIndex(knownPlayerSide: -1, hasSide0Data: false, hasSide1Data: false) == -1);
+
+        Assert("157. CoverAndStancePolicy ShouldSidestepFriendlyFireBlock waits longer for moving runners, triggers sooner for anchored/player blockers, and respects cooldown/locks",
+            !CoverAndStancePolicy.ShouldSidestepFriendlyFireBlock(true, 10.70f, 10.00f, 0f, false, false, false, false, false, blockingFriendAnchoredOrPlayer: false) &&
+            CoverAndStancePolicy.ShouldSidestepFriendlyFireBlock(true, 11.00f, 10.00f, 0f, false, false, false, false, false, blockingFriendAnchoredOrPlayer: false) &&
+            !CoverAndStancePolicy.ShouldSidestepFriendlyFireBlock(true, 10.40f, 10.00f, 0f, false, false, false, false, false, blockingFriendAnchoredOrPlayer: true) &&
+            CoverAndStancePolicy.ShouldSidestepFriendlyFireBlock(true, 10.60f, 10.00f, 0f, false, false, false, false, false, blockingFriendAnchoredOrPlayer: true) &&
+            !CoverAndStancePolicy.ShouldSidestepFriendlyFireBlock(false, 11.00f, 10.00f, 0f, false, false, false, false, false, true) &&
+            !CoverAndStancePolicy.ShouldSidestepFriendlyFireBlock(true, 11.00f, 10.00f, 0f, isMoving: true, false, false, false, false, true) &&
+            !CoverAndStancePolicy.ShouldSidestepFriendlyFireBlock(true, 11.00f, 10.00f, 0f, false, isProne: true, false, false, false, true) &&
+            !CoverAndStancePolicy.ShouldSidestepFriendlyFireBlock(true, 11.00f, 10.00f, 0f, false, false, usingBipod: true, false, false, true) &&
+            !CoverAndStancePolicy.ShouldSidestepFriendlyFireBlock(true, 11.00f, 10.00f, 0f, false, false, false, onBridge: true, false, true) &&
+            !CoverAndStancePolicy.ShouldSidestepFriendlyFireBlock(true, 11.00f, 10.00f, 0f, false, false, false, false, inPointBlankMelee: true, true) &&
+            !CoverAndStancePolicy.ShouldSidestepFriendlyFireBlock(true, 11.00f, 10.00f, nextSidestepTime: 12.00f, false, false, false, false, false, true));
+
+        Assert("158. CoverAndStancePolicy ShouldDropBlockedStandingPoseUnderFire drops blocked standing bots only under fire or suppression",
+            CoverAndStancePolicy.ShouldDropBlockedStandingPoseUnderFire(ffBlocked: true, wallBlocked: false, underFireActive: true, suppression: 0f) &&
+            CoverAndStancePolicy.ShouldDropBlockedStandingPoseUnderFire(ffBlocked: false, wallBlocked: true, underFireActive: false, suppression: 15.0f) &&
+            !CoverAndStancePolicy.ShouldDropBlockedStandingPoseUnderFire(ffBlocked: false, wallBlocked: false, underFireActive: true, suppression: 30.0f) &&
+            !CoverAndStancePolicy.ShouldDropBlockedStandingPoseUnderFire(ffBlocked: true, wallBlocked: true, underFireActive: false, suppression: 14.9f));
+
+        Assert("159. VisionAcousticsPolicy wakes fire-blocked or closely flanked targets on incoming fire and unlocks under-fire turns",
+            VisionAcousticsPolicy.ShouldEnqueueUnderFireWake(hasVisibleTarget: false, alreadyTargetingAttacker: false, isFireBlocked: false, directHit: false, 60f, 999f, 20f, 0f) &&
+            VisionAcousticsPolicy.ShouldEnqueueUnderFireWake(hasVisibleTarget: true, alreadyTargetingAttacker: false, isFireBlocked: true, directHit: false, 15f, 35f, 20f, 0f) &&
+            !VisionAcousticsPolicy.ShouldEnqueueUnderFireWake(hasVisibleTarget: true, alreadyTargetingAttacker: false, isFireBlocked: true, directHit: false, 15f, 35f, 20.3f, 20.0f) &&
+            !VisionAcousticsPolicy.ShouldEnqueueUnderFireWake(hasVisibleTarget: true, alreadyTargetingAttacker: true, isFireBlocked: true, directHit: true, 15f, 15f, 20f, 0f) &&
+            VisionAcousticsPolicy.ShouldEnqueueUnderFireWake(hasVisibleTarget: true, alreadyTargetingAttacker: false, isFireBlocked: false, directHit: false, 18f, 30f, 20f, 0f) &&
+            VisionAcousticsPolicy.ShouldEnqueueUnderFireWake(hasVisibleTarget: true, alreadyTargetingAttacker: false, isFireBlocked: false, directHit: true, 45f, 30f, 20f, 0f) &&
+            !VisionAcousticsPolicy.ShouldEnqueueUnderFireWake(hasVisibleTarget: true, alreadyTargetingAttacker: false, isFireBlocked: false, directHit: false, 45f, 18f, 20f, 0f) &&
+            VisionAcousticsPolicy.ShouldAllowUnderFireTurnWhileFireBlocked(hasFireableEnemy: true, underFireActive: true, ffBlocked: true, wallBlocked: false, alreadyTargetingAttacker: false) &&
+            VisionAcousticsPolicy.ShouldAllowUnderFireTurnWhileFireBlocked(hasFireableEnemy: true, underFireActive: true, ffBlocked: false, wallBlocked: true, alreadyTargetingAttacker: false) &&
+            !VisionAcousticsPolicy.ShouldAllowUnderFireTurnWhileFireBlocked(hasFireableEnemy: true, underFireActive: true, ffBlocked: true, wallBlocked: false, alreadyTargetingAttacker: true) &&
+            !VisionAcousticsPolicy.ShouldAllowUnderFireTurnWhileFireBlocked(hasFireableEnemy: true, underFireActive: false, ffBlocked: true, wallBlocked: true, alreadyTargetingAttacker: false));
+
+        Assert("160. VisionAcousticsPolicy ShouldEnqueuePostTurnUnderFireWake triggers once turned onto incoming fire and throttles cleanly",
+            !VisionAcousticsPolicy.ShouldEnqueuePostTurnUnderFireWake(underFireActive: false, hasVisibleTarget: false, blockedUnderFireOverride: false, 10f, true, 20f, 19.5f, 0f, 0f) &&
+            !VisionAcousticsPolicy.ShouldEnqueuePostTurnUnderFireWake(underFireActive: true, hasVisibleTarget: false, blockedUnderFireOverride: false, 35f, true, 20f, 19.5f, 0f, 0f) &&
+            !VisionAcousticsPolicy.ShouldEnqueuePostTurnUnderFireWake(underFireActive: true, hasVisibleTarget: false, blockedUnderFireOverride: false, 10f, wasTurningToWatch: false, 20.2f, 20.0f, 0f, 0f) &&
+            !VisionAcousticsPolicy.ShouldEnqueuePostTurnUnderFireWake(underFireActive: true, hasVisibleTarget: true, blockedUnderFireOverride: false, 10f, true, 20.5f, 20.0f, 0f, 0f) &&
+            VisionAcousticsPolicy.ShouldEnqueuePostTurnUnderFireWake(underFireActive: true, hasVisibleTarget: false, blockedUnderFireOverride: false, 18f, wasTurningToWatch: true, 20.5f, 20.0f, 0f, 0f) &&
+            !VisionAcousticsPolicy.ShouldEnqueuePostTurnUnderFireWake(underFireActive: true, hasVisibleTarget: false, blockedUnderFireOverride: false, 18f, true, 21.0f, 20.0f, 20.0f, 20.5f) &&
+            !VisionAcousticsPolicy.ShouldEnqueuePostTurnUnderFireWake(underFireActive: true, hasVisibleTarget: false, blockedUnderFireOverride: false, 18f, true, 21.4f, 20.0f, 20.0f, 20.5f) &&
+            VisionAcousticsPolicy.ShouldEnqueuePostTurnUnderFireWake(underFireActive: true, hasVisibleTarget: false, blockedUnderFireOverride: false, 18f, true, 21.4f, 21.2f, 20.0f, 20.5f) &&
+            VisionAcousticsPolicy.ShouldEnqueuePostTurnUnderFireWake(underFireActive: true, hasVisibleTarget: false, blockedUnderFireOverride: false, 18f, true, 21.8f, 20.0f, 20.0f, 20.5f) &&
+            VisionAcousticsPolicy.ShouldEnqueuePostTurnUnderFireWake(underFireActive: true, hasVisibleTarget: true, blockedUnderFireOverride: true, 12f, true, 20.5f, 20.0f, 0f, 0f));
+
+        Assert("161. CoverAndStancePolicy ShouldUseCqbMovingFireStrafe enforces narrow forward cones and disables strafing while seeking cover or falling back",
+            CoverAndStancePolicy.ShouldUseCqbMovingFireStrafe(35f, 100f, isCloseAssaultWeapon: false, isCharging: false, isSeekingCoverOrFallback: false) &&
+            !CoverAndStancePolicy.ShouldUseCqbMovingFireStrafe(45f, 100f, isCloseAssaultWeapon: false, isCharging: false, isSeekingCoverOrFallback: false) &&
+            CoverAndStancePolicy.ShouldUseCqbMovingFireStrafe(48f, 100f, isCloseAssaultWeapon: true, isCharging: false, isSeekingCoverOrFallback: false) &&
+            !CoverAndStancePolicy.ShouldUseCqbMovingFireStrafe(78f, 100f, isCloseAssaultWeapon: true, isCharging: true, isSeekingCoverOrFallback: false) &&
+            !CoverAndStancePolicy.ShouldUseCqbMovingFireStrafe(20f, 100f, isCloseAssaultWeapon: true, isCharging: false, isSeekingCoverOrFallback: true) &&
+            CoverAndStancePolicy.ShouldUseCqbMovingFireStrafe(48f, 15.5f * 15.5f, isCloseAssaultWeapon: false, isCharging: true, isSeekingCoverOrFallback: true));
+
+        Assert("162. CoverAndStancePolicy ShouldAllowCoveredBotSidestep anchors outdoor cover unless sheltered and blocks upward trench climb-outs",
+            !CoverAndStancePolicy.ShouldAllowCoveredBotSidestep(isOnCover: true, isInRecessedTrench: false, startIndoors: false, stepStaysIndoors: false, stepHasFrontCover: false, stepDeltaY: 0.1f) &&
+            CoverAndStancePolicy.ShouldAllowCoveredBotSidestep(isOnCover: true, isInRecessedTrench: false, startIndoors: false, stepStaysIndoors: false, stepHasFrontCover: true, stepDeltaY: 0.1f) &&
+            CoverAndStancePolicy.ShouldAllowCoveredBotSidestep(isOnCover: true, isInRecessedTrench: false, startIndoors: true, stepStaysIndoors: true, stepHasFrontCover: false, stepDeltaY: 0.1f) &&
+            !CoverAndStancePolicy.ShouldAllowCoveredBotSidestep(isOnCover: true, isInRecessedTrench: false, startIndoors: true, stepStaysIndoors: false, stepHasFrontCover: true, stepDeltaY: 0.1f) &&
+            !CoverAndStancePolicy.ShouldAllowCoveredBotSidestep(isOnCover: false, isInRecessedTrench: true, startIndoors: false, stepStaysIndoors: false, stepHasFrontCover: true, stepDeltaY: 0.65f) &&
+            !CoverAndStancePolicy.ShouldAllowCoveredBotSidestep(isOnCover: true, isInRecessedTrench: false, startIndoors: false, stepStaysIndoors: false, stepHasFrontCover: true, stepDeltaY: 0.50f) &&
+            CoverAndStancePolicy.ShouldAllowCoveredBotSidestep(isOnCover: false, isInRecessedTrench: false, startIndoors: false, stepStaysIndoors: false, stepHasFrontCover: false, stepDeltaY: 0.60f));
+
+        Assert("163. CoverAndStancePolicy ShouldAllowCloseAcousticInvestigateFromCover keeps defenders and engaged squads anchored on CombatCover",
+            CoverAndStancePolicy.ShouldAllowCloseAcousticInvestigateFromCover(isOnCover: false, isDefenderRole: true, isSquadEnemyAware: true, hasActiveBoardThreat: true) &&
+            CoverAndStancePolicy.ShouldAllowCloseAcousticInvestigateFromCover(isOnCover: true, isDefenderRole: false, isSquadEnemyAware: false, hasActiveBoardThreat: false) &&
+            !CoverAndStancePolicy.ShouldAllowCloseAcousticInvestigateFromCover(isOnCover: true, isDefenderRole: true, isSquadEnemyAware: false, hasActiveBoardThreat: false) &&
+            !CoverAndStancePolicy.ShouldAllowCloseAcousticInvestigateFromCover(isOnCover: true, isDefenderRole: false, isSquadEnemyAware: true, hasActiveBoardThreat: false) &&
+            !CoverAndStancePolicy.ShouldAllowCloseAcousticInvestigateFromCover(isOnCover: true, isDefenderRole: false, isSquadEnemyAware: false, hasActiveBoardThreat: true));
+
+        Assert("164. CoverAndStancePolicy ShouldHoldShortForPlayerFireLane pauses crossing bots during live fire and releases cleanly at the 2.5s timeout",
+            CoverAndStancePolicy.ShouldHoldShortForPlayerFireLane(laneIsActivelyFiringOrMounted: true, crossFwd: 12.0f, maxHoldDist: 16.0f, passBehindSucceeded: false, now: 20.0f, holdStartedAt: 0f, holdCooldownUntil: 0f) &&
+            CoverAndStancePolicy.ShouldHoldShortForPlayerFireLane(laneIsActivelyFiringOrMounted: true, crossFwd: 12.0f, maxHoldDist: 16.0f, passBehindSucceeded: false, now: 22.0f, holdStartedAt: 20.0f, holdCooldownUntil: 0f) &&
+            !CoverAndStancePolicy.ShouldHoldShortForPlayerFireLane(laneIsActivelyFiringOrMounted: true, crossFwd: 12.0f, maxHoldDist: 16.0f, passBehindSucceeded: false, now: 22.6f, holdStartedAt: 20.0f, holdCooldownUntil: 0f) &&
+            !CoverAndStancePolicy.ShouldHoldShortForPlayerFireLane(laneIsActivelyFiringOrMounted: true, crossFwd: 12.0f, maxHoldDist: 16.0f, passBehindSucceeded: false, now: 24.0f, holdStartedAt: 0f, holdCooldownUntil: 25.0f) &&
+            !CoverAndStancePolicy.ShouldHoldShortForPlayerFireLane(laneIsActivelyFiringOrMounted: false, crossFwd: 12.0f, maxHoldDist: 16.0f, passBehindSucceeded: false, now: 20.0f, holdStartedAt: 0f, holdCooldownUntil: 0f) &&
+            !CoverAndStancePolicy.ShouldHoldShortForPlayerFireLane(laneIsActivelyFiringOrMounted: true, crossFwd: 3.0f, maxHoldDist: 16.0f, passBehindSucceeded: true, now: 20.0f, holdStartedAt: 0f, holdCooldownUntil: 0f));
+
+        Assert("165. CoverAndStancePolicy ShouldRiseFromCrouchOnMoveStart lifts crouched movers above 6.2m unless committed to non-charging moving fire",
+            CoverAndStancePolicy.ShouldRiseFromCrouchOnMoveStart(7.0f * 7.0f, isMovingFireActive: false, isCharging: false) &&
+            !CoverAndStancePolicy.ShouldRiseFromCrouchOnMoveStart(6.0f * 6.0f, isMovingFireActive: false, isCharging: false) &&
+            !CoverAndStancePolicy.ShouldRiseFromCrouchOnMoveStart(10.0f * 10.0f, isMovingFireActive: true, isCharging: false) &&
+            CoverAndStancePolicy.ShouldRiseFromCrouchOnMoveStart(10.0f * 10.0f, isMovingFireActive: true, isCharging: true));
+
+        Assert("166. CoverAndStancePolicy IsActivelyDefendingHeldPosition separates counterattacking defenders from held-flag garrisons",
+            !CoverAndStancePolicy.IsActivelyDefendingHeldPosition(true, true, false, true, false) &&
+            CoverAndStancePolicy.IsActivelyDefendingHeldPosition(true, true, true, true, false) &&
+            CoverAndStancePolicy.IsActivelyDefendingHeldPosition(true, false, false, true, true) &&
+            CoverAndStancePolicy.IsActivelyDefendingHeldPosition(true, false, false, false, false) &&
+            !CoverAndStancePolicy.IsActivelyDefendingHeldPosition(false, true, false, true, false) &&
+            CoverAndStancePolicy.IsActivelyDefendingHeldPosition(false, true, false, false, false));
+
+        Assert("167. CoverAndStancePolicy ShouldReleaseDefenderCoverLockToContest releases counterattackers, en-route reinforcements, and outer defenders when ticking",
+            CoverAndStancePolicy.ShouldReleaseDefenderCoverLockToContest(false, false, false, false, false, false, false) &&
+            !CoverAndStancePolicy.ShouldReleaseDefenderCoverLockToContest(false, true, false, false, false, false, false) &&
+            CoverAndStancePolicy.ShouldReleaseDefenderCoverLockToContest(true, true, false, true, false, false, false) &&
+            !CoverAndStancePolicy.ShouldReleaseDefenderCoverLockToContest(true, true, true, true, false, false, false) &&
+            !CoverAndStancePolicy.ShouldReleaseDefenderCoverLockToContest(true, true, false, false, false, false, false) &&
+            CoverAndStancePolicy.ShouldReleaseDefenderCoverLockToContest(true, false, false, false, false, false, false) &&
+            !CoverAndStancePolicy.ShouldReleaseDefenderCoverLockToContest(true, false, false, true, false, true, false) &&
+            !CoverAndStancePolicy.ShouldReleaseDefenderCoverLockToContest(true, false, false, true, false, false, true));
+
+        Assert("168. CommandAndHqPolicy ShouldTreatConquerAreaAsDefenderRetake preserves retake status while draining a lost flag",
+            CommandAndHqPolicy.ShouldTreatConquerAreaAsDefenderRetake(false, false, 1.0f, false) &&
+            CommandAndHqPolicy.ShouldTreatConquerAreaAsDefenderRetake(false, false, 0.999f, false) &&
+            CommandAndHqPolicy.ShouldTreatConquerAreaAsDefenderRetake(false, false, 0.72f, true) &&
+            !CommandAndHqPolicy.ShouldTreatConquerAreaAsDefenderRetake(false, false, 0.30f, true) &&
+            !CommandAndHqPolicy.ShouldTreatConquerAreaAsDefenderRetake(false, false, 0.72f, false) &&
+            !CommandAndHqPolicy.ShouldTreatConquerAreaAsDefenderRetake(false, true, 1.0f, true) &&
+            !CommandAndHqPolicy.ShouldTreatConquerAreaAsDefenderRetake(true, false, 1.0f, true));
+
+        Assert("169. CommandAndHqPolicy IsHeldObjectiveActivelyPressedForGarrison requires close threat or capture tick",
+            CommandAndHqPolicy.IsHeldObjectiveActivelyPressedForGarrison(70f * 70f, 0f) &&
+            CommandAndHqPolicy.IsHeldObjectiveActivelyPressedForGarrison(120f * 120f, 0.10f) &&
+            !CommandAndHqPolicy.IsHeldObjectiveActivelyPressedForGarrison(120f * 120f, 0.02f));
 
         Console.WriteLine($"VerifyLogicCore: {_passed} passed, {_failed} failed");
         return _failed == 0 ? 0 : 1;

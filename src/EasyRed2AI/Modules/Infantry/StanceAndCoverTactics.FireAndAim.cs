@@ -868,11 +868,16 @@ namespace EasyRed2HumanAI
                         float curSupp = AiCore.GetSuppressionFast(soldier);
                         bool onCoverNow = AiCore.IsOnCoverFast(h);
                         float forceCrouchSupp = onCoverNow ? 52f : 48f;
-                        bool canCheckCrouchLof = curSupp >= forceCrouchSupp || now >= h.Stance.NextStandCrouchLofCheckTime;
+                        bool blockedUnderFire = CoverAndStancePolicy.ShouldDropBlockedStandingPoseUnderFire(
+                            now < h.Combat.FFBlockedUntil,
+                            now < h.Stance.WallBlockedUntil,
+                            now < h.Vision.UnderFireUntil,
+                            curSupp);
+                        bool canCheckCrouchLof = curSupp >= forceCrouchSupp || blockedUnderFire || now >= h.Stance.NextStandCrouchLofCheckTime;
                         if (canCheckCrouchLof)
                         {
                             h.Stance.NextStandCrouchLofCheckTime = now + 0.25f;
-                            if (curSupp >= forceCrouchSupp || HasClearLineOfFireFromCrouch(soldier, ctx.TargetPos, dist, rotateTargetIsVeh))
+                            if (curSupp >= forceCrouchSupp || blockedUnderFire || HasClearLineOfFireFromCrouch(soldier, ctx.TargetPos, dist, rotateTargetIsVeh))
                             {
                                 bool canGoProne = now >= h.Stance.NoProneUntil &&
                                                   !onCoverNow &&
@@ -1149,7 +1154,7 @@ namespace EasyRed2HumanAI
                     bool wasFFBlocked = now < h.Combat.FFBlockedUntil;
                     if (now >= h.Combat.NextFFCheckTime)
                     {
-                        bool lineHitFriendly = IsFriendlyInLineOfFire(soldier, ctx.TargetPos, dist, ctx.Vet01, out _, out Soldier blockingFriend);
+                        bool lineHitFriendly = IsFriendlyInLineOfFire(soldier, ctx.TargetPos, dist, ctx.Vet01, out Vector3 ffSidestepDir, out Soldier blockingFriend);
                         bool shootingDisguisedPlayer = lineHitFriendly &&
                                                        AiCore.HasAnyDisguisedHuman &&
                                                        AiCore.IsUnityAlive(blockingFriend) &&
@@ -1169,17 +1174,61 @@ namespace EasyRed2HumanAI
                         h.Combat.FFBlockedUntil = nextBlockedUntil;
                         if (effectiveBlock)
                         {
+                            if (!wasFFBlocked || h.Combat.FFBlockedSince <= 0f || now < h.Combat.FFBlockedSince)
+                                h.Combat.FFBlockedSince = now;
+
                             FriendlyFirePrevented++;
                             if (AiCore.IsUnityAlive(blockingFriend))
                             {
                                 TryNudgeFriendlyOutOfFireCone(soldier, blockingFriend, ctx.TargetPos);
                             }
+
+                            bool blockingFriendAnchoredOrPlayer = AiCore.IsUnityAlive(blockingFriend) &&
+                                (AiCore.IsAnyHumanPlayerSoldier(blockingFriend) ||
+                                 blockingFriend.IsOnCover() ||
+                                 (!ReferenceEquals(blockingFriend.aiController, null) && !blockingFriend.aiController.IsMoving()));
+                            if (!ctx.OnVehicle &&
+                                !AiCore.IsChargingFast(h, now) &&
+                                !soldier.isBleeding &&
+                                !soldier.isInBodyAnimation &&
+                                !soldier.isInHandsAnimation &&
+                                !IsActivelyHeadingToEmplacement(soldier, now) &&
+                                AiCore.CanBotMoveAutonomously(soldier) &&
+                                CoverAndStancePolicy.ShouldSidestepFriendlyFireBlock(
+                                    true,
+                                    now,
+                                    h.Combat.FFBlockedSince,
+                                    h.Combat.NextFFSidestepTime,
+                                    ctx.IsMoving,
+                                    soldier.m_pose == SoldierPose.Prone,
+                                    AiCore.UsingBipodFast(soldier),
+                                    ctx.IsOnBridge,
+                                    ctx.InPointBlankMelee,
+                                    blockingFriendAnchoredOrPlayer))
+                            {
+                                TrySidestepFriendlyFireLane(
+                                    __instance,
+                                    soldier,
+                                    h,
+                                    myPos,
+                                    ctx.TargetPos,
+                                    dist,
+                                    ffSidestepDir,
+                                    blockingFriend,
+                                    ctx.IsOnBridge,
+                                    ctx.VisIsWheeledOrTank,
+                                    now);
+                            }
                         }
-                        else if (laneJustCleared &&
-                                 __instance.nextAvailableShotFires > now + 0.06f &&
-                                 now >= h.Combat.ThrowFireHoldUntil)
+                        else
                         {
-                            __instance.nextAvailableShotFires = now + 0.04f;
+                            h.Combat.FFBlockedSince = 0f;
+                            if (laneJustCleared &&
+                                __instance.nextAvailableShotFires > now + 0.06f &&
+                                now >= h.Combat.ThrowFireHoldUntil)
+                            {
+                                __instance.nextAvailableShotFires = now + 0.04f;
+                            }
                         }
                     }
 
@@ -1237,7 +1286,13 @@ namespace EasyRed2HumanAI
                         soldier.pointGunEndTime = AiCore.Min(soldier.pointGunEndTime, now);
                     }
 
-                    if (!ctx.InPointBlankMelee && !ctx.IsMoving)
+                    bool blockedUnderFireTurn = VisionAcousticsPolicy.ShouldAllowUnderFireTurnWhileFireBlocked(
+                        AiCore.HasEnemyAndCanFireAtHimFast(__instance),
+                        now < h.Vision.UnderFireUntil,
+                        now < h.Combat.FFBlockedUntil,
+                        now < h.Stance.WallBlockedUntil,
+                        h.Vision.UnderFireAttackerPtr != IntPtr.Zero && h.Vision.UnderFireAttackerPtr == ctx.CurVisPtr);
+                    if (!ctx.InPointBlankMelee && !ctx.IsMoving && !blockedUnderFireTurn)
                     {
                         Vector3 toTarget = AiCore.VecSub(in ctx.TargetPos, in myPos);
                         if (AiCore.HorizontalAngleToDirection(soldier, toTarget) > 8.0f)
@@ -1543,14 +1598,23 @@ namespace EasyRed2HumanAI
                         Squad lockSq = AiCore.GetCachedSquad(covH, now);
                         bool inMoveArea = lockSq == null || covH.Tr == null || lockSq.IsInsideMoveOrderArea(covH.Tr.position);
                         string lockFac = AiCore.GetCachedFaction(covH, now);
-                        bool isDefLock = AiCore.IsAsymmetricDefender(lockFac) || (lockSq != null && lockSq.order == Order.defend);
+                        bool isDefLock = IsSquadActivelyDefendingHeldObjective(lockSq, lockFac);
                         bool engagedRecently = covH.Stance.LastCoverEngageTime > 0f && (now - covH.Stance.LastCoverEngageTime) <= 6.0f;
-                        attackerLeftBehind = !inMoveArea &&
-                                             !isDefLock &&
-                                             !engagedRecently &&
-                                             !soldier.isBleeding &&
-                                             soldier.GetSuppressionValue() < 22.0f &&
-                                             !inAttackerMinDwell;
+                        SquadTask lockTask = lockSq != null ? lockSq.currentTask : null;
+                        bool inObjZone = (lockTask == null || lockTask.Pointer == IntPtr.Zero || covH.Tr == null)
+                            ? inMoveArea
+                            : lockTask.IsInsideTaskArea(covH.Tr.position, 1.0f);
+                        bool objTickingAgainst = lockSq != null &&
+                                                 _squadBlackboards.TryGetValue(lockSq.Pointer, out SquadBlackboard lockBoard) &&
+                                                 lockBoard.IsObjectiveTickingAgainstUs(now);
+                        attackerLeftBehind = CoverAndStancePolicy.ShouldReleaseDefenderCoverLockToContest(
+                            isDefLock,
+                            inMoveArea,
+                            inObjZone,
+                            objTickingAgainst,
+                            engagedRecently,
+                            inAttackerMinDwell,
+                            keepSpecialTask: soldier.isBleeding || soldier.GetSuppressionValue() >= 22.0f);
                         if (inAttackerMinDwell)
                         {
                             settledCoverLocked = true;
@@ -1742,6 +1806,12 @@ namespace EasyRed2HumanAI
                             AiCore.EnsurePlayerAimLanesUpdated();
                             if (AiCore.ActivePlayerAimLaneCount > 0)
                             {
+                                if (!resolvedFactionChecked)
+                                {
+                                    resolvedFactionChecked = true;
+                                    if (!AiCore.IsIl2CppStringNullOrEmptyFast(factionStrPtr))
+                                        AiCore.TryGetIl2CppStringCached(factionStrPtr, out resolvedFaction);
+                                }
                                 if (!hasCovMeta)
                                 {
                                     isVehCov = cov.IsVehicle();
@@ -1749,7 +1819,7 @@ namespace EasyRed2HumanAI
                                     hasCovMeta = true;
                                 }
 
-                                if (AiCore.IsCoverInPlayerAimLane(cachedMeta.Pos, threatDir))
+                                if (AiCore.IsCoverInPlayerAimLane(cachedMeta.Pos, threatDir, resolvedFaction))
                                     return false;
                             }
                         }
@@ -1828,7 +1898,7 @@ namespace EasyRed2HumanAI
                             !GetStaticCoverIsIndoorCached(covPtr, coverPos, now))
                         {
                             Vector3 barrierDir = AiCore.VecSqrMag(in cachedMeta.FwdFlat) > 0.001f ? cachedMeta.FwdFlat : threatDir;
-                            if (!IsPositionShelteredByFrontCover(coverPos, barrierDir, null, 1.85f) &&
+                            if (!IsCombatCoverPhysicallySheltered(coverPos, barrierDir) &&
                                 !isFrontSheltered)
                             {
                                 isInvalid = true;
@@ -1849,7 +1919,7 @@ namespace EasyRed2HumanAI
                     {
                         _coverExposureUncachedProbesThisFrame++;
                         Vector3 covBasePos = cachedMeta.Pos;
-                        Vector3 eyePos = AiCore.Vec3(covBasePos.x, covBasePos.y + 1.15f, covBasePos.z);
+                        Vector3 eyePos = AiCore.Vec3(covBasePos.x, covBasePos.y + 1.52f, covBasePos.z);
                         bool fwdBlocked = AiCore.VecSqrMag(in cachedMeta.FwdFlat) < 0.01f ||
                                           AiCore.IsDirectionBlockedByEnvironment(eyePos, cachedMeta.FwdFlat, 2.2f, null);
                         bool threatBlocked = AiCore.IsDirectionBlockedByEnvironment(eyePos, threatDir, 2.2f, null);

@@ -1077,7 +1077,9 @@ namespace EasyRed2HumanAI
 
                 // Multi-Target Self-Threat Priority:
                 // 1) Active shooter attacking me > 2) Closer CQB/flanking enemy (<= 18m) > 3) Infantry HVT Priority (20-160m).
-                if (now >= h.Combat.PriorityTargetLockUntil &&
+                bool curTargetFireBlocked = ctx.CurVisPtr != IntPtr.Zero &&
+                                            (now < h.Combat.FFBlockedUntil || now < h.Stance.WallBlockedUntil);
+                if ((now >= h.Combat.PriorityTargetLockUntil || (curTargetFireBlocked && now < h.Vision.UnderFireUntil)) &&
                     !soldier.isInBodyAnimation &&
                     !soldier.isInHandsAnimation &&
                     AiCore.HasUsableSmallArmsAmmo(soldier))
@@ -1092,7 +1094,7 @@ namespace EasyRed2HumanAI
                         h.Vision.UnderFireAttackerPtr != IntPtr.Zero &&
                         !ReferenceEquals(h.Vision.UnderFireAttacker, null) &&
                         ctx.CurVisPtr != h.Vision.UnderFireAttackerPtr &&
-                        curDistPrio > 12.0f)
+                        (curDistPrio > 12.0f || curTargetFireBlocked))
                     {
                         Soldier ufSol = AiCore.TryGetSoldierHandles(h.Vision.UnderFireAttackerPtr, out var ufSolH)
                             ? ufSolH.Ref
@@ -1107,7 +1109,7 @@ namespace EasyRed2HumanAI
                                 bool atHoldArmor = ctx.CurVisIsWheeledOrTank && HasUsableAntiTankCapability(soldier) && ufDist > 18.0f;
                                 if (!atHoldArmor &&
                                     ufDist <= 120.0f &&
-                                    CoverAndStancePolicy.ShouldAllowUnderFireAttackerSwitch(curDistPrio, ufDist) &&
+                                    (curTargetFireBlocked || CoverAndStancePolicy.ShouldAllowUnderFireAttackerSwitch(curDistPrio, ufDist)) &&
                                     soldier.CanSee(h.Vision.UnderFireAttacker))
                                 {
                                     newPrioTarget = h.Vision.UnderFireAttacker;
@@ -1748,7 +1750,7 @@ namespace EasyRed2HumanAI
 
                     bool closeOrNightApproach = false;
                     bool stealthEnemyFire = AiCore.HasEnemyAndCanFireAtHimFast(__instance);
-                    if (!stealthEnemyFire)
+                    if (!stealthEnemyFire && (!hasSqSeq || !sqSeq.IsEnemyAwareOfThisSquad))
                     {
                         bool hasThreatPos = hasSeqBoard && seqBoard.HasActiveThreat;
                         Vector3 threatPos = hasThreatPos
@@ -1938,9 +1940,10 @@ namespace EasyRed2HumanAI
                         string settleFac = AiCore.GetCachedFaction(h, now);
                         SquadTask settleTask = hasSettleSq ? settleSq.currentTask : null;
                         bool inSettleObj = !ReferenceEquals(settleTask, null) && settleTask.Pointer != IntPtr.Zero && settleTask.IsInsideTaskArea(myPos, 1.15f);
-                        bool isDefOrGarrisonSettle = AiCore.IsAsymmetricDefender(settleFac) ||
-                                                     (hasSettleSq && settleSq.order == Order.defend) ||
-                                                     inSettleObj;
+                        bool isDefOrGarrisonSettle = inSettleObj ||
+                                                     (hasSettleSq &&
+                                                      IsSquadActivelyDefendingHeldObjective(settleSq, settleFac) &&
+                                                      (ReferenceEquals(settleTask, null) || settleTask.Pointer == IntPtr.Zero || settleSq.IsInsideMoveOrderArea(myPos)));
                         bool engagedNow = AiCore.HasEnemyAndCanFireAtHimFast(__instance) ||
                                           VisionPatches.HasFiredRecently(soldier, 2.5f) ||
                                           (h.Vision.LastKnownTarget.LastSeenTime > 0f && now - h.Vision.LastKnownTarget.LastSeenTime <= 2.5f);
@@ -2065,8 +2068,15 @@ namespace EasyRed2HumanAI
                                 h.Stance.NextPeekAllowedTime,
                                 suppression,
                                 ctx.MaxPeekSupp);
+                            bool ffBlockedNow = now < h.Combat.FFBlockedUntil;
+                            bool blockedUnderFire = CoverAndStancePolicy.ShouldDropBlockedStandingPoseUnderFire(
+                                ffBlockedNow,
+                                now < h.Stance.WallBlockedUntil,
+                                now < h.Vision.UnderFireUntil,
+                                suppression);
                             bool mustStandToClearWall = autoPeekEnabled &&
                                                         canPeekNow &&
+                                                        !ffBlockedNow &&
                                                         !crouchClear &&
                                                         standClear &&
                                                         !CoverAndStancePolicy.ShouldDuckCoverForReload(seqReloadNoBolt, seqMustReload);
@@ -2084,7 +2094,7 @@ namespace EasyRed2HumanAI
                                     }
                                 }
                             }
-                            else if (canPeekNow && !crouchClear && soldier.m_pose == SoldierPose.Idle && suppression < ctx.MaxPeekSupp && !seqReloadNoBolt)
+                            else if (canPeekNow && !blockedUnderFire && !crouchClear && soldier.m_pose == SoldierPose.Idle && suppression < ctx.MaxPeekSupp && !seqReloadNoBolt)
                             {
                                 __instance.actualPose = SoldierPose.Idle;
                             }

@@ -405,7 +405,8 @@ namespace EasyRed2HumanAI
             BattleData bd,
             bool isGarrisonAssigned,
             out bool isDefending,
-            out float progressOrContest01)
+            out float progressOrContest01,
+            bool recentlyLostToInvaders = false)
         {
             isDefending = isGarrisonAssigned;
             progressOrContest01 = 0f;
@@ -450,10 +451,10 @@ namespace EasyRed2HumanAI
             bool isInvader = bd != null && bd.IsInvaderFaction(faction);
             if (curTask.TryCast<MissionTaskConquerArea>() != null)
             {
-                if (!isInvader && !isGarrisonAssigned && rawPct >= 0.999f)
+                if (CommandAndHqPolicy.ShouldTreatConquerAreaAsDefenderRetake(isInvader, isGarrisonAssigned, rawPct, recentlyLostToInvaders))
                 {
                     isDefending = false;
-                    progressOrContest01 = 1.0f;
+                    progressOrContest01 = 1.0f - rawPct;
                     return;
                 }
                 isDefending = isGarrisonAssigned || !isInvader;
@@ -2223,6 +2224,7 @@ namespace EasyRed2HumanAI
             public float MaxClearForward;
             public float HalfCorridorWidth;
             public bool IsAdsOrFiring;
+            public bool IsActivelyFiringOrMounted;
             public bool IsProne;
             public bool IsCrouched;
         }
@@ -2677,7 +2679,15 @@ namespace EasyRed2HumanAI
             Vector3 aimOrigin;
             Vector3 aimDir3D;
 
-            if (onGroundVeh && isLocalPlayer)
+            bool activelyFiringOrMounted = onGroundVeh ||
+                                           p.UsingBipod() ||
+                                           p.pressTriggerRequest ||
+                                           VisionPatches.HasFiredRecently(p, 2.2f);
+            bool adsOrFiring = activelyFiringOrMounted ||
+                               p.IsAiming ||
+                               p.IsAutoCoverAimActive;
+
+            if (isLocalPlayer && (onGroundVeh || p.UsingBipod() || p.IsAiming || p.IsAutoCoverAimActive))
             {
                 Camera cam = GetCachedMainCamera(now);
                 if (cam != null && cam.transform != null)
@@ -2714,11 +2724,6 @@ namespace EasyRed2HumanAI
             aimFlat.Normalize();
             Vector3 rightFlat = new Vector3(aimFlat.z, 0f, -aimFlat.x);
 
-            bool adsOrFiring = onGroundVeh ||
-                               p.IsAiming ||
-                               p.IsAutoCoverAimActive ||
-                               p.pressTriggerRequest ||
-                               VisionPatches.HasFiredRecently(p, 2.2f);
             SoldierPose pose = onGroundVeh ? SoldierPose.Crouch : p.m_pose;
 
             if (!TryEnsureArrayCapacity(ref ActivePlayerAimLanes, ActivePlayerAimLaneCount + 1, 256))
@@ -2735,9 +2740,10 @@ namespace EasyRed2HumanAI
                 AimDir3D = aimDir3D,
                 AimDirFlat = aimFlat,
                 RightFlat = rightFlat,
-                MaxClearForward = adsOrFiring ? 16.5f : 9.5f,
+                MaxClearForward = activelyFiringOrMounted ? 20.0f : (adsOrFiring ? 16.5f : 9.5f),
                 HalfCorridorWidth = adsOrFiring ? 1.35f : 0.95f,
                 IsAdsOrFiring = adsOrFiring,
+                IsActivelyFiringOrMounted = activelyFiringOrMounted,
                 IsProne = pose == SoldierPose.Prone,
                 IsCrouched = pose == SoldierPose.Crouch
             };
@@ -2794,7 +2800,7 @@ namespace EasyRed2HumanAI
         /// and local cover searches so friendly bots never claim cover spots inside a human player's sightline.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static bool IsCoverInPlayerAimLane(Vector3 coverPos, Vector3 coverShootDirFlat)
+        public static bool IsCoverInPlayerAimLane(Vector3 coverPos, Vector3 coverShootDirFlat, string coverFaction = null)
         {
             EnsurePlayerAimLanesUpdated();
             int count = ActivePlayerAimLaneCount;
@@ -2804,13 +2810,21 @@ namespace EasyRed2HumanAI
             for (int i = 0; i < count; i++)
             {
                 ref PlayerAimLane lane = ref ActivePlayerAimLanes[i];
-                if (Mathf.Abs(coverPos.y - lane.FeetPos.y) > 2.2f)
+                if (Mathf.Abs(coverPos.y - lane.FeetPos.y) > 4.5f)
                     continue;
 
-                // Only reject cover searches facing the same general sector as the player (friendly cover);
-                // opposing enemy cover searches have shootDirection pointing back toward the player (dot < 0).
-                if (coverShootDirFlat.sqrMagnitude > 0.001f && Vector3.Dot(lane.AimDirFlat, coverShootDirFlat) < 0.05f)
+                // Filter friendly cover directly by faction when known so flank cover inside an active MG lane
+                // isn't exempted by angle; fall back to shoot-direction dot for legacy 2-arg callers.
+                if (!string.IsNullOrEmpty(coverFaction))
+                {
+                    if (!AreSameSideFactions(lane.Faction, coverFaction))
+                        continue;
+                }
+                else if (coverShootDirFlat.sqrMagnitude > 0.001f &&
+                         Vector3.Dot(lane.AimDirFlat, coverShootDirFlat) < (lane.IsActivelyFiringOrMounted ? -0.25f : 0.05f))
+                {
                     continue;
+                }
 
                 float dx = coverPos.x - lane.AimOrigin.x;
                 float dz = coverPos.z - lane.AimOrigin.z;
@@ -2848,7 +2862,7 @@ namespace EasyRed2HumanAI
                 if (lane.Ptr == botPtr || !AreSameSideFactions(botFaction, lane.Faction))
                     continue;
 
-                if (Mathf.Abs(worldPoint.y - lane.FeetPos.y) > 2.30f)
+                if (Mathf.Abs(worldPoint.y - lane.FeetPos.y) > 4.5f)
                     continue;
 
                 float dx = worldPoint.x - lane.AimOrigin.x;

@@ -612,6 +612,161 @@ namespace EasyRed2HumanAI
             }
         }
 
+        private static bool TrySidestepFriendlyFireLane(
+            SoldierAI ai,
+            Soldier soldier,
+            AiCore.SoldierFastHandles h,
+            Vector3 myPos,
+            Vector3 targetPos,
+            float dist,
+            Vector3 preferredSidestepDir,
+            Soldier blockingFriend,
+            bool isOnBridge,
+            bool targetIsVehicle,
+            float now)
+        {
+            if (h == null ||
+                !AiCore.IsUnityAlive(ai) ||
+                !AiCore.IsUnityAlive(soldier) ||
+                !AiCore.IsAliveFast(soldier) ||
+                isOnBridge ||
+                !AiCore.CanBotMoveAutonomously(soldier) ||
+                !AiCore.IsUnityAlive(h.Tr))
+            {
+                return false;
+            }
+
+            Vector3 toTargetXZ = AiCore.Vec3(targetPos.x - myPos.x, 0f, targetPos.z - myPos.z);
+            float toTgtSq = AiCore.VecSqrMag(in toTargetXZ);
+            if (toTgtSq < 0.25f)
+            {
+                h.Combat.NextFFSidestepTime = now + 2.8f;
+                return false;
+            }
+            Vector3 aimFlat = AiCore.VecScale(in toTargetXZ, 1f / AiCore.Sqrt(toTgtSq));
+
+            Vector3 prefFlat = AiCore.Vec3(preferredSidestepDir.x, 0f, preferredSidestepDir.z);
+            float prefSq = AiCore.VecSqrMag(in prefFlat);
+            Vector3 prefDir;
+            if (prefSq > 0.01f)
+            {
+                prefDir = AiCore.VecScale(in prefFlat, 1f / AiCore.Sqrt(prefSq));
+            }
+            else
+            {
+                Vector3 right = AiCore.Vec3(aimFlat.z, 0f, -aimFlat.x);
+                prefDir = (AiCore.GetDeterministicHash(h.Ptr, 67) & 1) != 0
+                    ? AiCore.VecScale(in right, -1f)
+                    : right;
+            }
+
+            Transform myRoot = AiCore.IsUnityAlive(h.RootTr) ? h.RootTr : h.Tr.root;
+            bool startIndoors = AiCore.HasLowCeilingOverhead(myPos, 5.5f);
+            bool isOnCover = soldier.IsOnCover();
+            bool inTrench = !startIndoors && IsPositionInRecessedTrench(myPos, myRoot);
+            bool hasWater = AiCore.TryGetActiveWaterLevel(out float waterY);
+            bool onDryGround = hasWater && myPos.y > waterY + 0.45f;
+            int envMask = AiCore.GetSolidEnvironmentMask();
+
+            bool hasFriendPos = AiCore.IsUnityAlive(blockingFriend) && AiCore.IsUnityAlive(blockingFriend.transform);
+            Vector3 friendPos = hasFriendPos ? AiCore.FastGetPosition(blockingFriend.transform) : AiCore.VecZero;
+
+            for (int dIdx = 0; dIdx < 2; dIdx++)
+            {
+                float stepDist = dIdx == 0 ? 1.35f : 1.95f;
+                for (int side = 0; side < 2; side++)
+                {
+                    Vector3 sideDir = side == 0 ? prefDir : AiCore.VecScale(in prefDir, -1f);
+                    if (AiCore.IsDirectionBlockedByEnvironment(AiCore.Vec3(myPos.x, myPos.y + 0.55f, myPos.z), sideDir, stepDist + 0.30f, myRoot) ||
+                        AiCore.IsMovementBlockedByObstacle(AiCore.Vec3(myPos.x, myPos.y + 0.48f, myPos.z), sideDir, stepDist + 0.25f))
+                    {
+                        continue;
+                    }
+
+                    Vector3 groundProbe = AiCore.Vec3(myPos.x + sideDir.x * stepDist, myPos.y + 1.25f, myPos.z + sideDir.z * stepDist);
+                    if (!Physics.Raycast(groundProbe, AiCore.VecDown, out RaycastHit gHit, 2.6f, envMask, QueryTriggerInteraction.Ignore))
+                        continue;
+
+                    if (gHit.m_Normal.y < 0.65f || AiCore.Abs(gHit.m_Point.y - myPos.y) > 0.95f)
+                        continue;
+
+                    Vector3 stepPos = gHit.m_Point;
+                    if (onDryGround && stepPos.y <= waterY + 0.35f)
+                        continue;
+                    bool stepStaysIndoors = startIndoors && AiCore.HasLowCeilingOverhead(stepPos, 5.5f);
+                    bool stepHasFrontCover = !startIndoors && IsPositionShelteredByFrontCover(stepPos, aimFlat, myRoot, 2.25f);
+                    if (!CoverAndStancePolicy.ShouldAllowCoveredBotSidestep(
+                            isOnCover,
+                            inTrench,
+                            startIndoors,
+                            stepStaysIndoors,
+                            stepHasFrontCover,
+                            stepPos.y - myPos.y))
+                    {
+                        continue;
+                    }
+
+                    Vector3 newToTgt = AiCore.Vec3(targetPos.x - stepPos.x, 0f, targetPos.z - stepPos.z);
+                    float newToTgtSq = AiCore.VecSqrMag(in newToTgt);
+                    if (newToTgtSq < 0.04f)
+                        continue;
+                    Vector3 newDir = AiCore.VecScale(in newToTgt, 1f / AiCore.Sqrt(newToTgtSq));
+
+                    if (hasFriendPos)
+                    {
+                        float fdx = stepPos.x - friendPos.x;
+                        float fdz = stepPos.z - friendPos.z;
+                        if (fdx * fdx + fdz * fdz < 0.95f * 0.95f)
+                            continue;
+
+                        Vector3 fDelta = AiCore.Vec3(friendPos.x - stepPos.x, 0f, friendPos.z - stepPos.z);
+                        float forwardDot = AiCore.VecDot(in fDelta, in newDir);
+                        if (forwardDot > 0f && forwardDot < dist)
+                        {
+                            float lateralAbs = AiCore.Abs(newDir.x * fDelta.z - newDir.z * fDelta.x);
+                            if (lateralAbs < 0.85f)
+                                continue;
+                        }
+                    }
+
+                    float barrelH = CoverAndStancePolicy.GetBarrelHeightForPose(AiCore.ToInfantryPose(soldier.m_pose));
+                    float checkD = AiCore.Min(2.4f, dist - 0.35f);
+                    if (checkD > 0.35f &&
+                        AiCore.IsDirectionBlockedByEnvironment(AiCore.Vec3(stepPos.x, stepPos.y + barrelH, stepPos.z), newDir, checkD, myRoot, targetIsVehicle))
+                    {
+                        continue;
+                    }
+
+                    h.Combat.FFBlockedSince = 0f;
+                    h.Combat.NextFFSidestepTime = now + 4.5f;
+                    h.Stance.LocalCoverProtectedUntil = AiCore.Max(h.Stance.LocalCoverProtectedUntil, now + 4.5f);
+
+                    bool keepIndoorCover = startIndoors && soldier.IsOnCover() && stepDist <= 1.45f;
+                    if (!keepIndoorCover && (soldier.IsOnCover() || soldier.HasDestinationAssigned))
+                    {
+                        DestinationWithoutCover sideDest = new DestinationWithoutCover(stepPos, SoldierPose.Crouch);
+                        soldier.CoverPosition(sideDest.Cast<AiDestination>());
+                        AiCore.InvalidateTargetDestinationCache(soldier);
+                    }
+                    if (!keepIndoorCover)
+                    {
+                        Vector3 curMoveDest = ai.MoveDestination;
+                        if (AiCore.VecDistSq(in curMoveDest, in myPos) <= 3.0f * 3.0f)
+                        {
+                            ai.MoveDestination = stepPos;
+                        }
+                    }
+
+                    AiCore.MoveBotTowardPosition(ai, soldier, stepPos, 0.05f, 2.0f);
+                    AntiStackNudges++;
+                    return true;
+                }
+            }
+
+            h.Combat.NextFFSidestepTime = now + 2.8f;
+            return false;
+        }
+
         // =====================================================================
         // Human Player Crosshair Awareness & Proactive Yield (SP & Co-op)
         // Runs a lightweight player-centric pass every 0.12s (~8.3 Hz):
@@ -744,12 +899,12 @@ namespace EasyRed2HumanAI
                         if (uSnap.IsPlayer || uSnap.IsOnVehicle || uSnap.HasSurrendered || uSnap.Ptr == lane.Ptr)
                             continue;
 
-                        if (Mathf.Abs(uSnap.Pos.y - lane.FeetPos.y) > 2.35f)
+                        if (Mathf.Abs(uSnap.Pos.y - lane.FeetPos.y) > 4.50f)
                             continue;
 
                         float snapDx = uSnap.Pos.x - lane.AimOrigin.x;
                         float snapDz = uSnap.Pos.z - lane.AimOrigin.z;
-                        if (snapDx * snapDx + snapDz * snapDz > 18.0f * 18.0f)
+                        if (snapDx * snapDx + snapDz * snapDz > 22.0f * 22.0f)
                             continue;
 
                         Soldier bot = uSnap.Ref;
@@ -758,7 +913,7 @@ namespace EasyRed2HumanAI
 
                         AiCore.SoldierFastHandles botH = uSnap.Handles ?? AiCore.GetOrCreateSoldierHandles(bot);
                         if (botH == null ||
-                            now < botH.Combat.NextFriendlyStepAsideTime ||
+                            (now < botH.Combat.NextFriendlyStepAsideTime && now >= botH.Combat.PlayerFireLaneHoldUntil) ||
                             !AiCore.IsLocallyOwnedBot(botH) ||
                             botH.Ai == null ||
                             botH.Tr == null ||
@@ -778,7 +933,7 @@ namespace EasyRed2HumanAI
                         SoldierAI botAi = botH.Ai;
                         IntPtr botPtr = botH.Ptr;
                         Vector3 botPos = botH.Tr.position;
-                        if (Mathf.Abs(botPos.y - lane.FeetPos.y) > 2.35f)
+                        if (Mathf.Abs(botPos.y - lane.FeetPos.y) > 4.50f)
                             continue;
 
                         float dx = botPos.x - lane.AimOrigin.x;
@@ -799,16 +954,25 @@ namespace EasyRed2HumanAI
                         {
                             if (fwd > 1.0f)
                             {
-                                Vector3 toBotChest = (botPos + Vector3.up * 0.95f) - lane.AimOrigin;
+                                float startSkip = Mathf.Min(0.55f, Mathf.Max(0f, fwd - 0.65f));
+                                Vector3 rayStart = lane.AimOrigin + lane.AimDir3D * startSkip;
+                                Vector3 toBotChest = (botPos + Vector3.up * 0.95f) - rayStart;
                                 float chestDist = toBotChest.magnitude;
-                                if (chestDist > 0.6f &&
-                                    AiCore.RaycastEnvironment(lane.AimOrigin, toBotChest / chestDist, chestDist - 0.25f, lane.RootTr, out _))
+                                bool chestBlocked = chestDist > 0.35f &&
+                                    AiCore.RaycastEnvironment(rayStart, toBotChest / chestDist, chestDist - 0.25f, lane.RootTr, out _);
+                                if (chestBlocked)
                                 {
-                                    continue;
+                                    Vector3 toBotHead = (botPos + Vector3.up * 1.40f) - rayStart;
+                                    float headDist = toBotHead.magnitude;
+                                    bool headBlocked = headDist > 0.35f &&
+                                        AiCore.RaycastEnvironment(rayStart, toBotHead / headDist, headDist - 0.25f, lane.RootTr, out _);
+                                    if (headBlocked)
+                                        continue;
                                 }
                             }
 
                             bool isOnBridge = checkBridges && AiCore.IsOnBridgeOrNarrowCrossing(botPos);
+                            bool wasMovingInCorridor = botAi.IsMoving();
                             bool yielded = false;
 
                             // Immediately drop head below standing/crouched player's sights within 9.5m
@@ -893,26 +1057,44 @@ namespace EasyRed2HumanAI
 
                             if (yielded)
                             {
-                                botH.Combat.NextFriendlyStepAsideTime = now + 3.5f;
+                                botH.Combat.NextFriendlyStepAsideTime = now + (wasMovingInCorridor
+                                    ? (lane.IsActivelyFiringOrMounted ? 0.85f : 2.2f)
+                                    : 3.5f);
                                 PlayerCrosshairYieldsCount++;
                                 FriendlyFirePrevented++;
                             }
                         }
-                        else if (lane.IsAdsOrFiring &&
-                                 botAi.IsMoving() &&
+                        else if ((lane.IsAdsOrFiring || lane.IsActivelyFiringOrMounted) &&
+                                 (botAi.IsMoving() || now < botH.Combat.PlayerFireLaneHoldUntil) &&
                                  fwd >= -0.60f &&
-                                 fwd <= 7.80f &&
-                                 Mathf.Abs(sLat) <= 4.20f)
+                                 fwd <= (lane.IsActivelyFiringOrMounted ? 16.50f : 7.80f) &&
+                                 Mathf.Abs(sLat) <= (lane.IsActivelyFiringOrMounted ? 5.00f : 4.20f))
                         {
                             // Moving bot outside the corridor: check if its immediate travel vector is about to cross the player's ADS sightline
+                            Vector3 moveVec = botAi.dir;
+                            moveVec.y = 0f;
                             Vector3 toDest = botAi.MoveDestination - botPos;
                             toDest.y = 0f;
                             float toDestMag = toDest.magnitude;
-                            if (toDestMag < 0.80f)
+                            Vector3 moveDir;
+                            float remainingDist;
+                            if (moveVec.sqrMagnitude > 0.01f)
+                            {
+                                moveDir = moveVec.normalized;
+                                remainingDist = toDestMag >= 0.40f ? toDestMag : 3.50f;
+                            }
+                            else if (toDestMag >= 0.80f)
+                            {
+                                moveDir = toDest / toDestMag;
+                                remainingDist = toDestMag;
+                            }
+                            else
+                            {
                                 continue;
+                            }
 
-                            float lookLen = Mathf.Min(toDestMag, 5.50f);
-                            Vector3 endPt = botPos + (toDest / toDestMag) * lookLen;
+                            float lookLen = Mathf.Min(remainingDist, 5.50f);
+                            Vector3 endPt = botPos + moveDir * lookLen;
                             float endDx = endPt.x - lane.AimOrigin.x;
                             float endDz = endPt.z - lane.AimOrigin.z;
                             float endFwd = endDx * lane.AimDirFlat.x + endDz * lane.AimDirFlat.z;
@@ -926,20 +1108,28 @@ namespace EasyRed2HumanAI
 
                             float t = Mathf.Clamp01(Mathf.Abs(sLat) / Mathf.Max(Mathf.Abs(sLat - endSLat), 0.01f));
                             float crossFwd = Mathf.Lerp(fwd, endFwd, t);
-                            if (crossFwd < 0.35f || crossFwd > 7.20f)
+                            float crossFwdMax = lane.IsActivelyFiringOrMounted ? 16.00f : 7.20f;
+                            if (crossFwd < 0.35f || crossFwd > crossFwdMax)
                                 continue;
 
                             float crossRayY = lane.AimOrigin.y + lane.AimDir3D.y * crossFwd;
                             if (crossRayY > botPos.y + 2.35f || crossRayY < botPos.y - 0.55f)
                                 continue;
 
-                            if (crossFwd > 1.0f &&
-                                AiCore.RaycastEnvironment(lane.AimOrigin, lane.AimDir3D, crossFwd - 0.20f, lane.RootTr, out _))
+                            if (crossFwd > 1.0f)
                             {
-                                continue;
+                                float startSkip = Mathf.Min(0.55f, Mathf.Max(0f, crossFwd - 0.55f));
+                                Vector3 rayStart = lane.AimOrigin + lane.AimDir3D * startSkip;
+                                float probeLen = crossFwd - startSkip - 0.20f;
+                                if (probeLen > 0.25f &&
+                                    AiCore.RaycastEnvironment(rayStart, lane.AimDir3D, probeLen, lane.RootTr, out _))
+                                {
+                                    continue;
+                                }
                             }
 
                             bool isOnBridge = checkBridges && AiCore.IsOnBridgeOrNarrowCrossing(botPos);
+                            bool passBehindOk = false;
                             if (crossFwd <= 4.50f && AiCore.CanBotMoveAutonomously(bot))
                             {
                                 Vector3 destSide = (endSLat >= sLat) ? lane.RightFlat : -lane.RightFlat;
@@ -949,10 +1139,47 @@ namespace EasyRed2HumanAI
                                 {
                                     AiCore.MoveBotTowardPosition(botAi, botAi.character, safeBehind, 0f, 1.20f);
                                     botH.Combat.NextFriendlyStepAsideTime = now + 2.10f;
+                                    botH.Combat.PlayerFireLaneHoldUntil = 0f;
+                                    botH.Combat.PlayerFireLaneHoldStartedAt = 0f;
                                     PlayerCrosshairYieldsCount++;
                                     FriendlyFirePrevented++;
-                                    continue;
+                                    passBehindOk = true;
                                 }
+                            }
+                            if (passBehindOk)
+                                continue;
+
+                            if (CoverAndStancePolicy.ShouldHoldShortForPlayerFireLane(
+                                    lane.IsActivelyFiringOrMounted,
+                                    crossFwd,
+                                    crossFwdMax,
+                                    passBehindSucceeded: false,
+                                    now,
+                                    botH.Combat.PlayerFireLaneHoldStartedAt,
+                                    botH.Combat.PlayerFireLaneHoldCooldownUntil))
+                            {
+                                if (botH.Combat.PlayerFireLaneHoldStartedAt <= 0f ||
+                                    now - botH.Combat.PlayerFireLaneHoldStartedAt > 4.0f)
+                                {
+                                    botH.Combat.PlayerFireLaneHoldStartedAt = now;
+                                }
+                                botH.Combat.PlayerFireLaneHoldUntil = now + 0.55f;
+                                if (botAi.IsMoving())
+                                    botAi.Stop(false);
+                                if (!lane.IsProne && bot.m_pose == SoldierPose.Idle && AiCore.CanBotChangePoseAutonomously(bot))
+                                    SetBotPose(botAi, bot, SoldierPose.Crouch, true);
+                                botH.Combat.NextFriendlyStepAsideTime = now + 0.10f;
+                                PlayerCrosshairYieldsCount++;
+                                FriendlyFirePrevented++;
+                                continue;
+                            }
+
+                            if (botH.Combat.PlayerFireLaneHoldStartedAt > 0f &&
+                                now - botH.Combat.PlayerFireLaneHoldStartedAt >= 2.5f)
+                            {
+                                botH.Combat.PlayerFireLaneHoldStartedAt = 0f;
+                                botH.Combat.PlayerFireLaneHoldUntil = 0f;
+                                botH.Combat.PlayerFireLaneHoldCooldownUntil = now + 3.0f;
                             }
 
                             if (!lane.IsProne && AiCore.CanBotChangePoseAutonomously(bot))

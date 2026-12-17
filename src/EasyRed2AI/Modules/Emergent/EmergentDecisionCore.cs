@@ -1766,7 +1766,8 @@ namespace EasyRed2HumanAI
             }
 
             // 6. PopSmoke (Break high lane Harm / Enable Advance & Aid)
-            bool isDefenderHolding = inp.IsHomeGroundDefender && (inp.InsideObjectiveZone || !inp.HasObjectiveTask || inp.ObjectiveDist <= 48f);
+            bool isDefenderHolding = inp.IsHomeGroundDefender &&
+                                     (inp.InsideObjectiveZone || !inp.HasObjectiveTask || (!inp.ObjectiveTickingAgainstUs && inp.ObjectiveDist <= 32f));
             bool assaultSmoke = !inp.IsHomeGroundDefender && inp.HasObjectiveTask && !inp.InsideObjectiveZone && curHarm >= 0.24f;
             bool exposedHighHarmSmoke = !isDefenderHolding && !safeInCover && curHarm >= 0.36f;
             bool doorwaySmoke = !isDefenderHolding && inp.DoorwayFreshCasualtyAhead;
@@ -1999,7 +2000,7 @@ namespace EasyRed2HumanAI
             }
 
             bool defenderHoldingGround = inp.IsHomeGroundDefender &&
-                                         (inp.InsideObjectiveZone || !inp.HasObjectiveTask || inp.ObjectiveDist <= 42.0f);
+                                         (inp.InsideObjectiveZone || !inp.HasObjectiveTask || (!inp.ObjectiveTickingAgainstUs && inp.ObjectiveDist <= 26.0f));
             if (inp.NeedsAtWeaponScavenge &&
                 inp.NearbyAmmoSource &&
                 !s.PrereqResupplyBlocked &&

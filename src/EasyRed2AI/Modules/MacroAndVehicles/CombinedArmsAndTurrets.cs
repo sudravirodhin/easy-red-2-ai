@@ -2446,11 +2446,10 @@ namespace EasyRed2HumanAI
                                                            coverHandles.Stance.CoverArrivedTime > 0f &&
                                                            (now - coverHandles.Stance.CoverArrivedTime) < minAttackerDwell;
 
-                            bool outsideOrderArea = !engagedOrUnderFire && !sq.IsInsideMoveOrderArea(coverHandles.Tr.position);
+                            bool inOrderArea = sq.IsInsideMoveOrderArea(coverHandles.Tr.position);
+                            bool outsideOrderArea = !engagedOrUnderFire && !inOrderArea;
                             string fac = AiCore.GetCachedFaction(coverHandles, now);
-                            bool isTrueDefender = AiCore.IsAsymmetricDefender(fac) ||
-                                                  sq.order == Order.defend ||
-                                                  _garrisonAssignedObjectiveBySquad.ContainsKey(sq.Pointer);
+                            bool isTrueDefender = VeteranAndTacticsPatches.IsSquadActivelyDefendingHeldObjective(sq, fac);
                             bool isDefOrVantage = isTrueDefender ||
                                                   (intactCover &&
                                                    VeteranAndTacticsPatches.IsCoverSpotVantageOrWindow(coverHandles.CachedCover, coverHandles.Tr.position));
@@ -2465,10 +2464,21 @@ namespace EasyRed2HumanAI
                                 curAct == EmergentEngine.EmergentActionId.MaintainRadioLink ||
                                 curAct == EmergentEngine.EmergentActionId.LiberatePrisoner;
 
-                            if (!isTrueDefender &&
-                                outsideOrderArea &&
-                                !holdingMinAttackerDwell &&
-                                !keepSpecialTask)
+                            bool hasSquadBoard = _squadBlackboards.TryGetValue(sq.Pointer, out SquadBlackboard cb);
+                            SquadTask sqCurTask = sq.currentTask;
+                            bool inObjZone = (sqCurTask == null || sqCurTask.Pointer == IntPtr.Zero)
+                                ? inOrderArea
+                                : sqCurTask.IsInsideTaskArea(coverHandles.Tr.position, 1.0f);
+                            bool objTickingAgainst = hasSquadBoard && cb.IsObjectiveTickingAgainstUs(now);
+
+                            if (CoverAndStancePolicy.ShouldReleaseDefenderCoverLockToContest(
+                                    isTrueDefender,
+                                    inOrderArea,
+                                    inObjZone,
+                                    objTickingAgainst,
+                                    engagedOrUnderFire,
+                                    holdingMinAttackerDwell,
+                                    keepSpecialTask))
                             {
                                 coverHandles.Stance.LocalCoverProtectedUntil = 0f;
                                 coverHandles.Stance.CoverSettledUntil = 0f;
@@ -2478,8 +2488,7 @@ namespace EasyRed2HumanAI
                                 return;
                             }
 
-                            bool hasActiveSquadThreat = _squadBlackboards.TryGetValue(sq.Pointer, out SquadBlackboard cb) &&
-                                                        cb.HasActiveThreat;
+                            bool hasActiveSquadThreat = hasSquadBoard && cb.HasActiveThreat;
                             if (supp < 5.0f && !hasActiveSquadThreat)
                             {
                                 if (holdingMinAttackerDwell)
