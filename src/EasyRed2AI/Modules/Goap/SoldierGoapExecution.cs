@@ -1096,6 +1096,9 @@ namespace EasyRed2HumanAI
 
         private static void ExecuteGoapSeekEmergencyCover(SoldierAI ai, Soldier soldier, Squad sq, AiCore.SoldierFastHandles shGoap, ref SquadBlackboard board, ref BotGoapPlan plan, bool onNarrowBridge, bool bandageUnsafeUnderFire, bool armorThreatClose, float suppression, Vector3 myPos, float now)
         {
+            if (AiCore.ShouldBotYieldCoverForVehicleRepairOrReboard(shGoap, soldier, now))
+                return;
+
             bool inMultiSidedOrIndoors = IsPositionInMultiSidedOrIndoorShelter(myPos, out bool isIndoorRoofed, out _);
             bool underShelling = TryGetActiveEnemyShellingPocket(soldier.faction, myPos, now, out _, out _);
             if (TrySeekNearbyCover(ai, soldier))
@@ -2941,7 +2944,7 @@ namespace EasyRed2HumanAI
                     if (bridgeDistSq >= 4.5f * 4.5f &&
                         Vector3.Dot(bridgeBoundSpot - myPos, threatDir) >= 3.5f &&
                         !AiCore.IsBlindSmokePathHighRisk(covH, myPos, bridgeBoundSpot, now, false, false, 0f, out _) &&
-                        CommitDestinationWithoutCoverBound(ai, soldier, sq, covH, ref plan, bridgeBoundSpot, bridgeDistSq, 4.8f, 3.2f, now))
+                        CommitDestinationWithoutCoverBound(ai, soldier, sq, covH, ref plan, bridgeBoundSpot, bridgeDistSq, 4.8f, 3.2f, now, isShelteredSpot: true))
                     {
                         return;
                     }
@@ -2980,24 +2983,66 @@ namespace EasyRed2HumanAI
             }
 
             // Open-field / hillside forward bound fallback when CoverManager.staticCovers has no cover node 5.5-22m ahead:
-            // bound 9.5-12.5m forward along a staggered diagonal lane instead of freezing in old rear cover!
+            // first probe nearby procedural micro-cover (rubble, low walls, berms), then bound 9.5-12.5m forward
+            // along staggered diagonal lanes while steering wide around high-DangerStampRing corpse killzones.
             Vector3 flatFwd = new Vector3(threatDir.x, 0f, threatDir.z);
             if (flatFwd.sqrMagnitude > 0.01f)
             {
                 flatFwd.Normalize();
+                bool hasWater = AiCore.TryGetActiveWaterLevel(out float waterY);
+
+                if (!isOnBridge &&
+                    !AiCore.HasLowCeilingOverhead(myPos, 5.5f) &&
+                    ModCompat.IsEnabled(VisionConfig.EnableProceduralMicroCover, CompatYieldFlags.ProceduralMicroCover) &&
+                    now >= covH.Stance.NextMicroCoverProbeTime)
+                {
+                    covH.Stance.NextMicroCoverProbeTime = now + 6.5f;
+                    if (TryFindProceduralMicroCoverSpot(
+                            soldier,
+                            covH,
+                            myPos,
+                            flatFwd,
+                            threatPos + Vector3.up * 1.4f,
+                            hasWater,
+                            waterY,
+                            allowPropFan: true,
+                            soldier.GetSuppressionValue(),
+                            now < covH.Vision.UnderFireUntil,
+                            ai.HasEnemyAndCanFireAtHim,
+                            out Vector3 microBoundPos) &&
+                        Vector3.Dot(microBoundPos - myPos, flatFwd) > 1.5f &&
+                        (threatPos - microBoundPos).sqrMagnitude >= 9.0f * 9.0f &&
+                        !AiCore.IsBlindSmokePathHighRisk(covH, myPos, microBoundPos, now, false, false, 0f, out _) &&
+                        CommitDestinationWithoutCoverBound(ai, soldier, sq, covH, ref plan, microBoundPos, (microBoundPos - myPos).sqrMagnitude, 5.0f, 3.2f, now, isShelteredSpot: true))
+                    {
+                        ProceduralMicroCoversFoundCount++;
+                        return;
+                    }
+                }
+
                 Vector3 flatRight = new Vector3(flatFwd.z, 0f, -flatFwd.x);
                 int bHash = AiCore.GetDeterministicHash(soldier.Pointer, 409);
                 float latSign = ((bHash & 1) == 0) ? 1f : -1f;
                 float boundLen = 9.5f + ((bHash >> 4) & 7) * 0.42f;
-                bool hasWater = AiCore.TryGetActiveWaterLevel(out float waterY);
                 Vector3 waist = myPos + Vector3.up * 0.55f;
+                long boundSqId = (sq != null && sq.Pointer != IntPtr.Zero) ? sq.Pointer.ToInt64() : 0L;
+                bool boundHasRadio = sq != null &&
+                                     sq.Pointer != IntPtr.Zero &&
+                                     _squadBlackboards.TryGetValue(sq.Pointer, out SquadBlackboard bndRadio) &&
+                                     bndRadio.IsConnectedToRadioNet;
+
+                bool hasBestUncrowded = false;
+                Vector3 bestUncrowdedPos = Vector3.zero;
+                float bestUncrowdedHarm = float.MaxValue;
                 bool hasCrowdedFallback = false;
                 Vector3 crowdedFallbackPos = Vector3.zero;
 
-                for (int attempt = 0; attempt < 2; attempt++)
+                for (int attempt = 0; attempt < 4; attempt++)
                 {
-                    float s = attempt == 0 ? latSign : -latSign;
-                    Vector3 bDir = (flatFwd * 0.94f + flatRight * (0.34f * s)).normalized;
+                    float s = (attempt & 1) == 0 ? latSign : -latSign;
+                    float fwdFactor = attempt < 2 ? 0.94f : 0.65f;
+                    float latFactor = attempt < 2 ? 0.34f : 0.76f;
+                    Vector3 bDir = (flatFwd * fwdFactor + flatRight * (latFactor * s)).normalized;
                     if (AiCore.IsMovementBlockedByObstacle(waist, bDir, 2.2f))
                         continue;
 
@@ -3024,12 +3069,31 @@ namespace EasyRed2HumanAI
                         continue;
                     }
 
-                    if (CommitDestinationWithoutCoverBound(ai, soldier, sq, covH, ref plan, openBoundPos, (openBoundPos - myPos).sqrMagnitude, 4.6f, 3.0f, now))
-                        return;
+                    float spotHarm = EmergentRuntimeBridge.EvaluateSpotProjectedHarm(
+                        advFaction,
+                        openBoundPos,
+                        myPos,
+                        boundSqId,
+                        boundHasRadio,
+                        now);
+                    if (!hasBestUncrowded || spotHarm < bestUncrowdedHarm)
+                    {
+                        hasBestUncrowded = true;
+                        bestUncrowdedPos = openBoundPos;
+                        bestUncrowdedHarm = spotHarm;
+                    }
+                    if (spotHarm < 0.20f)
+                        break;
+                }
+
+                if (hasBestUncrowded &&
+                    CommitDestinationWithoutCoverBound(ai, soldier, sq, covH, ref plan, bestUncrowdedPos, (bestUncrowdedPos - myPos).sqrMagnitude, 4.6f, 3.0f, now, isShelteredSpot: false))
+                {
+                    return;
                 }
 
                 if (hasCrowdedFallback &&
-                    CommitDestinationWithoutCoverBound(ai, soldier, sq, covH, ref plan, crowdedFallbackPos, (crowdedFallbackPos - myPos).sqrMagnitude, 4.6f, 3.0f, now))
+                    CommitDestinationWithoutCoverBound(ai, soldier, sq, covH, ref plan, crowdedFallbackPos, (crowdedFallbackPos - myPos).sqrMagnitude, 4.6f, 3.0f, now, isShelteredSpot: false))
                 {
                     return;
                 }
@@ -3048,11 +3112,14 @@ namespace EasyRed2HumanAI
             float boundDistSq,
             float protectDuration,
             float nextPlanDelay,
-            float now)
+            float now,
+            bool isShelteredSpot = false)
         {
             DestinationWithoutCover boundDest = new DestinationWithoutCover(boundPos, SoldierPose.Crouch);
             if (!AiCore.AssignBotCoverOrDestination(ai, soldier, boundDest.Cast<AiDestination>()))
                 return false;
+
+            covH.Stance.NoCoverDestIsSheltered = isShelteredSpot;
 
             if (soldier.m_pose == SoldierPose.Prone && boundDistSq > 1.8f * 1.8f)
                 SetBotPose(ai, soldier, SoldierPose.Crouch, true);

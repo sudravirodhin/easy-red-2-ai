@@ -2562,7 +2562,7 @@ namespace EasyRed2HumanAI
         [HarmonyPatch(typeof(Squad), nameof(Squad.SquadLeaderRoutine))]
         public static class Squad_SquadLeaderRoutine_Patch
         {
-            public static void Prefix(Squad __instance, ref bool __1, out long __state)
+            public static bool Prefix(Squad __instance, Soldier __0, ref bool __1, out long __state)
             {
                 // Vanilla SquadLeaderRoutine executes 8x CoverManager octree + pathfinding queries in a single frame.
                 // Flag the frame so WorldSnapshot, MacroDirector, CleanupDictionaries, and flank octree scans shift to clean frames!
@@ -2571,43 +2571,85 @@ namespace EasyRed2HumanAI
 
                 try
                 {
-                    // Prevent native Leader_OrderAttackCurrentTask (which ignores timed_order_end and Order.follow!)
-                    // from overwriting active mod Fighting Withdrawals, Follow Columns, Hillside Detours, Hammer Pincers,
-                    // or properly stationed Conquest garrisons every ~0.8s!
                     if (VisionConfig.EnableMod.Value &&
-                        __1 &&
                         __instance != null &&
                         __instance.Pointer != IntPtr.Zero &&
-                        !AiCore.HasAnyHumanPlayerInSquad(__instance))
+                        !AiCore.IsAnyHumanPlayerSoldier(__instance.Leader))
                     {
                         float now = Time.time;
                         IntPtr sqPtr = __instance.Pointer;
-                        bool holdingHammerFlank =
-                            __instance.order == Order.attackFromSide &&
-                            _squadBlackboards.TryGetValue(sqPtr, out SquadBlackboard flkB) &&
-                            flkB.NetDirective == SquadNetDirective.Hammer_WideFlankEnvelopment &&
-                            now < flkB.NetDirectiveExpireTime &&
-                            (!AiCore.IsUnityAlive(__instance.Leader) ||
-                             !AiCore.IsUnityAlive(__instance.Leader.transform) ||
-                             (__instance.Leader.transform.position - flkB.NetDirectiveTargetPos).sqrMagnitude > 22.0f * 22.0f);
 
-                        bool holdTimedOrder =
-                            __instance.timed_order_end > now ||
-                            holdingHammerFlank ||
-                            IsSquadVehicleSeekingRepairStation(__instance) ||
-                            IsSquadVehicleAnsweringTankSupport(__instance) ||
-                            (_garrisonAssignedObjectiveBySquad.TryGetValue(sqPtr, out IntPtr garPtr) &&
-                             AiCore.GetRawSquadCurrentTaskPtr(__instance) == garPtr &&
-                             __instance.order == Order.defend &&
-                             !__instance.HoldFire);
-
-                        if (holdTimedOrder)
+                        // Prevent native Leader_OrderAttackCurrentTask (which ignores timed_order_end and Order.follow!)
+                        // from overwriting active mod Fighting Withdrawals, Follow Columns, Hillside Detours, Hammer Pincers,
+                        // or properly stationed Conquest garrisons every ~0.8s!
+                        if (__1)
                         {
-                            __1 = false;
+                            bool holdingHammerFlank =
+                                __instance.order == Order.attackFromSide &&
+                                _squadBlackboards.TryGetValue(sqPtr, out SquadBlackboard flkB) &&
+                                flkB.NetDirective == SquadNetDirective.Hammer_WideFlankEnvelopment &&
+                                now < flkB.NetDirectiveExpireTime &&
+                                (!AiCore.IsUnityAlive(__instance.Leader) ||
+                                 !AiCore.IsUnityAlive(__instance.Leader.transform) ||
+                                 (__instance.Leader.transform.position - flkB.NetDirectiveTargetPos).sqrMagnitude > 22.0f * 22.0f);
+
+                            bool holdTimedOrder =
+                                __instance.timed_order_end > now ||
+                                holdingHammerFlank ||
+                                IsSquadVehicleSeekingRepairStation(__instance) ||
+                                IsSquadVehicleAnsweringTankSupport(__instance) ||
+                                (_garrisonAssignedObjectiveBySquad.TryGetValue(sqPtr, out IntPtr garPtr) &&
+                                 AiCore.GetRawSquadCurrentTaskPtr(__instance) == garPtr &&
+                                 __instance.order == Order.defend &&
+                                 !__instance.HoldFire);
+
+                            if (holdTimedOrder)
+                            {
+                                __1 = false;
+                            }
+                        }
+
+                        // Vanilla Squad.SquadLeaderRoutine checks GetTaskCompletationPercentage() >= 1.0f BEFORE
+                        // TaskCanStillAttract(), which immediately calls CalculateSquadTask() on captured A while
+                        // another phase objective B is open — wiping defender retake orders and looping "attackThere"!
+                        if (__0 != null &&
+                            __0.Pointer != IntPtr.Zero &&
+                            __0.joinedSquad != null &&
+                            !__0.IsCharging())
+                        {
+                            SquadTask curTask = __instance.currentTask;
+                            if (curTask != null &&
+                                curTask.Pointer != IntPtr.Zero &&
+                                curTask.TryCast<MissionTaskConquerArea>() != null)
+                            {
+                                float compPct = curTask.GetTaskCompletationPercentage();
+                                if (compPct >= 0.9999f)
+                                {
+                                    bool stillAttracts = __instance.TaskCanStillAttract(__0.faction);
+                                    if (CommandAndHqPolicy.ShouldKeepClassicOpConquerTaskInLeaderRoutine(
+                                            isCharging: false,
+                                            hasCurrentTask: true,
+                                            isConquerAreaTask: true,
+                                            completionPct: compPct,
+                                            taskCanStillAttract: stillAttracts,
+                                            leaderIsHumanPlayer: false))
+                                    {
+                                        __0.joinedSquad.UpdateSquadData();
+                                        if (__1)
+                                            __instance.Leader_OrderAttackCurrentTask(__0);
+                                        __instance.OrderLeaveAllVehiclesAndCovers(false, true, false);
+                                        Spottable bestEnemy = __0.GetCurrentBestVisibleEnemy();
+                                        if (bestEnemy != null && bestEnemy.Pointer != IntPtr.Zero)
+                                            ResourcesManager.TrySpotSquad(bestEnemy, __0);
+                                        return false;
+                                    }
+                                }
+                            }
                         }
                     }
                 }
                 catch { }
+                return true;
             }
 
             public static void Finalizer(long __state)
@@ -2843,7 +2885,7 @@ namespace EasyRed2HumanAI
                         !isGarrisonAssigned &&
                         !string.IsNullOrEmpty(__0) &&
                         macroEnabled &&
-                        !AiCore.HasAnyHumanPlayerInSquad(__instance) &&
+                        !AiCore.IsAnyHumanPlayerSoldier(__instance.Leader) &&
                         !AiCore.IsTrueVehicleCrewSquad(__instance))
                     {
                         BattleManager bm = BattleManager.instance;

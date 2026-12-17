@@ -697,7 +697,7 @@ namespace EasyRed2HumanAI.Logic
             if (bucket <= 3u)
             {
                 timbreClass = VoiceTimbreClass.Warm;
-                lpfHz = 5400.0f + timbreUnit * 2800.0f;
+                lpfHz = 22000.0f;
                 hpfHz = 10.0f;
             }
             else if (bucket <= 6u)
@@ -710,7 +710,7 @@ namespace EasyRed2HumanAI.Logic
             {
                 timbreClass = VoiceTimbreClass.Crisp;
                 lpfHz = 22000.0f;
-                hpfHz = 165.0f + timbreUnit * 125.0f;
+                hpfHz = 135.0f + timbreUnit * 55.0f;
             }
 
             float volUnit = ((tHash >> 16) & 0xFFu) / 255.0f;
@@ -748,43 +748,42 @@ namespace EasyRed2HumanAI.Logic
                 finalPitch = LogicMath.Clamp(persona.BasePitch + infl + stressLift, 1.0f - maxDev, 1.0f + maxDev);
             }
 
-            lowPassHz = persona.LowPassCutoffHz;
+            lowPassHz = 22000.0f;
             highPassHz = persona.HighPassCutoffHz;
             distortionLevel = 0.0f;
             volumeMult = persona.BaseVolumeMult;
 
             if (isFpsPlayer && !inEnclosedArmor)
             {
-                if (lowPassHz < 21000.0f && lowPassHz < 8400.0f)
-                    lowPassHz = 8400.0f;
-                if (highPassHz > 20.0f && highPassHz > 165.0f)
-                    highPassHz = 165.0f;
+                highPassHz = 10.0f;
+                distortionLevel = 0.0f;
                 volumeMult = 1.0f;
             }
 
             if (inEnclosedArmor)
             {
+                lowPassHz = persona.LowPassCutoffHz;
                 if (isFpsPlayer)
                 {
-                    lowPassHz = LogicMath.Min(lowPassHz, 4400.0f);
-                    highPassHz = LogicMath.Max(highPassHz, 230.0f);
-                    distortionLevel = LogicMath.Max(distortionLevel, 0.08f);
+                    lowPassHz = LogicMath.Min(lowPassHz, 5800.0f);
+                    highPassHz = LogicMath.Max(highPassHz, 215.0f);
+                    distortionLevel = LogicMath.Max(distortionLevel, 0.055f);
                 }
                 else
                 {
-                    lowPassHz = LogicMath.Min(lowPassHz, 3400.0f);
-                    highPassHz = LogicMath.Max(highPassHz, 320.0f);
-                    distortionLevel = LogicMath.Max(distortionLevel, 0.13f);
+                    lowPassHz = LogicMath.Min(lowPassHz, 4800.0f);
+                    highPassHz = LogicMath.Max(highPassHz, 290.0f);
+                    distortionLevel = LogicMath.Max(distortionLevel, 0.085f);
                 }
             }
 
             if (isInjured || suppression >= 60.0f)
             {
-                float stressDist = isInjured ? 0.12f : (suppression >= 85.0f ? 0.11f : 0.08f);
+                float stressDist = isInjured ? 0.09f : (suppression >= 85.0f ? 0.08f : 0.055f);
                 if (isFpsPlayer && !inEnclosedArmor)
-                    stressDist = LogicMath.Min(stressDist, 0.07f);
+                    stressDist = LogicMath.Min(stressDist, 0.045f);
                 distortionLevel = LogicMath.Max(distortionLevel, stressDist);
-                highPassHz = LogicMath.Max(highPassHz, isFpsPlayer ? 175.0f : 210.0f);
+                highPassHz = LogicMath.Max(highPassHz, isFpsPlayer ? 150.0f : 195.0f);
                 if (!isFpsPlayer && suppression >= 60.0f)
                     volumeMult *= 1.05f;
             }
@@ -1023,6 +1022,51 @@ namespace EasyRed2HumanAI.Logic
             cl.LastNonUrgentBarkTime = now;
             cl.HasNonUrgentBark = true;
             return true;
+        }
+
+        /// <summary>
+        /// Identifies repeatable tactical/squad order barks (<c>VoiceManager.VoiceClip</c> integer IDs)
+        /// that should respect a per-soldier repeat cooldown.
+        /// </summary>
+        public static bool IsRepeatableOrderVoiceClip(int voiceClipId)
+        {
+            switch (voiceClipId)
+            {
+                case 17: // imCharging
+                case 20: // moveThere
+                case 21: // attackThere
+                case 22: // charge
+                case 23: // attackThatTank
+                case 24: // attackThatVehicle
+                case 25: // followMe
+                case 26: // letsSpreadOut
+                case 29: // timeToRetreat
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        /// <summary>
+        /// Enforces a per-soldier cooldown on repeatable AI squad/unit order barks (12.0s for the same clip,
+        /// 3.5s between distinct order clips) while never throttling human players or non-order clips.
+        /// </summary>
+        public static bool ShouldThrottleRepeatedSoldierOrderBark(
+            bool isOrderClip,
+            int clipId,
+            int lastOrderClipId,
+            float lastOrderTime,
+            float now,
+            bool isHumanPlayer)
+        {
+            if (!isOrderClip || isHumanPlayer || lastOrderTime <= 0f || now < lastOrderTime)
+                return false;
+
+            float elapsed = now - lastOrderTime;
+            if (clipId == lastOrderClipId && elapsed < 12.0f)
+                return true;
+
+            return elapsed < 3.5f;
         }
     }
 }

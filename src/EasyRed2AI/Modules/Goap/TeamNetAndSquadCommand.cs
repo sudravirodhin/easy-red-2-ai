@@ -3697,6 +3697,7 @@ namespace EasyRed2HumanAI
                             try
                             {
                                 sq.HoldArea(holdSpot, 10.0f, false);
+                                sq.timed_order_end = Mathf.Max(sq.timed_order_end, now + 10.0f);
                                 issuedSquadCoverOrderThisTick = true;
                             }
                             catch { }
@@ -3788,6 +3789,7 @@ namespace EasyRed2HumanAI
                             try
                             {
                                 sq.AttackFromSide(latDir, flankDest, 14.0f);
+                                sq.timed_order_end = Mathf.Max(sq.timed_order_end, board.ShellEscapeUntil);
                                 issuedSquadCoverOrderThisTick = true;
                                 TrySayTacticalVoice(leader, sq, VoiceManager.VoiceClip.keepYourHeadDown, 0.10f);
                             }
@@ -3806,6 +3808,7 @@ namespace EasyRed2HumanAI
                             try
                             {
                                 sq.AttackFromSide(commitDir, board.ShellEscapeTarget, 14.0f);
+                                sq.timed_order_end = Mathf.Max(sq.timed_order_end, board.ShellEscapeUntil);
                                 issuedSquadCoverOrderThisTick = true;
                             }
                             catch { }
@@ -3839,6 +3842,7 @@ namespace EasyRed2HumanAI
                                 try
                                 {
                                     sq.HoldArea(shiftSpot, 12.0f, false);
+                                    sq.timed_order_end = Mathf.Max(sq.timed_order_end, now + 12.0f);
                                     board.DefenderShiftedForShelling = true;
                                     issuedSquadCoverOrderThisTick = true;
                                     TrySayTacticalVoice(leader, sq, VoiceManager.VoiceClip.keepYourHeadDown, 0.10f);
@@ -3919,6 +3923,7 @@ namespace EasyRed2HumanAI
                             try
                             {
                                 sq.HoldArea(linkSpot, 12.0f, false);
+                                sq.timed_order_end = Mathf.Max(sq.timed_order_end, now + 10.0f);
                                 board.NextRelayCohesionOrderTime = now + 10.0f;
                                 issuedSquadCoverOrderThisTick = true;
                                 AiCore.LogDebug("RadioNet", $"[RadioRelay] {leader.name} {(board.IsConnectedToRadioNet ? "leashing" : "reconnecting")} to relay ({relayDist:F0}m / {relayR:F0}m)");

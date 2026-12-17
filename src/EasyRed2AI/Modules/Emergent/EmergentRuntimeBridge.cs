@@ -282,6 +282,31 @@ namespace EasyRed2HumanAI
         private static EmergentEngine.DangerStampRing GetRing(int sideIdx) => sideIdx == 0 ? _side0Stamps : _side1Stamps;
         private static EmergentEngine.IntentBoard GetIntents(int sideIdx) => sideIdx == 0 ? _side0Intents : _side1Intents;
 
+        internal static float EvaluateSpotProjectedHarm(
+            string faction,
+            Vector3 queryPos,
+            Vector3 observerPos,
+            long observerSquadId,
+            bool hasRadio,
+            float now)
+        {
+            if (string.IsNullOrEmpty(faction))
+                return 0f;
+
+            return GetRing(ResolveSideIndex(faction)).EvaluateSpotProjectedHarm(
+                queryPos,
+                observerPos,
+                observerSquadId,
+                hasRadio,
+                isHeavyArmor: false,
+                isLightArmor: false,
+                EmergentEngine.EmergentTier.Individual,
+                now,
+                out _,
+                out _,
+                out _);
+        }
+
         internal static bool HasActiveEmergentCombatNear(string faction, Vector3 pos, float now)
         {
             if (string.IsNullOrEmpty(faction))
@@ -709,7 +734,8 @@ namespace EasyRed2HumanAI
             if (isStaffingEmplacement)
                 return;
 
-            if (SoldierOrderArbiter.IsBlockedByHigherPriority(in h.OrderLease, SoldierOrderPriority.EmergentTactical, now) ||
+            if (AiCore.ShouldBotYieldCoverForVehicleRepairOrReboard(h, soldier, now) ||
+                SoldierOrderArbiter.IsBlockedByHigherPriority(in h.OrderLease, SoldierOrderPriority.EmergentTactical, now) ||
                 (soldier.HasDestinationAssigned && soldier.targetDestination != null && soldier.targetDestination.TryCast<VehicleRepairTask>() != null))
             {
                 return;
@@ -1624,8 +1650,11 @@ namespace EasyRed2HumanAI
             bool closeAcousticReflex = false;
             if (!ctx.HasVisible && ctx.HasUsableArms && !soldier.isBleeding && !soldier.isInHandsAnimation && !soldier.isInBodyAnimation)
             {
-                closeAcousticReflex = now < h.Vision.UnderFireUntil;
-                if (!closeAcousticReflex && !string.IsNullOrEmpty(fac))
+                if (soldier.IsOnCover() && now < h.Vision.UnderFireUntil)
+                {
+                    closeAcousticReflex = true;
+                }
+                else if (!string.IsNullOrEmpty(fac))
                 {
                     closeAcousticReflex = VisionPatches.TryGetNearestCloseAcousticThreat(myPos, fac, now, out _, out float reflexSoundDist, out _) &&
                                           reflexSoundDist <= 16.0f;
@@ -1915,7 +1944,7 @@ namespace EasyRed2HumanAI
                         var oct = CoverManager.staticCovers;
                         if (oct != null)
                         {
-                            var nearCovs = AiCore.GetNearbyCoversNonAlloc(oct, myPos, 8.5f);
+                            var nearCovs = AiCore.GetNearbyCoversNonAlloc(oct, myPos, 14.5f);
                             if (nearCovs != null && nearCovs.Count > 0)
                             {
                                 var unreach = soldier.nonReachableCovers;
@@ -1973,6 +2002,19 @@ namespace EasyRed2HumanAI
             ctx.IsOnCoverNow = isOnCoverNow;
             ctx.NearestCoverDist = nearestCoverDist;
             ctx.HasImmediateSidestepCover = hasImmediateSidestepCover;
+            if (!isOnCoverNow && underFireActive && !underFireCloseAmbush)
+            {
+                ctx.CloseAcousticReflex = false;
+            }
+            else if (!ctx.HasVisible &&
+                     ctx.HasUsableArms &&
+                     !soldier.isBleeding &&
+                     !soldier.isInHandsAnimation &&
+                     !soldier.isInBodyAnimation &&
+                     underFireCloseAmbush)
+            {
+                ctx.CloseAcousticReflex = true;
+            }
         }
 
         private static EmergentEngine.EmergentInput BuildEmergentSoldierInput(ref EmergentSoldierTickContext ctx)
@@ -2093,7 +2135,10 @@ namespace EasyRed2HumanAI
                     h.Vision.StationaryWatch.NextEvalTime = 0f;
                     h.Vision.ThreatSector.ExpireTime = 0f;
                     soldier.SetAlertedFor(4.0f);
-                    if (ai.IsMoving() && !soldier.IsOnCover() && ctx.RawHarmNow < 0.35f)
+                    if (ai.IsMoving() &&
+                        !soldier.IsOnCover() &&
+                        ctx.RawHarmNow < 0.25f &&
+                        (ctx.UnderFireCloseAmbush || now >= h.Vision.UnderFireUntil))
                     {
                         ai.moveDirectlyToward_end = 0f;
                         ai.Stop(true);
@@ -2667,6 +2712,16 @@ namespace EasyRed2HumanAI
                                 now,
                                 0.08f);
                         }
+                    }
+
+                    if (!soldier.IsOnCover() &&
+                        now < h.Vision.UnderFireUntil &&
+                        !AiCore.IsOnVehicleFast(soldier) &&
+                        soldier.m_pose == SoldierPose.Idle &&
+                        !ai.IsMoving() &&
+                        AiCore.CanBotChangePoseAutonomously(h))
+                    {
+                        VeteranAndTacticsPatches.SetBotPose(ai, soldier, SoldierPose.Crouch);
                     }
 
                     if (now >= h.Stance.NextLocalCoverSeekTime &&
@@ -4366,6 +4421,8 @@ namespace EasyRed2HumanAI
                 }
                 if (AiCore.AssignBotCoverOrDestination(ai, s, new DestinationWithoutCover(shPos, SoldierPose.Crouch).Cast<AiDestination>()))
                 {
+                    if (AiCore.TryGetSoldierHandles(s.Pointer, out AiCore.SoldierFastHandles shWall))
+                        shWall.Stance.NoCoverDestIsSheltered = true;
                     p.LockUnitCoverChange = true;
                     p.HasMoveOverride = (shPos - pos).sqrMagnitude > 3.2f;
                     p.MoveOverrideDest = shPos;

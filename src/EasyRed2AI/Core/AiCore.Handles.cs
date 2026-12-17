@@ -157,6 +157,8 @@ namespace EasyRed2HumanAI
             public int LastSpotVoiceEvalClip;
             public float LastSpotVoiceEvalTime;
             public bool LastSpotVoiceEvalAllowed;
+            public int LastOrderBarkClip = -1;
+            public float LastOrderBarkTime;
             public AudioLowPassFilter CachedVoiceLowPass;
             public AudioHighPassFilter CachedVoiceHighPass;
             public AudioDistortionFilter CachedVoiceDistortion;
@@ -357,6 +359,7 @@ namespace EasyRed2HumanAI
             public float LastPoseTransitionTime;
             public byte RapidStanceFlipStreak;
             public float LastRapidFlipAlertTime;
+            public bool NoCoverDestIsSheltered;
         }
 
         internal struct SoldierCombatState
@@ -610,6 +613,8 @@ namespace EasyRed2HumanAI
             public float RepairStationRouteStartedAt;
             public float RepairStationBestDist;
             public float NextRepairStationAttemptTime;
+            public Vector3 RepairShelterDir;
+            public float RepairShelterCommitUntil;
 
             public int UnstickLastFrame = -1;
             public bool UnstickApplyForce;

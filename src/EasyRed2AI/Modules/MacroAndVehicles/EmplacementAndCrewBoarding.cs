@@ -2278,13 +2278,20 @@ namespace EasyRed2HumanAI
                         return;
                     }
 
-                    // Immediately refresh cached toolbox/role state when tool uses finish
+                    // Immediately refresh cached toolbox/role state when tool uses finish, and keep the
+                    // repair/reboard arbiter lease alive so emergent cover-seeking cannot interrupt the
+                    // repair animation or immediate post-repair tank reboard!
                     __instance.DetectAndUpdateRole();
                     if (__instance.IsAI() &&
                         AiCore.IsLocallyOwnedBot(__instance) &&
                         AiCore.TryGetSoldierHandles(__instance.Pointer, out AiCore.SoldierFastHandles sh))
                     {
-                        SoldierOrderArbiter.Release(ref sh.OrderLease, SoldierOrderPriority.VehicleRepairOrReboard);
+                        SoldierOrderArbiter.TryAcquire(
+                            ref sh.OrderLease,
+                            SoldierOrderPriority.VehicleRepairOrReboard,
+                            "tank_repair_anim",
+                            Time.time,
+                            10.0f);
                     }
                 }
                 catch { }

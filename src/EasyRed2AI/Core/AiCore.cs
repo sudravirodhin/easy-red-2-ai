@@ -1377,6 +1377,75 @@ namespace EasyRed2HumanAI
             return CachedDestKind.Other;
         }
 
+        internal static bool IsBotActivelyReboardingOperationalVehicle(
+            SoldierFastHandles h,
+            float now,
+            out bool vehicleDisabledOrRetreated)
+        {
+            vehicleDisabledOrRetreated = false;
+            if (h == null || ReferenceEquals(h.Ref, null) || !IsUnityNativePtrAlive(h.Ptr))
+                return false;
+
+            if (!_nativeFieldOffsetsResolved)
+                EnsureNativeFieldOffsetsResolved();
+
+            IntPtr destPtr = GetRawTargetDestinationPtr(h.Ref);
+            if (destPtr == IntPtr.Zero || _classVehicle == IntPtr.Zero || !IsNativePtrAssignableTo(destPtr, _classVehicle))
+                return false;
+
+            Vehicle veh = TryGetVehicleHandles(destPtr, out VehicleFastHandles vh) ? vh.Ref : null;
+            if (ReferenceEquals(veh, null))
+            {
+                if (!IsUnityNativePtrAlive(destPtr))
+                {
+                    vehicleDisabledOrRetreated = true;
+                    return false;
+                }
+                veh = Il2CppInterop.Runtime.Runtime.Il2CppObjectPool.Get<Vehicle>(destPtr);
+                if (ReferenceEquals(veh, null))
+                {
+                    vehicleDisabledOrRetreated = true;
+                    return false;
+                }
+                vh = GetOrCreateVehicleHandles(veh);
+            }
+
+            if (veh.IsDisabled() || veh.IsLocked() || !veh.HasSpace() || (vh != null && vh.CrewRetreatedFrom))
+            {
+                vehicleDisabledOrRetreated = true;
+                return false;
+            }
+
+            string myFac = GetCachedFaction(h, now);
+            string vehFac = veh.GetVehicleFaction();
+            if (!string.IsNullOrEmpty(vehFac) && !string.IsNullOrEmpty(myFac) && AreEnemyFactions(myFac, vehFac))
+                return false;
+
+            return true;
+        }
+
+        internal static bool ShouldBotYieldCoverForVehicleRepairOrReboard(
+            SoldierFastHandles h,
+            Soldier soldier,
+            float now)
+        {
+            if (h == null || ReferenceEquals(soldier, null) || soldier.Pointer == IntPtr.Zero)
+                return false;
+
+            bool isReboarding = IsBotActivelyReboardingOperationalVehicle(h, now, out bool vehDeadOrRetreated);
+            if (vehDeadOrRetreated)
+                SoldierOrderArbiter.Release(ref h.OrderLease, SoldierOrderPriority.VehicleRepairOrReboard);
+
+            bool hasRepairLease =
+                SoldierOrderArbiter.GetActivePriority(in h.OrderLease, now) == SoldierOrderPriority.VehicleRepairOrReboard;
+
+            return VehicleAndTurretPolicy.ShouldYieldCoverSeekForVehicleReboard(
+                isBleeding: soldier.isBleeding,
+                hasRepairOrReboardLease: hasRepairLease,
+                isTargetingOperationalFriendlyVehicleWithSpace: isReboarding,
+                vehicleIsDisabledOrRetreated: vehDeadOrRetreated);
+        }
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static Spottable GetCachedSpottable(SoldierFastHandles h)
         {

@@ -154,6 +154,43 @@ namespace EasyRed2HumanAI
                 }
             }
 
+            float now = AiCore.FastTime;
+            AiCore.VehicleFastHandles vh = AiCore.GetOrCreateVehicleHandles(veh);
+            if (vh != null && vh.RepairShelterDir.sqrMagnitude > 0.25f)
+            {
+                Vector3 prevDir = new Vector3(vh.RepairShelterDir.x, 0f, vh.RepairShelterDir.z);
+                if (prevDir.sqrMagnitude > 0.01f)
+                {
+                    prevDir.Normalize();
+                    float prevOffset = Mathf.Lerp(2.35f, 3.25f, Mathf.Abs(Vector3.Dot(prevDir, vehFwd)));
+                    bool prevBlocked = AiCore.IsDirectionBlockedByEnvironment(rayOrigin, prevDir, prevOffset + 0.5f, vehRoot);
+                    Vector3 prevPos = vehPos + prevDir * prevOffset;
+                    float mechDistSq = (mechanic != null && AiCore.IsUnityAlive(mechanic.transform))
+                        ? (mechanic.transform.position - prevPos).sqrMagnitude
+                        : 999f;
+
+                    if (VehicleAndTurretPolicy.ShouldRetainShelteredRepairSide(
+                            hasCommittedSide: true,
+                            committedSideBlocked: prevBlocked,
+                            now: now,
+                            commitUntil: vh.RepairShelterCommitUntil,
+                            mechDistToCommittedSq: mechDistSq,
+                            dotWithNewIdealDir: Vector3.Dot(prevDir, shelterDir)))
+                    {
+                        shelterDir = prevDir;
+                        if (mechDistSq <= 2.8f * 2.8f)
+                            vh.RepairShelterCommitUntil = Mathf.Max(vh.RepairShelterCommitUntil, now + 2.5f);
+                        return prevPos;
+                    }
+                }
+            }
+
+            if (vh != null)
+            {
+                vh.RepairShelterDir = shelterDir;
+                vh.RepairShelterCommitUntil = now + 4.8f;
+            }
+
             return vehPos + shelterDir * hullOffset;
         }
 
@@ -1422,13 +1459,19 @@ namespace EasyRed2HumanAI
                 !soldier.IsAlive || soldier.IsInjured || soldier.IsOnVehicle() ||
                 veh.IsDisabled() || veh.IsLocked() || !veh.HasSpace())
             {
+                if (soldier != null && soldier.Pointer != IntPtr.Zero && AiCore.TryGetSoldierHandles(soldier.Pointer, out AiCore.SoldierFastHandles failSh))
+                    SoldierOrderArbiter.Release(ref failSh.OrderLease, SoldierOrderPriority.VehicleRepairOrReboard);
                 return false;
             }
 
             float now = Time.time;
             AiCore.VehicleFastHandles vehH = AiCore.GetOrCreateVehicleHandles(veh);
             if (vehH != null && vehH.CrewRetreatedFrom)
+            {
+                if (AiCore.TryGetSoldierHandles(soldier.Pointer, out AiCore.SoldierFastHandles retSh))
+                    SoldierOrderArbiter.Release(ref retSh.OrderLease, SoldierOrderPriority.VehicleRepairOrReboard);
                 return false;
+            }
 
             AiCore.SoldierFastHandles sh = AiCore.GetOrCreateSoldierHandles(soldier);
             if (sh != null)

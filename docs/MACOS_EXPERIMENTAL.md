@@ -2,7 +2,7 @@
 
 > **Audience:** Prepared specifically for **Eric** and **Eric's Claude** to inspect **before** running anything.  
 > **Status:** Experimental test build — compiled and verified on Windows, packaged with official macOS BepInEx 6 (`x64`), and awaiting first real-hardware smoke test on macOS.
-> **Version Note:** Current Windows / Linux Proton releases are at `v1.2.5` (`252` HarmonyPatch signatures, `20` Win64 NativeDetours, `143` `F6` options); the checklist below remains the baseline reference for the `v1.0.0` experimental macOS test archive.
+> **Version Note:** Current Windows / Linux Proton releases are at `v1.2.6` (`252` HarmonyPatch signatures, `20` Win64 NativeDetours, `143` `F6` options); the checklist below remains the baseline reference for the `v1.0.0` experimental macOS test archive.
 
 ---
 

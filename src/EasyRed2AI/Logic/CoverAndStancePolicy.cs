@@ -602,12 +602,15 @@ namespace EasyRed2HumanAI.Logic
             bool hasIntactCombatCover,
             bool isWithinLocalProtectWindow,
             float distToDestSq,
-            bool isMovingOrPathing)
+            bool isMovingOrPathing,
+            bool isBareGroundOpenBound = false,
+            bool underFireOrSuppressed = false)
         {
             if (isOnCover)
                 return true;
 
             if (hasNoCoverDest &&
+                !(isBareGroundOpenBound && underFireOrSuppressed) &&
                 isWithinLocalProtectWindow &&
                 (distToDestSq <= 2.4f * 2.4f || (isMovingOrPathing && distToDestSq <= 18.0f * 18.0f)))
             {
@@ -734,8 +737,11 @@ namespace EasyRed2HumanAI.Logic
                 return LogicMath.Clamp(activeBase * scale, 6.0f, 26.0f);
             }
 
+            float effScale = (!isDefenderOrGarrison && !isVantageOrWindow && !isOverwatchRole && scale > 1.0f)
+                ? 1.0f + (scale - 1.0f) * 0.20f
+                : scale;
             float quietBase = (isVantageOrWindow || isOverwatchRole) ? 40.0f : (isDefenderOrGarrison ? 32.0f : 25.0f);
-            return LogicMath.Clamp(quietBase * scale, 15.0f, 55.0f);
+            return LogicMath.Clamp(quietBase * effScale, 15.0f, 55.0f);
         }
 
         public static float ComputeAttackerCoverMinDwell(bool inActiveCombat, float disciplineScale)

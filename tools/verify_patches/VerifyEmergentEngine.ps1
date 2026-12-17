@@ -1729,6 +1729,54 @@ $partB
                 Check("32. Outer-ring defender steps forward into cap when ObjectiveTickingAgainstUs is active",
                     decDefContestOuter.Step0 == EmergentEngine.EmergentActionId.AdvanceObjective,
                     $"step0={decDefContestOuter.Step0} ({decDefContestOuter.Reason})");
+
+                var openStreetInp = new EmergentEngine.EmergentInput
+                {
+                    Now = 206f,
+                    InCover = false,
+                    HasObjectiveTask = true,
+                    ObjectiveDist = 70f,
+                    ObjectiveUrgency = 0.50f,
+                    UnderFireCloseAmbush = false,
+                    UnderFireDist = 22.0f,
+                    HasImmediateSidestepCover = false,
+                    NearestCoverDist = 11.0f,
+                    CoverAvailable = true,
+                    AmmoEmpty = false,
+                    HasVisibleEnemy = false,
+                    SmoothedHarmNow = 0.36f,
+                    RawHarmNow = 0.36f,
+                    HasLastKnownThreat = true,
+                    LastKnownThreatDist = 22.0f
+                };
+                var decOpenStreet = EmergentEngine.EvaluateDeliberative(in openStreetInp, in wDefault, default, 206f);
+                Check("33. Open-street under-fire with cover <= 14m picks SeekCover instead of under_fire_orient_engage",
+                    decOpenStreet.Step0 == EmergentEngine.EmergentActionId.SeekCover,
+                    $"{decOpenStreet.Step0} ({decOpenStreet.Reason})");
+
+                var cautAttkInp = new EmergentEngine.EmergentInput
+                {
+                    Now = 208f,
+                    InCover = true,
+                    CoverSettledHold = true,
+                    CoverAvailable = true,
+                    IsHomeGroundDefender = false,
+                    IsVantageOrOverwatchSpot = false,
+                    IsMachineGunnerOrBipod = false,
+                    HasObjectiveTask = true,
+                    InsideObjectiveZone = false,
+                    ObjectiveDist = 65f,
+                    ObjectiveUrgency = 0.55f,
+                    HasVisibleEnemy = false,
+                    HasLastKnownThreat = true,
+                    LastKnownThreatDist = 45f,
+                    SmoothedHarmNow = 0.08f,
+                    CoverDisciplineMult = 1.32f
+                };
+                var decCautAttk = EmergentEngine.EvaluateDeliberative(in cautAttkInp, in wDefault, default, 208f);
+                Check("34. Cautious regular attacker in quiet rear cover advances on objective instead of holding overwatch",
+                    decCautAttk.Step0 == EmergentEngine.EmergentActionId.AdvanceObjective,
+                    $"{decCautAttk.Step0} ({decCautAttk.Reason})");
             }
             finally
             {

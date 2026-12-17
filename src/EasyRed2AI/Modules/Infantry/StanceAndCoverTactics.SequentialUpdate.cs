@@ -380,6 +380,8 @@ namespace EasyRed2HumanAI
                     if (AiCore.IsSoldierInVehicleOrTransition(soldier))
                     {
                         h.Combat.WasInVehicleOrTransition = true;
+                        if (AiCore.IsOnVehicleFast(soldier))
+                            SoldierOrderArbiter.Release(ref h.OrderLease, SoldierOrderPriority.VehicleRepairOrReboard);
                         return;
                     }
 

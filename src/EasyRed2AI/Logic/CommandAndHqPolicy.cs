@@ -2222,5 +2222,27 @@ namespace EasyRed2HumanAI.Logic
 
             return !isCloseToUnheldObjective && !isLockedInCloseFirefight;
         }
+
+        /// <summary>
+        /// Keeps Classic Operation <c>MissionTaskConquerArea</c> tasks alive inside
+        /// <c>Squad.SquadLeaderRoutine</c> even when completion percentage reads <c>1.0f</c>
+        /// (freshly captured or defender counterattack target), provided <c>TaskCanStillAttract</c>
+        /// still approves the task for an AI-led squad.
+        /// </summary>
+        public static bool ShouldKeepClassicOpConquerTaskInLeaderRoutine(
+            bool isCharging,
+            bool hasCurrentTask,
+            bool isConquerAreaTask,
+            float completionPct,
+            bool taskCanStillAttract,
+            bool leaderIsHumanPlayer)
+        {
+            return !isCharging &&
+                   hasCurrentTask &&
+                   isConquerAreaTask &&
+                   completionPct >= 0.9999f &&
+                   taskCanStillAttract &&
+                   !leaderIsHumanPlayer;
+        }
     }
 }

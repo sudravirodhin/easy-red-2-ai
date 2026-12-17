@@ -1390,9 +1390,10 @@ namespace EasyRed2HumanAI
                                          !inp.AmmoEmpty &&
                                          !inp.UncounterableArmorClose &&
                                          !inp.HasImmediateSidestepCover &&
+                                         curHarm < 0.40f &&
                                          inp.UnderFireDist > 16.0f &&
                                          inp.UnderFireDist <= 30.0f &&
-                                         inp.NearestCoverDist > 8.0f;
+                                         inp.NearestCoverDist > 14.0f;
                 ScoreSurvivalActions(in inp, in w, ref s);
                 ScoreSupportAndSquadActions(in inp, in w, ref s);
                 ScoreAttackAndFlankActions(in inp, in w, ref s);
@@ -1636,11 +1637,20 @@ namespace EasyRed2HumanAI
                     float midUrgencyMin = disc > 1.05f ? 0.20f : (disc < 0.90f ? 0.44f : 0.32f);
                     float discUrgency = disc > 1.05f ? 0.16f : (disc < 0.90f ? -0.10f : 0.0f);
                     float midOpenPenalty = openFieldMidFireHold ? -0.22f : 0f;
+                    bool nearbyStreetCoverUnderFire = !openFieldMidFireHold &&
+                                                      !inp.HasVisibleEnemy &&
+                                                      inp.CoverAvailable &&
+                                                      inp.NearestCoverDist <= 14.0f &&
+                                                      inp.UnderFireDist > 16.0f &&
+                                                      inp.UnderFireDist < 250.0f &&
+                                                      !inp.SmokeActive &&
+                                                      !inp.AllyPinningThreat;
+                    float nearCoverBonus = nearbyStreetCoverUnderFire ? 0.14f : 0f;
                     float urgency = (inp.SmoothedHarmNow >= 0.62f
                         ? 0.28f
                         : ((curHarm >= 0.48f && !inp.SmokeActive && !inp.AllyPinningThreat)
                             ? 0.18f
-                            : (curHarm >= midUrgencyMin ? 0.10f : -0.05f))) + discUrgency + midOpenPenalty;
+                            : (curHarm >= midUrgencyMin ? 0.10f : -0.05f))) + discUrgency + midOpenPenalty + nearCoverBonus;
                     ConsiderCandidate(
                         ref s,
                         EmergentActionId.SeekCover,
@@ -2001,6 +2011,17 @@ namespace EasyRed2HumanAI
 
             bool defenderHoldingGround = inp.IsHomeGroundDefender &&
                                          (inp.InsideObjectiveZone || !inp.HasObjectiveTask || (!inp.ObjectiveTickingAgainstUs && inp.ObjectiveDist <= 26.0f));
+            bool attackerQuietCoverHoldBypass =
+                !defenderHoldingGround &&
+                !inp.InsideObjectiveZone &&
+                !inp.IsVantageOrOverwatchSpot &&
+                !inp.IsMachineGunnerOrBipod &&
+                !inp.PostKillOrContactHold &&
+                !inp.HasVisibleEnemy &&
+                curHarm < 0.20f &&
+                !inp.OverextendedAheadOfSquad &&
+                !inp.OutnumberedWithoutSupport;
+            bool effectiveCoverSettledHold = inp.CoverSettledHold && !attackerQuietCoverHoldBypass;
             if (inp.NeedsAtWeaponScavenge &&
                 inp.NearbyAmmoSource &&
                 !s.PrereqResupplyBlocked &&
@@ -2122,7 +2143,7 @@ namespace EasyRed2HumanAI
 
                 if (!inp.HasVisibleEnemy && safeInCover && !inp.AmmoEmpty && !inp.ObjectiveTickingAgainstUs &&
                     (inp.InsideObjectiveZone ||
-                     inp.CoverSettledHold ||
+                     effectiveCoverSettledHold ||
                      inp.PostKillOrContactHold ||
                      inp.IsVantageOrOverwatchSpot ||
                      inp.OverextendedAheadOfSquad ||
@@ -2138,7 +2159,7 @@ namespace EasyRed2HumanAI
                     }
                     if (inp.PostKillOrContactHold)
                         overwatchBonus += 0.34f;
-                    else if (inp.CoverSettledHold)
+                    else if (effectiveCoverSettledHold)
                         overwatchBonus += (inp.IsVantageOrOverwatchSpot || inp.IsMachineGunnerOrBipod) ? 0.28f : 0.22f;
                     if (inp.OverextendedAheadOfSquad)
                         overwatchBonus += 0.22f;
@@ -2331,7 +2352,7 @@ namespace EasyRed2HumanAI
                         float winGain = (0.42f + effObjUrgency * 0.50f) * timeFactor + effRelief * 0.25f + (inp.ObjectiveTickingAgainstUs ? 0.14f : 0f);
                         if (safeInCover && inp.PostKillOrContactHold && !inp.ObjectiveTickingAgainstUs && inp.SectorDesperationBias < 0.25f)
                             winGain *= 0.52f;
-                        else if (safeInCover && inp.CoverSettledHold && !inp.ObjectiveTickingAgainstUs && !inp.SmokeActive && !inp.AllyPinningThreat && inp.SectorDesperationBias < 0.20f)
+                        else if (safeInCover && effectiveCoverSettledHold && !inp.ObjectiveTickingAgainstUs && !inp.SmokeActive && !inp.AllyPinningThreat && inp.SectorDesperationBias < 0.20f)
                             winGain *= (inp.IsVantageOrOverwatchSpot || inp.IsMachineGunnerOrBipod || defenderHoldingGround) ? 0.50f : 0.64f;
                         if (inp.OverextendedAheadOfSquad && !inp.ObjectiveTickingAgainstUs && inp.SectorDesperationBias < 0.25f)
                             winGain *= 0.42f;

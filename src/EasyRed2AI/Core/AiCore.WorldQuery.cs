@@ -4938,6 +4938,8 @@ namespace EasyRed2HumanAI
             bool wantsNonNullDest = !ReferenceEquals(dest, null) && dest != null && dest.Pointer != IntPtr.Zero;
             soldier.CoverPosition(dest);
             InvalidateTargetDestinationCache(soldier);
+            if (TryGetSoldierHandles(soldier.Pointer, out SoldierFastHandles assignH))
+                assignH.Stance.NoCoverDestIsSheltered = false;
 
             // Native Soldier.CoverPosition nulls targetDestination if the CombatCover was already
             // occupied by another unit; abort pathing instead of sending this bot onto an occupied spot.

@@ -6,8 +6,8 @@ labels: bug
 ---
 
 ## Environment
-- **Battle Hardened Version:** *(e.g. `v1.2.5`)*
-- **Easy Red 2 Steam Build / Branch:** *(e.g. Build `921` Public, or `publicbeta` `27415746` / Iwo Jima)*
+- **Battle Hardened Version:** *(e.g. `v1.2.6`)*
+- **Easy Red 2 Steam Build / Branch:** *(e.g. Public `27471949` / Iwo Jima, or `publicbeta`)*
 - **BepInEx Version:** *(e.g. `6.0.0-be.791+`, Quartermaster default, or older bundle like `be.755`)*
 - **OS / Runtime:** *(e.g. Windows 11 / Linux Steam Deck Proton Experimental / macOS)*
 - **Mode:** *(Singleplayer / Co-op Host / Co-op Client — note whether teammates are modded or vanilla)*

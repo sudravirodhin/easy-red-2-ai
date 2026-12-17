@@ -747,6 +747,7 @@ namespace EasyRed2HumanAI
                         DestinationWithoutCover sideDest = new DestinationWithoutCover(stepPos, SoldierPose.Crouch);
                         soldier.CoverPosition(sideDest.Cast<AiDestination>());
                         AiCore.InvalidateTargetDestinationCache(soldier);
+                        h.Stance.NoCoverDestIsSheltered = true;
                     }
                     if (!keepIndoorCover)
                     {
@@ -1032,6 +1033,8 @@ namespace EasyRed2HumanAI
                                                 DestinationWithoutCover yieldDest = new DestinationWithoutCover(stepPos, SoldierPose.Crouch);
                                                 botH.Stance.LocalCoverProtectedUntil = now + 4.5f;
                                                 bot.CoverPosition(yieldDest.Cast<AiDestination>());
+                                                AiCore.InvalidateTargetDestinationCache(bot);
+                                                botH.Stance.NoCoverDestIsSheltered = true;
                                             }
                                             AiCore.MoveBotTowardPosition(botAi, bot, stepPos, 0f, 0.95f);
                                             if (lane.IsAdsOrFiring && fwd <= 6.5f)

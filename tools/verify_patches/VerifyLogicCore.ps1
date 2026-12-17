@@ -820,6 +820,7 @@ internal static class VerifyLogicCoreProgram
         {
             int centeredCount = 0;
             bool outOfRange = false;
+            bool badOpenLpf = false;
             bool sawWarm = false, sawNeutral = false, sawCrisp = false;
             for (uint i = 0; i < 256u; i++)
             {
@@ -829,28 +830,29 @@ internal static class VerifyLogicCoreProgram
                 idHash ^= idHash >> 13;
                 var p = VisionAcousticsPolicy.ComputeVoicePersonaProfile(idHash, 1916 + (int)(i % 10u), 0.035f);
                 if (p.BasePitch < 0.9649f || p.BasePitch > 1.0351f) outOfRange = true;
+                if (p.LowPassCutoffHz < 21000f) badOpenLpf = true;
                 if (p.BasePitch >= 0.980f && p.BasePitch <= 1.020f) centeredCount++;
                 if (p.TimbreClass == VisionAcousticsPolicy.VoiceTimbreClass.Warm) sawWarm = true;
                 else if (p.TimbreClass == VisionAcousticsPolicy.VoiceTimbreClass.Neutral) sawNeutral = true;
                 else if (p.TimbreClass == VisionAcousticsPolicy.VoiceTimbreClass.Crisp) sawCrisp = true;
             }
             var flatP = VisionAcousticsPolicy.ComputeVoicePersonaProfile(0x1234ABCDu, 1915, 0.0f);
-            Assert("112. VisionAcousticsPolicy.ComputeVoicePersonaProfile produces bell-curved +-3.5% pitch, 0% bypass & all timbre classes",
-                !outOfRange && centeredCount > 170 && sawWarm && sawNeutral && sawCrisp &&
-                Math.Abs(flatP.BasePitch - 1.0f) < 0.0001f);
+            Assert("112. VisionAcousticsPolicy.ComputeVoicePersonaProfile produces bell-curved +-3.5% pitch, 0% bypass, no open-air LPF & all timbre classes",
+                !outOfRange && !badOpenLpf && centeredCount > 170 && sawWarm && sawNeutral && sawCrisp &&
+                Math.Abs(flatP.BasePitch - 1.0f) < 0.0001f && flatP.LowPassCutoffHz >= 21000f);
         }
 
         {
-            var warmP = new VisionAcousticsPolicy.VoicePersonaProfile(1.02f, VisionAcousticsPolicy.VoiceTimbreClass.Warm, 5600f, 10f, 1.05f, 3);
+            var warmP = new VisionAcousticsPolicy.VoicePersonaProfile(1.02f, VisionAcousticsPolicy.VoiceTimbreClass.Warm, 22000f, 10f, 1.05f, 3);
             VisionAcousticsPolicy.ComputeEffectiveVoiceCalloutParams(in warmP, 0.035f, 1.0f, true, 90f, false, false, false,
-                out float pAi, out _, out float hpfAi, out float distAi, out float volAi);
+                out float pAi, out float lpfAi, out float hpfAi, out float distAi, out float volAi);
             VisionAcousticsPolicy.ComputeEffectiveVoiceCalloutParams(in warmP, 0.0f, 1.0f, false, 0f, false, true, false,
                 out float pFps, out float lpfFps, out float hpfFps, out float distFps, out float volFps);
             VisionAcousticsPolicy.ComputeEffectiveVoiceCalloutParams(in warmP, 0.035f, 0f, false, 0f, false, false, true,
                 out _, out _, out _, out _, out float volStealth);
-            Assert("113. VisionAcousticsPolicy.ComputeEffectiveVoiceCalloutParams bounds pitch/spread=0, keeps outdoor FPS gentle & hushes stealth",
-                pAi >= 0.960f && pAi <= 1.040f && hpfAi >= 200f && distAi >= 0.08f && volAi >= 1.04f &&
-                Math.Abs(pFps - 1.0f) < 0.0001f && lpfFps >= 8400f && hpfFps <= 165f && distFps < 0.001f && Math.Abs(volFps - 1.0f) < 0.001f &&
+            Assert("113. VisionAcousticsPolicy.ComputeEffectiveVoiceCalloutParams keeps open-air voices unmuffled, gentle AI grit & hushes stealth",
+                pAi >= 0.960f && pAi <= 1.040f && lpfAi >= 21000f && hpfAi >= 185f && hpfAi <= 215f && distAi >= 0.05f && distAi <= 0.095f && volAi >= 1.04f &&
+                Math.Abs(pFps - 1.0f) < 0.0001f && lpfFps >= 21000f && hpfFps <= 20f && distFps < 0.001f && Math.Abs(volFps - 1.0f) < 0.001f &&
                 volStealth <= 0.95f);
         }
 
@@ -860,9 +862,9 @@ internal static class VerifyLogicCoreProgram
                 out _, out float lpfTankAi, out float hpfTankAi, out float distTankAi, out _);
             VisionAcousticsPolicy.ComputeEffectiveVoiceCalloutParams(in neutralP, 0.035f, 0f, false, 15f, true, true, false,
                 out _, out float lpfTankFps, out float hpfTankFps, out float distTankFps, out _);
-            Assert("114. VisionAcousticsPolicy.ComputeEffectiveVoiceCalloutParams applies hull/intercom bandpass in enclosed armor",
-                lpfTankAi <= 3400f && hpfTankAi >= 320f && distTankAi >= 0.129f &&
-                lpfTankFps <= 4400f && hpfTankFps >= 230f && distTankFps >= 0.079f && lpfTankFps > lpfTankAi);
+            Assert("114. VisionAcousticsPolicy.ComputeEffectiveVoiceCalloutParams applies clean intelligible hull/intercom bandpass in enclosed armor",
+                lpfTankAi >= 4200f && lpfTankAi <= 5400f && hpfTankAi >= 260f && distTankAi >= 0.06f && distTankAi <= 0.11f &&
+                lpfTankFps >= 5200f && lpfTankFps <= 6400f && hpfTankFps >= 195f && distTankFps >= 0.04f && distTankFps <= 0.08f && lpfTankFps > lpfTankAi);
         }
 
         {
@@ -1448,6 +1450,55 @@ internal static class VerifyLogicCoreProgram
             CommandAndHqPolicy.IsHeldObjectiveActivelyPressedForGarrison(70f * 70f, 0f) &&
             CommandAndHqPolicy.IsHeldObjectiveActivelyPressedForGarrison(120f * 120f, 0.10f) &&
             !CommandAndHqPolicy.IsHeldObjectiveActivelyPressedForGarrison(120f * 120f, 0.02f));
+
+        Assert("170. CommandAndHqPolicy ShouldKeepClassicOpConquerTaskInLeaderRoutine preserves captured A retakes for AI leaders only",
+            CommandAndHqPolicy.ShouldKeepClassicOpConquerTaskInLeaderRoutine(false, true, true, 1.0f, true, false) &&
+            !CommandAndHqPolicy.ShouldKeepClassicOpConquerTaskInLeaderRoutine(false, true, true, 1.0f, false, false) &&
+            !CommandAndHqPolicy.ShouldKeepClassicOpConquerTaskInLeaderRoutine(false, true, true, 1.0f, true, true) &&
+            !CommandAndHqPolicy.ShouldKeepClassicOpConquerTaskInLeaderRoutine(true, true, true, 1.0f, true, false) &&
+            !CommandAndHqPolicy.ShouldKeepClassicOpConquerTaskInLeaderRoutine(false, true, false, 1.0f, true, false) &&
+            !CommandAndHqPolicy.ShouldKeepClassicOpConquerTaskInLeaderRoutine(false, true, true, 0.90f, true, false));
+
+        Assert("171. VisionAcousticsPolicy IsRepeatableOrderVoiceClip and ShouldThrottleRepeatedSoldierOrderBark block AI order bark loops",
+            VisionAcousticsPolicy.IsRepeatableOrderVoiceClip(21) &&
+            VisionAcousticsPolicy.IsRepeatableOrderVoiceClip(20) &&
+            VisionAcousticsPolicy.IsRepeatableOrderVoiceClip(22) &&
+            !VisionAcousticsPolicy.IsRepeatableOrderVoiceClip(9) &&
+            !VisionAcousticsPolicy.ShouldThrottleRepeatedSoldierOrderBark(true, 21, -1, 0f, 100f, false) &&
+            VisionAcousticsPolicy.ShouldThrottleRepeatedSoldierOrderBark(true, 21, 21, 100f, 106f, false) &&
+            !VisionAcousticsPolicy.ShouldThrottleRepeatedSoldierOrderBark(true, 21, 21, 100f, 113f, false) &&
+            VisionAcousticsPolicy.ShouldThrottleRepeatedSoldierOrderBark(true, 25, 21, 100f, 102f, false) &&
+            !VisionAcousticsPolicy.ShouldThrottleRepeatedSoldierOrderBark(true, 25, 21, 100f, 104f, false) &&
+            !VisionAcousticsPolicy.ShouldThrottleRepeatedSoldierOrderBark(true, 21, 21, 100f, 102f, true) &&
+            !VisionAcousticsPolicy.ShouldThrottleRepeatedSoldierOrderBark(false, 9, 21, 100f, 101f, false));
+
+        Assert("172. VehicleAndTurretPolicy ShouldRetainShelteredRepairSide holds committed hull side across multi-angle fire",
+            VehicleAndTurretPolicy.ShouldRetainShelteredRepairSide(true, false, 102f, 105f, 49f, -0.9f) &&
+            VehicleAndTurretPolicy.ShouldRetainShelteredRepairSide(true, false, 110f, 105f, 2.0f * 2.0f, -0.9f) &&
+            VehicleAndTurretPolicy.ShouldRetainShelteredRepairSide(true, false, 110f, 105f, 36f, 0.70f) &&
+            !VehicleAndTurretPolicy.ShouldRetainShelteredRepairSide(true, true, 102f, 105f, 2.0f * 2.0f, 1.0f) &&
+            !VehicleAndTurretPolicy.ShouldRetainShelteredRepairSide(true, false, 110f, 105f, 36f, 0.20f) &&
+            !VehicleAndTurretPolicy.ShouldRetainShelteredRepairSide(false, false, 102f, 105f, 1.0f, 1.0f));
+
+        Assert("173. VehicleAndTurretPolicy ShouldYieldCoverSeekForVehicleReboard protects active repairs and operational vehicle reboards",
+            VehicleAndTurretPolicy.ShouldYieldCoverSeekForVehicleReboard(false, true, false, false) &&
+            VehicleAndTurretPolicy.ShouldYieldCoverSeekForVehicleReboard(false, false, true, false) &&
+            !VehicleAndTurretPolicy.ShouldYieldCoverSeekForVehicleReboard(true, true, true, false) &&
+            !VehicleAndTurretPolicy.ShouldYieldCoverSeekForVehicleReboard(false, true, false, true) &&
+            !VehicleAndTurretPolicy.ShouldYieldCoverSeekForVehicleReboard(false, false, false, false));
+
+        Assert("174. CoverAndStancePolicy HasCommittedOrSettledCoverDestination lets under-fire bots break bare-ground bounds",
+            !CoverAndStancePolicy.HasCommittedOrSettledCoverDestination(false, true, false, true, 9.0f, true, isBareGroundOpenBound: true, underFireOrSuppressed: true) &&
+            CoverAndStancePolicy.HasCommittedOrSettledCoverDestination(false, true, false, true, 9.0f, true, isBareGroundOpenBound: false, underFireOrSuppressed: true) &&
+            CoverAndStancePolicy.HasCommittedOrSettledCoverDestination(false, true, false, true, 9.0f, true, isBareGroundOpenBound: true, underFireOrSuppressed: false));
+
+        {
+            float cautAttk = CoverAndStancePolicy.ComputeCoverSettleDuration(false, false, false, false, 1.35f);
+            float balAttk = CoverAndStancePolicy.ComputeCoverSettleDuration(false, false, false, false, 1.00f);
+            float cautDef = CoverAndStancePolicy.ComputeCoverSettleDuration(false, true, false, false, 1.35f);
+            Assert("175. CoverAndStancePolicy ComputeCoverSettleDuration dampens Cautious quiet dwell for regular attackers without changing defenders",
+                cautAttk < 28.0f && Math.Abs(balAttk - 25.0f) < 0.01f && cautDef > 40.0f);
+        }
 
         Console.WriteLine($"VerifyLogicCore: {_passed} passed, {_failed} failed");
         return _failed == 0 ? 0 : 1;

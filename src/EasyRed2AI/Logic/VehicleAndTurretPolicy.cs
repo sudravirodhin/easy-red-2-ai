@@ -1136,6 +1136,47 @@ namespace EasyRed2HumanAI.Logic
 
             return TankUnstickAction.None;
         }
+
+        /// <summary>
+        /// Holds a vehicle repairman's chosen sheltered hull side across multi-angle fire until
+        /// the commit window expires, the path/side becomes physically blocked, or the threat
+        /// shifts sharply while the crewman is still far from the hull.
+        /// </summary>
+        public static bool ShouldRetainShelteredRepairSide(
+            bool hasCommittedSide,
+            bool committedSideBlocked,
+            float now,
+            float commitUntil,
+            float mechDistToCommittedSq,
+            float dotWithNewIdealDir)
+        {
+            if (!hasCommittedSide || committedSideBlocked)
+                return false;
+
+            if (now < commitUntil)
+                return true;
+
+            if (mechDistToCommittedSq <= 2.8f * 2.8f)
+                return true;
+
+            return dotWithNewIdealDir >= 0.45f;
+        }
+
+        /// <summary>
+        /// Prevents emergent or emergency cover-seeking from interrupting a non-bleeding crewman
+        /// who is actively repairing or reboarding an operational friendly vehicle with space.
+        /// </summary>
+        public static bool ShouldYieldCoverSeekForVehicleReboard(
+            bool isBleeding,
+            bool hasRepairOrReboardLease,
+            bool isTargetingOperationalFriendlyVehicleWithSpace,
+            bool vehicleIsDisabledOrRetreated)
+        {
+            if (isBleeding || vehicleIsDisabledOrRetreated)
+                return false;
+
+            return hasRepairOrReboardLease || isTargetingOperationalFriendlyVehicleWithSpace;
+        }
     }
 
     public enum TankUnstickAction : byte

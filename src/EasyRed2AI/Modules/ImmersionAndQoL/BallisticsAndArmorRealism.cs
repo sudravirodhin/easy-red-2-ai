@@ -490,6 +490,23 @@ namespace EasyRed2HumanAI
                 : _side1VoiceClusters;
 
             bool allowed;
+            bool isOrderClip = Logic.VisionAcousticsPolicy.IsRepeatableOrderVoiceClip(clipInt);
+            if (isOrderClip &&
+                h != null &&
+                Logic.VisionAcousticsPolicy.ShouldThrottleRepeatedSoldierOrderBark(
+                    isOrderClip: true,
+                    clipId: clipInt,
+                    lastOrderClipId: h.LastOrderBarkClip,
+                    lastOrderTime: h.LastOrderBarkTime,
+                    now: now,
+                    isHumanPlayer: false))
+            {
+                h.LastSpotVoiceEvalClip = clipInt;
+                h.LastSpotVoiceEvalTime = now;
+                h.LastSpotVoiceEvalAllowed = false;
+                return false;
+            }
+
             if (cls == Logic.VoiceCalloutClass.SpotInfantry ||
                 cls == Logic.VoiceCalloutClass.SpotArmor ||
                 cls == Logic.VoiceCalloutClass.SpotArtillery)
@@ -507,13 +524,21 @@ namespace EasyRed2HumanAI
                 if (!applyNonUrgentSpatialSpacing)
                 {
                     Logic.VisionAcousticsPolicy.TouchEngagementClusterCombat(clusters, now, pos.x, pos.z);
-                    return true;
+                    allowed = true;
                 }
-                allowed = Logic.VisionAcousticsPolicy.TryConsumeSpatialNonUrgentBark(clusters, now, pos.x, pos.z);
+                else
+                {
+                    allowed = Logic.VisionAcousticsPolicy.TryConsumeSpatialNonUrgentBark(clusters, now, pos.x, pos.z);
+                }
             }
 
             if (h != null)
             {
+                if (allowed && isOrderClip)
+                {
+                    h.LastOrderBarkClip = clipInt;
+                    h.LastOrderBarkTime = now;
+                }
                 h.LastSpotVoiceEvalClip = clipInt;
                 h.LastSpotVoiceEvalTime = now;
                 h.LastSpotVoiceEvalAllowed = allowed;
@@ -719,6 +744,17 @@ namespace EasyRed2HumanAI
                         if (src.bypassEffects)
                             src.bypassEffects = false;
 
+                        // Vanilla Soldier.Awake spawns vfxSoundEmitter on the same cameraPosition GameObject as
+                        // voiceSoundEmitter; bypassEffects keeps footsteps/foley untouched by voice filters.
+                        AudioSource vfxSrc = __instance.vfxSoundEmitter;
+                        if (!ReferenceEquals(vfxSrc, null) &&
+                            AiCore.IsUnityAlive(vfxSrc) &&
+                            !ReferenceEquals(vfxSrc, src) &&
+                            !vfxSrc.bypassEffects)
+                        {
+                            vfxSrc.bypassEffects = true;
+                        }
+
                         GameObject emitterGo = src.gameObject;
                         if (wantLpf)
                         {
@@ -727,7 +763,7 @@ namespace EasyRed2HumanAI
                             if (AiCore.IsUnityAlive(h.CachedVoiceLowPass))
                             {
                                 h.CachedVoiceLowPass.cutoffFrequency = lpfHz;
-                                h.CachedVoiceLowPass.lowpassResonanceQ = 1.05f;
+                                h.CachedVoiceLowPass.lowpassResonanceQ = 1.0f;
                                 if (!h.CachedVoiceLowPass.enabled)
                                     h.CachedVoiceLowPass.enabled = true;
                             }
@@ -744,7 +780,7 @@ namespace EasyRed2HumanAI
                             if (AiCore.IsUnityAlive(h.CachedVoiceHighPass))
                             {
                                 h.CachedVoiceHighPass.cutoffFrequency = hpfHz;
-                                h.CachedVoiceHighPass.highpassResonanceQ = 1.05f;
+                                h.CachedVoiceHighPass.highpassResonanceQ = 1.0f;
                                 if (!h.CachedVoiceHighPass.enabled)
                                     h.CachedVoiceHighPass.enabled = true;
                             }

@@ -1608,6 +1608,7 @@ namespace EasyRed2HumanAI
                         {
                             sq.formationDirection = -awayDir;
                             sq.HoldArea(stageSpot, 14.0f, false);
+                            sq.timed_order_end = Mathf.Max(sq.timed_order_end, b.CounterattackStageUntil);
                             if (VisionConfig.DebugLogging.Value)
                                 AiCore.LogDebug("CoordinatedCounterattack", $"{faction} squad '{sq.squadName}' staging {stageDist:F0}m outside defended '{GetObjectiveDebugLabel(targetObj)}' (inbound gap:{minReinforcementGap:F0}m).", 4.0f);
                         }
@@ -1626,6 +1627,7 @@ namespace EasyRed2HumanAI
                             if (faceObj.sqrMagnitude > 1f)
                                 sq.formationDirection = faceObj.normalized;
                             sq.HoldArea(b.CounterattackStageAnchor, 14.0f, false);
+                            sq.timed_order_end = Mathf.Max(sq.timed_order_end, b.CounterattackStageUntil);
                         }
                         catch { }
                         return;
@@ -4488,6 +4490,7 @@ namespace EasyRed2HumanAI
                 {
                     screenCand.formationDirection = fwd;
                     screenCand.HoldArea(screenPos, 20.0f, false);
+                    screenCand.timed_order_end = Mathf.Max(screenCand.timed_order_end, scBoard.OuterScreenUntil);
                     MacroGarrisonsAssignedCount++;
                     if (VisionConfig.DebugLogging.Value)
                     {

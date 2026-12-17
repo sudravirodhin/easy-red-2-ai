@@ -27,7 +27,7 @@ namespace EasyRed2HumanAI
         // =====================================================================
         // Synchronized Bot Stance, Cover Seeking & Gunner Bipod Wall Mount
         // =====================================================================
-        private static void SetBotPose(SoldierAI ai, Soldier soldier, SoldierPose pose, bool forceImmediate = false)
+        internal static void SetBotPose(SoldierAI ai, Soldier soldier, SoldierPose pose, bool forceImmediate = false)
         {
             if (!AiCore.IsUnityAlive(ai) || !AiCore.IsUnityAlive(soldier) || AiCore.IsSoldierInVehicleOrTransition(soldier))
                 return;
@@ -1840,15 +1840,19 @@ namespace EasyRed2HumanAI
             if (sParams != null && (!sParams.canMove || !sParams.findCoverWhenSuppressed))
                 return false;
 
+            float now = AiCore.FastTime;
             if (!soldier.isBleeding)
             {
                 AiCore.CachedDestKind dk = AiCore.ResolveTargetDestination(h);
-                if (dk == AiCore.CachedDestKind.MedicHeal || dk == AiCore.CachedDestKind.VehicleRepair)
+                if (dk == AiCore.CachedDestKind.MedicHeal ||
+                    dk == AiCore.CachedDestKind.VehicleRepair ||
+                    AiCore.ShouldBotYieldCoverForVehicleRepairOrReboard(h, soldier, now))
+                {
                     return false;
+                }
             }
 
             Vector3 myPos = AiCore.FastGetPosition(h.Tr);
-            float now = AiCore.FastTime;
 
             AiCore.CachedDestKind coverDk = AiCore.ResolveTargetDestination(h);
             bool hasNoCoverDest = coverDk == AiCore.CachedDestKind.DestinationWithoutCover && !ReferenceEquals(h.CachedNoCoverDest, null) && h.CachedNoCoverDest.Pointer != IntPtr.Zero;
@@ -1860,13 +1864,16 @@ namespace EasyRed2HumanAI
                 destDistSq = AiCore.VecDistSq(h.CachedCover.GetCoverPosition(), in myPos);
 
             bool isMovingOrPathingCover = AiCore.IsMovingFast(h, ai, now) || AiCore.HasPathFast(ai) || AiCore.HasPathRequestFast(ai);
+            bool underFireOrSupp = now < h.Vision.UnderFireUntil || soldier.GetSuppressionValue() >= 12.0f || soldier.isBleeding;
             if (CoverAndStancePolicy.HasCommittedOrSettledCoverDestination(
                     soldier.IsOnCover(),
                     hasNoCoverDest,
                     hasIntactCombatCover,
                     now < h.Stance.LocalCoverProtectedUntil,
                     destDistSq,
-                    isMovingOrPathingCover))
+                    isMovingOrPathingCover,
+                    isBareGroundOpenBound: hasNoCoverDest && !h.Stance.NoCoverDestIsSheltered,
+                    underFireOrSuppressed: underFireOrSupp))
             {
                 return true;
             }
@@ -2332,7 +2339,8 @@ namespace EasyRed2HumanAI
                         DestinationWithoutCover tankDest = new DestinationWithoutCover(tankCoverPos, SoldierPose.Crouch);
                         h.Stance.NoLocalCoverUntil = 0f;
                         h.Stance.LocalCoverProtectedUntil = now + AiCore.Clamp((6.5f + coverHoldDelta) * holdScale, 4.5f, 16.0f);
-                        AiCore.AssignBotCoverOrDestination(ai, soldier, tankDest.Cast<AiDestination>());
+                        if (AiCore.AssignBotCoverOrDestination(ai, soldier, tankDest.Cast<AiDestination>()))
+                            h.Stance.NoCoverDestIsSheltered = true;
                         TankHullCoverUsesCount++;
                         return true;
                     }
@@ -2355,7 +2363,8 @@ namespace EasyRed2HumanAI
                             h.Stance.NoLocalCoverUntil = 0f;
                             h.Stance.LocalCoverProtectedUntil = now + 2.2f;
                             h.Stance.NextLocalCoverSeekTime = now + 1.6f;
-                            AiCore.AssignBotCoverOrDestination(ai, soldier, doorDest.Cast<AiDestination>());
+                            if (AiCore.AssignBotCoverOrDestination(ai, soldier, doorDest.Cast<AiDestination>()))
+                                h.Stance.NoCoverDestIsSheltered = true;
                             return true;
                         }
                     }
@@ -2406,7 +2415,8 @@ namespace EasyRed2HumanAI
                             DestinationWithoutCover microDest = new DestinationWithoutCover(microSpot, SoldierPose.Crouch);
                             h.Stance.NoLocalCoverUntil = 0f;
                             h.Stance.LocalCoverProtectedUntil = now + AiCore.Clamp((6.0f + coverHoldDelta) * holdScale, 4.5f, 16.0f);
-                            AiCore.AssignBotCoverOrDestination(ai, soldier, microDest.Cast<AiDestination>());
+                            if (AiCore.AssignBotCoverOrDestination(ai, soldier, microDest.Cast<AiDestination>()))
+                                h.Stance.NoCoverDestIsSheltered = true;
                             ProceduralMicroCoversFoundCount++;
                             return true;
                         }
@@ -2421,7 +2431,8 @@ namespace EasyRed2HumanAI
                     DestinationWithoutCover bridgeDest = new DestinationWithoutCover(parapetSpot, SoldierPose.Crouch);
                     h.Stance.NoLocalCoverUntil = 0f;
                     h.Stance.LocalCoverProtectedUntil = now + AiCore.Clamp((6.5f + coverHoldDelta) * holdScale, 4.5f, 16.0f);
-                    AiCore.AssignBotCoverOrDestination(ai, soldier, bridgeDest.Cast<AiDestination>());
+                    if (AiCore.AssignBotCoverOrDestination(ai, soldier, bridgeDest.Cast<AiDestination>()))
+                        h.Stance.NoCoverDestIsSheltered = true;
                     return true;
                 }
 
@@ -2728,6 +2739,8 @@ namespace EasyRed2HumanAI
                             SoldierPose stepPose = crouchStepClear ? SoldierPose.Crouch : SoldierPose.Idle;
                             DestinationWithoutCover sideDest = new DestinationWithoutCover(stepPos, stepPose);
                             soldier.CoverPosition(sideDest.Cast<AiDestination>());
+                            AiCore.InvalidateTargetDestinationCache(soldier);
+                            sh.Stance.NoCoverDestIsSheltered = true;
                         }
                         Vector3 moveDest = ai.MoveDestination;
                         if (!keepIndoorCover && AiCore.VecDistSq(in moveDest, in curPos) <= 3.0f * 3.0f)
