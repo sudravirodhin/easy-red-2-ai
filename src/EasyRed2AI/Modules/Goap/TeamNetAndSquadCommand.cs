@@ -1207,7 +1207,7 @@ namespace EasyRed2HumanAI
             if (sq != null &&
                 _squadBlackboards.TryGetValue(sq.Pointer, out SquadBlackboard smkBoard) &&
                 smkBoard.HasActiveThreat &&
-                (smkBoard.ThreatPosition - myPos).sqrMagnitude <= 140.0f * 140.0f &&
+                (smkBoard.ThreatPosition - myPos).sqrMagnitude <= 220.0f * 220.0f &&
                 (smkBoard.ThreatPosition - myPos).sqrMagnitude >= 4.0f &&
                 (smkBoard.PrimaryTarget == null || !smkBoard.PrimaryTarget.IsAirVehicle()))
             {
@@ -1220,7 +1220,7 @@ namespace EasyRed2HumanAI
             if (h != null &&
                 h.Vision.LastKnownTarget.LastSeenTime > 0f &&
                 (now - h.Vision.LastKnownTarget.LastSeenTime) <= 12.0f &&
-                (h.Vision.LastKnownTarget.LastSeenPos - myPos).sqrMagnitude <= 140.0f * 140.0f &&
+                (h.Vision.LastKnownTarget.LastSeenPos - myPos).sqrMagnitude <= 220.0f * 220.0f &&
                 (h.Vision.LastKnownTarget.LastSeenPos - myPos).sqrMagnitude >= 4.0f &&
                 (h.Vision.LastKnownTarget.Target == null || !h.Vision.LastKnownTarget.Target.IsAirVehicle()))
             {
@@ -1268,27 +1268,36 @@ namespace EasyRed2HumanAI
             sq = h != null ? AiCore.GetCachedSquad(h, now) : (soldier != null ? soldier.joinedSquad : null);
             hasBoard = false;
             smkBoard = default;
+
+            bool isOrderDefend = false;
+            bool isHumanInSq = false;
+            bool isGarrisonAssigned = false;
+            float distSqToObj = 0f;
+
             if (sq != null && sq.Pointer != IntPtr.Zero)
             {
-                if (sq.order == Order.defend)
-                    return true;
-
+                isOrderDefend = sq.order == Order.defend;
+                isHumanInSq = AiCore.HasAnyHumanPlayerInSquad(sq);
                 hasBoard = _squadBlackboards.TryGetValue(sq.Pointer, out smkBoard);
-                if (hasBoard && smkBoard.IsDefendingObjective &&
-                    (!smkBoard.HasActiveObjectiveTask || (smkBoard.ObjectivePosition - myPos).sqrMagnitude <= 48.0f * 48.0f))
-                {
-                    return true;
-                }
+                isGarrisonAssigned = _garrisonAssignedObjectiveBySquad.TryGetValue(sq.Pointer, out IntPtr garPtr) &&
+                                     AiCore.GetRawSquadCurrentTaskPtr(sq) == garPtr;
+                if (hasBoard && smkBoard.HasActiveObjectiveTask)
+                    distSqToObj = (smkBoard.ObjectivePosition - myPos).sqrMagnitude;
             }
 
             string myFac = h != null ? AiCore.GetCachedFaction(h, now) : (soldier != null ? soldier.faction : null);
-            if (!string.IsNullOrEmpty(myFac) && AiCore.IsAsymmetricDefender(myFac) &&
-                (!hasBoard || !smkBoard.HasActiveObjectiveTask || (smkBoard.IsDefendingObjective && (smkBoard.ObjectivePosition - myPos).sqrMagnitude <= 48.0f * 48.0f)))
-            {
-                return true;
-            }
+            bool isAsymDef = !string.IsNullOrEmpty(myFac) && AiCore.IsAsymmetricDefender(myFac);
 
-            return false;
+            return CombatAndSupportPolicy.IsSoldierDefendingPositionForSmoke(
+                isAsymmetricDefender: isAsymDef,
+                isOrderDefend: isOrderDefend,
+                isHumanPlayerInSquad: isHumanInSq,
+                isGarrisonAssigned: isGarrisonAssigned,
+                hasBoard: hasBoard,
+                hasActiveObjectiveTask: hasBoard && smkBoard.HasActiveObjectiveTask,
+                isDefendingObjective: hasBoard && smkBoard.IsDefendingObjective,
+                distSqToObjective: distSqToObj,
+                defendedRadiusMeters: 48.0f);
         }
 
         internal static bool HasFriendlyInjuredInOpenNear(string myFaction, Vector3 myPos, float radius)

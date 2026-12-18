@@ -1013,7 +1013,7 @@ namespace EasyRed2HumanAI
                 FirePos = firePos,
                 CurTarget = curTarget,
                 CheckFF = VisionConfig.FriendlyFireConeDegrees.Value > 0.1f,
-                IsIndirectOrArty = turret.IsUpIndirectFire() || turret.IsArtillery(),
+                IsIndirectOrArty = traits.IsIndirectOrArty,
                 GunnerPtr = gunner != null ? gunner.Pointer : IntPtr.Zero,
                 TurretPtr = turret.Pointer
             };
@@ -1313,10 +1313,10 @@ namespace EasyRed2HumanAI
                         if (ufVeh == null || CanTurretEffectivelyDamageArmoredVehicle(turret, ufVeh, ufDist))
                         {
                             bool ufSafe = true;
-                            if (checkFF && (isIndirectOrArty || (hasHe && caliber >= 50.0f)))
+                            if (checkFF && (isIndirectOrArty || (!ufIsVeh && hasHe && caliber >= 50.0f)))
                             {
-                                float safeR = isIndirectOrArty ? 30.0f : 20.0f;
-                                float playerSafeR = isIndirectOrArty ? 36.0f : 26.0f;
+                                float safeR = isIndirectOrArty ? 30.0f : 10.0f;
+                                float playerSafeR = isIndirectOrArty ? 36.0f : 15.0f;
                                 if (AiCore.IsIndirectFireImpactDangerClose(myFaction, ufPos, gunnerPtr, safeR, playerSafeR))
                                     ufSafe = false;
                             }
@@ -1385,8 +1385,8 @@ namespace EasyRed2HumanAI
                         if (cmdVeh == null || CanTurretEffectivelyDamageArmoredVehicle(turret, cmdVeh, cmdDist))
                         {
                             bool cmdSafe = true;
-                            if (checkFF && hasHe && caliber >= 50.0f &&
-                                AiCore.IsIndirectFireImpactDangerClose(myFaction, cmdPos, gunnerPtr, 20.0f, 26.0f))
+                            if (checkFF && !cmdIsVeh && hasHe && caliber >= 50.0f &&
+                                AiCore.IsIndirectFireImpactDangerClose(myFaction, cmdPos, gunnerPtr, 10.0f, 15.0f))
                             {
                                 cmdSafe = false;
                             }
@@ -1531,10 +1531,10 @@ namespace EasyRed2HumanAI
                     if (isVehCand && candVeh != null && !CanTurretEffectivelyDamageArmoredVehicle(turret, candVeh, dist))
                         continue;
 
-                    if (checkFF && (isIndirectOrArty || (hasHe && caliber >= 50.0f)))
+                    if (checkFF && (isIndirectOrArty || (!isVehCand && hasHe && caliber >= 50.0f)))
                     {
-                        float safeR = isIndirectOrArty ? 30.0f : 20.0f;
-                        float playerSafeR = isIndirectOrArty ? 36.0f : 26.0f;
+                        float safeR = isIndirectOrArty ? 30.0f : 10.0f;
+                        float playerSafeR = isIndirectOrArty ? 36.0f : 15.0f;
                         if (AiCore.IsIndirectFireImpactDangerClose(myFaction, candPos, gunnerPtr, safeR, playerSafeR))
                             continue;
                     }
@@ -2092,22 +2092,12 @@ namespace EasyRed2HumanAI
             }
             fireDir = AiCore.VecScale(in fireDir, 1.0f / AiCore.Sqrt(fDirSq));
 
-            AiCore.TryGetSelectedTurretAmmoTraits(turret, out float caliber, out bool selectedIsExplosive, out float explosionRadius, out bool selectedIsSmoke);
-            bool isArtillery = turret.IsArtillery();
-            bool isIndirect = turret.IsUpIndirectFire();
-            if (selectedIsSmoke && (isIndirect || isArtillery))
-            {
-                _turretFFBlockedUntil.Remove(turretPtr);
-                return false;
-            }
-            bool isExplosive = !selectedIsSmoke && (selectedIsExplosive || isArtillery || isIndirect);
-            bool isPrecisionApCannon = !isExplosive && !selectedIsSmoke && !isIndirect && !isArtillery && caliber >= 19.5f;
-
             bool hasTargetPos = false;
             Vector3 targetPos = AiCore.VecZero;
+            IntPtr curTurretVisPtr = IntPtr.Zero;
             if (AiCore.IsUnityAlive(turretAi))
             {
-                IntPtr curTurretVisPtr = AiCore.GetRawTurretVisibleTargetPtr(turretAi);
+                curTurretVisPtr = AiCore.GetRawTurretVisibleTargetPtr(turretAi);
                 if (curTurretVisPtr != IntPtr.Zero)
                 {
                     if (AiCore.TryResolveSpottableByPtr(curTurretVisPtr, out AiCore.SoldierFastHandles tvSolH, out AiCore.VehicleFastHandles tvVehH, out _))
@@ -2146,9 +2136,26 @@ namespace EasyRed2HumanAI
                 }
             }
 
+            AiCore.TryGetSelectedTurretAmmoTraits(turret, out float caliber, out bool selectedIsExplosive, out float explosionRadius, out bool selectedIsSmoke);
+            bool hasDirectVisibleTarget = curTurretVisPtr != IntPtr.Zero && hasTargetPos;
+            bool isRadioBarrage = !hasDirectVisibleTarget && AiCore.IsUnityAlive(turretAi) && turretAi.HasRadioSupportRequest;
+            AiCore.TurretFastTraits tTraits = AiCore.GetCachedTurretTraits(turret);
+            bool isUpIndirect = turret.IsUpIndirectFire();
+            bool isIndirectShot = VehicleAndTurretPolicy.IsTrueIndirectFireWeapon(
+                isUpIndirect,
+                !hasDirectVisibleTarget && tTraits.IsIndirectOrArty,
+                isRadioBarrage);
+            if (selectedIsSmoke && isIndirectShot)
+            {
+                _turretFFBlockedUntil.Remove(turretPtr);
+                return false;
+            }
+            bool isExplosive = !selectedIsSmoke && (selectedIsExplosive || isIndirectShot);
+            bool isPrecisionApCannon = !isExplosive && !selectedIsSmoke && !isIndirectShot && caliber >= 19.5f;
+
             // Fallback for indirect-fire mortars/howitzers (e.g. delayed FireOnReloadDone or unlinked target):
             // compute the exact ballistic ground impact point from current tube elevation!
-            if ((isIndirect || isArtillery) && !hasTargetPos)
+            if (isIndirectShot && !hasTargetPos)
             {
                 TurretGun tg = AiCore.IsTurretGunPtr(turretPtr) ? Il2CppInterop.Runtime.Runtime.Il2CppObjectPool.Get<TurretGun>(turretPtr) : null;
                 if (AiCore.IsUnityAlive(tg))
@@ -2177,9 +2184,9 @@ namespace EasyRed2HumanAI
             float baseConeDeg = VisionConfig.FriendlyFireConeDegrees.Value;
 
             float aiDangerCloseBlast = VehicleAndTurretPolicy.ComputeTurretDangerCloseBlastRadius(
-                isIndirect || isArtillery, isExplosive, selectedIsSmoke, caliber, explosionRadius, targetIsPlayer: false);
+                isIndirectShot, isExplosive, selectedIsSmoke, caliber, explosionRadius, targetIsPlayer: false);
             float playerDangerCloseBlast = VehicleAndTurretPolicy.ComputeTurretDangerCloseBlastRadius(
-                isIndirect || isArtillery, isExplosive, selectedIsSmoke, caliber, explosionRadius, targetIsPlayer: true);
+                isIndirectShot, isExplosive, selectedIsSmoke, caliber, explosionRadius, targetIsPlayer: true);
             float maxBlastRadius = AiCore.Max(aiDangerCloseBlast, playerDangerCloseBlast);
 
             // 0 & 1. Block direct-fire ground vehicle turrets whose barrel or explosive muzzle is blocked by a solid wall/berm
@@ -2188,7 +2195,7 @@ namespace EasyRed2HumanAI
             AiCore.VehicleFastHandles rootVh = vehAlive ? AiCore.GetOrCreateVehicleHandles(rootVeh) : null;
             bool isAirVeh = rootVh != null ? rootVh.IsAir : (vehAlive && rootVeh.IsAirVehicle());
             bool isStaticEmplacement = rootVh != null ? rootVh.IsStaticEmplacement : (vehAlive && rootVeh.IsStatic());
-            if (VisionConfig.EnableWallShootingPrevention.Value && !isAirVeh && !isIndirect && !isStaticEmplacement && fireDir.y < 0.22f)
+            if (VisionConfig.EnableWallShootingPrevention.Value && !isAirVeh && !isIndirectShot && !isStaticEmplacement && fireDir.y < 0.22f)
             {
                 Transform ignoreRoot = rootVh != null && AiCore.IsUnityAlive(rootVh.RootTr)
                     ? rootVh.RootTr
@@ -2196,7 +2203,7 @@ namespace EasyRed2HumanAI
                         ? rootVeh.transform.root
                         : (AiCore.IsUnityAlive(turret.transform) ? turret.transform.root : null));
                 Vector3 pivotPos = AiCore.IsUnityAlive(turret.transform) ? AiCore.FastGetPosition(turret.transform) : firePos;
-                if (IsTurretDirectFireBlockedByWall(pivotPos, firePos, fireDir, isAirVeh, isIndirect, isExplosive, hasTargetPos, targetDist, ignoreRoot))
+                if (IsTurretDirectFireBlockedByWall(pivotPos, firePos, fireDir, isAirVeh, isIndirectShot, isExplosive, hasTargetPos, targetDist, ignoreRoot))
                 {
                     _turretFFBlockedUntil[turretPtr] = now + 0.30f;
                     WallsBlocked++;
@@ -2216,7 +2223,7 @@ namespace EasyRed2HumanAI
             {
                 if (IsFriendlySoldierInTurretFireDanger(
                     lp.Soldier, lp.SoldierHandles, gunnerPtr, rootVehPtr, curFrame, firePos, fireDir, maxCheckDist,
-                    baseConeDeg, isIndirect, isExplosive, isPrecisionApCannon, hasTargetPos, targetPos, aiDangerCloseBlast, playerDangerCloseBlast))
+                    baseConeDeg, isIndirectShot, isExplosive, isPrecisionApCannon, hasTargetPos, targetPos, aiDangerCloseBlast, playerDangerCloseBlast))
                 {
                     _turretFFBlockedUntil[turretPtr] = now + 0.25f;
                     FriendlyFirePrevented++;
@@ -2243,7 +2250,7 @@ namespace EasyRed2HumanAI
                     if (!AiCore.AreSameSideFactions(myFaction, sqSnap.Faction))
                         continue;
 
-                    bool nearLine = !isIndirect && AiCore.VecDistSq(in sqSnap.RefPos, in firePos) <= maxLineRangeSq;
+                    bool nearLine = !isIndirectShot && AiCore.VecDistSq(in sqSnap.RefPos, in firePos) <= maxLineRangeSq;
                     float blastDx = sqSnap.RefPos.x - targetPos.x;
                     float blastDz = sqSnap.RefPos.z - targetPos.z;
                     float blastSq2D = blastDx * blastDx + blastDz * blastDz;
@@ -2260,7 +2267,7 @@ namespace EasyRed2HumanAI
 
                         if (IsFriendlySoldierInTurretFireDanger(
                             solSnap.Ref, solSnap.Handles, gunnerPtr, rootVehPtr, curFrame, firePos, fireDir, maxCheckDist,
-                            baseConeDeg, isIndirect, isExplosive, isPrecisionApCannon, hasTargetPos, targetPos, aiDangerCloseBlast, playerDangerCloseBlast))
+                            baseConeDeg, isIndirectShot, isExplosive, isPrecisionApCannon, hasTargetPos, targetPos, aiDangerCloseBlast, playerDangerCloseBlast))
                         {
                             _turretFFBlockedUntil[turretPtr] = now + 0.25f;
                             FriendlyFirePrevented++;
@@ -2927,7 +2934,7 @@ namespace EasyRed2HumanAI
                                         if (ShouldHoldNewCaptureSquadBriefly(__instance, __0, taskPtr, matchedObj))
                                             __result = true;
                                     }
-                                    else
+                                    else if (AiCore.ShouldAllowDefenderRetakeOnSecuredConquerArea(matchedObj, __0, bm != null ? bm.battleData : null))
                                     {
                                         __result = true;
                                     }

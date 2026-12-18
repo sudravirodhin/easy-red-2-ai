@@ -1658,10 +1658,35 @@ namespace EasyRed2HumanAI
 
             Turret mainTurret = veh.GetMainTurret(false);
             bool outOfTurretAmmo = false;
-            if (mainTurret != null && mainTurret.WeaponsCount() > 0)
+            if (AiCore.IsUnityAlive(mainTurret) && mainTurret.WeaponsCount() > 0)
             {
-                mainTurret.CheckBullets(out bool hasHe, out bool hasAp, out bool hasFire, out bool hasFlak);
-                outOfTurretAmmo = !hasHe && !hasAp && !hasFire && !hasFlak;
+                TurretGun mainGun = AiCore.IsTurretGunPtr(mainTurret.Pointer)
+                    ? Il2CppInterop.Runtime.Runtime.Il2CppObjectPool.Get<TurretGun>(mainTurret.Pointer)
+                    : mainTurret.TryCast<TurretGun>();
+                if (AiCore.IsUnityAlive(mainGun))
+                {
+                    bool hasAmmoSlots = false;
+                    var weapons = mainGun.weapons;
+                    if (weapons != null)
+                    {
+                        for (int wi = 0; wi < weapons.Length; wi++)
+                        {
+                            TurretWeapon tw = weapons[wi];
+                            if (tw != null && tw.ammos != null && tw.ammos.Length > 0)
+                            {
+                                hasAmmoSlots = true;
+                                break;
+                            }
+                        }
+                    }
+                    bool hasLoadedOrStored = hasAmmoSlots && mainGun.HasAmmo();
+                    bool hasInvAmmo = hasAmmoSlots && !hasLoadedOrStored && mainGun.HasAnyAmmo();
+                    outOfTurretAmmo = VehicleAndTurretPolicy.IsTurretGunOutOfAmmoForResupply(
+                        isTurretGun: true,
+                        hasConfiguredAmmoSlots: hasAmmoSlots,
+                        hasLoadedOrStoredAmmo: hasLoadedOrStored,
+                        hasInventoryAmmo: hasInvAmmo);
+                }
             }
 
             RepairStation activeStation = vh != null ? vh.SeekingRepairStation : null;
@@ -2142,17 +2167,23 @@ namespace EasyRed2HumanAI
             {
                 if (veh != null && veh.Pointer != IntPtr.Zero)
                 {
-                    isArty = veh.isArtillery || veh.IsArtillery();
-                    if (!isArty && vh?.Wheeled != null && !ReferenceEquals(vh.Wheeled, null))
+                    bool isSpa = vh?.Wheeled != null &&
+                                 !ReferenceEquals(vh.Wheeled, null) &&
+                                 vh.Wheeled.aiType == VehicleWithWheels.WheeledVehicleAi.selfPropelledArtillery;
+                    if (!isSpa)
                     {
-                        isArty = vh.Wheeled.aiType == VehicleWithWheels.WheeledVehicleAi.selfPropelledArtillery;
+                        VehicleWithWheels vww = veh.TryCast<VehicleWithWheels>();
+                        if (vww != null && vww.aiType == VehicleWithWheels.WheeledVehicleAi.selfPropelledArtillery)
+                            isSpa = true;
                     }
-                    if (!isArty)
+                    bool isUpIndirect = false;
+                    if (!isSpa)
                     {
                         Turret mt = mainTurret ?? veh.GetMainTurret(false);
                         if (AiCore.IsUnityAlive(mt))
-                            isArty = mt.IsArtillery() || mt.IsUpIndirectFire();
+                            isUpIndirect = mt.IsUpIndirectFire();
                     }
+                    isArty = VehicleAndTurretPolicy.IsTrueIndirectFireWeapon(isUpIndirect, isSpa);
                 }
             }
             catch { }

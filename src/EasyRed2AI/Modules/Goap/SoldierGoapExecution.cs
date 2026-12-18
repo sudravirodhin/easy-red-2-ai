@@ -1291,7 +1291,8 @@ namespace EasyRed2HumanAI
                 if (smokeItem != null)
                 {
                     float dToThreat = Vector3.Distance(myPos, smokeTargetPos);
-                    if (dToThreat >= 12f && dToThreat <= 95.0f)
+                    float maxSmokeThreatDist = CombatAndSupportPolicy.GetMaxTacticalSmokeThreatDist(board.IsDefendingObjective, soldier.IsOnCover());
+                    if (dToThreat >= 12f && dToThreat <= maxSmokeThreatDist)
                     {
                         bool isDefendingPos = IsSoldierDefendingPosition(soldier, shGoap, myPos, now, out _, out _, out _);
                         string fac = shGoap != null ? AiCore.GetCachedFaction(shGoap, now) : soldier.faction;
@@ -1307,7 +1308,7 @@ namespace EasyRed2HumanAI
                                 isBleedingExposedNoCover: isBleedingExposed,
                                 isScreeningCasualtyOrMedic: isScreeningCasualty,
                                 isUncounterableCloseArmor: isUncounterableArmor,
-                                isCoveringOpenCrossingToObjective: false) &&
+                                isCoveringOpenCrossingToObjective: !isDefendingPos && !soldier.IsOnCover()) &&
                             TryThrowTacticalSmokeToward(soldier, smokeItem, smokeTargetPos, smokePrimaryTarget, isDefensive: isEmergencyOrRescue, now, isEmergencyRescueOrRetreat: isEmergencyOrRescue))
                         {
                             if (shGoap != null)

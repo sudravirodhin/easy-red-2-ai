@@ -392,30 +392,11 @@ namespace EasyRed2HumanAI
 
         internal static bool IsLateWarPacificAttritionBattle(in AiCore.BattleTheaterSnapshot theater)
         {
-            string loc = theater.LocationLower;
-            if (!string.IsNullOrEmpty(loc) &&
-                (loc.Contains("iwo") ||
-                 loc.Contains("suribachi") ||
-                 loc.Contains("motoyama") ||
-                 loc.Contains("blackest sands") ||
-                 loc.Contains("hill 362") ||
-                 loc.Contains("peleliu") ||
-                 loc.Contains("okinawa") ||
-                 loc.Contains("shuri") ||
-                 loc.Contains("hacksaw") ||
-                 loc.Contains("maeda") ||
-                 loc.Contains("angaur") ||
-                 loc.Contains("corregidor") ||
-                 loc.Contains("manila") ||
-                 loc.Contains("kuribayashi")))
-            {
-                return true;
-            }
-
-            return theater.Year >= 1945 &&
-                   (theater.IsJungleOrAtollMap ||
-                    (!string.IsNullOrEmpty(theater.DefendersFactionId) &&
-                     theater.DefendersFactionId.StartsWith("Japan", StringComparison.OrdinalIgnoreCase)));
+            return Logic.CommandAndHqPolicy.IsLateWarPacificAttritionBattle(
+                theater.LocationLower,
+                theater.Year,
+                theater.IsJungleOrAtollMap,
+                theater.DefendersFactionId);
         }
 
         private static FactionCommandProfile ApplyMissionOverridesToProfile(FactionCommandProfile p)

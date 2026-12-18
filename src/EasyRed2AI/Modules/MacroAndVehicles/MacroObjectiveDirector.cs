@@ -981,6 +981,12 @@ namespace EasyRed2HumanAI
                 if (!IsSquadTaskInObjectiveList(sq, unheldObjectives))
                     continue;
 
+                int flankAlive = AiCore.TryGetSquadSnapshot(sq.Pointer, out AiCore.SquadSnapshot flkSnap)
+                    ? flkSnap.UnitCount
+                    : (sq.units != null ? sq.units.Count : 0);
+                if (!CommandAndHqPolicy.ShouldDefenderSquadCommitToRetake(flankAlive, isAlreadyInsideUnheldObjective: false))
+                    continue;
+
                 activeCounterPushSquads++;
                 if (activeCounterPushSquads < 2 ||
                     AiCore.HasAnyHumanPlayerInSquad(sq) ||
@@ -998,8 +1004,11 @@ namespace EasyRed2HumanAI
                     continue;
                 }
 
+                if (!TryGetAliveSquadLeaderPos(sq, out Vector3 sqLeaderPos))
+                    continue;
+
                 Vector3 tgtPos = sq.currentTask != null ? sq.currentTask.GetTaskDestination() : flankTargetPos;
-                float dSq = (tgtPos - sq.Leader.transform.position).sqrMagnitude;
+                float dSq = (tgtPos - sqLeaderPos).sqrMagnitude;
                 if (dSq >= 52f * 52f && dSq <= 210f * 210f && dSq < bestDistSq)
                 {
                     bestDistSq = dSq;
@@ -1008,14 +1017,14 @@ namespace EasyRed2HumanAI
                 }
             }
 
-            if (bestFlanker == null)
+            if (bestFlanker == null || !TryGetAliveSquadLeaderPos(bestFlanker, out Vector3 flankerStartPos))
                 return;
 
             bool syncOnline = Photon.Pun.PhotonNetwork.InRoom;
             if (syncOnline && !AiCore.TryConsumeBotRpcBudget(0.45f))
                 return;
 
-            Vector3 toObj = flankTargetPos - bestFlanker.Leader.transform.position;
+            Vector3 toObj = flankTargetPos - flankerStartPos;
             toObj.y = 0f;
             float d = toObj.magnitude;
             if (d < 10f) return;
@@ -1034,7 +1043,7 @@ namespace EasyRed2HumanAI
                     fb.NetDirectiveTargetPos = flankTargetPos;
                     fb.NextHammerOrderTime = now + 28.0f;
                     IntPtr fbTaskPtr = bestFlanker.currentTask != null ? bestFlanker.currentTask.Pointer : IntPtr.Zero;
-                    RecordPersistentFlankCorridor(ref fb, fbTaskPtr, sideSign >= 0f ? (sbyte)1 : (sbyte)-1, bestFlanker.Leader.transform.position, flankTargetPos, right, now);
+                    RecordPersistentFlankCorridor(ref fb, fbTaskPtr, sideSign >= 0f ? (sbyte)1 : (sbyte)-1, flankerStartPos, flankTargetPos, right, now);
                     _squadBlackboards[bestFlanker.Pointer] = fb;
                 }
                 GoapPinAndFlankCount++;
@@ -1081,8 +1090,8 @@ namespace EasyRed2HumanAI
                 {
                     for (int s = 0; s < eligibleSquads.Count; s++)
                     {
-                        Squad sq = eligibleSquads[s];
-                        if (sq != null && sq.Leader != null && (sq.Leader.transform.position - ep).sqrMagnitude <= 145f * 145f)
+                        if (TryGetAliveSquadLeaderPos(eligibleSquads[s], out Vector3 allyPos) &&
+                            (allyPos - ep).sqrMagnitude <= 145f * 145f)
                         {
                             nearHeldOrAlly = true;
                             break;
@@ -1093,16 +1102,19 @@ namespace EasyRed2HumanAI
                     continue;
 
                 // Measure lateral offset off main friendly attack corridor
-                Vector3 corr = mainTargetPos - eligibleSquads[0].Leader.transform.position;
-                corr.y = 0f;
-                if (corr.sqrMagnitude > 16f)
+                if (TryGetAliveSquadLeaderPos(eligibleSquads[0], out Vector3 refSqPos))
                 {
-                    Vector3 cFwd = corr.normalized;
-                    Vector3 rel = ep - eligibleSquads[0].Leader.transform.position;
-                    rel.y = 0f;
-                    float lat = Mathf.Abs(rel.x * (-cFwd.z) + rel.z * cFwd.x);
-                    if (lat < 42.0f)
-                        continue;
+                    Vector3 corr = mainTargetPos - refSqPos;
+                    corr.y = 0f;
+                    if (corr.sqrMagnitude > 16f)
+                    {
+                        Vector3 cFwd = corr.normalized;
+                        Vector3 rel = ep - refSqPos;
+                        rel.y = 0f;
+                        float lat = Mathf.Abs(rel.x * (-cFwd.z) + rel.z * cFwd.x);
+                        if (lat < 42.0f)
+                            continue;
+                    }
                 }
 
                 float dMainSq = (ep - mainTargetPos).sqrMagnitude;
@@ -1124,7 +1136,7 @@ namespace EasyRed2HumanAI
                 Squad cand = eligibleSquads[s];
                 if (cand == null || cand.Pointer == IntPtr.Zero || (garrisonSquads != null && garrisonSquads.Contains(cand.Pointer)))
                     continue;
-                if (AiCore.HasAnyHumanPlayerInSquad(cand) || cand.Leader == null || cand.Leader.transform == null)
+                if (AiCore.HasAnyHumanPlayerInSquad(cand) || !TryGetAliveSquadLeaderPos(cand, out Vector3 candPos))
                     continue;
                 if (cand.InChargeTime() || IsSquadActivelyRetreating(cand.Pointer, now) ||
                     IsSquadLockedInCloseFirefight(cand) || _squadOrderedToVehicle.ContainsKey(cand.Pointer))
@@ -1137,7 +1149,7 @@ namespace EasyRed2HumanAI
                     continue;
                 }
 
-                float dSq = (cand.Leader.transform.position - threatPos).sqrMagnitude;
+                float dSq = (candPos - threatPos).sqrMagnitude;
                 if (dSq >= 28f * 28f && dSq < bestDistSq)
                 {
                     bestDistSq = dSq;
@@ -1145,14 +1157,14 @@ namespace EasyRed2HumanAI
                 }
             }
 
-            if (bestInterceptor == null)
+            if (bestInterceptor == null || !TryGetAliveSquadLeaderPos(bestInterceptor, out Vector3 interceptorStartPos))
                 return;
 
             bool syncOnline = Photon.Pun.PhotonNetwork.InRoom;
             if (syncOnline && !AiCore.TryConsumeBotRpcBudget(0.45f))
                 return;
 
-            Vector3 toThreat = threatPos - bestInterceptor.Leader.transform.position;
+            Vector3 toThreat = threatPos - interceptorStartPos;
             toThreat.y = 0f;
             float d = toThreat.magnitude;
             if (d < 8f) return;
@@ -1171,7 +1183,7 @@ namespace EasyRed2HumanAI
                     ib.NetDirectiveTargetPos = threatPos;
                     ib.NextHammerOrderTime = now + 28.0f;
                     IntPtr ibTaskPtr = bestInterceptor.currentTask != null ? bestInterceptor.currentTask.Pointer : IntPtr.Zero;
-                    RecordPersistentFlankCorridor(ref ib, ibTaskPtr, sideSign >= 0f ? (sbyte)1 : (sbyte)-1, bestInterceptor.Leader.transform.position, threatPos, right, now);
+                    RecordPersistentFlankCorridor(ref ib, ibTaskPtr, sideSign >= 0f ? (sbyte)1 : (sbyte)-1, interceptorStartPos, threatPos, right, now);
                     _squadBlackboards[bestInterceptor.Pointer] = ib;
                 }
                 GoapPinAndFlankCount++;
@@ -1493,7 +1505,8 @@ namespace EasyRed2HumanAI
                         continue;
                 }
 
-                Vector3 leaderPos = sq.Leader.transform.position;
+                if (!TryGetAliveSquadLeaderPos(sq, out Vector3 leaderPos))
+                    continue;
                 Vector3 objPos = targetObj.GetTaskPosition();
                 float distToObj = Vector3.Distance(leaderPos, objPos);
 
@@ -1511,14 +1524,14 @@ namespace EasyRed2HumanAI
                         continue;
                     if (!IsSquadEligibleForCoordinatedCounterattack(other, now))
                         continue;
-                    if (other.Leader == null || !other.Leader.IsAlive || other.Leader.transform == null)
+                    if (!TryGetAliveSquadLeaderPos(other, out Vector3 otherPos))
                         continue;
 
-                    float otherDistToObj = Vector3.Distance(other.Leader.transform.position, objPos);
+                    float otherDistToObj = Vector3.Distance(otherPos, objPos);
                     if (otherDistToObj >= distToObj - 12.0f)
                     {
                         hasInbound = true;
-                        float gap = Vector3.Distance(leaderPos, other.Leader.transform.position);
+                        float gap = Vector3.Distance(leaderPos, otherPos);
                         if (gap < minReinforcementGap)
                         {
                             minReinforcementGap = gap;
@@ -1588,7 +1601,9 @@ namespace EasyRed2HumanAI
 
                         Vector3 approach = leaderPos - objPos;
                         approach.y = 0f;
-                        Vector3 awayDir = approach.sqrMagnitude > 4f ? approach.normalized : -sq.Leader.transform.forward;
+                        Vector3 awayDir = approach.sqrMagnitude > 4f
+                            ? approach.normalized
+                            : (AiCore.IsUnityAlive(sq.Leader) && AiCore.IsUnityAlive(sq.Leader.transform) ? -sq.Leader.transform.forward : Vector3.back);
                         float stageDist = Mathf.Clamp(distToObj, 76.0f, 102.0f);
                         Vector3 rawStage = objPos + awayDir * stageDist;
                         Vector3 stageSpot = AiCore.TrySnapWalkableGroundProbe(leaderPos, rawStage, 12.0f, 22.0f, 0.55f, 3.0f, hasWater, waterY, out Vector3 snapped)
@@ -1646,6 +1661,18 @@ namespace EasyRed2HumanAI
                         AiCore.LogDebug("CoordinatedCounterattack", $"{faction} squad '{sq.squadName}' launching synchronized counterattack on '{GetObjectiveDebugLabel(targetObj)}'.", 4.0f);
                 }
             }
+        }
+
+        private static bool TryGetAliveSquadLeaderPos(Squad sq, out Vector3 pos)
+        {
+            pos = Vector3.zero;
+            if (sq == null || sq.Pointer == IntPtr.Zero)
+                return false;
+            Soldier leader = sq.Leader;
+            if (!AiCore.IsUnityAlive(leader) || !leader.IsAlive || !AiCore.IsUnityAlive(leader.transform))
+                return false;
+            pos = leader.transform.position;
+            return true;
         }
 
         private static void RunMacroObjectiveDirector(BattlePhase phase)
@@ -1787,8 +1814,11 @@ namespace EasyRed2HumanAI
                     continue;
 
                 Squad sq = sqSnap.Ref;
-                Soldier leader = sqSnap.Leader;
-                if (sq == null || leader == null)
+                bool sqAlive = sq != null && sq.Pointer != IntPtr.Zero;
+                Soldier leader = sqAlive ? sq.Leader : null;
+                bool leaderAlive = AiCore.IsUnityAlive(leader) && leader.IsAlive;
+                bool leaderHasTr = leaderAlive && AiCore.IsUnityAlive(leader.transform);
+                if (!CommandAndHqPolicy.CanIncludeSquadInMacroDirector(sqAlive, leaderAlive, leaderHasTr))
                     continue;
 
                 allEnemyLeaderPositions.Add(new KeyValuePair<string, Vector3>(sqSnap.Faction, sqSnap.RefPos));
@@ -1995,6 +2025,8 @@ namespace EasyRed2HumanAI
                     for (int g = 0; g < targetGarrisonCount; g++)
                     {
                         MissionObjective heldObj = heldObjectives[g % heldObjectives.Count];
+                        if (heldObj == null || heldObj.missionTask == null || heldObj.missionTask.Pointer == IntPtr.Zero)
+                            continue;
                         IntPtr heldTaskPtr = heldObj.missionTask.Pointer;
                         int cutoffCountOnObj = 0;
                         for (int c = 0; c < _reusableCutoffGarrisonEntries.Count; c++)
@@ -2023,7 +2055,9 @@ namespace EasyRed2HumanAI
                                     continue;
                                 bool alrGar = (_garrisonAssignedObjectiveBySquad.TryGetValue(cand2.Pointer, out IntPtr curT2) && curT2 == heldTaskPtr) ||
                                               (cand2.currentTask != null && cand2.currentTask.Pointer == heldTaskPtr);
-                                float cdSq = (cand2.Leader.transform.position - objPos).sqrMagnitude;
+                                if (!TryGetAliveSquadLeaderPos(cand2, out Vector3 cand2Pos))
+                                    continue;
+                                float cdSq = (cand2Pos - objPos).sqrMagnitude;
                                 if (alrGar)
                                 {
                                     incumbentGarrisonSq = cand2;
@@ -2057,7 +2091,8 @@ namespace EasyRed2HumanAI
                                 continue;
                             }
 
-                            Vector3 candPos = cand.Leader.transform.position;
+                            if (!TryGetAliveSquadLeaderPos(cand, out Vector3 candPos))
+                                continue;
                             float dSq = (candPos - objPos).sqrMagnitude;
                             bool isPhysicallyAtHeld = dSq <= holdZoneDistSq || heldObj.IsInsideObjectiveArea(candPos, 1.25f);
 
@@ -2126,7 +2161,8 @@ namespace EasyRed2HumanAI
                                 if (assignedGarrisonSquads.Contains(cand.Pointer) || AiCore.HasAnyHumanPlayerInSquad(cand))
                                     continue;
 
-                                Vector3 candPos = cand.Leader.transform.position;
+                                if (!TryGetAliveSquadLeaderPos(cand, out Vector3 candPos))
+                                    continue;
                                 float dSq = (candPos - objPos).sqrMagnitude;
                                 bool isPhysicallyAtHeld = dSq <= holdZoneDistSq || heldObj.IsInsideObjectiveArea(candPos, 1.25f);
                                 bool isCloseToUnheld = cand.currentTask != null &&
@@ -2184,13 +2220,60 @@ namespace EasyRed2HumanAI
                         if (assignedGarrisonSquads.Contains(sq.Pointer))
                             continue;
 
+                        if (isDefenderFaction && !AiCore.HasAnyHumanPlayerInSquad(sq))
+                        {
+                            int aliveMembers = AiCore.TryGetSquadSnapshot(sq.Pointer, out AiCore.SquadSnapshot sqSnap)
+                                ? sqSnap.UnitCount
+                                : (sq.units != null ? sq.units.Count : 0);
+                            bool isAlreadyInsideUnheld = false;
+                            bool hasLeaderPos = false;
+                            Vector3 leaderPos = Vector3.zero;
+                            if (AiCore.IsUnityAlive(sq.Leader) && AiCore.IsUnityAlive(sq.Leader.transform))
+                            {
+                                hasLeaderPos = true;
+                                leaderPos = sq.Leader.transform.position;
+                                for (int uIdx = 0; uIdx < unheldObjectives.Count; uIdx++)
+                                {
+                                    MissionObjective uObj = unheldObjectives[uIdx];
+                                    if (!AiCore.IsUnityAlive(uObj) || ReferenceEquals(uObj.missionTask, null) || uObj.missionTask.Pointer == IntPtr.Zero)
+                                        continue;
+                                    float inRad = Mathf.Max(28.0f, uObj.objectiveRadius + 6.0f);
+                                    if ((leaderPos - uObj.GetTaskPosition()).sqrMagnitude <= inRad * inRad ||
+                                        uObj.IsInsideObjectiveArea(leaderPos, 1.05f))
+                                    {
+                                        isAlreadyInsideUnheld = true;
+                                        break;
+                                    }
+                                }
+                            }
+
+                            if (!CommandAndHqPolicy.ShouldDefenderSquadCommitToRetake(aliveMembers, isAlreadyInsideUnheld))
+                            {
+                                MissionObjective bestHeld = hasLeaderPos
+                                    ? PickBestDefenseObjectiveForSquad(leaderPos, faction, heldObjectives, eligibleSquads)
+                                    : (heldObjectives.Count > 0 ? heldObjectives[0] : null);
+                                if (AiCore.IsUnityAlive(bestHeld) && !ReferenceEquals(bestHeld.missionTask, null) && bestHeld.missionTask.Pointer != IntPtr.Zero)
+                                {
+                                    assignedGarrisonSquads.Add(sq.Pointer);
+                                    IntPtr bestHeldPtr = bestHeld.missionTask.Pointer;
+                                    _garrisonAssignedObjectiveBySquad[sq.Pointer] = bestHeldPtr;
+                                    if (!IsSquadProperlyHoldingGarrison(sq, bestHeld, bestHeldPtr))
+                                    {
+                                        AssignAiSquadMacroTask(sq, bestHeld, now, 45.0f, isGarrisonHold: true);
+                                    }
+                                    ConsumeInitialHqSpawnBriefingIfNoRadio(sq);
+                                    continue;
+                                }
+                            }
+                        }
+
                         _garrisonAssignedObjectiveBySquad.Remove(sq.Pointer);
 
                         // Only reassign if sq.currentTask is null or no longer in unheldObjectives (e.g., objective was just captured!)
                         bool onActiveUnheld = IsSquadTaskInObjectiveList(sq, unheldObjectives);
-                        if (!onActiveUnheld)
+                        if (!onActiveUnheld && TryGetAliveSquadLeaderPos(sq, out Vector3 atkLeaderPos))
                         {
-                            MissionObjective bestUnheld = PickBestAttackObjectiveForSquad(sq.Leader.transform.position, faction, unheldObjectives, eligibleSquads);
+                            MissionObjective bestUnheld = PickBestAttackObjectiveForSquad(atkLeaderPos, faction, unheldObjectives, eligibleSquads);
                             if (bestUnheld != null && bestUnheld.missionTask != null)
                             {
                                 AssignAiSquadMacroTask(sq, bestUnheld, now, 45.0f);
@@ -2257,9 +2340,9 @@ namespace EasyRed2HumanAI
                             }
                         }
 
-                        if (activeHeld == null)
+                        if (activeHeld == null && TryGetAliveSquadLeaderPos(sq, out Vector3 defLeaderPos))
                         {
-                            activeHeld = PickBestDefenseObjectiveForSquad(sq.Leader.transform.position, faction, heldObjectives, eligibleSquads);
+                            activeHeld = PickBestDefenseObjectiveForSquad(defLeaderPos, faction, heldObjectives, eligibleSquads);
                             if (activeHeld != null && activeHeld.missionTask != null)
                             {
                                 AssignAiSquadMacroTask(sq, activeHeld, now, 45.0f, isGarrisonHold: true);
@@ -2287,6 +2370,8 @@ namespace EasyRed2HumanAI
                     for (int h = 0; h < heldObjectives.Count; h++)
                     {
                         MissionObjective heldObj = heldObjectives[h];
+                        if (heldObj == null || heldObj.missionTask == null || heldObj.missionTask.Pointer == IntPtr.Zero)
+                            continue;
                         IntPtr heldTaskPtr = heldObj.missionTask.Pointer;
                         Vector3 objPos = heldObj.GetTaskPosition();
                         float exposureScore = GetObjectiveThreatPriorityScore(heldObj, faction, allEnemyLeaderPositions);
@@ -2323,74 +2408,81 @@ namespace EasyRed2HumanAI
                     // 2) If a frontline objective (index 0) is under attack or closer to enemy front while a safe rear secondary
                     //    objective (closestEnemySq > 175m) has 2+ squads sitting idle (or 1+ while total < heldCount), shift excess forward.
                     MissionObjective primaryThreatObj = heldObjectives[0];
-                    float primaryThreatSq = GetObjectiveThreatPriorityScore(primaryThreatObj, faction, allEnemyLeaderPositions);
-                    if (primaryThreatSq <= 240f * 240f)
+                    if (primaryThreatObj != null && primaryThreatObj.missionTask != null && primaryThreatObj.missionTask.Pointer != IntPtr.Zero)
                     {
-                        bool primaryUrgentContest = primaryThreatSq <= 55f * 55f ||
-                            (AiCore.ClassifyMissionObjectiveForFaction(primaryThreatObj, faction, bd, out bool pHeld, out _, out float pUrg) &&
-                             pHeld && pUrg >= 0.15f);
-                        float quietEnemyThresholdSq = primaryUrgentContest ? (95f * 95f) : (175f * 175f);
-                        IntPtr primaryTaskPtr = primaryThreatObj.missionTask.Pointer;
-                        Vector3 primaryPos = primaryThreatObj.GetTaskPosition();
-
-                        for (int h = heldObjectives.Count - 1; h >= 1; h--)
+                        float primaryThreatSq = GetObjectiveThreatPriorityScore(primaryThreatObj, faction, allEnemyLeaderPositions);
+                        if (primaryThreatSq <= 240f * 240f)
                         {
-                            MissionObjective quietObj = heldObjectives[h];
-                            float quietEnemySq = GetObjectiveThreatPriorityScore(quietObj, faction, allEnemyLeaderPositions);
-                            if (quietEnemySq <= quietEnemyThresholdSq)
-                                continue;
-                            if (primaryUrgentContest &&
-                                AiCore.ClassifyMissionObjectiveForFaction(quietObj, faction, bd, out bool qHeld, out _, out float qUrg) &&
-                                qHeld && qUrg >= 0.10f)
-                            {
-                                continue;
-                            }
+                            bool primaryUrgentContest = primaryThreatSq <= 55f * 55f ||
+                                (AiCore.ClassifyMissionObjectiveForFaction(primaryThreatObj, faction, bd, out bool pHeld, out _, out float pUrg) &&
+                                 pHeld && pUrg >= 0.15f);
+                            float quietEnemyThresholdSq = primaryUrgentContest ? (95f * 95f) : (175f * 175f);
+                            IntPtr primaryTaskPtr = primaryThreatObj.missionTask.Pointer;
+                            Vector3 primaryPos = primaryThreatObj.GetTaskPosition();
 
-                            IntPtr quietTaskPtr = quietObj.missionTask.Pointer;
-                            int quietSquadCount = 0;
-                            Squad closestExcessSquad = null;
-                            float closestExcessDistSq = float.MaxValue;
-
-                            for (int sIdx = 0; sIdx < eligibleSquads.Count; sIdx++)
+                            for (int h = heldObjectives.Count - 1; h >= 1; h--)
                             {
-                                Squad sq = eligibleSquads[sIdx];
-                                if (sq.currentTask != null && sq.currentTask.Pointer == quietTaskPtr)
+                                MissionObjective quietObj = heldObjectives[h];
+                                if (quietObj == null || quietObj.missionTask == null || quietObj.missionTask.Pointer == IntPtr.Zero)
+                                    continue;
+                                float quietEnemySq = GetObjectiveThreatPriorityScore(quietObj, faction, allEnemyLeaderPositions);
+                                if (quietEnemySq <= quietEnemyThresholdSq)
+                                    continue;
+                                if (primaryUrgentContest &&
+                                    AiCore.ClassifyMissionObjectiveForFaction(quietObj, faction, bd, out bool qHeld, out _, out float qUrg) &&
+                                    qHeld && qUrg >= 0.10f)
                                 {
-                                    quietSquadCount++;
-                                    // Never strip player squads, recently reassigned squads, or squads in active local firefights
-                                    if (AiCore.HasAnyHumanPlayerInSquad(sq) ||
-                                        (_squadTaskCommittedUntil.TryGetValue(sq.Pointer, out float qCommit) && now < qCommit && primaryThreatSq > 55f * 55f) ||
-                                        (_squadBlackboards.TryGetValue(sq.Pointer, out SquadBlackboard qBoard) && qBoard.HasActiveThreat))
-                                    {
-                                        continue;
-                                    }
+                                    continue;
+                                }
 
-                                    float dSq = (sq.Leader.transform.position - primaryPos).sqrMagnitude;
-                                    if (dSq > 65f * 65f && !IsSquadConnectedToRadioNet(sq))
-                                        continue;
+                                IntPtr quietTaskPtr = quietObj.missionTask.Pointer;
+                                int quietSquadCount = 0;
+                                Squad closestExcessSquad = null;
+                                float closestExcessDistSq = float.MaxValue;
 
-                                    if (dSq < closestExcessDistSq)
+                                for (int sIdx = 0; sIdx < eligibleSquads.Count; sIdx++)
+                                {
+                                    Squad sq = eligibleSquads[sIdx];
+                                    if (sq.currentTask != null && sq.currentTask.Pointer == quietTaskPtr)
                                     {
-                                        closestExcessDistSq = dSq;
-                                        closestExcessSquad = sq;
+                                        quietSquadCount++;
+                                        // Never strip player squads, recently reassigned squads, or squads in active local firefights
+                                        if (AiCore.HasAnyHumanPlayerInSquad(sq) ||
+                                            (_squadTaskCommittedUntil.TryGetValue(sq.Pointer, out float qCommit) && now < qCommit && primaryThreatSq > 55f * 55f) ||
+                                            (_squadBlackboards.TryGetValue(sq.Pointer, out SquadBlackboard qBoard) && qBoard.HasActiveThreat))
+                                        {
+                                            continue;
+                                        }
+
+                                        if (!TryGetAliveSquadLeaderPos(sq, out Vector3 sqPos))
+                                            continue;
+                                        float dSq = (sqPos - primaryPos).sqrMagnitude;
+                                        if (dSq > 65f * 65f && !IsSquadConnectedToRadioNet(sq))
+                                            continue;
+
+                                        if (dSq < closestExcessDistSq)
+                                        {
+                                            closestExcessDistSq = dSq;
+                                            closestExcessSquad = sq;
+                                        }
                                     }
                                 }
-                            }
 
-                            int totalQuietDefenders = Mathf.Max(
-                                quietSquadCount,
-                                CountAlliedGroundSquadsOnObjective(faction, quietTaskPtr, quietObj.GetTaskPosition(), false));
-                            if (totalQuietDefenders >= 2 && closestExcessSquad != null)
-                            {
-                                if (!primaryThreatObj.CanAttractFaction(faction))
-                                    _garrisonAssignedObjectiveBySquad[closestExcessSquad.Pointer] = primaryTaskPtr;
-                                AssignAiSquadMacroTask(closestExcessSquad, primaryThreatObj, now, 50.0f, releaseStaleCovers: true, isGarrisonHold: true);
-                                MacroGarrisonsAssignedCount++;
-                                if (VisionConfig.DebugLogging.Value)
+                                int totalQuietDefenders = Mathf.Max(
+                                    quietSquadCount,
+                                    CountAlliedGroundSquadsOnObjective(faction, quietTaskPtr, quietObj.GetTaskPosition(), false));
+                                if (totalQuietDefenders >= 2 && closestExcessSquad != null)
                                 {
-                                    AiCore.LogDebug("MacroDirector", $"{faction} excess defender squad '{closestExcessSquad.squadName}' shifted from rear '{GetObjectiveDebugLabel(quietObj)}' to reinforce '{GetObjectiveDebugLabel(primaryThreatObj)}'.");
+                                    if (!primaryThreatObj.CanAttractFaction(faction))
+                                        _garrisonAssignedObjectiveBySquad[closestExcessSquad.Pointer] = primaryTaskPtr;
+                                    AssignAiSquadMacroTask(closestExcessSquad, primaryThreatObj, now, 50.0f, releaseStaleCovers: true, isGarrisonHold: true);
+                                    MacroGarrisonsAssignedCount++;
+                                    if (VisionConfig.DebugLogging.Value)
+                                    {
+                                        AiCore.LogDebug("MacroDirector", $"{faction} excess defender squad '{closestExcessSquad.squadName}' shifted from rear '{GetObjectiveDebugLabel(quietObj)}' to reinforce '{GetObjectiveDebugLabel(primaryThreatObj)}'.");
+                                    }
+                                    break;
                                 }
-                                break;
                             }
                         }
                     }
@@ -2462,9 +2554,11 @@ namespace EasyRed2HumanAI
                                 AssignAiSquadMacroTask(sq, rallyObj, now, 45.0f);
                             }
                         }
-                        else if (unheldObjectives.Count > 0 && !IsSquadTaskInObjectiveList(sq, unheldObjectives))
+                        else if (unheldObjectives.Count > 0 &&
+                                 !IsSquadTaskInObjectiveList(sq, unheldObjectives) &&
+                                 TryGetAliveSquadLeaderPos(sq, out Vector3 nextAtkPos))
                         {
-                            MissionObjective nextAttack = PickBestAttackObjectiveForSquad(sq.Leader.transform.position, faction, unheldObjectives, eligibleSquads);
+                            MissionObjective nextAttack = PickBestAttackObjectiveForSquad(nextAtkPos, faction, unheldObjectives, eligibleSquads);
                             if (nextAttack != null && nextAttack.missionTask != null)
                             {
                                 AssignAiSquadMacroTask(sq, nextAttack, now, 45.0f);
@@ -4560,15 +4654,20 @@ namespace EasyRed2HumanAI
                     }
                 }
 
+                if (!TryGetAliveSquadLeaderPos(cand, out Vector3 candPos))
+                    continue;
+
                 int sameTaskCount = 0;
                 if (cand.currentTask != null)
                 {
                     IntPtr curPtr = cand.currentTask.Pointer;
-                    string countFac = !string.IsNullOrEmpty(faction) ? faction : cand.Leader.faction;
-                    sameTaskCount = CountAlliedGroundSquadsOnObjective(countFac, curPtr, cand.currentTask.GetTaskDestination(), false);
+                    Soldier cLdr = cand.Leader;
+                    string countFac = !string.IsNullOrEmpty(faction) ? faction : (cLdr != null ? cLdr.faction : null);
+                    if (!string.IsNullOrEmpty(countFac))
+                        sameTaskCount = CountAlliedGroundSquadsOnObjective(countFac, curPtr, cand.currentTask.GetTaskDestination(), false);
                 }
 
-                float dSq = (cand.Leader.transform.position - targetPos).sqrMagnitude;
+                float dSq = (candPos - targetPos).sqrMagnitude;
                 // Distant (> 65m) reserve squads can only be re-tasked across the map if connected to the Radio Net
                 if (dSq > 65f * 65f && !IsSquadConnectedToRadioNet(cand))
                     continue;

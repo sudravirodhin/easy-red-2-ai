@@ -955,7 +955,18 @@ namespace EasyRed2HumanAI
             {
                 if (string.IsNullOrEmpty(FirstCaughtPatchExceptionSite))
                     FirstCaughtPatchExceptionSite = site;
-                EnqueueAsyncLog(true, $"[PatchErr:{site}] {ex.GetType().Name}: {ex.Message}");
+                string topFrame = "";
+                string st = ex.StackTrace;
+                if (!string.IsNullOrEmpty(st))
+                {
+                    int nl = st.IndexOf('\n');
+                    string firstLine = (nl >= 0 ? st.Substring(0, nl) : st).Trim();
+                    if (firstLine.Length > 120)
+                        firstLine = firstLine.Substring(0, 120);
+                    if (!string.IsNullOrEmpty(firstLine))
+                        topFrame = $" @ {firstLine}";
+                }
+                EnqueueAsyncLog(true, $"[PatchErr:{site}] {ex.GetType().Name}: {ex.Message}{topFrame}");
             }
             else if (count == 10 || count == 100 || count == 1000)
             {

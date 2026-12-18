@@ -1500,6 +1500,76 @@ internal static class VerifyLogicCoreProgram
                 cautAttk < 28.0f && Math.Abs(balAttk - 25.0f) < 0.01f && cautDef > 40.0f);
         }
 
+        Assert("176. CommandAndHqPolicy ShouldAllowDefenderRetakeOnSecuredConquerArea blocks Kuribayashi and beachhead staging/killzone retakes while preserving inland counterattacks",
+            !CommandAndHqPolicy.ShouldAllowDefenderRetakeOnSecuredConquerArea(true, true, true, CommandAndHqPolicy.IsLateWarPacificAttritionBattle("iwo jima blackest sands", 1945, false, "Japan_axis"), BattleAtmosphereArchetype.AmphibiousBeachhead, true, "p2_obj1", "Suribachi Trenchline") &&
+            !CommandAndHqPolicy.ShouldAllowDefenderRetakeOnSecuredConquerArea(true, true, true, CommandAndHqPolicy.IsLateWarPacificAttritionBattle("motoyama killing grounds", 1945, false, "Japan_axis"), BattleAtmosphereArchetype.PacificBunkerAndNightGyokusai, false, "p2_obj2", "") &&
+            !CommandAndHqPolicy.ShouldAllowDefenderRetakeOnSecuredConquerArea(true, true, true, CommandAndHqPolicy.IsLateWarPacificAttritionBattle("peleliu ridge", 1944, true, "Japan_axis"), BattleAtmosphereArchetype.PacificBunkerAndNightGyokusai, false, "p1_obj1", "Bunker") &&
+            !CommandAndHqPolicy.ShouldAllowDefenderRetakeOnSecuredConquerArea(true, true, true, CommandAndHqPolicy.IsLateWarPacificAttritionBattle("okinawa shuri", 1945, true, "Japan_axis"), BattleAtmosphereArchetype.PacificBunkerAndNightGyokusai, false, "p1_obj1", "Shuri Castle") &&
+            !CommandAndHqPolicy.ShouldAllowDefenderRetakeOnSecuredConquerArea(true, true, true, CommandAndHqPolicy.IsLateWarPacificAttritionBattle("unknown pacific island", 1945, false, "Japan_axis"), BattleAtmosphereArchetype.None, false, "p1_obj1", "Unknown Localized Name") &&
+            CommandAndHqPolicy.ShouldAllowDefenderRetakeOnSecuredConquerArea(true, true, false, CommandAndHqPolicy.IsLateWarPacificAttritionBattle("desperate hook to suribachi", 1945, false, "UnitedStates_allies"), BattleAtmosphereArchetype.MountainRidgeGrind, false, "p2_obj1", "Motoyama Outskirt Trench") &&
+            !CommandAndHqPolicy.ShouldAllowDefenderRetakeOnSecuredConquerArea(false, true, false, false, BattleAtmosphereArchetype.UrbanFortress, false, "p1_obj1", "Church Square") &&
+            !CommandAndHqPolicy.ShouldAllowDefenderRetakeOnSecuredConquerArea(true, true, false, false, BattleAtmosphereArchetype.AmphibiousBeachhead, true, "p2_obj4", "Killzone") &&
+            !CommandAndHqPolicy.ShouldAllowDefenderRetakeOnSecuredConquerArea(true, true, false, false, BattleAtmosphereArchetype.AmphibiousBeachhead, true, "p1_obj1", "Staging Area") &&
+            !CommandAndHqPolicy.ShouldAllowDefenderRetakeOnSecuredConquerArea(true, true, false, false, BattleAtmosphereArchetype.AmphibiousBeachhead, true, "beach_sector", "") &&
+            !CommandAndHqPolicy.ShouldAllowDefenderRetakeOnSecuredConquerArea(true, true, false, false, BattleAtmosphereArchetype.AmphibiousBeachhead, true, "p1_obj1", "Landing Zone") &&
+            !CommandAndHqPolicy.ShouldAllowDefenderRetakeOnSecuredConquerArea(true, true, false, false, BattleAtmosphereArchetype.AmphibiousBeachhead, true, "p1_obj1", "Shoreline") &&
+            !CommandAndHqPolicy.ShouldAllowDefenderRetakeOnSecuredConquerArea(true, true, false, false, BattleAtmosphereArchetype.AmphibiousBeachhead, true, "p1_obj1", "West Buffer") &&
+            !CommandAndHqPolicy.ShouldAllowDefenderRetakeOnSecuredConquerArea(true, true, false, false, BattleAtmosphereArchetype.AmphibiousBeachhead, true, "p1_obj1", "Seawall") &&
+            CommandAndHqPolicy.ShouldAllowDefenderRetakeOnSecuredConquerArea(true, true, false, false, BattleAtmosphereArchetype.AmphibiousBeachhead, true, "p3_obj1", "Village") &&
+            CommandAndHqPolicy.ShouldAllowDefenderRetakeOnSecuredConquerArea(true, true, false, false, BattleAtmosphereArchetype.AmphibiousBeachhead, true, "p4_obj2", "Suribachi Road") &&
+            CommandAndHqPolicy.ShouldAllowDefenderRetakeOnSecuredConquerArea(true, true, false, false, BattleAtmosphereArchetype.UrbanFortress, false, "p2_obj1", "Church Square"));
+
+        Assert("177. CommandAndHqPolicy ComputeTargetGarrisonCount enforces multi-flag defender hold floor so intact held flags stay manned",
+            CommandAndHqPolicy.ComputeTargetGarrisonCount(true, 6, 3, 0, 1, true, 0.22f, -1f, -1) == 3 &&
+            CommandAndHqPolicy.ComputeTargetGarrisonCount(true, 4, 3, 0, 1, true, 0.22f, -1f, -1) == 3 &&
+            CommandAndHqPolicy.ComputeTargetGarrisonCount(true, 3, 3, 0, 1, true, 0.22f, -1f, -1) == 2 &&
+            CommandAndHqPolicy.ComputeTargetGarrisonCount(true, 8, 2, 0, 1, true, 0.22f, -1f, -1) == 2 &&
+            CommandAndHqPolicy.ComputeTargetGarrisonCount(true, 8, 2, 1, 1, true, 0.22f, -1f, -1) == 3);
+
+        Assert("178. CommandAndHqPolicy ShouldDefenderSquadCommitToRetake redirects 1-2 man stragglers back to held flags unless already inside unheld flag",
+            !CommandAndHqPolicy.ShouldDefenderSquadCommitToRetake(0, false) &&
+            !CommandAndHqPolicy.ShouldDefenderSquadCommitToRetake(1, false) &&
+            !CommandAndHqPolicy.ShouldDefenderSquadCommitToRetake(2, false) &&
+            CommandAndHqPolicy.ShouldDefenderSquadCommitToRetake(3, false) &&
+            CommandAndHqPolicy.ShouldDefenderSquadCommitToRetake(6, false) &&
+            CommandAndHqPolicy.ShouldDefenderSquadCommitToRetake(1, true) &&
+            CommandAndHqPolicy.ShouldDefenderSquadCommitToRetake(2, true));
+
+        Assert("179. CombatAndSupportPolicy IsSoldierDefendingPositionForSmoke never misclassifies attacking HoldArea Order.defend squads as defenders while guarding held-flag garrisons",
+            !CombatAndSupportPolicy.IsSoldierDefendingPositionForSmoke(false, true, false, false, true, true, false, 100f) &&
+            !CombatAndSupportPolicy.IsSoldierDefendingPositionForSmoke(false, true, false, false, false, false, false, 0f) &&
+            CombatAndSupportPolicy.IsSoldierDefendingPositionForSmoke(false, true, true, false, false, false, false, 0f) &&
+            CombatAndSupportPolicy.IsSoldierDefendingPositionForSmoke(false, true, false, true, true, true, true, 400f) &&
+            !CombatAndSupportPolicy.IsSoldierDefendingPositionForSmoke(false, true, false, true, true, true, true, 4000f) &&
+            CombatAndSupportPolicy.IsSoldierDefendingPositionForSmoke(true, true, false, false, true, true, true, 400f) &&
+            !CombatAndSupportPolicy.IsSoldierDefendingPositionForSmoke(true, true, false, false, true, true, true, 4000f) &&
+            !CombatAndSupportPolicy.IsSoldierDefendingPositionForSmoke(true, true, false, false, true, true, false, 100f));
+
+        Assert("180. CombatAndSupportPolicy GetMaxTacticalSmokeThreatDist extends open-ground attacker screening to 220m while keeping defenders and covered bots at 95m",
+            CombatAndSupportPolicy.GetMaxTacticalSmokeThreatDist(false, false) == 220.0f &&
+            CombatAndSupportPolicy.GetMaxTacticalSmokeThreatDist(false, true) == 95.0f &&
+            CombatAndSupportPolicy.GetMaxTacticalSmokeThreatDist(true, false) == 95.0f &&
+            CombatAndSupportPolicy.GetMaxTacticalSmokeThreatDist(true, true) == 95.0f);
+
+        Assert("181. VehicleAndTurretPolicy IsTrueIndirectFireWeapon separates mortars, SPAs, and radio barrages from direct-fire tanks and field guns",
+            !VehicleAndTurretPolicy.IsTrueIndirectFireWeapon(false, false, false) &&
+            VehicleAndTurretPolicy.IsTrueIndirectFireWeapon(true, false, false) &&
+            VehicleAndTurretPolicy.IsTrueIndirectFireWeapon(false, true, false) &&
+            VehicleAndTurretPolicy.IsTrueIndirectFireWeapon(false, false, true));
+
+        Assert("182. VehicleAndTurretPolicy IsTurretGunOutOfAmmoForResupply respects MG/light belts in loaded, stored, and vehicle inventory ammo",
+            !VehicleAndTurretPolicy.IsTurretGunOutOfAmmoForResupply(true, true, true, false) &&
+            !VehicleAndTurretPolicy.IsTurretGunOutOfAmmoForResupply(true, true, false, true) &&
+            !VehicleAndTurretPolicy.IsTurretGunOutOfAmmoForResupply(false, true, false, false) &&
+            !VehicleAndTurretPolicy.IsTurretGunOutOfAmmoForResupply(true, false, false, false) &&
+            VehicleAndTurretPolicy.IsTurretGunOutOfAmmoForResupply(true, true, false, false));
+
+        Assert("183. CommandAndHqPolicy CanIncludeSquadInMacroDirector rejects stale WorldSnapshot entries whose live squad or leader died",
+            CommandAndHqPolicy.CanIncludeSquadInMacroDirector(true, true, true) &&
+            !CommandAndHqPolicy.CanIncludeSquadInMacroDirector(false, true, true) &&
+            !CommandAndHqPolicy.CanIncludeSquadInMacroDirector(true, false, true) &&
+            !CommandAndHqPolicy.CanIncludeSquadInMacroDirector(true, true, false));
+
         Console.WriteLine($"VerifyLogicCore: {_passed} passed, {_failed} failed");
         return _failed == 0 ? 0 : 1;
     }

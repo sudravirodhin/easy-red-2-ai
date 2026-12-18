@@ -2131,7 +2131,7 @@ namespace EasyRed2HumanAI.Logic
 
             if (isDefenderFaction)
             {
-                int baseHold = LogicMath.MaxInt(1, LogicMath.RoundToInt(eligibleSquadCount * 0.35f));
+                int baseHold = LogicMath.MaxInt(heldObjectivesCount, LogicMath.RoundToInt(eligibleSquadCount * 0.35f));
                 if (contestedHeldCount > 0 && eligibleSquadCount >= 4)
                     baseHold = LogicMath.MaxInt(baseHold, LogicMath.MinInt(eligibleSquadCount - 1, contestedHeldCount + 1));
                 int maxDefenderHold = LogicMath.MinInt(eligibleSquadCount - 1, LogicMath.MaxInt(heldObjectivesCount, contestedHeldCount + heldObjectivesCount));
@@ -2224,6 +2224,103 @@ namespace EasyRed2HumanAI.Logic
         }
 
         /// <summary>
+        /// Identifies late-war Pacific defense-in-depth theaters (Iwo Jima, Peleliu, Okinawa, 1945+ Japan Defense)
+        /// where Kuribayashi doctrine forbids wasteful banzai charges and counter-assaults onto lost ground.
+        /// </summary>
+        public static bool IsLateWarPacificAttritionBattle(
+            string locationLower,
+            int year,
+            bool isJungleOrAtollMap,
+            string defendersFactionId)
+        {
+            if (!string.IsNullOrEmpty(locationLower) &&
+                (locationLower.IndexOf("iwo", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 locationLower.IndexOf("suribachi", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 locationLower.IndexOf("motoyama", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 locationLower.IndexOf("blackest sands", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 locationLower.IndexOf("hill 362", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 locationLower.IndexOf("peleliu", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 locationLower.IndexOf("okinawa", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 locationLower.IndexOf("shuri", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 locationLower.IndexOf("hacksaw", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 locationLower.IndexOf("maeda", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 locationLower.IndexOf("angaur", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 locationLower.IndexOf("corregidor", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 locationLower.IndexOf("manila", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 locationLower.IndexOf("kuribayashi", StringComparison.OrdinalIgnoreCase) >= 0))
+            {
+                return true;
+            }
+
+            return year >= 1945 &&
+                   (isJungleOrAtollMap ||
+                    (!string.IsNullOrEmpty(defendersFactionId) &&
+                     defendersFactionId.StartsWith("Japan", StringComparison.OrdinalIgnoreCase)));
+        }
+
+        /// <summary>
+        /// Returns true if an objective's localization key or display label identifies an exposed
+        /// amphibious landing/staging/killzone sector where defenders should not counterattack once lost.
+        /// </summary>
+        public static bool IsBeachheadStagingObjectiveName(string rawNameOrKey)
+        {
+            if (string.IsNullOrEmpty(rawNameOrKey))
+                return false;
+
+            return rawNameOrKey.IndexOf("killzone", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   rawNameOrKey.IndexOf("staging", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   rawNameOrKey.IndexOf("beach", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   rawNameOrKey.IndexOf("landing", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   rawNameOrKey.IndexOf("shore", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   rawNameOrKey.IndexOf("seawall", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   rawNameOrKey.IndexOf("buffer", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   rawNameOrKey.IndexOf("sand", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        /// <summary>
+        /// Determines whether defenders may counterattack an already-secured Classic Operation
+        /// (<c>MissionTaskConquerArea</c>) flag while other phase objectives remain open.
+        /// Blocks retakes under General Kuribayashi's late-war Pacific defense-in-depth and excludes
+        /// exposed shoreline staging/killzone objectives on amphibious beachheads.
+        /// </summary>
+        public static bool ShouldAllowDefenderRetakeOnSecuredConquerArea(
+            bool defenderCounterPushOverride,
+            bool enableFactionDoctrines,
+            bool isJapanDefender,
+            bool isLateWarPacificAttrition,
+            BattleAtmosphereArchetype atmosphere,
+            bool isAmphibiousBeachMap,
+            string objectiveKeyName,
+            string objectiveDisplayName)
+        {
+            if (!defenderCounterPushOverride)
+                return false;
+
+            if (enableFactionDoctrines && isJapanDefender && isLateWarPacificAttrition)
+                return false;
+
+            if ((atmosphere == BattleAtmosphereArchetype.AmphibiousBeachhead || isAmphibiousBeachMap) &&
+                (IsBeachheadStagingObjectiveName(objectiveKeyName) || IsBeachheadStagingObjectiveName(objectiveDisplayName)))
+            {
+                return false;
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// Requires a defending squad to retain at least 3 living soldiers before launching or sustaining
+        /// a counterattack onto a lost objective while friendly held objectives remain, unless the
+        /// remnant is already physically inside the contested objective.
+        /// </summary>
+        public static bool ShouldDefenderSquadCommitToRetake(
+            int aliveMembers,
+            bool isAlreadyInsideUnheldObjective)
+        {
+            return isAlreadyInsideUnheldObjective || aliveMembers >= 3;
+        }
+
+        /// <summary>
         /// Keeps Classic Operation <c>MissionTaskConquerArea</c> tasks alive inside
         /// <c>Squad.SquadLeaderRoutine</c> even when completion percentage reads <c>1.0f</c>
         /// (freshly captured or defender counterattack target), provided <c>TaskCanStillAttract</c>
@@ -2243,6 +2340,18 @@ namespace EasyRed2HumanAI.Logic
                    completionPct >= 0.9999f &&
                    taskCanStillAttract &&
                    !leaderIsHumanPlayer;
+        }
+
+        /// <summary>
+        /// Guards MacroObjectiveDirector against stale WorldSnapshot squad entries whose live squad
+        /// or leader died/despawned within the 0.35-0.90s snapshot reuse window.
+        /// </summary>
+        public static bool CanIncludeSquadInMacroDirector(
+            bool squadAlive,
+            bool liveLeaderAlive,
+            bool liveLeaderHasTransform)
+        {
+            return squadAlive && liveLeaderAlive && liveLeaderHasTransform;
         }
     }
 }

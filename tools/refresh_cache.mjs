@@ -134,7 +134,7 @@ const CANONICAL_AICORE = new Set([
   'IsLocalPlayerFast', 'IsSoldierInVehicleOrTransition', 'IsSoldierNonCombatantOrSurrendered',
   'AreSameSideFactions', 'AreEnemyFactions', 'IsNeutralFaction', 'TryConsumeBotRpcBudget',
   'SetBotMoveOverride', 'MoveBotTowardPosition', 'GetCachedFaction', 'GetDeterministicHash',
-  'GetBattleTheaterSnapshot', 'EnsureWorldSnapshot', 'RaycastEnvironment',
+  'GetBattleTheaterSnapshot', 'EnsureWorldSnapshot', 'RaycastEnvironment', 'ShouldAllowDefenderRetakeOnSecuredConquerArea',
   'GetColliderEnvMetaFromHit', 'IsPointInsideSmoke', 'ReserveCoverNode', 'LogDebug',
   'ReportPatchException', 'TryResolveSpottableByPtr', 'GetRawVisibleTargetPtr',
 ]);
@@ -201,7 +201,7 @@ function buildSharedHelpersMd() {
   for (const f of logicFiles) {
     const rel = path.relative(repoRoot, f).replace(/\\/g, '/');
     const hits = extractCSharpStaticMethods(f).filter((h) => !LOGIC_MATH_FORWARDERS.has(h.name));
-    const line = formatCompactLine(rel, hits, 7);
+    const line = formatCompactLine(rel, hits, 5);
     if (line) out.push(line);
   }
 
@@ -216,7 +216,7 @@ function buildSharedHelpersMd() {
     }
   }
 
-  const MAX_BYTES = 7600;
+  const MAX_BYTES = 8000;
   let text = out.join('\n') + '\n';
   if (Buffer.byteLength(text, 'utf8') > MAX_BYTES) {
     const trimmed = [];

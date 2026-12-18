@@ -242,6 +242,45 @@ namespace EasyRed2HumanAI
             }
         }
 
+        internal static bool ShouldAllowDefenderRetakeOnSecuredConquerArea(
+            MissionObjective obj,
+            string defenderFaction,
+            BattleData bd)
+        {
+            BattleTheaterSnapshot theater = GetBattleTheaterSnapshot();
+            string defFac = !string.IsNullOrEmpty(theater.DefendersFactionId)
+                ? theater.DefendersFactionId
+                : (bd != null ? bd.defendersFaction_id : string.Empty);
+            bool isJapanDef = !string.IsNullOrEmpty(defenderFaction) &&
+                              defenderFaction.StartsWith("Japan", StringComparison.OrdinalIgnoreCase) &&
+                              !string.IsNullOrEmpty(defFac) &&
+                              AreSameSideFactions(defenderFaction, defFac);
+            bool isLateWarPacific = Logic.CommandAndHqPolicy.IsLateWarPacificAttritionBattle(
+                theater.LocationLower,
+                theater.Year,
+                theater.IsJungleOrAtollMap,
+                defFac);
+
+            string objKey = string.Empty;
+            string objDisp = string.Empty;
+            if (obj != null && obj.Pointer != IntPtr.Zero &&
+                (theater.Atmosphere == Logic.BattleAtmosphereArchetype.AmphibiousBeachhead || theater.IsAmphibiousBeachMap))
+            {
+                try { objKey = obj.objectiveName ?? string.Empty; } catch { }
+                try { objDisp = obj.GetDisplayName() ?? string.Empty; } catch { }
+            }
+
+            return Logic.CommandAndHqPolicy.ShouldAllowDefenderRetakeOnSecuredConquerArea(
+                ActiveMissionOverrides.DefenderCounterPush,
+                VisionConfig.EnableFactionNetDoctrines == null || VisionConfig.EnableFactionNetDoctrines.Value,
+                isJapanDef,
+                isLateWarPacific,
+                theater.Atmosphere,
+                theater.IsAmphibiousBeachMap,
+                objKey,
+                objDisp);
+        }
+
         /// <summary>
         /// Universal game-mode objective classifier supporting Classic Invasion (<c>MissionTaskConquerArea</c>,
         /// <c>MissionTaskDestroyVehicles</c>, <c>MissionTaskClearArea</c>), <c>MissionTaskRetreat</c>,
@@ -354,13 +393,18 @@ namespace EasyRed2HumanAI
                 if (string.IsNullOrEmpty(invFac) && bd != null)
                     invFac = bd.GetInvadersFaction();
                 bool isInvader = !string.IsNullOrEmpty(invFac) && AreSameSideFactions(faction, invFac);
+                bool objSecured = obj.IsSecured();
+                bool allowDefRetake = (!isInvader && objSecured)
+                    ? ShouldAllowDefenderRetakeOnSecuredConquerArea(obj, faction, bd)
+                    : true;
                 return CommandAndHqPolicy.ClassifyConquerAreaObjective(
-                    obj.IsSecured(),
+                    objSecured,
                     isInvader,
                     capPct,
                     out isHeldByFaction,
                     out canAttractFaction,
-                    out contestOrProgress01);
+                    out contestOrProgress01,
+                    allowDefenderRetakeWhenSecured: allowDefRetake);
             }
 
             if (obj.IsSecured())

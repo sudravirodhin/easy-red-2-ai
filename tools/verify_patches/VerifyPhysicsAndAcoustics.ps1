@@ -4373,7 +4373,6 @@ $mcRulesPart
                         CompatYieldFlags.SmartTankCrewRepair |
                         CompatYieldFlags.CombinedArmsPrioritySupport;
                     CompatYieldFlags vehRealExpected =
-                        CompatYieldFlags.NativeDetours |
                         CompatYieldFlags.RealisticVehicleArmor |
                         CompatYieldFlags.SmartTankCrewRepair |
                         CompatYieldFlags.PlaneAudioSmoothing;
@@ -4383,8 +4382,9 @@ $mcRulesPart
                            ModCompatHarness.GetRuleYieldFlags(enhAiGuidIdx) == enhAiExpected &&
                            vehRealGuidIdx >= 0 && vehRealGuidIdx == vehRealNameIdx &&
                            ModCompatHarness.GetRuleShortName(vehRealGuidIdx) == "ER2 Vehicle Realism" &&
-                           ModCompatHarness.GetRuleTier(vehRealGuidIdx) == CompatModTier.HeavyOverhaul &&
+                           ModCompatHarness.GetRuleTier(vehRealGuidIdx) == CompatModTier.GameplayCompanion &&
                            ModCompatHarness.GetRuleYieldFlags(vehRealGuidIdx) == vehRealExpected &&
+                           (ModCompatHarness.GetRuleYieldFlags(vehRealGuidIdx) & CompatYieldFlags.NativeDetours) == 0 &&
                            hvtGuidIdx >= 0 && hvtGuidIdx == hvtNameIdx &&
                            ModCompatHarness.GetRuleShortName(hvtGuidIdx) == "ER2 Veteran HVT" &&
                            ModCompatHarness.GetRuleTier(hvtGuidIdx) == CompatModTier.CleanCompanion &&

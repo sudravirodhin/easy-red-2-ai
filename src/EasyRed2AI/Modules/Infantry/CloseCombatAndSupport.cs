@@ -2839,7 +2839,7 @@ namespace EasyRed2HumanAI
                         isBleedingExposedNoCover: isBleedingExposed,
                         isScreeningCasualtyOrMedic: isScreeningCasualty,
                         isUncounterableCloseArmor: isUncounterableArmor,
-                        isCoveringOpenCrossingToObjective: false))
+                        isCoveringOpenCrossingToObjective: !isDefendingPos && !soldier.IsOnCover()))
                 {
                     if (VisionConfig.DebugLogging.Value)
                         AiCore.LogDebug("SmokeBlocked", $"Blocked defensive panic smoke for {fac} near defended position.", 4.0f);

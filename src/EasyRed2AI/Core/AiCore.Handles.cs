@@ -2893,6 +2893,10 @@ namespace EasyRed2HumanAI
             }
             catch { }
 
+            bool isSpa = vh != null &&
+                         !ReferenceEquals(vh.Wheeled, null) &&
+                         vh.Wheeled.aiType == VehicleWithWheels.WheeledVehicleAi.selfPropelledArtillery;
+
             traits = new TurretFastTraits
             {
                 RootVehicle = rootVeh,
@@ -2902,7 +2906,7 @@ namespace EasyRed2HumanAI
                     : !ReferenceEquals(turret.TryCast<TurretCommander>(), null),
                 IsExposedCrewSeat = seat != null && seat.showUnitSet,
                 IsAA = turret.isAA,
-                IsIndirectOrArty = turret.IsUpIndirectFire() || turret.IsArtillery(),
+                IsIndirectOrArty = VehicleAndTurretPolicy.IsTrueIndirectFireWeapon(turret.IsUpIndirectFire(), isSpa),
                 CanShoot360 = can360,
                 IsSecondaryTurret = isSecondary,
                 YawBondDeg = yawBondDeg,

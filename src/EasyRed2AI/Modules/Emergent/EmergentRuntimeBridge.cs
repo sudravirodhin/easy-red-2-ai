@@ -1664,6 +1664,9 @@ namespace EasyRed2HumanAI
             bool smokeLaneClaimable = intents.IsClaimableExclusive(EmergentEngine.IntentKind.ExclusiveSmokeLane, PtrToKey(mySqPtr != IntPtr.Zero ? mySqPtr : h.Ptr), PtrToKey(h.Ptr), now);
             bool boardPrimaryAir = !ReferenceEquals(ctx.Board.PrimaryTarget, null) && ctx.Board.PrimaryTarget.Pointer != IntPtr.Zero && ctx.Board.PrimaryTarget.IsAirVehicle();
             bool visIsAir = ctx.HasVisible && (ctx.VisVehH != null ? ctx.VisVehH.IsAir : (ctx.VisSolH == null && ctx.VisTarget.IsAirVehicle()));
+            float maxSmokeThreatDist = CombatAndSupportPolicy.GetMaxTacticalSmokeThreatDist(
+                ctx.Board.IsDefendingObjective,
+                soldier.IsOnCover());
             bool canThrowSmokeNow =
                 ctx.HasSmoke &&
                 !soldier.isInHandsAnimation &&
@@ -1671,8 +1674,8 @@ namespace EasyRed2HumanAI
                 smokeLaneClaimable &&
                 now > soldier.throw_end_time + 5.0f &&
                 (now >= h.Goap.NextSmokeGrenadeTime || h.Goap.NextSmokeGrenadeTime - now > 60.0f) &&
-                ((ctx.Board.HasActiveThreat && !boardPrimaryAir && fragDist >= 12f && fragDist <= 95.0f) ||
-                 (ctx.HasVisible && !visIsAir && dist >= 12f && dist <= 95.0f));
+                ((ctx.Board.HasActiveThreat && !boardPrimaryAir && fragDist >= 12f && fragDist <= maxSmokeThreatDist) ||
+                 (ctx.HasVisible && !visIsAir && dist >= 12f && dist <= maxSmokeThreatDist));
 
             bool boardPrimaryVeh = !ReferenceEquals(ctx.Board.PrimaryTarget, null) && ctx.Board.PrimaryTarget.Pointer != IntPtr.Zero && ctx.Board.PrimaryTarget.IsWheeledVehicleOrTank();
             bool visIsVehFlag = ctx.HasVisible && (ctx.VisVehH != null ? ctx.VisVehH.IsWheeledOrTank : (ctx.VisSolH == null && ctx.VisTarget.IsWheeledVehicleOrTank()));
@@ -3439,8 +3442,13 @@ namespace EasyRed2HumanAI
                 if (!sideHasArty[vs])
                 {
                     Turret mt = v.GetMainTurret(false);
-                    if (AiCore.IsUnityAlive(mt) && (mt.IsArtillery() || mt.IsUpIndirectFire()))
+                    if (AiCore.IsUnityAlive(mt) &&
+                        (mt.IsUpIndirectFire() ||
+                         VeteranAndTacticsPatches.IsIndirectArtilleryVehicle(v, null, mt) ||
+                         (v.IsStatic() && mt.GetCaliber() >= 60.0f)))
+                    {
                         sideHasArty[vs] = true;
+                    }
                 }
             }
 

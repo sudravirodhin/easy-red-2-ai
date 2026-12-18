@@ -1307,8 +1307,7 @@ namespace EasyRed2HumanAI
                 ShouldBlockTurretFriendlyFire(ai, turret, gunner))
             {
                 bool switchedToCoax = false;
-                if (!turret.IsUpIndirectFire() &&
-                    !turret.IsArtillery() &&
+                if (!traits.IsIndirectOrArty &&
                     curTargetPtr != IntPtr.Zero &&
                     !AiCore.TryGetVehicleHandles(curTargetPtr, out _) &&
                     AiCore.TryGetSelectedTurretAmmoTraits(turret, out _, out bool selExp, out _, out bool selSmoke) &&

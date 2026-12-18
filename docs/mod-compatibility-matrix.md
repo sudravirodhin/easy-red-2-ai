@@ -9,7 +9,7 @@ Battle Hardened automatically inspects loaded BepInEx 6 IL2CPP plugins at startu
 ## 1. How Auto-Compat & Hotkey Coexistence Work
 
 * **Zero Config Mutation:** Detected yields are runtime-only and marked `[YIELDED: <Mod>]` inside the **`F6`** 5-tab config menu. You can still manually toggle individual overrides live in `F6`.
-* **20 Win64 NativeDetours Preserved:** Across our entire Nexus binary audit (`87` newly audited plugins + previous ecosystem stack), **zero** non-overhaul companion mods conflict with Battle Hardened's 20 hot native detours.
+* **Smart Win64 NativeDetours Preserved:** Across our Nexus binary audit (`87` newly audited plugins + previous ecosystem stack), **zero** clean companion mods conflict with Battle Hardened's 20 hot native detours, and `ER2 Vehicle Realism` overlaps **only 1** (`TurretAI.AutoPilot`)—auto-chaining that method via HarmonyX while leaving `19/20` (`20/20` without TankRealism) native detours active.
 * **Shared Hotkey Guard:** When a loaded mod binds **`F8`**, **`F9`**, or **`F10`**, Battle Hardened's corresponding debug hotkey automatically shifts to **`Ctrl+F8` / `Ctrl+F9` / `Ctrl+F10`** and notes shared **`F5` / `F6` / `F7` / `M`** bindings in `LogOutput.log` and the `F6` banner. All BH hotkeys can also be rebound live in `F6`.
 
 ---
@@ -23,12 +23,11 @@ Battle Hardened automatically inspects loaded BepInEx 6 IL2CPP plugins at startu
 | **Realism Overhaul** *(sfg1145)* | `#123` | `er2realismfixesnoverhaul` | `NativeDetours`, `RealisticVehicleArmor`, `SmartTankCrewRepair`, `CombinedArmsPrioritySupport`, `SmartVehicleAmmoSelection`, `VehicleRoadAndClearPathing`, `UrgentVehicleCruiseSpeed`, `ProactiveEmplacementStaffing` | `F7` (Dogtag Archive) |
 | **UngodlyAI** *(StixsworldHD)* | `#20` | `com.stixsworldhd.easyred2.ungodlyai` | `NativeDetours`, `AdaptiveAiTickScaling`, `MacroObjectiveDirector`, `AntiStacking`, `TacticalRetreatsAndRegroup`, `CombinedArmsPrioritySupport` | `F6` (Feature Menu) |
 | **ER2 Enhanced AI** *(Cochonnes)* | `#72` (`0.3.7`) | `cochonnes.er2.enhancedai` | `NativeDetours`, `LiveGrenadeReflexes`, `SmartTankCrewRepair`, `CombinedArmsPrioritySupport` | — |
-| **ER2 Vehicle Realism** *(Cochonnes)* | `#72` (`1.9.11`) | `cochonnes.er2.vehiclerealism` | `NativeDetours`, `RealisticVehicleArmor`, `SmartTankCrewRepair`, `PlaneAudioSmoothing` | — |
 | **ER-V Battle HUD** | `#116` (`local`) | `local.er2.battlehud` | `NativeDetours`, `RealisticVehicleArmor`, `SmartTankCrewRepair`, `TacticalReloadAndBipodCancel`, `QuickTapSpot`, `PlaneAudioSmoothing` | `F7` / `F8` / `F10` |
 
 ---
 
-## 3. Gameplay Companions & Live Bridges (Full `NativeDetours` Kept ON)
+## 3. Gameplay Companions & Live Bridges (Smart `NativeDetours` Kept ON)
 
 | Mod | Nexus # | Audited Ver | GUID | Yielded Feature / Live Bridge | Shared Hotkeys |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -40,6 +39,7 @@ Battle Hardened automatically inspects loaded BepInEx 6 IL2CPP plugins at startu
 | **UngodlyBallistics** | `#56` | `3.0.0` | `com.stixsworldhd.easyred2.ungodlyballistics` | Yields `RealisticVehicleArmor`. | `F7` |
 | **Artillery Cooldown** | `#133` | `1.x` | `easyred2.artillerycooldown` | Yields `AiArtilleryFactionCooldown` while keeping BH danger-close safety. | — |
 | **AI Grenade Avoidance** | `#102` | `1.7.6` | `er2.grenade_avoidance` | Yields `LiveGrenadeReflexes`. | — |
+| **ER2 Vehicle Realism** *(Cochonnes)* | `#72` | `1.9.26` | `cochonnes.er2.vehiclerealism` | Yields `RealisticVehicleArmor`, `SmartTankCrewRepair`, `PlaneAudioSmoothing`. Smart NativeDetours auto-chains `TurretAI.AutoPilot` via HarmonyX while keeping `19/20` Win64 `NativeDetours` active (`20/20` if TankRealism is disabled). | — |
 
 ---
 

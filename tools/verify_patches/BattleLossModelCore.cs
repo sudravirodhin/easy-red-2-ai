@@ -99,7 +99,7 @@ public enum Gamemap
 {
     Unknown = 0, Stalingrad = 1, Normandy = 2, Anzio = 3, Kos = 4, Kwajalein = 5,
     Tunisia = 6, Cassino = 7, Ardennes = 8, Shanghai = 9, Nanking = 10, Makin = 11,
-    RoiNamur = 12, KhalkhinGol = 13, Budapest = 14, Balaton = 15
+    RoiNamur = 12, KhalkhinGol = 13, Budapest = 14, Balaton = 15, IwoJima = 16
 }
 
 public class Spottable { }
@@ -641,7 +641,8 @@ namespace EasyRed2HumanAI
 
             // Collect unique allies & axis factions from .mer2
             string invaderFaction = null, defenderFaction = null;
-            foreach (Match fm in _rxFaction.Matches(mer2Text))
+            MatchCollection factionMatches = _rxFaction.Matches(mer2Text);
+            foreach (Match fm in factionMatches)
             {
                 string val = fm.Value;
                 if (val.EndsWith("_allies", StringComparison.OrdinalIgnoreCase) && invaderFaction == null)
@@ -654,8 +655,11 @@ namespace EasyRed2HumanAI
                 out bool isBeach, out bool isDesert, out bool isUrban, out bool isJungle, out bool isHill);
 
             // Historical attacker/defender swap for Axis offensives (e.g. Khalkhin Gol, Shanghai, Ardennes, Balaton, Nanking)
+            // plus Iwo Jima Japanese counter-offensives where Japan_axis precedes UnitedStates_allies in BattleData.
             string cLow = campaign.ToLowerInvariant();
-            if (cLow.Contains("ardennes") || cLow.Contains("balaton") || cLow.Contains("shanghai") || cLow.Contains("nanking") || cLow.Contains("khalkhin"))
+            bool swapAxisOffensive = cLow.Contains("ardennes") || cLow.Contains("balaton") || cLow.Contains("shanghai") || cLow.Contains("nanking") || cLow.Contains("khalkhin");
+            bool iwoAxisFirst = cLow.Contains("iwo") && factionMatches.Count > 0 && factionMatches[0].Value.EndsWith("_axis", StringComparison.OrdinalIgnoreCase);
+            if (swapAxisOffensive)
             {
                 string tmpInv = defInv;
                 defInv = defDef;
@@ -664,9 +668,9 @@ namespace EasyRed2HumanAI
 
             if (invaderFaction == null) invaderFaction = defInv;
             if (defenderFaction == null) defenderFaction = defDef;
-            if (cLow.Contains("ardennes") || cLow.Contains("balaton") || cLow.Contains("shanghai") || cLow.Contains("nanking") || cLow.Contains("khalkhin"))
+            if (swapAxisOffensive || iwoAxisFirst)
             {
-                // Swap so axis attacks when historical campaign does
+                // Swap so axis attacks when historical campaign or mission does
                 if (invaderFaction.EndsWith("_allies", StringComparison.OrdinalIgnoreCase) &&
                     defenderFaction.EndsWith("_axis", StringComparison.OrdinalIgnoreCase))
                 {
@@ -699,9 +703,9 @@ namespace EasyRed2HumanAI
                 Mode = mode,
                 InvaderFaction = invaderFaction,
                 DefenderFaction = defenderFaction,
-                InvaderBattalion = cLow.Contains("kwajalein") || cLow.Contains("makin") || cLow.Contains("roi") ? "marine" : (cLow.Contains("kos") ? "para" : "infantry"),
+                InvaderBattalion = (cLow.Contains("kwajalein") || cLow.Contains("makin") || cLow.Contains("roi") || (cLow.Contains("iwo") && invaderFaction.StartsWith("UnitedStates", StringComparison.OrdinalIgnoreCase))) ? "marine" : (cLow.Contains("kos") ? "para" : "infantry"),
                 DefenderBattalion = isUrban ? "guards" : "infantry",
-                IsAmphibiousBeach = isBeach || mLow.Contains("lcvp") || mLow.Contains("lst") || mLow.Contains("landing"),
+                IsAmphibiousBeach = isBeach || mLow.Contains("lcvp") || mLow.Contains("lst") || mLow.Contains("landing") || (cLow.Contains("iwo") && (mLow.Contains("blackest sands") || mLow.Contains("airfield") || mLow.Contains("beach"))),
                 IsOpenDesertOrSteppe = isDesert,
                 IsDenseUrban = isUrban,
                 IsJungleOrAtoll = isJungle,
@@ -748,13 +752,14 @@ namespace EasyRed2HumanAI
             else if (c.Contains("khalkhin")) { map = Gamemap.KhalkhinGol; year = 1939; isDesert = true; alliesFac = "Ussr_allies"; axisFac = "Japan_axis"; }
             else if (c.Contains("shanghai")) { map = Gamemap.Shanghai; year = 1937; isUrban = true; alliesFac = "China_allies"; axisFac = "Japan_axis"; }
             else if (c.Contains("nanking")) { map = Gamemap.Nanking; year = 1937; isUrban = true; isHill = true; alliesFac = "China_allies"; axisFac = "Japan_axis"; }
+            else if (c.Contains("iwo")) { map = Gamemap.IwoJima; year = 1945; isHill = true; alliesFac = "UnitedStates_allies"; axisFac = "Japan_axis"; }
         }
 
         private static List<MissionScenario> BuildOfflineFallbackMissions()
         {
             string[] camps = {
                 "Anzio Rework", "Balaton", "Belgian Ardennes", "Budapest", "Cassino",
-                "French Ardennes", "Khalkhin Gol", "Kos", "Kwajalein", "Makin",
+                "French Ardennes", "Iwo Jima", "Khalkhin Gol", "Kos", "Kwajalein", "Makin",
                 "Nanking", "Normandy", "Roi Namur Tuah", "Shanghai", "Stalingrad Rework",
                 "Tunisia North", "Tunisia South"
             };
@@ -768,8 +773,8 @@ namespace EasyRed2HumanAI
                     UniqueKey = $"Offline_{c}_Op", Campaign = c, BattleName = $"{c} Operation",
                     Map = map, Year = year, Mode = SimGameMode.MultiPhaseOperation,
                     InvaderFaction = al, DefenderFaction = ax,
-                    InvaderBattalion = jungle ? "marine" : "infantry", DefenderBattalion = "infantry",
-                    IsAmphibiousBeach = beach, IsOpenDesertOrSteppe = desert, IsDenseUrban = urban,
+                    InvaderBattalion = (jungle || map == Gamemap.IwoJima) ? "marine" : "infantry", DefenderBattalion = "infantry",
+                    IsAmphibiousBeach = beach || map == Gamemap.IwoJima, IsOpenDesertOrSteppe = desert, IsDenseUrban = urban,
                     IsJungleOrAtoll = jungle, IsSteepHillside = hill,
                     HasArmor = true, HasAircraft = true, HasEmplacements = true, HasSupplyCrates = true,
                     PhaseCount = 3, ObjectivesPerPhase = 2, SquadsPerSide = 6, InvaderTickets = 460, DefenderTickets = 999999, AddTicketsOnConquer = 70
@@ -796,7 +801,8 @@ namespace EasyRed2HumanAI
                 ("Doctrine_Commonwealth_NZ_India", Gamemap.Cassino, 1944, SimGameMode.MultiPhaseOperation, "NewZealand_allies", "Romania_axis", "maori", "mountain", false, false, true, false, true, false),
                 ("Doctrine_Australia_India_Defense", Gamemap.Kwajalein, 1943, SimGameMode.WaveDefense, "Australia_allies", "Manchukuo_axis", "aif", "infantry", false, false, false, true, false, false),
                 ("Doctrine_China_Mongolia_Steppe", Gamemap.KhalkhinGol, 1939, SimGameMode.DemolitionSabotage, "Mongolia_allies", "Japan_axis", "cavalry", "infantry", false, true, false, false, false, true),
-                ("Doctrine_Breakout_Retreat", Gamemap.Stalingrad, 1943, SimGameMode.BreakoutRetreat, "England_allies", "India_allies", "commando", "infantry", false, false, true, false, false, false)
+                ("Doctrine_Breakout_Retreat", Gamemap.Stalingrad, 1943, SimGameMode.BreakoutRetreat, "England_allies", "India_allies", "commando", "infantry", false, false, true, false, false, false),
+                ("Doctrine_IwoJima_Kuribayashi_Beachhead", Gamemap.IwoJima, 1945, SimGameMode.MultiPhaseOperation, "UnitedStates_allies", "Japan_axis", "usmc", "infantry", true, false, false, false, true, false)
             };
 
             foreach (var p in pairs)
@@ -2696,7 +2702,9 @@ namespace EasyRed2HumanAI
                 ("normandy", "cliffs of pointe du hoc", true, true),
                 ("anzio", "shores east of nettuno", true, true),
                 ("kos", "marmari invasion", true, true),
-                ("kos", "kos harbor", true, true)
+                ("kos", "kos harbor", true, true),
+                ("iwojima", "blackest sands", true, true),
+                ("iwojima", "motoyama killing grounds", false, false)
             };
             foreach (var ac in atmoCases)
             {

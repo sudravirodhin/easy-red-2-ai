@@ -226,8 +226,7 @@ namespace EasyRed2HumanAI
             new ModRule(
                 "cochonnes.er2.vehiclerealism",
                 "ER2 Vehicle Realism",
-                CompatModTier.HeavyOverhaul,
-                CompatYieldFlags.NativeDetours |
+                CompatModTier.GameplayCompanion,
                 CompatYieldFlags.RealisticVehicleArmor |
                 CompatYieldFlags.SmartTankCrewRepair |
                 CompatYieldFlags.PlaneAudioSmoothing,

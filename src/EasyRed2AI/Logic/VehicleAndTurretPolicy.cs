@@ -246,6 +246,31 @@ namespace EasyRed2HumanAI.Logic
         }
 
         /// <summary>
+        /// Identifies genuinely indirect-fire artillery/mortars without misclassifying low-RPM direct-fire
+        /// tank cannons, assault guns, or field guns whose native <c>TurretGun.IsArtillery()</c> returns true.
+        /// </summary>
+        public static bool IsTrueIndirectFireWeapon(
+            bool turretIsUpIndirectFire,
+            bool vehicleIsSelfPropelledArtillery,
+            bool hasActiveIndirectRadioRequest = false)
+        {
+            return turretIsUpIndirectFire || vehicleIsSelfPropelledArtillery || hasActiveIndirectRadioRequest;
+        }
+
+        /// <summary>
+        /// Determines whether a turret gun with configured ammo slots has exhausted all loaded,
+        /// stored, and vehicle-inventory ammunition across all bullet types (including MG belts).
+        /// </summary>
+        public static bool IsTurretGunOutOfAmmoForResupply(
+            bool isTurretGun,
+            bool hasConfiguredAmmoSlots,
+            bool hasLoadedOrStoredAmmo,
+            bool hasInventoryAmmo)
+        {
+            return isTurretGun && hasConfiguredAmmoSlots && !hasLoadedOrStoredAmmo && !hasInventoryAmmo;
+        }
+
+        /// <summary>
         /// Computes danger-close blast standoff radius around a turret's target point; exempts smoke
         /// shells completely while tightening AI direct-fire HE envelopes without weakening player safety.
         /// </summary>

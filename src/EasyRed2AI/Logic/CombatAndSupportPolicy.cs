@@ -679,6 +679,37 @@ namespace EasyRed2HumanAI.Logic
                    isCoveringOpenCrossingToObjective;
         }
 
+        public static bool IsSoldierDefendingPositionForSmoke(
+            bool isAsymmetricDefender,
+            bool isOrderDefend,
+            bool isHumanPlayerInSquad,
+            bool isGarrisonAssigned,
+            bool hasBoard,
+            bool hasActiveObjectiveTask,
+            bool isDefendingObjective,
+            float distSqToObjective,
+            float defendedRadiusMeters = 48.0f)
+        {
+            float radSq = defendedRadiusMeters * defendedRadiusMeters;
+            bool nearObjective = !hasActiveObjectiveTask || distSqToObjective <= radSq;
+
+            if (isGarrisonAssigned)
+                return nearObjective;
+
+            if (hasBoard && hasActiveObjectiveTask)
+                return isDefendingObjective && nearObjective;
+
+            if (isOrderDefend && isHumanPlayerInSquad)
+                return true;
+
+            return isAsymmetricDefender && nearObjective;
+        }
+
+        public static float GetMaxTacticalSmokeThreatDist(bool isDefendingObjective, bool isInCover)
+        {
+            return (!isDefendingObjective && !isInCover) ? 220.0f : 95.0f;
+        }
+
         public static bool WouldSmokePointBlindFriendlyPosition(
             float posX, float posY, float posZ,
             float fwdX, float fwdZ,
