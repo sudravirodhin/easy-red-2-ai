@@ -1,6 +1,6 @@
-![Easy Red 2: Battle Hardened v1.2.7](docs/images/hero-banner.jpg)
+![Easy Red 2: Battle Hardened v1.2.8](docs/images/hero-banner.jpg)
 
-# Easy Red 2: Battle Hardened (`v1.2.7`)
+# Easy Red 2: Battle Hardened (`v1.2.8`)
 *Tactical AI, human sight and hearing, squad radio teamwork, vehicle tactics, and Host-Only Co-op QoL for Easy Red 2*
 
 > **Compatibility:** Built and tested on **Easy Red 2 Steam Public** (`Iwo Jima` `buildid 27471949`) and **`publicbeta`** from the same single DLL.
@@ -60,23 +60,23 @@ Download **[`Launch-BattleHardened.bat`](Launch-BattleHardened.bat)** and run it
 * Automatically locates your Steam *Easy Red 2* folder, checks GitHub for updates (with checksum verification), installs or updates the mod, and launches *Easy Red 2* via Steam.
 * Want to update without launching? Run **[`Update-BattleHardened.bat`](Update-BattleHardened.bat)** instead. No need to drag and replace `EasyRed2HumanAI.dll` manually on each patch.
 
-### Option 2: Quartermaster Mod Manager or Existing BepInEx (`EasyRed2HumanAI-v1.2.7-Plugin-Only.zip`)
-* **Using [Quartermaster - ER2 Mod Manager](https://www.nexusmods.com/easyred2/mods/107):** Let Quartermaster set up BepInEx 6 IL2CPP, download **`EasyRed2HumanAI-v1.2.7-Plugin-Only.zip`**, and import it directly in Quartermaster's Mods tab (*do not* import the `with-BepInEx` zip).
+### Option 2: Quartermaster Mod Manager or Existing BepInEx (`EasyRed2HumanAI-v1.2.8-Plugin-Only.zip`)
+* **Using [Quartermaster - ER2 Mod Manager](https://www.nexusmods.com/easyred2/mods/107):** Let Quartermaster set up BepInEx 6 IL2CPP, download **`EasyRed2HumanAI-v1.2.8-Plugin-Only.zip`**, and import it directly in Quartermaster's Mods tab (*do not* import the `with-BepInEx` zip).
 * **Already have BepInEx 6 BE (`Unity.IL2CPP-win-x64`) installed manually?** Extract the plugin so it lands at:
   ```text
   Easy Red 2\BepInEx\plugins\EasyRed2HumanAI.dll
   ```
 
-### Option 3: Manual Fresh Install (`EasyRed2HumanAI-v1.2.7-with-BepInEx.zip`)
+### Option 3: Manual Fresh Install (`EasyRed2HumanAI-v1.2.8-with-BepInEx.zip`)
 1. Open your **Easy Red 2** folder (next to `Easy Red 2.exe`).
-2. Extract **`EasyRed2HumanAI-v1.2.7-with-BepInEx.zip`** directly into that folder.
+2. Extract **`EasyRed2HumanAI-v1.2.8-with-BepInEx.zip`** directly into that folder.
 3. Launch the game via Steam or `Launch-BattleHardened.bat`.
 
 <details>
 <summary><b>Linux &amp; Steam Deck (Proton) + Experimental macOS Setup</b></summary>
 
 1. In Steam: right-click **Easy Red 2** -> **Properties** -> **Compatibility** -> check **Force the use of a specific Steam Play compatibility tool** -> select **Proton Experimental** or **Proton 9.0+**.
-2. Open **Manage** -> **Browse local files** and extract **`EasyRed2HumanAI-v1.2.7-with-BepInEx.zip`** directly into that folder.
+2. Open **Manage** -> **Browse local files** and extract **`EasyRed2HumanAI-v1.2.8-with-BepInEx.zip`** directly into that folder.
 3. Under **Properties** -> **General** -> **Launch Options**, paste:
    ```bash
    WINEDLLOVERRIDES="winhttp=n,b" %command%
@@ -164,7 +164,7 @@ See the complete **[Tested Mod Compatibility Matrix (`130+` Mods)](docs/mod-comp
 1. **Why is this on Nexus Mods / GitHub instead of Steam Workshop?**  
    Easy Red 2's Steam Workshop only hosts maps, missions, campaigns, and SDK assets. Because *Battle Hardened* is a code plugin (`BepInEx 6 IL2CPP`) that upgrades AI, vision, sound, and Co-op QoL across **every vanilla campaign, DLC, and Workshop map automatically**, it lives on Nexus Mods and GitHub.
 2. **Does it work on the Steam Beta branch?**  
-   Yes. The same universal DLL works on both **Steam `public` (Stable, Build `921`)** and **Steam `publicbeta` (`Iwo Jima`)**, with a startup check that flags if a future Beta hotfix changes game internals.
+   Yes. The same universal DLL works on both **Steam `public` (`Iwo Jima`, `buildid 27471949`)** and **Steam `publicbeta`**, with a startup check that flags if a future Beta hotfix changes game internals.
 3. **Should I download `Plugin-Only.zip`, `with-BepInEx.zip`, or `Launch-BattleHardened.bat`?**  
    * Run **`Launch-BattleHardened.bat`** on Windows if you want automatic install, one-click updates, and Steam launch with zero manual DLL copying.
    * Use **`Plugin-Only.zip`** with **Quartermaster Mod Manager** (or an existing BepInEx 6 BE install).
@@ -192,12 +192,16 @@ See the complete **[Tested Mod Compatibility Matrix (`130+` Mods)](docs/mod-comp
 
 ## Reporting Bugs
 
-Hit a bug, crash, Co-op desync, or stutter? Open a report using the **[GitHub Bug Report Template](https://github.com/sudravirodhin/easy-red-2-ai/issues/new?template=bug_report.md)** (or the **[Nexus Mods Bugs tab](https://www.nexusmods.com/easyred2/mods/180?tab=bugs)**) and attach these two files:
+Hit a bug, crash, Co-op desync, or stutter? The easiest way to share diagnostics is the **One-Click `F6` Bug Report Dumper**:
+* **Instant snapshot:** Click **`Bug Snapshot (Copy)`** on the bottom bar of **`F6`** (from any tab) to save a sanitized `.txt` snapshot to `Easy Red 2\BepInEx\BugReports\` and copy the full text to your clipboard for instant pasting.
+* **Timed full-battle bundle:** Under **`F6 -> Tab 5`**, pick **`30s` / `60s` / `90s` / `5m`** and click **`Record <dur> Report (.zip)`** to capture start/end snapshots, hitch summaries, and `BotActionTrace.jsonl` into one `.zip` inside `BepInEx\BugReports\` (with early **Stop Report** and auto-save on mission end/exit).
+
+Open a report using the **[GitHub Bug Report Template](https://github.com/sudravirodhin/easy-red-2-ai/issues/new?template=bug_report.md)** (or the **[Nexus Mods Bugs tab](https://www.nexusmods.com/easyred2/mods/180?tab=bugs)**) and paste/attach the snapshot or `.zip`, plus for crashes:
 
 1. **`Easy Red 2\BepInEx\LogOutput.log`** *(startup mod list and any errors)*
 2. **`%USERPROFILE%\AppData\LocalLow\Corvostudio\Easy Red 2\Player.log`** *(Unity engine/crash log)*
 
-Include the map name, Solo vs. Co-op Host/Client, other installed mods, and whether pressing **`F8`** stops the issue. *(For reproducible AI quirks or stutters, you can briefly enable the hitch/trace toggles under `F6 -> Tab 5`, attach `BepInEx\BotActionTrace.jsonl`, and turn them back off afterward.)*
+Include the map name, Solo vs. Co-op Host/Client, other installed mods, and whether pressing **`F8`** stops the issue.
 
 ---
 
@@ -223,5 +227,5 @@ Want the technical specs, Photon Co-op table, companion plugin IDs, automated QA
 **Inspiration & Loader:**  
 Credit to **[AtlasActual (`Easy-Red-2-Realism-Overhaul`)](https://github.com/AtlasActual/Easy-Red-2-Realism-Overhaul)** for inspiring parts of the combined-arms roadmap, and the **[BepInEx Team](https://github.com/BepInEx/BepInEx)** for the IL2CPP loader.
 
-**Community Testers & Contributors (`v1.1.0-v1.2.7`):**  
-Thanks to **`sysuah` / `naruto6440752`**, **`Muruyamaliangshu`**, **`BerenOneHand`**, **`Animal Xavier`**, **`YouMoMCallME` / `YouMoMCallMee` / `YOUMOMCALLMEE`**, **`Placeholder`**, **`2ndarium` / `2ndary`** (*AI Rescue System* and tactical map symbol pack), **`vros`**, **`NeptuneTheGreat`**, **`TheCalcMan`**, **`Monsieur`**, **`Ineloquent Reverie`**, **`maggotnum`**, **`Se7enupMustang`**, **`lovlxshed`** (*ACM* continuation, *Lights-Out Death Effect*, and *ER2 Grenade Avoidance*), **`Biarchus Longpretzel Misholder`**, **`MainQuestish`**, **`qin666yy`**, **`BobCranesTripod`**, **`kijin13`**, **`MeguminAura`**, **`Disconnect`**, **`Quentin | Jagdpanzer IV`**, **`CaptainFrostty`**, **`afc1915`**, and **`Kismakkasz`** for the bug reports, diagnostics, and feedback.
+**Community Testers & Contributors (`v1.1.0-v1.2.8`):**  
+Thanks to **`sysuah` / `naruto6440752`**, **`Muruyamaliangshu`**, **`BerenOneHand`**, **`Animal Xavier`**, **`YouMoMCallME` / `YouMoMCallMee` / `YOUMOMCALLMEE`**, **`Placeholder`**, **`2ndarium` / `2ndary`** (*AI Rescue System* and tactical map symbol pack), **`vros`**, **`NeptuneTheGreat`**, **`TheCalcMan`**, **`Monsieur`**, **`Ineloquent Reverie`**, **`maggotnum`**, **`Se7enupMustang`**, **`lovlxshed`** (*ACM* continuation, *Lights-Out Death Effect*, and *ER2 Grenade Avoidance*), **`Biarchus Longpretzel Misholder`**, **`MainQuestish`**, **`qin666yy`**, **`BobCranesTripod`**, **`kijin13`**, **`MeguminAura`**, **`Disconnect`**, **`Quentin | Jagdpanzer IV`**, **`CaptainFrostty`**, **`afc1915`**, **`Kismakkasz`**, **`BB15NYC`**, and **`Tiny42069`** for the bug reports, diagnostics, and feedback.

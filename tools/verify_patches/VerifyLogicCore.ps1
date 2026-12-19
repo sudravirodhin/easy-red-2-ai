@@ -1570,6 +1570,95 @@ internal static class VerifyLogicCoreProgram
             !CommandAndHqPolicy.CanIncludeSquadInMacroDirector(true, false, true) &&
             !CommandAndHqPolicy.CanIncludeSquadInMacroDirector(true, true, false));
 
+        Assert("184. CombatAndSupportPolicy ClassifyBotDeathCause & GetBotDeathCauseName distinguish artillery, grenade, tank HE/coax, fire, MG, and small arms",
+            CombatAndSupportPolicy.ClassifyBotDeathCause(true, true, "Artillery Barrage", false, false, false, 0f, false) == (byte)BotDeathCauseKind.Artillery &&
+            CombatAndSupportPolicy.ClassifyBotDeathCause(true, false, "Frag Grenade", false, false, false, 0f, false) == (byte)BotDeathCauseKind.Grenade &&
+            CombatAndSupportPolicy.ClassifyBotDeathCause(true, false, "Panzer IV (HE Shell)", true, false, false, 0f, false) == (byte)BotDeathCauseKind.TankHe &&
+            CombatAndSupportPolicy.ClassifyBotDeathCause(false, false, "", true, false, false, 7.92f, true) == (byte)BotDeathCauseKind.TankCoax &&
+            CombatAndSupportPolicy.ClassifyBotDeathCause(false, false, "", false, true, false, 0f, false) == (byte)BotDeathCauseKind.FireWp &&
+            CombatAndSupportPolicy.ClassifyBotDeathCause(false, false, "", false, false, false, 7.92f, true) == (byte)BotDeathCauseKind.Mg &&
+            CombatAndSupportPolicy.ClassifyBotDeathCause(false, false, "", false, false, false, 7.62f, false) == (byte)BotDeathCauseKind.SmallArms &&
+            CombatAndSupportPolicy.GetBotDeathCauseName((byte)BotDeathCauseKind.Artillery) == "artillery" &&
+            CombatAndSupportPolicy.GetBotDeathCauseName((byte)BotDeathCauseKind.TankCoax) == "tank_coax" &&
+            CombatAndSupportPolicy.GetBotDeathCauseName((byte)BotDeathCauseKind.Bleedout) == "bleedout" &&
+            CombatAndSupportPolicy.GetBotDeathCauseName((byte)BotDeathCauseKind.Roadkill) == "roadkill");
+
+        Assert("185. CommandAndHqPolicy IsGeometricShorelineObjective & ShouldAllowDefenderRetakeOnSecuredConquerArea block Overlord blank-name beach retakes while allowing inland flags",
+            CommandAndHqPolicy.IsGeometricShorelineObjective(true, BattleAtmosphereArchetype.AmphibiousBeachhead, true, 0f, 3.0f) &&
+            !CommandAndHqPolicy.IsGeometricShorelineObjective(true, BattleAtmosphereArchetype.AmphibiousBeachhead, true, 0f, 9.0f) &&
+            !CommandAndHqPolicy.IsGeometricShorelineObjective(false, BattleAtmosphereArchetype.None, true, 0f, 1.0f) &&
+            !CommandAndHqPolicy.ShouldAllowDefenderRetakeOnSecuredConquerArea(true, true, false, false, BattleAtmosphereArchetype.AmphibiousBeachhead, true, "", "", true) &&
+            CommandAndHqPolicy.ShouldAllowDefenderRetakeOnSecuredConquerArea(true, true, false, false, BattleAtmosphereArchetype.AmphibiousBeachhead, true, "", "", false));
+
+        Assert("186. CoverAndStancePolicy IsDefenderAnchoredOverlookingActiveBeachhead & ShouldReleaseDefenderCoverLockToContest anchor bluffs and fortified seawalls without freezing flat towns",
+            CoverAndStancePolicy.IsDefenderAnchoredOverlookingActiveBeachhead(true, true, BattleAtmosphereArchetype.AmphibiousBeachhead, true, 0f, 2.0f, 8.5f, 95f, true, false) &&
+            CoverAndStancePolicy.IsDefenderAnchoredOverlookingActiveBeachhead(true, true, BattleAtmosphereArchetype.AmphibiousBeachhead, true, 0f, 2.0f, 2.5f, 45f, true, true) &&
+            !CoverAndStancePolicy.IsDefenderAnchoredOverlookingActiveBeachhead(true, true, BattleAtmosphereArchetype.AmphibiousBeachhead, true, 0f, 2.0f, 2.5f, 45f, true, false) &&
+            !CoverAndStancePolicy.IsDefenderAnchoredOverlookingActiveBeachhead(true, true, BattleAtmosphereArchetype.AmphibiousBeachhead, true, 0f, 2.0f, 8.5f, 95f, false, true) &&
+            !CoverAndStancePolicy.ShouldReleaseDefenderCoverLockToContest(true, true, false, true, false, false, false, true) &&
+            CoverAndStancePolicy.ShouldReleaseDefenderCoverLockToContest(true, true, false, true, false, false, false, false));
+
+        Assert("187. VisionAcousticsPolicy ApplyDefenderAndNightFovAdjustments preserves point-blank 180 and near 136 arcs for defenders and dawn muzzle-flare shooters",
+            VisionAcousticsPolicy.ApplyDefenderAndNightFovAdjustments(180f, 4f, 10f, true, 0.8f, true) == 180f &&
+            VisionAcousticsPolicy.ApplyDefenderAndNightFovAdjustments(136f, 14f, 10f, true, 0.8f, true) == 136f &&
+            VisionAcousticsPolicy.ApplyDefenderAndNightFovAdjustments(80f, 60f, 10f, true, 0f, false) == 88f &&
+            VisionAcousticsPolicy.ApplyDefenderAndNightFovAdjustments(80f, 60f, 10f, false, 1.0f, true) == 88f &&
+            VisionAcousticsPolicy.ApplyDefenderAndNightFovAdjustments(100f, 60f, 10f, false, 1.0f, false) < 76f);
+
+        Assert("188. CommandAndHqPolicy ComputeDesiredSeqUpdateHz keeps mid-FPS adaptive ticks (41-57 FPS) for SP & Co-op while backing off on spikes",
+            CommandAndHqPolicy.ComputeDesiredSeqUpdateHz(120, 1, 0.021f, 0.020f, 0) > 0f &&
+            CommandAndHqPolicy.ComputeDesiredSeqUpdateHz(120, 2, 0.021f, 0.020f, 0) > 0f &&
+            CommandAndHqPolicy.ComputeDesiredSeqUpdateHz(120, 1, 0.028f, 0.020f, 0) == 0f &&
+            CommandAndHqPolicy.ComputeDesiredSeqUpdateHz(120, 1, 0.023f, 0.017f, 0) == 0f);
+
+        CoverAndStancePolicy.ComputeCoverSeekSearchParams(14f, out float p14, out float b14, out float m14);
+        CoverAndStancePolicy.ComputeCoverSeekSearchParams(20f, out float p20, out float b20, out float m20);
+        CoverAndStancePolicy.ComputeCoverSeekSearchParams(26f, out float p26, out float b26, out float m26);
+        Assert("189. CoverAndStancePolicy ComputeCoverSeekSearchParams & ShouldTriggerStreetHazardCoverDiversion wire 14/20/26m radii and active street hazards",
+            p14 == 14f && b14 == 14f && m14 == 22f &&
+            p20 == 20f && b20 == 18f && m20 == 28f &&
+            p26 == 26f && b26 == 23f && m26 == 34f &&
+            CoverAndStancePolicy.ShouldTriggerStreetHazardCoverDiversion(false, 0.20f, 0f, false, 999f, -1f) &&
+            CoverAndStancePolicy.ShouldTriggerStreetHazardCoverDiversion(false, 0f, 0f, true, 60f, -1f) &&
+            CoverAndStancePolicy.ShouldTriggerStreetHazardCoverDiversion(false, 0f, 0f, false, 999f, 55f) &&
+            !CoverAndStancePolicy.ShouldTriggerStreetHazardCoverDiversion(false, 0.05f, 0.05f, false, 999f, 90f));
+
+        Assert("190. CommandAndHqPolicy BugReport duration helpers cycle and normalize 30s -> 60s -> 90s -> 5m -> 30s",
+            CommandAndHqPolicy.NormalizeBugReportDurationSeconds(10) == 30 &&
+            CommandAndHqPolicy.NormalizeBugReportDurationSeconds(60) == 60 &&
+            CommandAndHqPolicy.NormalizeBugReportDurationSeconds(90) == 90 &&
+            CommandAndHqPolicy.NormalizeBugReportDurationSeconds(999) == 300 &&
+            CommandAndHqPolicy.NextBugReportDurationSeconds(30) == 60 &&
+            CommandAndHqPolicy.NextBugReportDurationSeconds(60) == 90 &&
+            CommandAndHqPolicy.NextBugReportDurationSeconds(90) == 300 &&
+            CommandAndHqPolicy.NextBugReportDurationSeconds(300) == 30 &&
+            CommandAndHqPolicy.FormatBugReportDurationLabel(30) == "30s" &&
+            CommandAndHqPolicy.FormatBugReportDurationLabel(300) == "5m");
+
+        string scrubbed = CommandAndHqPolicy.SanitizeBugReportText(@"Path=C:\Users\Greg\AppData /Users/eric/game /home/bob/er2 IP=192.168.0.143 Ver=1.2.8.0");
+        Assert("191. CommandAndHqPolicy SanitizeBugReportText & SanitizeFileSlug scrub user paths and IPv4s without corrupting version strings",
+            !scrubbed.Contains("Greg") && !scrubbed.Contains("eric") && !scrubbed.Contains("bob") &&
+            !scrubbed.Contains("192.168.0.143") &&
+            scrubbed.Contains("<USER_DIR>") && scrubbed.Contains("<IP>") &&
+            CommandAndHqPolicy.SanitizeBugReportText("v1.2.8") == "v1.2.8" &&
+            CommandAndHqPolicy.SanitizeFileSlug("Shores East of Nettuno!", 24) == "Shores_East_of_Nettuno" &&
+            CommandAndHqPolicy.SanitizeFileSlug("", 24) == "unknown");
+
+        Assert("192. NativeDetourPolicy HasExternalNativeJumpPrologue & IsRealismOverhaulPluginFileName detect raw x64 jumps and RO DLL names",
+            NativeDetourPolicy.HasExternalNativeJumpPrologue(0xE9, 0x00, 0x00, 0x00, 0x00) &&
+            NativeDetourPolicy.HasExternalNativeJumpPrologue(0xFF, 0x25, 0x00, 0x00, 0x00) &&
+            NativeDetourPolicy.HasExternalNativeJumpPrologue(0x48, 0xB8, 0xFF, 0xE0, 0x00) &&
+            NativeDetourPolicy.HasExternalNativeJumpPrologue(0x49, 0xBA, 0x41, 0xFF, 0xE2) &&
+            NativeDetourPolicy.HasExternalNativeJumpPrologue(0x49, 0xBB, 0x41, 0xFF, 0xE3) &&
+            !NativeDetourPolicy.HasExternalNativeJumpPrologue(0x40, 0x53, 0x48, 0x83, 0xEC) &&
+            !NativeDetourPolicy.HasExternalNativeJumpPrologue(0x48, 0x89, 0x5C, 0x24, 0x08) &&
+            !NativeDetourPolicy.HasExternalNativeJumpPrologue(0x48, 0xB8, 0x00, 0x00, 0x00) &&
+            NativeDetourPolicy.IsRealismOverhaulPluginFileName("realismoverhaul.dll") &&
+            NativeDetourPolicy.IsRealismOverhaulPluginFileName("ER2RealismFixesNOverhaul-1.33.34.dll") &&
+            !NativeDetourPolicy.IsRealismOverhaulPluginFileName("realismoverhaul.cfg") &&
+            !NativeDetourPolicy.IsRealismOverhaulPluginFileName("EasyRed2HumanAI.dll") &&
+            !NativeDetourPolicy.IsRealismOverhaulPluginFileName(""));
+
         Console.WriteLine($"VerifyLogicCore: {_passed} passed, {_failed} failed");
         return _failed == 0 ? 0 : 1;
     }

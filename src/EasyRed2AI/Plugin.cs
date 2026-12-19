@@ -17,7 +17,8 @@ namespace EasyRed2HumanAI
     [BepInPlugin(PluginGuid, PluginName, PluginVersion)]
     [BepInDependency("2ndarium.Rescue.System", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("com.stixsworldhd.easyred2.ungodlyballistics", BepInDependency.DependencyFlags.SoftDependency)]
-    [BepInDependency("er2realismfixesnoverhaul", BepInDependency.DependencyFlags.SoftDependency)]
+    // Intentionally omit SoftDependency("er2realismfixesnoverhaul") so BH loads before Realism Overhaul;
+    // BH pre-patches shared TurretAI targets so RO's HotNativeHooks cleanly retains Harmony chaining.
     [BepInDependency("ca.antoi.er2.tacticalai", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("AdvancedCombatMovement", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("com.stixsworldhd.easyred2.ungodlyai", BepInDependency.DependencyFlags.SoftDependency)]
@@ -111,7 +112,7 @@ namespace EasyRed2HumanAI
     {
         public const string PluginGuid = "com.antigravity.easyred2.humanai";
         public const string PluginName = "Easy Red 2 - Battle Hardened";
-        public const string PluginVersion = "1.2.7";
+        public const string PluginVersion = "1.2.8";
         public const string DisplayVersion = PluginVersion;
 
         internal static Plugin Instance;
@@ -123,6 +124,8 @@ namespace EasyRed2HumanAI
         private int _nativeDetourFailures;
         private int _smartDetourFallbacks;
         private int _skippedYieldedHotHooks;
+        private int _skippedExternalDetourHooks;
+        private bool _earlyPatchedRoTurretHooks;
         private bool _postChainloaderDone;
         private bool _legacyBepInEx6;
 
@@ -131,6 +134,13 @@ namespace EasyRed2HumanAI
 
         private void SafePatch(Type patchType)
         {
+            if (AiCore.HasExternalRawNativeDetour(patchType, out string extTarget, out string extPrologue))
+            {
+                _skippedExternalDetourHooks++;
+                Log.LogWarning($"[ModCompat] Skipping HarmonyX patch {patchType.Name} on {extTarget} (prologue {extPrologue}): an earlier plugin installed a raw native detour outside Harmony — skipping to prevent double-detour crash.");
+                return;
+            }
+
             try
             {
                 _harmony.PatchAll(patchType);
@@ -141,6 +151,28 @@ namespace EasyRed2HumanAI
                 _patchesFailed++;
                 Log.LogError($"Failed to apply patch {patchType.Name}: {ex}");
             }
+        }
+
+        private void ApplyEarlySharedHarmonyPatch(Type patchType)
+        {
+            SafePatch(patchType);
+        }
+
+        private static bool HasInstalledRealismOverhaulPlugin()
+        {
+            try
+            {
+                string pluginRoot = Paths.PluginPath;
+                if (string.IsNullOrEmpty(pluginRoot) || !System.IO.Directory.Exists(pluginRoot))
+                    return false;
+                foreach (string file in System.IO.Directory.EnumerateFiles(pluginRoot, "*.dll", System.IO.SearchOption.AllDirectories))
+                {
+                    if (NativeDetourPolicy.IsRealismOverhaulPluginFileName(System.IO.Path.GetFileName(file)))
+                        return true;
+                }
+            }
+            catch { }
+            return false;
         }
 
         private bool ShouldUseSmartNativeDetour(bool allowNativeDetours, Type patchType)
@@ -454,6 +486,14 @@ namespace EasyRed2HumanAI
             SafePatch(typeof(VeteranAndTacticsPatches.Squad_GiveRadioRequest_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.RepairStation_Update_Patch));
 
+            if (HasInstalledRealismOverhaulPlugin())
+            {
+                Log.LogInfo("[ModCompat] Realism Overhaul plugin detected on disk; pre-patching TurretAI.CanSee & TurretAI.AutoPilot via HarmonyX before RO loads so HotNativeHooks cleanly retains Harmony chaining.");
+                ApplyEarlySharedHarmonyPatch(typeof(VisionPatches.TurretAI_CanSee_Patch));
+                ApplyEarlySharedHarmonyPatch(typeof(VeteranAndTacticsPatches.TurretAI_AutoPilot_Patch));
+                _earlyPatchedRoTurretHooks = true;
+            }
+
             IL2CPPChainloader chainloader = IL2CPPChainloader.Instance;
             if (chainloader != null)
                 chainloader.Finished += OnChainloaderFinished;
@@ -497,7 +537,8 @@ namespace EasyRed2HumanAI
             // Smart NativeDetours (evaluated post-chainloader so later-loading plugins' Harmony patches are visible)
             InstallSmartDetourOrPatch(allowNativeDetours, typeof(VisionPatches.Soldier_CamoDistanceAwareEnemies_Patch), VisionPatches.Soldier_CamoDistanceAwareEnemies_Patch.InstallNativeDetour);
             InstallSmartDetourOrPatch(allowNativeDetours, typeof(VisionPatches.Creature_CanSee_Patch), VisionPatches.Creature_CanSee_Patch.InstallNativeDetour);
-            InstallSmartDetourOrPatch(allowNativeDetours, typeof(VisionPatches.TurretAI_CanSee_Patch), VisionPatches.TurretAI_CanSee_Patch.InstallNativeDetour);
+            if (!_earlyPatchedRoTurretHooks)
+                InstallSmartDetourOrPatch(allowNativeDetours, typeof(VisionPatches.TurretAI_CanSee_Patch), VisionPatches.TurretAI_CanSee_Patch.InstallNativeDetour);
             InstallSmartDetourOrPatch(allowNativeDetours, typeof(VisionPatches.AIPlane_GetBestAircraftVisibleEnemy_Patch), VisionPatches.AIPlane_GetBestAircraftVisibleEnemy_Patch.InstallNativeDetour);
             InstallSmartDetourOrPatch(allowNativeDetours, typeof(VeteranAndTacticsPatches.SoldierAI_IsMoveTime_Patch), VeteranAndTacticsPatches.SoldierAI_IsMoveTime_Patch.InstallNativeDetour);
             InstallSmartDetourOrPatch(allowNativeDetours, typeof(VeteranAndTacticsPatches.SoldierAI_UpdateMoveDirection_Patch), VeteranAndTacticsPatches.SoldierAI_UpdateMoveDirection_Patch.InstallNativeDetour);
@@ -505,7 +546,8 @@ namespace EasyRed2HumanAI
             InstallSmartDetourOrPatch(allowNativeDetours, typeof(VeteranAndTacticsPatches.CombatCover_IsCoverAvailable_Patch), VeteranAndTacticsPatches.CombatCover_IsCoverAvailable_Patch.InstallNativeDetour);
             InstallSmartDetourOrPatch(allowNativeDetours, typeof(VeteranAndTacticsPatches.Squad_GetCoveredPositionInArea_Patch), VeteranAndTacticsPatches.Squad_GetCoveredPositionInArea_Patch.InstallNativeDetour);
             InstallSmartDetourOrPatch(allowNativeDetours, typeof(VeteranAndTacticsPatches.TurretAI_RefreshTargets_Patch), VeteranAndTacticsPatches.TurretAI_RefreshTargets_Patch.InstallNativeDetour);
-            InstallSmartDetourOrPatch(allowNativeDetours, typeof(VeteranAndTacticsPatches.TurretAI_AutoPilot_Patch), VeteranAndTacticsPatches.TurretAI_AutoPilot_Patch.InstallNativeDetour);
+            if (!_earlyPatchedRoTurretHooks)
+                InstallSmartDetourOrPatch(allowNativeDetours, typeof(VeteranAndTacticsPatches.TurretAI_AutoPilot_Patch), VeteranAndTacticsPatches.TurretAI_AutoPilot_Patch.InstallNativeDetour);
             InstallSmartDetourOrPatch(allowNativeDetours, typeof(VeteranAndTacticsPatches.AIPlane_Update_Patch), VeteranAndTacticsPatches.AIPlane_Update_Patch.InstallNativeDetour);
             InstallSmartDetourOrPatch(allowNativeDetours, typeof(VeteranAndTacticsPatches.AIVehicle_MovableVehicleRoutine_Patch), VeteranAndTacticsPatches.AIVehicle_MovableVehicleRoutine_Patch.InstallNativeDetour);
             InstallSmartDetourOrPatch(allowNativeDetours, typeof(VeteranAndTacticsPatches.AIVehicle_MoveTowardCurrentNodeWheeledVehicle_Patch), VeteranAndTacticsPatches.AIVehicle_MoveTowardCurrentNodeWheeledVehicle_Patch.InstallNativeDetour);
@@ -543,7 +585,7 @@ namespace EasyRed2HumanAI
                 _legacyBepInEx6,
                 ModCompat.GetNativeDetourYieldReason());
             string offsetsSummary = AiCore.FormatNativeFieldOffsetsSummary();
-            Log.LogInfo($"Platform: {osLabel} ({IntPtr.Size * 8}-bit) | BepInEx: {bepVer} | Patches: {_patchesApplied}/{_patchesApplied + _patchesFailed} OK ({_patchesFailed} failed) | NativeDetours: {_nativeDetoursInstalled} (cfg:{detourStatus}, SmartFallbacks:{_smartDetourFallbacks}, DetourFails:{_nativeDetourFailures}, SkippedHotHooks:{_skippedYieldedHotHooks}) | Offsets: {offsetsSummary}");
+            Log.LogInfo($"Platform: {osLabel} ({IntPtr.Size * 8}-bit) | BepInEx: {bepVer} | Patches: {_patchesApplied}/{_patchesApplied + _patchesFailed} OK ({_patchesFailed} failed) | NativeDetours: {_nativeDetoursInstalled} (cfg:{detourStatus}, SmartFallbacks:{_smartDetourFallbacks}, DetourFails:{_nativeDetourFailures}, SkippedHotHooks:{_skippedYieldedHotHooks}, ExtDetourSkips:{_skippedExternalDetourHooks}) | Offsets: {offsetsSummary}");
 
             if (_patchesFailed > 0 || _nativeDetourFailures > 0 || AiCore.FastOffsetsResolvedCount < AiCore.FastOffsetsExpectedCount)
             {
@@ -614,6 +656,7 @@ namespace EasyRed2HumanAI
         private static void RegisterAllSceneResets()
         {
             BattleStateRegistry.RegisterSceneReset("HitchProfiler", HitchProfiler.ResetOnSceneChange);
+            BattleStateRegistry.RegisterSceneReset("BugReportDumper", () => BugReportDumper.FinalizeIfRecording("scene_change"));
             BattleStateRegistry.RegisterSceneReset("BotActionTrace", BotActionTrace.OnSceneRestart);
             BattleStateRegistry.RegisterSceneReset("BehaviorTelemetry", BehaviorTelemetry.OnSceneRestart);
             BattleStateRegistry.RegisterSceneReset("AiCoreSpatial", AiCore.ClearSpatialCaches);

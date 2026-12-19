@@ -389,6 +389,7 @@ namespace EasyRed2HumanAI
                     {
                         h.Combat.WasInVehicleOrTransition = false;
                         h.Combat.PostDismountReadyWindowUntil = now + 2.5f;
+                        h.Combat.LastVehicleDismountTime = now;
                         if (!soldier.isSprinting && soldier.pointGunEndTime < now + 1.5f)
                             soldier.pointGunEndTime = now + 2.5f;
                         if (CoverAndStancePolicy.EvaluatePostDismountShotTimerClamp(
@@ -476,8 +477,8 @@ namespace EasyRed2HumanAI
                     if (enterTankAndHvtBlock)
                     {
                         EvaluateSequentialArmorThreatDetection(ref ctx);
-                        EvaluateSequentialMultiTargetHvtPriority(ref ctx);
                     }
+                    EvaluateSequentialMultiTargetHvtPriority(ref ctx);
                     HandleSequentialGrenadesMeleeAndEmergent(ref ctx);
                     EvaluateSequentialCoverIntegrityAndStealth(ref ctx);
                     ApplySequentialCombatAndCoverStance(ref ctx);
@@ -1120,8 +1121,12 @@ namespace EasyRed2HumanAI
                             }
                         }
                     }
-                    if (curDistPrio > 14.0f && (ReferenceEquals(newPrioTarget, null) || newPrioDist > 22.0f))
+                    bool bypassCqbThrottle = curTargetFireBlocked || now < h.Vision.UnderFireUntil;
+                    if (curDistPrio > 14.0f &&
+                        (ReferenceEquals(newPrioTarget, null) || newPrioDist > 22.0f) &&
+                        (bypassCqbThrottle || now >= h.Combat.NextCqbPriorityScanTime))
                     {
+                        h.Combat.NextCqbPriorityScanTime = now + 0.55f + ((AiCore.GetDeterministicHash(ptr, 313) & 7) * 0.03f);
                         string myFacPrio = AiCore.GetCachedFaction(h, now);
                         AiCore.EnsureWorldSnapshot();
                         int wCount = AiCore.WorldSoldierCount;
@@ -1193,8 +1198,11 @@ namespace EasyRed2HumanAI
                         !isEvadingArmor &&
                         !AiCore.HasMovementsSlowedFast(soldier, now) &&
                         ctx.CurVisVehH == null &&
-                        curDistPrio > 18.0f)
+                        curDistPrio > 18.0f &&
+                        (ctx.CurVisPtr != IntPtr.Zero || now < h.Vision.UnderFireUntil) &&
+                        now >= h.Combat.NextHvtPriorityScanTime)
                     {
+                        h.Combat.NextHvtPriorityScanTime = now + 1.45f + ((AiCore.GetDeterministicHash(ptr, 347) & 7) * 0.05f);
                         GenericGun hvtGun = soldier.GetHeldGun();
                         bool hasHvtGun = AiCore.IsUnityAlive(hvtGun);
                         float shooterGunRange = hasHvtGun ? hvtGun.DamageRange() : 0f;

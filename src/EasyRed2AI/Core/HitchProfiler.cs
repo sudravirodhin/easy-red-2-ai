@@ -181,7 +181,6 @@ namespace EasyRed2HumanAI
         private static int _scavengeInvScanned;
         private static int _macroStepRan = -1;
         private static int _cleanupSliceRan = -1;
-        private static bool _conqQmRan;
         private static int _spawnedSquadCount;
         private static bool _spawnedWithVehicle;
         private static string _lastSpawnedSquadId;
@@ -253,11 +252,53 @@ namespace EasyRed2HumanAI
 
         private static bool _flightRecorderActive;
         private static bool _perfOverlayActive;
+        private static volatile bool _bugReportCaptureActive;
+        private static readonly object _bugReportLock = new object();
+        private static readonly System.Collections.Generic.List<string> _bugReportSummaryLines = new System.Collections.Generic.List<string>(32);
         internal static bool FlightRecorderActive => _flightRecorderActive;
         internal static bool PerfOverlayActive => _perfOverlayActive;
         internal static bool Enabled;
         private static Harmony _probeHarmony;
         private static bool _probesPatched;
+
+        internal static void SetBugReportCaptureActive(bool active)
+        {
+            lock (_bugReportLock)
+            {
+                if (active)
+                    _bugReportSummaryLines.Clear();
+            }
+            _bugReportCaptureActive = active;
+            RefreshConfigState();
+        }
+
+        internal static string BuildBugReportHitchSummaryText()
+        {
+            StringBuilder sb = new StringBuilder(1024);
+            sb.AppendLine($"[Battle Hardened v{Plugin.PluginVersion} Hitch Summary]");
+            sb.AppendLine($"RollingMaxFrameMs:{AiCore.RollingMaxFrameMs:F1}ms | TotalHitchesOver28ms:{AiCore.TotalHitchesOver28ms} | PatchErrs:{AiCore.TotalCaughtPatchExceptions}");
+            lock (_bugReportLock)
+            {
+                for (int i = 0; i < _bugReportSummaryLines.Count; i++)
+                    sb.AppendLine(_bugReportSummaryLines[i]);
+            }
+            if (_winFrames > 0 && _winSumDtMs > 0.001)
+            {
+                double avgDtMs = _winSumDtMs / _winFrames;
+                double avgFps = 1000.0 / avgDtMs;
+                double avgModMs = (_winModCpuTicks * _ticksToMs) / _winFrames;
+                sb.Append("[FinalPartialWindow] Frames:").Append(_winFrames)
+                  .Append(" AvgFPS:").Append(avgFps.ToString("F0"))
+                  .Append(" (").Append(avgDtMs.ToString("F2")).Append("ms, Max:")
+                  .Append(_winMaxDtMs.ToString("F1")).Append("ms) | ModCPU:")
+                  .Append(avgModMs.ToString("F2")).Append("ms/f (Top:");
+                AppendTopModSubsystems(sb, _winBucketTicks, _winFrames, 3);
+                sb.Append(") | Hitches:").Append(_winHitches)
+                  .Append(" | PatchErrs:").Append(AiCore.TotalCaughtPatchExceptions)
+                  .AppendLine();
+            }
+            return sb.ToString();
+        }
 
         private static void ResetSummaryWindowState(float nextSummaryTime)
         {
@@ -299,8 +340,8 @@ namespace EasyRed2HumanAI
         {
             bool wantFlight = VisionConfig.EnableHitchFlightRecorder != null && VisionConfig.EnableHitchFlightRecorder.Value;
             bool wantOverlay = VisionConfig.EnablePerformanceOverlay != null && VisionConfig.EnablePerformanceOverlay.Value;
-            bool wantAny = wantFlight || wantOverlay;
-            if (wantFlight == _flightRecorderActive && wantOverlay == _perfOverlayActive && wantFlight == _probesPatched)
+            bool wantAny = wantFlight || wantOverlay || _bugReportCaptureActive;
+            if (wantFlight == _flightRecorderActive && wantOverlay == _perfOverlayActive && wantAny == Enabled && wantFlight == _probesPatched)
                 return;
 
             bool enabledChanged = wantAny != Enabled;
@@ -542,12 +583,6 @@ namespace EasyRed2HumanAI
         public static void RecordCleanupSlice(int slice, bool forceFull)
         {
             if (Enabled) _cleanupSliceRan = forceFull ? 99 : slice;
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void RecordConquestQuartermasterRan()
-        {
-            if (Enabled) _conqQmRan = true;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -834,7 +869,6 @@ namespace EasyRed2HumanAI
             _scavengeInvScanned = 0;
             _macroStepRan = -1;
             _cleanupSliceRan = -1;
-            _conqQmRan = false;
             _spawnedSquadCount = 0;
             _spawnedWithVehicle = false;
             _lastSpawnedSquadId = null;
@@ -972,7 +1006,7 @@ namespace EasyRed2HumanAI
                 }
             }
 
-            if (!_flightRecorderActive)
+            if (!_flightRecorderActive && !_bugReportCaptureActive)
                 return;
 
             if (inGameplay && pastToggleSettle)
@@ -1035,34 +1069,37 @@ namespace EasyRed2HumanAI
                 _totalAutopsyHitches++;
                 _winHitches++;
 
-                if (unscaledNow - _autopsyBurstWindowStart >= 1.0f)
+                if (_flightRecorderActive)
                 {
-                    _autopsyBurstWindowStart = unscaledNow;
-                    _autopsyLogsInCurrentSecond = 0;
-                }
+                    if (unscaledNow - _autopsyBurstWindowStart >= 1.0f)
+                    {
+                        _autopsyBurstWindowStart = unscaledNow;
+                        _autopsyLogsInCurrentSecond = 0;
+                    }
 
-                if (_autopsyLogsInCurrentSecond < 4)
-                {
-                    _autopsyLogsInCurrentSecond++;
-                    EmitHitchAutopsyLog(
-                        nextFrameFirstStamp,
-                        dtMs,
-                        il2cppGcRan,
-                        il2cppGcDelta,
-                        il2cppUsedDelta,
-                        curIl2CppUsed,
-                        curMonoHeap,
-                        nativeDelta,
-                        netGcRan,
-                        netG0Delta,
-                        netG1Delta,
-                        netG2Delta,
-                        netMemDelta,
-                        curNetMem);
-                }
-                else
-                {
-                    _suppressedBurstHitches++;
+                    if (_autopsyLogsInCurrentSecond < 4)
+                    {
+                        _autopsyLogsInCurrentSecond++;
+                        EmitHitchAutopsyLog(
+                            nextFrameFirstStamp,
+                            dtMs,
+                            il2cppGcRan,
+                            il2cppGcDelta,
+                            il2cppUsedDelta,
+                            curIl2CppUsed,
+                            curMonoHeap,
+                            nativeDelta,
+                            netGcRan,
+                            netG0Delta,
+                            netG1Delta,
+                            netG2Delta,
+                            netMemDelta,
+                            curNetMem);
+                    }
+                    else
+                    {
+                        _suppressedBurstHitches++;
+                    }
                 }
             }
 
@@ -1228,12 +1265,6 @@ namespace EasyRed2HumanAI
                     _sb.Append("Cleanup:").Append(_cleanupSliceRan == 99 ? "FULL" : _cleanupSliceRan.ToString());
                     anyEvent = true;
                 }
-                if (_conqQmRan)
-                {
-                    if (anyEvent) _sb.Append(' ');
-                    _sb.Append("ConqQM");
-                    anyEvent = true;
-                }
                 if (_canSeeLinecastPassThroughs > 0)
                 {
                     if (anyEvent) _sb.Append(' ');
@@ -1378,7 +1409,17 @@ namespace EasyRed2HumanAI
                 _sb.Append(']')
                    .Append(" | PatchErrs:").Append(AiCore.TotalCaughtPatchExceptions);
 
-                AiCore.EnqueueAsyncLog(false, _sb.ToString());
+                string summaryLine = _sb.ToString();
+                if (_bugReportCaptureActive)
+                {
+                    lock (_bugReportLock)
+                    {
+                        if (_bugReportSummaryLines.Count < 32)
+                            _bugReportSummaryLines.Add(summaryLine);
+                    }
+                }
+                if (_flightRecorderActive)
+                    AiCore.EnqueueAsyncLog(false, summaryLine);
             }
             catch
             {

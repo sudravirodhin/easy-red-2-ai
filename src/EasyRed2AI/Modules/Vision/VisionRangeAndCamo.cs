@@ -1627,19 +1627,13 @@ namespace EasyRed2HumanAI
                             VisionConfig.MidRangeMaxDistance.Value,
                             VisionConfig.MidRangeHalfFOV.Value,
                             VisionConfig.LongRangeHalfFOV.Value);
-
-                        if (AiCore.IsAsymmetricDefender(AiCore.GetCachedFaction(obsH, now)))
-                        {
-                            allowedHalfFOV = AiCore.Min(110.0f, allowedHalfFOV + 8.0f);
-                        }
-
-                        if (night01 > 0.05f)
-                        {
-                            if (targetMuzzleFlare)
-                                allowedHalfFOV = AiCore.Min(102.0f, allowedHalfFOV + 8.0f * night01);
-                            else if (dist > closeOmni)
-                                allowedHalfFOV *= AiCore.Lerp(1.0f, 0.74f, night01);
-                        }
+                        allowedHalfFOV = VisionAcousticsPolicy.ApplyDefenderAndNightFovAdjustments(
+                            allowedHalfFOV,
+                            dist,
+                            closeOmni,
+                            AiCore.IsAsymmetricDefender(AiCore.GetCachedFaction(obsH, now)),
+                            night01,
+                            targetMuzzleFlare);
 
                         // Only narrow peripheral awareness for stationary overwatch beyond 34m so close-quarters
                         // flankers (12m-34m) never hit an artificial 60-degree blind-spot wall!

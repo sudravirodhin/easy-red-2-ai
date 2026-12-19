@@ -1607,6 +1607,13 @@ namespace EasyRed2HumanAI
                         bool objTickingAgainst = lockSq != null &&
                                                  _squadBlackboards.TryGetValue(lockSq.Pointer, out SquadBlackboard lockBoard) &&
                                                  lockBoard.IsObjectiveTickingAgainstUs(now);
+                        bool isFortifiedBeachCover = intactCover &&
+                                                     covH.CachedCover != null &&
+                                                     covH.CachedCover.Pointer != IntPtr.Zero &&
+                                                     GetOrCacheStaticCoverMeta(covH.CachedCover, covH.CachedCover.Pointer).IsFortifiedOrTrench;
+                        bool anchoredBeach = covH.Tr != null &&
+                                             AiCore.IsDefenderAnchoredOverlookingActiveBeach(
+                                                 lockSq, covH.Tr.position, isDefLock, intactCover, isFortifiedBeachCover);
                         attackerLeftBehind = CoverAndStancePolicy.ShouldReleaseDefenderCoverLockToContest(
                             isDefLock,
                             inMoveArea,
@@ -1614,7 +1621,8 @@ namespace EasyRed2HumanAI
                             objTickingAgainst,
                             engagedRecently,
                             inAttackerMinDwell,
-                            keepSpecialTask: soldier.isBleeding || soldier.GetSuppressionValue() >= 22.0f);
+                            keepSpecialTask: soldier.isBleeding || soldier.GetSuppressionValue() >= 22.0f,
+                            anchoredOverlookingBeach: anchoredBeach);
                         if (inAttackerMinDwell)
                         {
                             settledCoverLocked = true;

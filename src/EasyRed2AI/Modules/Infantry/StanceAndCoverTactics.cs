@@ -3049,12 +3049,38 @@ namespace EasyRed2HumanAI
             float fSq = AiCore.VecSqrMag(in fwd);
             Vector3 fwdFlat = fSq > 0.001f ? AiCore.VecScale(in fwd, 1f / AiCore.Sqrt(fSq)) : AiCore.VecZero;
 
+            bool isFortifiedOrTrench = false;
+            try
+            {
+                Transform tr = cov.transform;
+                for (int depth = 0; depth < 3 && tr != null && !isFortifiedOrTrench; depth++)
+                {
+                    string goName = tr.name;
+                    if (!string.IsNullOrEmpty(goName) &&
+                        (goName.IndexOf("trench", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                         goName.IndexOf("bunker", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                         goName.IndexOf("pillbox", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                         goName.IndexOf("sandbag", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                         goName.IndexOf("seawall", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                         goName.IndexOf("fortif", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                         goName.IndexOf("foxhole", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                         goName.IndexOf("casemate", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                         goName.IndexOf("emplac", StringComparison.OrdinalIgnoreCase) >= 0))
+                    {
+                        isFortifiedOrTrench = true;
+                    }
+                    tr = tr.parent;
+                }
+            }
+            catch { }
+
             meta = new StaticCoverMeta
             {
                 Pos = pos,
                 FwdFlat = fwdFlat,
                 LookWideness = cov.localLookAngleWideness,
-                Pose = (byte)cov.GetCoverPose()
+                Pose = (byte)cov.GetCoverPose(),
+                IsFortifiedOrTrench = isFortifiedOrTrench
             };
 
             if (cacheIfStatic && covPtr != IntPtr.Zero && !cov.IsVehicle())

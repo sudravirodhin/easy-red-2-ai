@@ -890,5 +890,94 @@ namespace EasyRed2HumanAI.Logic
                 return true;
             return (now - surrenderedSinceTime) >= reactionDelaySec;
         }
+
+        public static byte ClassifyBotDeathCause(
+            bool hasExplosionContext,
+            bool explosionIsArtillery,
+            string explosionWeaponName,
+            bool attackerOnVehicle,
+            bool isFireWeaponOrBullet,
+            bool isHeOrFlakBullet,
+            float caliberMm,
+            bool attackerIsMg)
+        {
+            if (hasExplosionContext)
+            {
+                if (isFireWeaponOrBullet)
+                    return (byte)BotDeathCauseKind.FireWp;
+                if (explosionIsArtillery)
+                    return (byte)BotDeathCauseKind.Artillery;
+                if (!string.IsNullOrEmpty(explosionWeaponName))
+                {
+                    if (explosionWeaponName.IndexOf("Artillery", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        explosionWeaponName.IndexOf("Mortar", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        explosionWeaponName.IndexOf("Barrage", StringComparison.OrdinalIgnoreCase) >= 0)
+                        return (byte)BotDeathCauseKind.Artillery;
+                    if (explosionWeaponName.IndexOf("Grenade", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        explosionWeaponName.IndexOf("Satchel", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        explosionWeaponName.IndexOf("Mine", StringComparison.OrdinalIgnoreCase) >= 0)
+                        return (byte)BotDeathCauseKind.Grenade;
+                    if (explosionWeaponName.IndexOf("Fire", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        explosionWeaponName.IndexOf("Flame", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        explosionWeaponName.IndexOf("Incendiary", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        explosionWeaponName.IndexOf("WP", StringComparison.OrdinalIgnoreCase) >= 0)
+                        return (byte)BotDeathCauseKind.FireWp;
+                    if (explosionWeaponName.IndexOf("HE Shell", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        explosionWeaponName.IndexOf("Vehicle", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        explosionWeaponName.IndexOf("Tank", StringComparison.OrdinalIgnoreCase) >= 0)
+                        return (byte)BotDeathCauseKind.TankHe;
+                }
+                return attackerOnVehicle ? (byte)BotDeathCauseKind.TankHe : (byte)BotDeathCauseKind.Grenade;
+            }
+
+            if (isFireWeaponOrBullet)
+                return (byte)BotDeathCauseKind.FireWp;
+
+            if (attackerOnVehicle)
+            {
+                if (isHeOrFlakBullet || caliberMm >= 20f)
+                    return (byte)BotDeathCauseKind.TankHe;
+                return (byte)BotDeathCauseKind.TankCoax;
+            }
+
+            if (isHeOrFlakBullet || caliberMm >= 20f)
+                return (byte)BotDeathCauseKind.Grenade;
+
+            if (attackerIsMg)
+                return (byte)BotDeathCauseKind.Mg;
+
+            return (byte)BotDeathCauseKind.SmallArms;
+        }
+
+        public static string GetBotDeathCauseName(byte code)
+        {
+            switch ((BotDeathCauseKind)code)
+            {
+                case BotDeathCauseKind.SmallArms: return "small_arms";
+                case BotDeathCauseKind.Mg: return "mg";
+                case BotDeathCauseKind.Grenade: return "grenade";
+                case BotDeathCauseKind.Artillery: return "artillery";
+                case BotDeathCauseKind.TankHe: return "tank_he";
+                case BotDeathCauseKind.TankCoax: return "tank_coax";
+                case BotDeathCauseKind.FireWp: return "fire_wp";
+                case BotDeathCauseKind.Bleedout: return "bleedout";
+                case BotDeathCauseKind.Roadkill: return "roadkill";
+                default: return "other";
+            }
+        }
+    }
+
+    public enum BotDeathCauseKind : byte
+    {
+        Other = 0,
+        SmallArms = 1,
+        Mg = 2,
+        Grenade = 3,
+        Artillery = 4,
+        TankHe = 5,
+        TankCoax = 6,
+        FireWp = 7,
+        Bleedout = 8,
+        Roadkill = 9
     }
 }

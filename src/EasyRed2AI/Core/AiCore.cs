@@ -359,9 +359,8 @@ namespace EasyRed2HumanAI
                 return false;
             try
             {
-                byte b0 = Marshal.ReadByte(fnPtr);
-                // Avoid double-detouring a native prologue already patched by an earlier plugin's Funchook/HarmonyX jump.
-                if (b0 == 0xE9 || (b0 == 0xFF && Marshal.ReadByte(fnPtr + 1) == 0x25))
+                // Avoid double-detouring a native prologue already patched by an earlier plugin's Funchook/Dobby/HarmonyX jump.
+                if (HasNativeJumpPrologueAt(fnPtr, out _))
                     return false;
                 return true;
             }
@@ -369,6 +368,171 @@ namespace EasyRed2HumanAI
             {
                 return false;
             }
+        }
+
+        private static bool _il2CppUtilsResolved;
+        private static MethodInfo _getMethodInfoPtrFieldMethod;
+
+        private static bool HasNativeJumpPrologueAt(IntPtr fnPtr, out string prologueHex)
+        {
+            prologueHex = null;
+            if (fnPtr == IntPtr.Zero)
+                return false;
+            try
+            {
+                byte b0 = Marshal.ReadByte(fnPtr);
+                byte b1 = Marshal.ReadByte(fnPtr + 1);
+                byte b10 = Marshal.ReadByte(fnPtr + 10);
+                byte b11 = Marshal.ReadByte(fnPtr + 11);
+                byte b12 = Marshal.ReadByte(fnPtr + 12);
+                if (NativeDetourPolicy.HasExternalNativeJumpPrologue(b0, b1, b10, b11, b12))
+                {
+                    prologueHex = $"{b0:X2} {b1:X2}";
+                    return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        private static bool TryResolveIl2CppNativeMethodPtr(MethodBase method, out IntPtr fnPtr)
+        {
+            fnPtr = IntPtr.Zero;
+            if (method == null)
+                return false;
+            try
+            {
+                if (!_il2CppUtilsResolved)
+                {
+                    _il2CppUtilsResolved = true;
+                    Type utilsType = Type.GetType("Il2CppInterop.Common.Il2CppInteropUtils, Il2CppInterop.Common");
+                    if (utilsType != null)
+                    {
+                        _getMethodInfoPtrFieldMethod = utilsType.GetMethod(
+                            "GetIl2CppMethodInfoPointerFieldForGeneratedMethod",
+                            BindingFlags.Public | BindingFlags.Static,
+                            null,
+                            new[] { typeof(MethodBase) },
+                            null);
+                    }
+                }
+                if (_getMethodInfoPtrFieldMethod == null)
+                    return false;
+
+                FieldInfo fi = _getMethodInfoPtrFieldMethod.Invoke(null, new object[] { method }) as FieldInfo;
+                if (fi == null)
+                    return false;
+                if (fi.DeclaringType != null)
+                    RuntimeHelpers.RunClassConstructor(fi.DeclaringType.TypeHandle);
+
+                IntPtr methodInfoPtr = (IntPtr)fi.GetValue(null);
+                if (methodInfoPtr == IntPtr.Zero)
+                    return false;
+
+                fnPtr = Marshal.ReadIntPtr(methodInfoPtr);
+                return fnPtr != IntPtr.Zero;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static bool CheckTargetForExternalRawDetour(MethodBase method, out string targetDesc, out string prologueHex)
+        {
+            targetDesc = null;
+            prologueHex = null;
+            if (method == null)
+                return false;
+
+            // If HarmonyX already owns a patch on this method, chaining onto the single Harmony detour is safe.
+            Patches pInfo = HarmonyLib.Harmony.GetPatchInfo(method);
+            if (pInfo != null && pInfo.Owners != null && pInfo.Owners.Count > 0)
+                return false;
+
+            if (TryResolveIl2CppNativeMethodPtr(method, out IntPtr fnPtr) &&
+                HasNativeJumpPrologueAt(fnPtr, out prologueHex))
+            {
+                targetDesc = $"{method.DeclaringType?.Name}.{method.Name}";
+                return true;
+            }
+
+            return false;
+        }
+
+        private static bool CheckHarmonyInfoForExternalRawDetour(HarmonyMethod hm, out string targetDesc, out string prologueHex)
+        {
+            targetDesc = null;
+            prologueHex = null;
+            if (hm == null || hm.declaringType == null || string.IsNullOrEmpty(hm.methodName))
+                return false;
+
+            const BindingFlags allMembers =
+                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly;
+
+            if (hm.methodType == MethodType.Getter)
+            {
+                PropertyInfo prop = hm.declaringType.GetProperty(hm.methodName, allMembers);
+                return CheckTargetForExternalRawDetour(prop != null ? prop.GetGetMethod(true) : null, out targetDesc, out prologueHex);
+            }
+
+            if (hm.methodType == MethodType.Setter)
+            {
+                PropertyInfo prop = hm.declaringType.GetProperty(hm.methodName, allMembers);
+                return CheckTargetForExternalRawDetour(prop != null ? prop.GetSetMethod(true) : null, out targetDesc, out prologueHex);
+            }
+
+            if (hm.argumentTypes != null && hm.argumentTypes.Length > 0)
+            {
+                MethodBase exact = hm.declaringType.GetMethod(hm.methodName, allMembers, null, hm.argumentTypes, null);
+                return CheckTargetForExternalRawDetour(exact, out targetDesc, out prologueHex);
+            }
+
+            MethodInfo[] methods = hm.declaringType.GetMethods(allMembers);
+            for (int i = 0; i < methods.Length; i++)
+            {
+                MethodInfo m = methods[i];
+                if (string.Equals(m.Name, hm.methodName, StringComparison.Ordinal) &&
+                    CheckTargetForExternalRawDetour(m, out targetDesc, out prologueHex))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        public static bool HasExternalRawNativeDetour(Type patchClass, out string targetDesc, out string prologueHex)
+        {
+            targetDesc = null;
+            prologueHex = null;
+            if (!OperatingSystem.IsWindows() || IntPtr.Size != 8 || patchClass == null)
+                return false;
+
+            try
+            {
+                var hpAttr = (HarmonyPatch)Attribute.GetCustomAttribute(patchClass, typeof(HarmonyPatch), false);
+                HarmonyMethod hm = hpAttr?.info;
+                if (hm != null && hm.declaringType != null && !string.IsNullOrEmpty(hm.methodName))
+                {
+                    return CheckHarmonyInfoForExternalRawDetour(hm, out targetDesc, out prologueHex);
+                }
+
+                MethodInfo[] patchMethods = patchClass.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly);
+                for (int i = 0; i < patchMethods.Length; i++)
+                {
+                    var mAttr = (HarmonyPatch)Attribute.GetCustomAttribute(patchMethods[i], typeof(HarmonyPatch), false);
+                    HarmonyMethod mHm = mAttr?.info;
+                    if (mHm == null)
+                        continue;
+                    if (mHm.declaringType == null && hm != null)
+                        mHm.declaringType = hm.declaringType;
+                    if (CheckHarmonyInfoForExternalRawDetour(mHm, out targetDesc, out prologueHex))
+                        return true;
+                }
+            }
+            catch { }
+            return false;
         }
 
         public static bool IsMethodPatchedByOtherMod(MethodBase method, out string conflictOwner)

@@ -1,6 +1,7 @@
 param(
     [switch]$Gate,
     [string]$TracePath = "",
+    [string]$DiffTracePath = "",
     [switch]$NoTrace,
     [switch]$Verbose
 )
@@ -234,6 +235,9 @@ try {
     $runArgs = @("exec", "--runtimeconfig", $cscRuntimeConfig, $tmpDll, $workspace)
     if (-not [string]::IsNullOrWhiteSpace($resolvedTrace)) {
         $runArgs += @("--trace", $resolvedTrace)
+    }
+    if (-not [string]::IsNullOrWhiteSpace($DiffTracePath)) {
+        $runArgs += @("--diff-trace", $DiffTracePath)
     }
     if ($Gate) { $runArgs += "--gate" }
     if ($Verbose) { $runArgs += "--verbose" }

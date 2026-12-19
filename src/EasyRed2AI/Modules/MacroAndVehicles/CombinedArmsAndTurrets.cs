@@ -2478,6 +2478,13 @@ namespace EasyRed2HumanAI
                                 : sqCurTask.IsInsideTaskArea(coverHandles.Tr.position, 1.0f);
                             bool objTickingAgainst = hasSquadBoard && cb.IsObjectiveTickingAgainstUs(now);
 
+                            bool isFortifiedCover = intactCover &&
+                                                    coverHandles.CachedCover != null &&
+                                                    coverHandles.CachedCover.Pointer != IntPtr.Zero &&
+                                                    VeteranAndTacticsPatches.GetOrCacheStaticCoverMeta(coverHandles.CachedCover, coverHandles.CachedCover.Pointer).IsFortifiedOrTrench;
+                            bool anchoredBeach = AiCore.IsDefenderAnchoredOverlookingActiveBeach(
+                                sq, coverHandles.Tr.position, isTrueDefender, intactCover, isFortifiedCover);
+
                             if (CoverAndStancePolicy.ShouldReleaseDefenderCoverLockToContest(
                                     isTrueDefender,
                                     inOrderArea,
@@ -2485,7 +2492,8 @@ namespace EasyRed2HumanAI
                                     objTickingAgainst,
                                     engagedOrUnderFire,
                                     holdingMinAttackerDwell,
-                                    keepSpecialTask))
+                                    keepSpecialTask,
+                                    anchoredBeach))
                             {
                                 coverHandles.Stance.LocalCoverProtectedUntil = 0f;
                                 coverHandles.Stance.CoverSettledUntil = 0f;

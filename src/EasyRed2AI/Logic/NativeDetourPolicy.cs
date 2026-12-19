@@ -106,5 +106,31 @@ namespace EasyRed2HumanAI.Logic
                 sb.Append($" (+{total - shown} more)");
             return sb.ToString();
         }
+
+        public static bool HasExternalNativeJumpPrologue(byte b0, byte b1, byte b10, byte b11, byte b12)
+        {
+            if (b0 == 0xE9)
+                return true;
+            if (b0 == 0xFF && b1 == 0x25)
+                return true;
+            if (b0 == 0x48 && b1 == 0xB8 && b10 == 0xFF && b11 == 0xE0)
+                return true;
+            if (b0 == 0x49 && b1 == 0xBA && b10 == 0x41 && b11 == 0xFF && b12 == 0xE2)
+                return true;
+            if (b0 == 0x49 && b1 == 0xBB && b10 == 0x41 && b11 == 0xFF && b12 == 0xE3)
+                return true;
+            return false;
+        }
+
+        public static bool IsRealismOverhaulPluginFileName(string fileName)
+        {
+            if (string.IsNullOrWhiteSpace(fileName))
+                return false;
+            string name = fileName.Trim();
+            if (!name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+                return false;
+            return name.IndexOf("realismoverhaul", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   name.IndexOf("er2realismfixesnoverhaul", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
     }
 }

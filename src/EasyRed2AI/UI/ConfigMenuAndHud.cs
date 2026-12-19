@@ -922,6 +922,7 @@ namespace EasyRed2HumanAI
                     AiCore.WarmWorldSnapshotIfDue();
                     EmergentRuntimeBridge.TickPeriodicTelemetry(AiCore.FastTime);
                     BehaviorTelemetry.TickPeriodicPulse(AiCore.FastTime);
+                    BugReportDumper.Tick(AiCore.FastUnscaledTime);
                     if (AiCore.FastTimeScale > 0.01f)
                     {
                         AiCore.RefreshActiveLandMinesIfDue();
@@ -1036,6 +1037,7 @@ namespace EasyRed2HumanAI
                     if (!menuOpen && !isRepaint)
                         return;
 
+                    BugReportDumper.Tick(AiCore.FastUnscaledTime);
                     bool hasToast = AiCore.FastUnscaledTime < _toastExpireTime && !string.IsNullOrEmpty(_toastMessage);
                     if (!menuOpen && !hasToast)
                         return;
@@ -1348,6 +1350,7 @@ namespace EasyRed2HumanAI
                     DrawPerformanceOverlayPill(virtualW);
                     DrawDisguiseStatusPill(virtualW);
                     DrawBehaviorTelemetryBadge(virtualW);
+                    DrawBugReportRecordingBadge(virtualW);
                 }
                 catch (Exception ex)
                 {
@@ -1569,6 +1572,70 @@ namespace EasyRed2HumanAI
 
                 GUI.color = isBh ? new Color(0.84f, 0.95f, 1.0f, 1.0f) : new Color(1.0f, 0.92f, 0.68f, 1.0f);
                 GUI.Label(new Rect(pillX + 10f, pillY + 1f, pillW - 14f, pillH - 2f), _abBadgeCachedText);
+
+                if (lbl != null)
+                {
+                    lbl.fontSize = oldSize;
+                    lbl.fontStyle = oldStyle;
+                    lbl.alignment = oldAlign;
+                    lbl.wordWrap = oldWrap;
+                }
+                GUI.color = Color.white;
+            }
+
+            private static int _bugRecLastSec = -1;
+            private static string _bugRecCachedText = string.Empty;
+
+            private static void DrawBugReportRecordingBadge(float virtualW)
+            {
+                if (!BugReportDumper.IsRecording ||
+                    VeteranAndTacticsPatches.ActiveSpectatorHudMode == VeteranAndTacticsPatches.SpectatorTacticalHudMode.CleanCinema)
+                {
+                    return;
+                }
+
+                int remSec = Mathf.Max(0, Mathf.CeilToInt(BugReportDumper.RemainingSeconds));
+                if (remSec != _bugRecLastSec || string.IsNullOrEmpty(_bugRecCachedText))
+                {
+                    _bugRecLastSec = remSec;
+                    int mins = remSec / 60;
+                    int secs = remSec % 60;
+                    KeyCode cfgKey = VisionConfig.ConfigMenuHotkey != null ? VisionConfig.ConfigMenuHotkey.Value : KeyCode.F6;
+                    _bugRecCachedText = $"BUG REC | {mins:00}:{secs:00} left ({FormatKeyLabel(cfgKey)} to Stop)";
+                }
+
+                float pillW = Mathf.Min(310f, virtualW - 28f);
+                float pillH = 26f;
+                float pillX = virtualW - pillW - 14f;
+                float pillY = 12f;
+                if (HitchProfiler.PerfOverlayActive) pillY += 50f;
+                if (BehaviorTelemetry.TryGetHudBadgeSnapshot(out _, out _, out _, out _, out _, out _, out _)) pillY += 32f;
+
+                GUI.color = new Color(0.08f, 0.06f, 0.04f, 0.88f);
+                Texture2D whiteTex = _cachedWhiteTex ?? Texture2D.whiteTexture;
+                GUI.DrawTexture(new Rect(pillX, pillY, pillW, pillH), whiteTex);
+                GUI.color = new Color(1.0f, 0.72f, 0.22f, 0.96f);
+                GUI.DrawTexture(new Rect(pillX, pillY, 4f, pillH), whiteTex);
+
+                GUIStyle lbl = GUI.skin != null ? GUI.skin.label : null;
+                int oldSize = 0;
+                FontStyle oldStyle = FontStyle.Normal;
+                TextAnchor oldAlign = TextAnchor.UpperLeft;
+                bool oldWrap = false;
+                if (lbl != null)
+                {
+                    oldSize = lbl.fontSize;
+                    oldStyle = lbl.fontStyle;
+                    oldAlign = lbl.alignment;
+                    oldWrap = lbl.wordWrap;
+                    lbl.alignment = TextAnchor.MiddleLeft;
+                    lbl.wordWrap = false;
+                    lbl.fontSize = 12;
+                    lbl.fontStyle = FontStyle.Bold;
+                }
+
+                GUI.color = new Color(1.0f, 0.88f, 0.56f, 1.0f);
+                GUI.Label(new Rect(pillX + 10f, pillY + 1f, pillW - 14f, pillH - 2f), _bugRecCachedText);
 
                 if (lbl != null)
                 {
@@ -1961,13 +2028,17 @@ namespace EasyRed2HumanAI
                 }
 
                 if (tabIndex == 4)
+                {
+                    leftH += 82f;
                     rightH += 168f + (conflictH > 0f ? conflictH + 4f : 0f);
+                }
 
                 return Mathf.Max(684f, headerTopOffset + Mathf.Max(leftH, rightH) + 48f);
             }
 
             private static void DrawConfigMenu(float virtualW, float virtualH)
             {
+                BugReportDumper.Tick(AiCore.FastUnscaledTime);
                 EnsureDescriptorUiCache();
                 EnsureDynamicUiLabels();
 
@@ -2193,12 +2264,15 @@ namespace EasyRed2HumanAI
 
                     DrawTabSections(_activeConfigTab, colLeftX, colRightX, colW, rowH, ref yL, ref yR);
                     if (_activeConfigTab == 4)
+                    {
+                        DrawTab4LeftFooter(colLeftX, ref yL, colW);
                         DrawTab4RightFooter(colRightX, ref yR, colW, t5Conflict, conflictH);
+                    }
 
-                    // Bottom Action Buttons
+                    // Bottom Action Buttons (4 balanced buttons across panelW = 1020f)
                     float bottomY = panelY + panelH - 38f;
                     GUI.color = new Color(0.75f, 0.90f, 1.0f, 1.0f);
-                    if (GUI.Button(new Rect(panelX + 20f, bottomY, 300f, 26f), $"Reload .cfg from Disk ({FormatDebugHotkeyLabel(KeyCode.F9)})"))
+                    if (GUI.Button(new Rect(panelX + 20f, bottomY, 236f, 26f), $"Reload .cfg ({FormatDebugHotkeyLabel(KeyCode.F9)})"))
                     {
                         Plugin.Instance.Config.Reload();
                         ModCompat.RefreshActiveMask();
@@ -2211,14 +2285,28 @@ namespace EasyRed2HumanAI
                     }
 
                     GUI.color = new Color(0.85f, 1.0f, 0.85f, 1.0f);
-                    if (GUI.Button(new Rect(panelX + 360f, bottomY, 300f, 26f), "Save to .cfg File"))
+                    if (GUI.Button(new Rect(panelX + 268f, bottomY, 236f, 26f), "Save to .cfg File"))
                     {
                         Plugin.Instance.Config.Save();
                         ShowToast($"[Battle Hardened v{Plugin.PluginVersion}] Saved configuration to com.antigravity.easyred2.humanai.cfg!");
                     }
 
+                    if (BugReportDumper.IsRecording)
+                    {
+                        int remSec = Mathf.Max(0, Mathf.CeilToInt(BugReportDumper.RemainingSeconds));
+                        GUI.color = new Color(1.0f, 0.78f, 0.28f, 1.0f);
+                        if (GUI.Button(new Rect(panelX + 516f, bottomY, 236f, 26f), $"Stop Report ({remSec}s)"))
+                            BugReportDumper.FinalizeIfRecording("manual_stop");
+                    }
+                    else
+                    {
+                        GUI.color = new Color(0.62f, 0.94f, 1.0f, 1.0f);
+                        if (GUI.Button(new Rect(panelX + 516f, bottomY, 236f, 26f), "Bug Snapshot (Copy)"))
+                            BugReportDumper.DumpInstantSnapshot(copyToClipboard: true);
+                    }
+
                     GUI.color = new Color(1.0f, 0.80f, 0.80f, 1.0f);
-                    if (GUI.Button(new Rect(panelX + 700f, bottomY, 300f, 26f), _cachedCloseBtnText))
+                    if (GUI.Button(new Rect(panelX + 764f, bottomY, 236f, 26f), _cachedCloseBtnText))
                     {
                         _rebindingTarget = HotkeyRebindTarget.None;
                         _showConfigMenu = false;
@@ -2666,6 +2754,57 @@ namespace EasyRed2HumanAI
                         break;
                     }
                 }
+            }
+
+            private static void DrawTab4LeftFooter(float colLeftX, ref float yL, float colW)
+            {
+                yL += 8f;
+                GUIStyle lblStyle = GUI.skin != null ? GUI.skin.label : null;
+                TextAnchor oldAlign = lblStyle != null ? lblStyle.alignment : TextAnchor.MiddleLeft;
+                FontStyle oldFontStyle = lblStyle != null ? lblStyle.fontStyle : FontStyle.Normal;
+                if (lblStyle != null)
+                {
+                    lblStyle.alignment = TextAnchor.MiddleCenter;
+                    lblStyle.fontStyle = FontStyle.Bold;
+                }
+                GUI.color = new Color(0.62f, 0.94f, 1.0f, 1.0f);
+                GUI.Label(new Rect(colLeftX, yL, colW, 20f), "=== One-Click Bug Report Dumper (BepInEx\\BugReports) ===");
+                if (lblStyle != null)
+                {
+                    lblStyle.alignment = oldAlign;
+                    lblStyle.fontStyle = oldFontStyle;
+                }
+                yL += 22f;
+
+                float halfW = (colW - 6f) * 0.5f;
+                GUI.color = new Color(0.62f, 0.94f, 1.0f, 1.0f);
+                if (GUI.Button(new Rect(colLeftX, yL, halfW, 23f), "Dump Instant Snapshot (Copy .txt)"))
+                    BugReportDumper.DumpInstantSnapshot(copyToClipboard: true);
+
+                GUI.color = new Color(0.84f, 0.90f, 0.96f, 1.0f);
+                if (GUI.Button(new Rect(colLeftX + halfW + 6f, yL, halfW, 23f), "Open BugReports Folder"))
+                    BugReportDumper.OpenReportsFolder();
+                yL += 25f;
+
+                string durLabel = CommandAndHqPolicy.FormatBugReportDurationLabel(BugReportDumper.SelectedDurationSeconds);
+                GUI.color = new Color(0.76f, 0.88f, 1.0f, 1.0f);
+                if (GUI.Button(new Rect(colLeftX, yL, halfW, 23f), $"Duration: {durLabel} [30s/60s/90s/5m]"))
+                    BugReportDumper.CycleDuration();
+
+                if (BugReportDumper.IsRecording)
+                {
+                    int remSec = Mathf.Max(0, Mathf.CeilToInt(BugReportDumper.RemainingSeconds));
+                    GUI.color = new Color(1.0f, 0.78f, 0.28f, 1.0f);
+                    if (GUI.Button(new Rect(colLeftX + halfW + 6f, yL, halfW, 23f), $"Stop & Save Now ({remSec}s)"))
+                        BugReportDumper.FinalizeIfRecording("manual_stop");
+                }
+                else
+                {
+                    GUI.color = new Color(0.58f, 0.96f, 0.70f, 1.0f);
+                    if (GUI.Button(new Rect(colLeftX + halfW + 6f, yL, halfW, 23f), $"Record {durLabel} Report (.zip)"))
+                        BugReportDumper.StartTimedCapture();
+                }
+                yL += 25f;
             }
 
             private static void DrawTab4RightFooter(float colRightX, ref float yR, float colW, string t5Conflict, float conflictH)

@@ -2741,7 +2741,8 @@ namespace EasyRed2HumanAI
             Vector3 threatPos,
             Vector3 threatDir,
             float now,
-            ref BotGoapPlan plan)
+            ref BotGoapPlan plan,
+            Vector3 shelterThreatDir = default)
         {
             AiCore.SoldierFastHandles covH = AiCore.GetOrCreateSoldierHandles(soldier);
             if (now < covH.Stance.NextLocalCoverSeekTime)
@@ -2772,12 +2773,16 @@ namespace EasyRed2HumanAI
             AiCore.EnsureWorldSnapshot();
             string advFaction = AiCore.GetCachedFaction(covH, now);
 
+            Vector3 shelterDir = AiCore.VecSqrMag(in shelterThreatDir) > 0.01f ? shelterThreatDir : threatDir;
+            float cfgSeekRadius = VisionConfig.CoverSeekRadiusMeters != null ? VisionConfig.CoverSeekRadiusMeters.Value : 14.0f;
+            CoverAndStancePolicy.ComputeCoverSeekSearchParams(cfgSeekRadius, out _, out float boundSearchRadius, out float maxBoundDist);
+            float maxBoundDistSq = maxBoundDist * maxBoundDist;
             var octree = CoverManager.staticCovers;
             CombatCover bestAdvanceCover = null;
             if (octree != null)
             {
-                Vector3 searchCenter = myPos + threatDir * 12.0f;
-                var nearby = AiCore.GetNearbyCoversNonAlloc(octree, searchCenter, 14.0f);
+                Vector3 searchCenter = myPos + threatDir * Mathf.Clamp(boundSearchRadius * 0.85f, 10.0f, 16.0f);
+                var nearby = AiCore.GetNearbyCoversNonAlloc(octree, searchCenter, boundSearchRadius);
                 if (nearby != null && nearby.Count > 0)
                 {
                     float myDistToThreatSq = (threatPos - myPos).sqrMagnitude;
@@ -2801,7 +2806,7 @@ namespace EasyRed2HumanAI
                             if (TryGetCachedStaticCoverMeta(destPtr, out StaticCoverMeta preAdv))
                             {
                                 float preFromMeSq = (preAdv.Pos - myPos).sqrMagnitude;
-                                if (preFromMeSq < 5.5f * 5.5f || preFromMeSq > 22.0f * 22.0f)
+                                if (preFromMeSq < 5.5f * 5.5f || preFromMeSq > maxBoundDistSq)
                                     continue;
                                 float preMaxBoundDeltaY = isOnBridge ? 1.15f : Mathf.Max(2.8f, Mathf.Sqrt(preFromMeSq) * 0.48f);
                                 if (Mathf.Abs(preAdv.Pos.y - myPos.y) > preMaxBoundDeltaY)
@@ -2825,7 +2830,7 @@ namespace EasyRed2HumanAI
                             StaticCoverMeta advMeta = GetOrCacheStaticCoverMeta(cc, destPtr);
                             Vector3 covPos = advMeta.Pos;
                             float dFromMeSq = (covPos - myPos).sqrMagnitude;
-                            if (dFromMeSq < 5.5f * 5.5f || dFromMeSq > 22.0f * 22.0f)
+                            if (dFromMeSq < 5.5f * 5.5f || dFromMeSq > maxBoundDistSq)
                                 continue;
 
                             float maxBoundDeltaY = isOnBridge ? 1.15f : Mathf.Max(2.8f, Mathf.Sqrt(dFromMeSq) * 0.48f);
@@ -2850,7 +2855,7 @@ namespace EasyRed2HumanAI
                             if (AiCore.IsBlindSmokePathHighRisk(covH, myPos, covPos, now, false, false, 0f, out _))
                                 continue;
 
-                            if (!cc.IsCoverAvailable(threatDir, advFaction))
+                            if (!cc.IsCoverAvailable(shelterDir, advFaction))
                                 continue;
 
                             AiCore.EvaluateCoverSpotCrowding(

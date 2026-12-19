@@ -454,7 +454,7 @@ namespace EasyRed2HumanAI
 
             int blastSupp = VisionAcousticsPolicy.ComputeBlastSuppressionAmount(28, expDist, blastRadius > 0.1f ? blastRadius : 4.5f, blockedByCover);
             if (!blockedByCover || blastSupp >= 18)
-                EmergentRuntimeBridge.RecordLastHitContext(victim, 3, expDist, Time.time);
+                EmergentRuntimeBridge.RecordLastHitContext(victim, 3, expDist, Time.time, VeteranAndTacticsPatches.ClassifyActiveExplosionDeathCause());
             RecordSoldierUnderFire(victim, responsible, attacker, fromPos, directHit: !blockedByCover, Time.time, blastSupp);
         }
 

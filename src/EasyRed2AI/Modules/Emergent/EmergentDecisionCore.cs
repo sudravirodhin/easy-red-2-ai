@@ -746,6 +746,7 @@ namespace EasyRed2HumanAI
             public bool HasObjectiveTask;
             public bool InsideObjectiveZone;
             public bool IsHomeGroundDefender;
+            public bool AnchoredOverlookingBeach;
             public float ObjectiveDist;
             public float ObjectiveUrgency; // [0..1]
             public int ClusteredEnemiesAtThreat;
@@ -768,6 +769,8 @@ namespace EasyRed2HumanAI
             public bool AidOverwatchSameSquad;
             public float SquadCohesionBonus; // [0..1] soft attraction to staying near living squadmates
             public float CoverDisciplineMult;
+            public bool IsCautiousCoverDiscipline;
+            public bool HasStreetHazardOrRecentGunfire;
             public bool CoverSettledHold;
             public bool PostKillOrContactHold;
             public bool IsVantageOrOverwatchSpot;
@@ -849,6 +852,7 @@ namespace EasyRed2HumanAI
             public float LastHitTime;
             public float LastHitDist;
             public byte LastHitKind; // 0=unk, 1=inf, 2=veh, 3=blast, 4=bleed
+            public byte LastHitCause; // Logic.BotDeathCauseKind
             public uint LastInputFlags;
             public bool ProfileTraced;
             public int LastProfileTraceVet;
@@ -2010,9 +2014,11 @@ namespace EasyRed2HumanAI
             }
 
             bool defenderHoldingGround = inp.IsHomeGroundDefender &&
-                                         (inp.InsideObjectiveZone || !inp.HasObjectiveTask || (!inp.ObjectiveTickingAgainstUs && inp.ObjectiveDist <= 26.0f));
+                                         (inp.AnchoredOverlookingBeach || inp.InsideObjectiveZone || !inp.HasObjectiveTask || (!inp.ObjectiveTickingAgainstUs && inp.ObjectiveDist <= 26.0f));
+            bool cautiousHazardHold = inp.IsCautiousCoverDiscipline && inp.HasStreetHazardOrRecentGunfire;
             bool attackerQuietCoverHoldBypass =
                 !defenderHoldingGround &&
+                !cautiousHazardHold &&
                 !inp.InsideObjectiveZone &&
                 !inp.IsVantageOrOverwatchSpot &&
                 !inp.IsMachineGunnerOrBipod &&
@@ -2294,6 +2300,7 @@ namespace EasyRed2HumanAI
             // 12. AdvanceObjective (Bounded by Safe/Harm, or Sweep Contesters when objective is ticking against us)
             float effObjUrgency = inp.ObjectiveTickingAgainstUs ? Mathf.Max(inp.ObjectiveUrgency, 0.85f) : inp.ObjectiveUrgency;
             if (inp.HasObjectiveTask &&
+                !inp.AnchoredOverlookingBeach &&
                 (!inp.InsideObjectiveZone || (inp.ObjectiveTickingAgainstUs && !inp.HasVisibleEnemy && !cqbImmediate)) &&
                 inp.SquadDirective != Tier2SquadDirective.BalkNeedSupport)
             {

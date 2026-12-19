@@ -97,8 +97,12 @@ namespace EasyRed2HumanAI
             public float ExtraA;
             public float ExtraB;
             public float ExtraC;
+            public float ExtraD;
+            public float ExtraE;
             public int ExtraIntA;
             public int ExtraIntB;
+            public byte DeathCause;
+            public byte DeathFlags; // bit0=mounted, bit1=hasBandage, bit2=hasSmoke
         }
 
         private struct BotLastTraceState
@@ -114,6 +118,11 @@ namespace EasyRed2HumanAI
         private static volatile bool _enabled;
         private static bool _threadStarted;
         private static readonly object _initLock = new object();
+        private static readonly object _captureLock = new object();
+        private static volatile bool _captureMirrorActive;
+        private static volatile bool _captureCloseRequested;
+        private static string _captureMirrorPath;
+        private static readonly AutoResetEvent _captureClosedSignal = new AutoResetEvent(false);
         private static AutoResetEvent _wakeSignal;
         private static Thread _writerThread;
 
@@ -134,7 +143,7 @@ namespace EasyRed2HumanAI
 
         public static void RefreshConfigState()
         {
-            bool wantEnabled = VisionConfig.EnableBotActionTrace != null && VisionConfig.EnableBotActionTrace.Value;
+            bool wantEnabled = (VisionConfig.EnableBotActionTrace != null && VisionConfig.EnableBotActionTrace.Value) || _captureMirrorActive;
             bool wasEnabled = _enabled;
             _enabled = wantEnabled;
 
@@ -146,6 +155,43 @@ namespace EasyRed2HumanAI
                     EnqueueSessionMarker("trace_enabled");
                 }
             }
+        }
+
+        internal static void StartCaptureMirror(string tempTracePath)
+        {
+            if (string.IsNullOrEmpty(tempTracePath))
+                return;
+            lock (_captureLock)
+            {
+                _captureMirrorPath = tempTracePath;
+                _captureCloseRequested = false;
+                _captureMirrorActive = true;
+                _captureClosedSignal.Reset();
+            }
+            RefreshConfigState();
+            EnqueueSessionMarker("bug_report_start");
+        }
+
+        internal static string StopCaptureMirrorAndFlush(int maxWaitMs = 1500)
+        {
+            string path;
+            lock (_captureLock)
+            {
+                path = _captureMirrorPath;
+                if (!_captureMirrorActive)
+                    return path;
+                _captureCloseRequested = true;
+            }
+            _wakeSignal?.Set();
+            _captureClosedSignal.WaitOne(maxWaitMs);
+            lock (_captureLock)
+            {
+                _captureMirrorActive = false;
+                _captureCloseRequested = false;
+                _captureMirrorPath = null;
+            }
+            RefreshConfigState();
+            return path;
         }
 
         public static void OnSceneRestart()
@@ -613,7 +659,13 @@ namespace EasyRed2HumanAI
             float holdSec,
             float moved5s,
             uint lastFlags,
-            float now)
+            float now,
+            byte deathCause = 0,
+            bool mounted = false,
+            float postDismountSec = -1f,
+            bool hasBandage = false,
+            bool hasSmoke = false,
+            float objDist = -1f)
         {
             if (!_enabled || ReferenceEquals(victim, null) || h == null)
                 return;
@@ -692,7 +744,11 @@ namespace EasyRed2HumanAI
                 ExtraA = holdSec,
                 ExtraB = moved5s,
                 ExtraC = killerDist,
-                ExtraIntA = killerKind
+                ExtraD = postDismountSec,
+                ExtraE = objDist,
+                ExtraIntA = killerKind,
+                DeathCause = deathCause,
+                DeathFlags = (byte)((mounted ? 1 : 0) | (hasBandage ? 2 : 0) | (hasSmoke ? 4 : 0))
             };
             PushRecord(ref rec);
         }
@@ -776,6 +832,8 @@ namespace EasyRed2HumanAI
             StringBuilder sb = new StringBuilder(512);
             char[] charBuf = new char[1024];
             StreamWriter writer = null;
+            StreamWriter mirrorWriter = null;
+            string openedMirrorPath = null;
             string activePath = TraceFilePath;
             string prevPath = Path.Combine(Paths.BepInExRootPath, "BotActionTrace.prev.jsonl");
 
@@ -788,25 +846,58 @@ namespace EasyRed2HumanAI
                     int r = _readSeq;
                     int w = Volatile.Read(ref _writeSeq);
                     if (r == w)
+                    {
+                        if (_captureCloseRequested)
+                        {
+                            try { mirrorWriter?.Flush(); mirrorWriter?.Dispose(); } catch { }
+                            mirrorWriter = null;
+                            openedMirrorPath = null;
+                            _captureClosedSignal.Set();
+                        }
                         continue;
+                    }
 
-                    Thread.Sleep(100);
+                    Thread.Sleep(50);
                     w = Volatile.Read(ref _writeSeq);
 
-                    if (writer == null)
+                    bool writeNormal = VisionConfig.EnableBotActionTrace != null && VisionConfig.EnableBotActionTrace.Value;
+                    if (writeNormal)
                     {
-                        RolloverIfOversized(activePath, prevPath);
-                        FileStream fs = new FileStream(activePath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite, 8192);
-                        writer = new StreamWriter(fs, new UTF8Encoding(false), 4096);
+                        if (writer == null)
+                        {
+                            RolloverIfOversized(activePath, prevPath);
+                            FileStream fs = new FileStream(activePath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite, 8192);
+                            writer = new StreamWriter(fs, new UTF8Encoding(false), 4096);
+                        }
+                        else if (writer.BaseStream.Length >= MaxLogBytes)
+                        {
+                            writer.Flush();
+                            writer.Dispose();
+                            writer = null;
+                            RolloverIfOversized(activePath, prevPath);
+                            FileStream fs = new FileStream(activePath, FileMode.Create, FileAccess.Write, FileShare.ReadWrite, 8192);
+                            writer = new StreamWriter(fs, new UTF8Encoding(false), 4096);
+                        }
                     }
-                    else if (writer.BaseStream.Length >= MaxLogBytes)
+
+                    string targetMirror = _captureMirrorActive ? _captureMirrorPath : null;
+                    if (!string.IsNullOrEmpty(targetMirror))
                     {
-                        writer.Flush();
-                        writer.Dispose();
-                        writer = null;
-                        RolloverIfOversized(activePath, prevPath);
-                        FileStream fs = new FileStream(activePath, FileMode.Create, FileAccess.Write, FileShare.ReadWrite, 8192);
-                        writer = new StreamWriter(fs, new UTF8Encoding(false), 4096);
+                        if (mirrorWriter == null || !string.Equals(openedMirrorPath, targetMirror, StringComparison.Ordinal))
+                        {
+                            try { mirrorWriter?.Flush(); mirrorWriter?.Dispose(); } catch { }
+                            string dir = Path.GetDirectoryName(targetMirror);
+                            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                            FileStream mfs = new FileStream(targetMirror, FileMode.Create, FileAccess.Write, FileShare.ReadWrite, 8192);
+                            mirrorWriter = new StreamWriter(mfs, new UTF8Encoding(false), 4096);
+                            openedMirrorPath = targetMirror;
+                        }
+                    }
+                    else if (mirrorWriter != null)
+                    {
+                        try { mirrorWriter.Flush(); mirrorWriter.Dispose(); } catch { }
+                        mirrorWriter = null;
+                        openedMirrorPath = null;
                     }
 
                     int batchCount = 0;
@@ -816,22 +907,42 @@ namespace EasyRed2HumanAI
                         r++;
                         batchCount++;
 
+                        if (!writeNormal && mirrorWriter == null)
+                            continue;
+
                         FormatJsonLine(sb, ref rec);
                         int len = sb.Length;
                         if (len > charBuf.Length)
                             charBuf = new char[Math.Max(len + 128, charBuf.Length * 2)];
                         sb.CopyTo(0, charBuf, 0, len);
-                        writer.Write(charBuf, 0, len);
+                        if (writeNormal && writer != null)
+                            writer.Write(charBuf, 0, len);
+                        if (mirrorWriter != null)
+                            mirrorWriter.Write(charBuf, 0, len);
                     }
 
                     Volatile.Write(ref _readSeq, r);
-                    writer.Flush();
+                    if (writer != null) writer.Flush();
+                    if (mirrorWriter != null) mirrorWriter.Flush();
+
+                    if (_captureCloseRequested && r == Volatile.Read(ref _writeSeq))
+                    {
+                        try { mirrorWriter?.Flush(); mirrorWriter?.Dispose(); } catch { }
+                        mirrorWriter = null;
+                        openedMirrorPath = null;
+                        _captureClosedSignal.Set();
+                    }
                 }
                 catch
                 {
                     try { writer?.Dispose(); } catch { }
                     writer = null;
-                    Thread.Sleep(500);
+                    try { mirrorWriter?.Dispose(); } catch { }
+                    mirrorWriter = null;
+                    openedMirrorPath = null;
+                    if (_captureCloseRequested)
+                        _captureClosedSignal.Set();
+                    Thread.Sleep(200);
                 }
             }
         }
@@ -951,8 +1062,20 @@ namespace EasyRed2HumanAI
                 AppendFloat1(sb, r.ExtraB);
                 sb.Append(",\"kKind\":\"");
                 sb.Append(GetKillerKindName(r.ExtraIntA));
+                sb.Append("\",\"kCause\":\"");
+                sb.Append(CombatAndSupportPolicy.GetBotDeathCauseName(r.DeathCause));
                 sb.Append("\",\"kDist\":");
                 AppendFloat1(sb, r.ExtraC);
+                sb.Append(",\"mounted\":");
+                AppendInt(sb, (r.DeathFlags & 1) != 0 ? 1 : 0);
+                sb.Append(",\"postDismountSec\":");
+                AppendFloat1(sb, r.ExtraD);
+                sb.Append(",\"hasBandage\":");
+                AppendInt(sb, (r.DeathFlags & 2) != 0 ? 1 : 0);
+                sb.Append(",\"hasSmoke\":");
+                AppendInt(sb, (r.DeathFlags & 4) != 0 ? 1 : 0);
+                sb.Append(",\"objDist\":");
+                AppendFloat1(sb, r.ExtraE);
                 sb.Append(",\"pos\":[");
                 AppendFloat1(sb, r.Pos.x);
                 sb.Append(',');

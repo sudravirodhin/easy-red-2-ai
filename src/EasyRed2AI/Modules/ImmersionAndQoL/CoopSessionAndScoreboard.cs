@@ -666,6 +666,7 @@ namespace EasyRed2HumanAI
                         return;
 
                     AiCore.EmitMatchEndHealthSummary();
+                    BugReportDumper.FinalizeIfRecording("match_end");
 
                     if (!VisionConfig.EnableMultiplayerBattleStatSyncFix.Value || __instance == null)
                         return;
@@ -1556,35 +1557,6 @@ namespace EasyRed2HumanAI
 
             if (isAbandonedAliveBleeder)
                 _abandonedBleedingLocalSoldiers.Add(ptr);
-        }
-
-        public static void NotifyVehicleRoadkillHit(Vehicle veh, Soldier victim)
-        {
-            try
-            {
-                if (!IsOnlineScoreboardFixActive() ||
-                    veh == null ||
-                    victim == null ||
-                    veh.Pointer == IntPtr.Zero ||
-                    victim.Pointer == IntPtr.Zero ||
-                    !AiCore.IsLocalPlayerDriving(veh))
-                {
-                    return;
-                }
-
-                Soldier localDriver = Soldier.CurrentControlledSoldierOrNull();
-                if (localDriver == null ||
-                    localDriver.Pointer == IntPtr.Zero ||
-                    !localDriver.IsOnVehicle() ||
-                    localDriver.GetCurrentVehicle() == null ||
-                    localDriver.GetCurrentVehicle().Pointer != veh.Pointer)
-                {
-                    return;
-                }
-
-                TagVictimDamagedByLocalPlayer(localDriver, victim, mortalOrFireOrRoadkill: true);
-            }
-            catch { }
         }
 
         [HarmonyPatch(typeof(Photon.Realtime.Player), nameof(Photon.Realtime.Player.SetCustomProperties))]

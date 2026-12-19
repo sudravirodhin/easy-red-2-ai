@@ -263,11 +263,21 @@ namespace EasyRed2HumanAI
 
             string objKey = string.Empty;
             string objDisp = string.Empty;
+            bool isGeoShoreline = false;
             if (obj != null && obj.Pointer != IntPtr.Zero &&
                 (theater.Atmosphere == Logic.BattleAtmosphereArchetype.AmphibiousBeachhead || theater.IsAmphibiousBeachMap))
             {
                 try { objKey = obj.objectiveName ?? string.Empty; } catch { }
                 try { objDisp = obj.GetDisplayName() ?? string.Empty; } catch { }
+                if (TryGetActiveWaterLevel(out float wl) && IsUnityAlive(obj.transform))
+                {
+                    isGeoShoreline = Logic.CommandAndHqPolicy.IsGeometricShorelineObjective(
+                        theater.IsAmphibiousBeachMap,
+                        theater.Atmosphere,
+                        true,
+                        wl,
+                        FastGetPosition(obj.transform).y);
+                }
             }
 
             return Logic.CommandAndHqPolicy.ShouldAllowDefenderRetakeOnSecuredConquerArea(
@@ -278,7 +288,41 @@ namespace EasyRed2HumanAI
                 theater.Atmosphere,
                 theater.IsAmphibiousBeachMap,
                 objKey,
-                objDisp);
+                objDisp,
+                isGeoShoreline);
+        }
+
+        internal static bool IsDefenderAnchoredOverlookingActiveBeach(
+            Squad sq,
+            Vector3 myPos,
+            bool isActivelyDefending,
+            bool isInIntactCover,
+            bool isFortifiedOrTrench)
+        {
+            if (!isActivelyDefending || !isInIntactCover || ReferenceEquals(sq, null) || sq.Pointer == IntPtr.Zero)
+                return false;
+            BattleTheaterSnapshot theater = GetBattleTheaterSnapshot();
+            if (theater.Atmosphere != Logic.BattleAtmosphereArchetype.AmphibiousBeachhead && !theater.IsAmphibiousBeachMap)
+                return false;
+            SquadTask task = sq.currentTask;
+            if (ReferenceEquals(task, null) || task.Pointer == IntPtr.Zero)
+                return false;
+            if (!TryGetActiveWaterLevel(out float wl))
+                return false;
+
+            Vector3 objPos = task.GetTaskDestination();
+            float distToObj = VecDist(in myPos, in objPos);
+            return Logic.CoverAndStancePolicy.IsDefenderAnchoredOverlookingActiveBeachhead(
+                isActivelyDefending,
+                theater.IsAmphibiousBeachMap,
+                theater.Atmosphere,
+                true,
+                wl,
+                objPos.y,
+                myPos.y,
+                distToObj,
+                isInIntactCover,
+                isFortifiedOrTrench);
         }
 
         /// <summary>
@@ -2656,39 +2700,6 @@ namespace EasyRed2HumanAI
             return (!ReferenceEquals(_cachedMainCamera, null) && _cachedMainCamera != null && _cachedMainCamera.isActiveAndEnabled)
                 ? _cachedMainCamera
                 : null;
-        }
-
-        /// <summary>
-        /// Returns true if <paramref name="worldPos"/> is within <paramref name="minPlayerDist"/> of any active human player
-        /// (local or co-op) or unobstructed inside the local camera frustum, so off-camera unstick snaps never pop in visibly.
-        /// </summary>
-        public static bool IsPositionVisibleOnLocalScreen(Vector3 worldPos, float minPlayerDist = 20.0f)
-        {
-            EnsurePlayerAimLanesUpdated();
-            float minDistSq = minPlayerDist * minPlayerDist;
-            for (int i = 0; i < ActivePlayerAimLaneCount; i++)
-            {
-                if ((worldPos - ActivePlayerAimLanes[i].FeetPos).sqrMagnitude < minDistSq)
-                    return true;
-            }
-
-            Camera cam = GetCachedMainCamera(Time.time);
-            if (cam == null || cam.transform == null)
-                return false;
-
-            Vector3 camPos = cam.transform.position;
-            if ((worldPos - camPos).sqrMagnitude < minDistSq)
-                return true;
-
-            Vector3 targetChest = worldPos + Vector3.up * 0.95f;
-            Vector3 vp = cam.WorldToViewportPoint(targetChest);
-            if (vp.z > 0.0f && vp.x >= -0.06f && vp.x <= 1.06f && vp.y >= -0.06f && vp.y <= 1.06f)
-            {
-                if (!Physics.Linecast(camPos, targetChest, GetSolidEnvironmentMask(), QueryTriggerInteraction.Ignore))
-                    return true;
-            }
-
-            return false;
         }
 
         private static void TryAppendPlayerAimLane(Soldier p, SoldierFastHandles h, bool isLocalPlayer, float now)

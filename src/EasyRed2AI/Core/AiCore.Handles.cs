@@ -436,6 +436,9 @@ namespace EasyRed2HumanAI
             public Vector3 MovingFireTargetPos;
             public bool WasInVehicleOrTransition;
             public float PostDismountReadyWindowUntil;
+            public float LastVehicleDismountTime;
+            public float NextCqbPriorityScanTime;
+            public float NextHvtPriorityScanTime;
             public float NextAtGrenadeOppCheckTime;
             public float NextGrenadeRetryAfterAbortTime;
             public float LastCompletedGrenadeThrowTime;

@@ -298,6 +298,8 @@ namespace EasyRed2HumanAI.Logic
             {
                 if (dt < 0.0185f)
                     return LogicMath.Min(120f, aliveCount * 1.15f);
+                if (dt < 0.024f && (baselineDt <= 0.004f || dt <= baselineDt * 1.15f))
+                    return LogicMath.Min(75f, aliveCount * 0.70f);
                 if (targetFrameRate > 0 && targetFrameRate <= 45 &&
                     baselineDt > 0.020f && dt <= 0.0365f && dt <= baselineDt * 1.12f)
                     return LogicMath.Min(50f, aliveCount * 0.50f);
@@ -306,6 +308,8 @@ namespace EasyRed2HumanAI.Logic
 
             if (dt < 0.0175f)
                 return LogicMath.Min(145f, aliveCount * 1.35f);
+            if (dt < 0.024f && (baselineDt <= 0.004f || dt <= baselineDt * 1.15f))
+                return LogicMath.Min(90f, aliveCount * 0.85f);
             if (targetFrameRate > 0 && targetFrameRate <= 45 &&
                 baselineDt > 0.020f && dt <= 0.0365f && dt <= baselineDt * 1.12f)
                 return LogicMath.Min(60f, aliveCount * 0.60f);
@@ -2278,6 +2282,24 @@ namespace EasyRed2HumanAI.Logic
         }
 
         /// <summary>
+        /// Geometrically classifies low-elevation shoreline objectives on amphibious beachhead maps
+        /// (including Normandy Overlord maps whose legacy <c>.mer2</c> files omit <c>objectiveName</c>).
+        /// </summary>
+        public static bool IsGeometricShorelineObjective(
+            bool isAmphibiousBeachMap,
+            BattleAtmosphereArchetype atmosphere,
+            bool hasActiveWater,
+            float waterY,
+            float objPosY)
+        {
+            if (!hasActiveWater)
+                return false;
+            if (atmosphere != BattleAtmosphereArchetype.AmphibiousBeachhead && !isAmphibiousBeachMap)
+                return false;
+            return objPosY <= waterY + 4.5f;
+        }
+
+        /// <summary>
         /// Determines whether defenders may counterattack an already-secured Classic Operation
         /// (<c>MissionTaskConquerArea</c>) flag while other phase objectives remain open.
         /// Blocks retakes under General Kuribayashi's late-war Pacific defense-in-depth and excludes
@@ -2291,7 +2313,8 @@ namespace EasyRed2HumanAI.Logic
             BattleAtmosphereArchetype atmosphere,
             bool isAmphibiousBeachMap,
             string objectiveKeyName,
-            string objectiveDisplayName)
+            string objectiveDisplayName,
+            bool isGeometricShorelineObjective = false)
         {
             if (!defenderCounterPushOverride)
                 return false;
@@ -2300,7 +2323,9 @@ namespace EasyRed2HumanAI.Logic
                 return false;
 
             if ((atmosphere == BattleAtmosphereArchetype.AmphibiousBeachhead || isAmphibiousBeachMap) &&
-                (IsBeachheadStagingObjectiveName(objectiveKeyName) || IsBeachheadStagingObjectiveName(objectiveDisplayName)))
+                (isGeometricShorelineObjective ||
+                 IsBeachheadStagingObjectiveName(objectiveKeyName) ||
+                 IsBeachheadStagingObjectiveName(objectiveDisplayName)))
             {
                 return false;
             }
@@ -2352,6 +2377,188 @@ namespace EasyRed2HumanAI.Logic
             bool liveLeaderHasTransform)
         {
             return squadAlive && liveLeaderAlive && liveLeaderHasTransform;
+        }
+
+        public static int NormalizeBugReportDurationSeconds(int seconds)
+        {
+            if (seconds < 45) return 30;
+            if (seconds < 75) return 60;
+            if (seconds < 150) return 90;
+            return 300;
+        }
+
+        public static int NextBugReportDurationSeconds(int currentSeconds)
+        {
+            int cur = NormalizeBugReportDurationSeconds(currentSeconds);
+            if (cur == 30) return 60;
+            if (cur == 60) return 90;
+            if (cur == 90) return 300;
+            return 30;
+        }
+
+        public static string FormatBugReportDurationLabel(int seconds)
+        {
+            int norm = NormalizeBugReportDurationSeconds(seconds);
+            if (norm == 300) return "5m";
+            return norm.ToString() + "s";
+        }
+
+        public static string SanitizeFileSlug(string raw, int maxLen = 36)
+        {
+            if (string.IsNullOrEmpty(raw))
+                return "unknown";
+            int limit = maxLen > 4 ? maxLen : 36;
+            var sb = new StringBuilder(Math.Min(raw.Length, limit));
+            bool lastUnderscore = false;
+            for (int i = 0; i < raw.Length && sb.Length < limit; i++)
+            {
+                char c = raw[i];
+                if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-')
+                {
+                    sb.Append(c);
+                    lastUnderscore = false;
+                }
+                else if (!lastUnderscore && sb.Length > 0)
+                {
+                    sb.Append('_');
+                    lastUnderscore = true;
+                }
+            }
+            while (sb.Length > 0 && sb[sb.Length - 1] == '_')
+                sb.Length--;
+            return sb.Length > 0 ? sb.ToString() : "unknown";
+        }
+
+        /// <summary>
+        /// Scrubs Windows/Unix user home paths (C:\Users\&lt;name&gt;, /Users/&lt;name&gt;, /home/&lt;name&gt;)
+        /// and dotted IPv4 addresses without relying on System.Text.RegularExpressions.
+        /// </summary>
+        public static string SanitizeBugReportText(string raw)
+        {
+            if (string.IsNullOrEmpty(raw))
+                return string.Empty;
+
+            string text = ScrubPathPrefix(raw, "\\Users\\", true);
+            text = ScrubPathPrefix(text, "/Users/", false);
+            text = ScrubPathPrefix(text, "/home/", false);
+            return ScrubIpv4Addresses(text);
+        }
+
+        private static string ScrubPathPrefix(string input, string marker, bool checkDrivePrefix)
+        {
+            int idx = input.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+            if (idx < 0)
+                return input;
+
+            var sb = new StringBuilder(input.Length);
+            int cursor = 0;
+            while (idx >= 0)
+            {
+                int start = idx;
+                if (checkDrivePrefix && idx >= 2 &&
+                    ((input[idx - 2] >= 'A' && input[idx - 2] <= 'Z') || (input[idx - 2] >= 'a' && input[idx - 2] <= 'z')) &&
+                    input[idx - 1] == ':')
+                {
+                    start = idx - 2;
+                }
+
+                int nameStart = idx + marker.Length;
+                int nameEnd = nameStart;
+                while (nameEnd < input.Length)
+                {
+                    char c = input[nameEnd];
+                    if (c == '\\' || c == '/' || c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '"' || c == '\'' || c == ')' || c == ']')
+                        break;
+                    nameEnd++;
+                }
+
+                if (nameEnd > nameStart)
+                {
+                    sb.Append(input, cursor, start - cursor);
+                    sb.Append("<USER_DIR>");
+                    cursor = nameEnd;
+                }
+                else
+                {
+                    sb.Append(input, cursor, nameEnd - cursor);
+                    cursor = nameEnd;
+                }
+
+                idx = input.IndexOf(marker, cursor, StringComparison.OrdinalIgnoreCase);
+            }
+
+            sb.Append(input, cursor, input.Length - cursor);
+            return sb.ToString();
+        }
+
+        private static string ScrubIpv4Addresses(string input)
+        {
+            int len = input.Length;
+            StringBuilder sb = null;
+            int cursor = 0;
+            int i = 0;
+            while (i < len)
+            {
+                char c = input[i];
+                if (c < '0' || c > '9' || (i > 0 && IsIdentOrDotDigit(input[i - 1])))
+                {
+                    i++;
+                    continue;
+                }
+
+                if (TryMatchIpv4(input, i, out int endIdx))
+                {
+                    if (sb == null) sb = new StringBuilder(len);
+                    sb.Append(input, cursor, i - cursor);
+                    sb.Append("<IP>");
+                    cursor = endIdx;
+                    i = endIdx;
+                }
+                else
+                {
+                    i++;
+                }
+            }
+
+            if (sb == null)
+                return input;
+            sb.Append(input, cursor, len - cursor);
+            return sb.ToString();
+        }
+
+        private static bool IsIdentOrDotDigit(char c)
+        {
+            return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '.' || c == '_';
+        }
+
+        private static bool TryMatchIpv4(string s, int start, out int endIdx)
+        {
+            endIdx = start;
+            int pos = start;
+            for (int oct = 0; oct < 4; oct++)
+            {
+                int digits = 0;
+                int val = 0;
+                while (pos < s.Length && s[pos] >= '0' && s[pos] <= '9')
+                {
+                    val = val * 10 + (s[pos] - '0');
+                    pos++;
+                    digits++;
+                    if (digits > 3) return false;
+                }
+                if (digits == 0 || val > 255) return false;
+                if (oct < 3)
+                {
+                    if (pos >= s.Length || s[pos] != '.') return false;
+                    pos++;
+                }
+            }
+
+            if (pos < s.Length && IsIdentOrDotDigit(s[pos]))
+                return false;
+
+            endIdx = pos;
+            return true;
         }
     }
 }

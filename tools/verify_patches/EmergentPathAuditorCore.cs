@@ -97,12 +97,13 @@ namespace EasyRed2HumanAI
         {
             if (args.Length < 1)
             {
-                Console.Error.WriteLine("Usage: EmergentPathAuditor <workspace> [--trace <tracePath>] [--gate] [--verbose]");
+                Console.Error.WriteLine("Usage: EmergentPathAuditor <workspace> [--trace <tracePath>] [--diff-trace <baselineTracePath>] [--gate] [--verbose]");
                 return 2;
             }
 
             string workspace = args[0];
             string tracePath = "";
+            string diffTracePath = "";
             bool gate = false;
             for (int i = 1; i < args.Length; i++)
             {
@@ -112,6 +113,8 @@ namespace EasyRed2HumanAI
                     _verbose = true;
                 else if (string.Equals(args[i], "--trace", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
                     tracePath = args[++i];
+                else if (string.Equals(args[i], "--diff-trace", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                    diffTracePath = args[++i];
                 else if (!args[i].StartsWith("--", StringComparison.Ordinal) && string.IsNullOrEmpty(tracePath))
                     tracePath = args[i];
             }
@@ -128,7 +131,7 @@ namespace EasyRed2HumanAI
             checksum = RunPass2MultiTickSimulation(profileList, checksum);
             checksum = RunPass4StaticSourceAudit(workspace, checksum, out bool writesCommitBack);
             checksum = RunPass3ContractParityMatrix(profileList, checksum, writesCommitBack);
-            RunPass5LiveTraceForensics(tracePath);
+            RunPass5LiveTraceForensics(tracePath, diffTracePath);
 
             sw.Stop();
 
@@ -1618,7 +1621,98 @@ namespace EasyRed2HumanAI
             public float PrevAct2T;
         }
 
-        private static void RunPass5LiveTraceForensics(string tracePath)
+        private sealed class DeathAutopsySummary
+        {
+            public int TotalDeaths;
+            public int InCover;
+            public int InOpen;
+            public int BleedoutWithBandage;
+            public int MountedDeaths;
+            public int PostDismount6sDeaths;
+            public int OpenAdvanceUnusedSmoke;
+            public int GrenadeInCover;
+            public readonly Dictionary<string, int> ByCause = new Dictionary<string, int>(StringComparer.Ordinal);
+            public readonly Dictionary<string, int> ByCluster = new Dictionary<string, int>(StringComparer.Ordinal);
+        }
+
+        private static DeathAutopsySummary ParseDeathAutopsyFromTrace(string tracePath)
+        {
+            var sum = new DeathAutopsySummary();
+            if (string.IsNullOrWhiteSpace(tracePath) || !File.Exists(tracePath))
+                return sum;
+
+            var rxTime = new Regex("\"t\":([0-9]+(?:\\.[0-9]+)?),", RegexOptions.Compiled);
+            int totalLines = 0, lastResetLine = 0;
+            double prevT = -1.0;
+            using (var fs = new FileStream(tracePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            using (var sr = new StreamReader(fs, Encoding.UTF8))
+            {
+                string line;
+                while ((line = sr.ReadLine()) != null)
+                {
+                    Match mt = rxTime.Match(line);
+                    if (mt.Success && double.TryParse(mt.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double t))
+                    {
+                        if (prevT >= 0.0 && t + 5.0 < prevT) lastResetLine = totalLines;
+                        prevT = t;
+                    }
+                    totalLines++;
+                }
+            }
+
+            var rxKilled = new Regex("\"ev\":\"bot_killed\".*\"act0\":\"([^\"]*)\".*\"cov\":(\\d+).*\"bleed\":(\\d+)", RegexOptions.Compiled);
+            var rxCause = new Regex("\"kCause\":\"([^\"]*)\"", RegexOptions.Compiled);
+            var rxKind = new Regex("\"kKind\":\"([^\"]*)\"", RegexOptions.Compiled);
+            var rxMounted = new Regex("\"mounted\":(\\d+)", RegexOptions.Compiled);
+            var rxPostDis = new Regex("\"postDismountSec\":([-0-9.]+)", RegexOptions.Compiled);
+            var rxHasBnd = new Regex("\"hasBandage\":(\\d+)", RegexOptions.Compiled);
+            var rxHasSmk = new Regex("\"hasSmoke\":(\\d+)", RegexOptions.Compiled);
+
+            using (var fs = new FileStream(tracePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            using (var sr = new StreamReader(fs, Encoding.UTF8))
+            {
+                string line;
+                int idx = 0;
+                while ((line = sr.ReadLine()) != null)
+                {
+                    if (idx++ < lastResetLine) continue;
+                    if (line.IndexOf("\"ev\":\"bot_killed\"", StringComparison.Ordinal) < 0) continue;
+                    Match mk = rxKilled.Match(line);
+                    if (!mk.Success) continue;
+
+                    string act0 = mk.Groups[1].Value;
+                    bool inCov = mk.Groups[2].Value == "1";
+                    bool bleed = mk.Groups[3].Value == "1";
+                    Match mc = rxCause.Match(line);
+                    string cause = mc.Success ? mc.Groups[1].Value : "";
+                    if (string.IsNullOrEmpty(cause))
+                    {
+                        Match mkk = rxKind.Match(line);
+                        string kk = mkk.Success ? mkk.Groups[1].Value : "unk";
+                        cause = kk == "bleed" ? "bleedout" : (kk == "blast" ? "grenade" : (kk == "veh" ? "tank_coax" : (kk == "inf" ? "small_arms" : "other")));
+                    }
+
+                    bool mounted = rxMounted.Match(line) is Match mm && mm.Success && mm.Groups[1].Value == "1";
+                    float postDis = (rxPostDis.Match(line) is Match md && md.Success && float.TryParse(md.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out float pd)) ? pd : -1f;
+                    bool hasBnd = rxHasBnd.Match(line) is Match mb && mb.Success && mb.Groups[1].Value == "1";
+                    bool hasSmk = rxHasSmk.Match(line) is Match ms && ms.Success && ms.Groups[1].Value == "1";
+
+                    sum.TotalDeaths++;
+                    if (inCov) sum.InCover++; else sum.InOpen++;
+                    sum.ByCause[cause] = sum.ByCause.TryGetValue(cause, out int cc) ? cc + 1 : 1;
+                    string ck = $"{cause} | {act0} | {(inCov ? "cov" : "open")}";
+                    sum.ByCluster[ck] = sum.ByCluster.TryGetValue(ck, out int kc) ? kc + 1 : 1;
+                    if (cause == "bleedout" && (hasBnd || bleed)) sum.BleedoutWithBandage++;
+                    if (mounted) sum.MountedDeaths++;
+                    if (postDis >= 0f && postDis <= 6.0f) sum.PostDismount6sDeaths++;
+                    if (!inCov && hasSmk && (act0 == "AdvanceObjective" || act0 == "FlankManeuver")) sum.OpenAdvanceUnusedSmoke++;
+                    if (inCov && cause == "grenade") sum.GrenadeInCover++;
+                }
+            }
+            return sum;
+        }
+
+        private static void RunPass5LiveTraceForensics(string tracePath, string diffTracePath)
         {
             Console.WriteLine();
             Console.WriteLine("[Pass 5/5] Read-Only Live BotActionTrace Forensics");
@@ -1666,6 +1760,7 @@ namespace EasyRed2HumanAI
             int latestPlans = 0;
             int liveVaultCount = 0;
             int liveVaultRejectCount = 0;
+            int rapidStanceFlips = 0;
             double minT = double.MaxValue, maxT = 0.0;
 
             using (var fs = new FileStream(tracePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
@@ -1695,6 +1790,7 @@ namespace EasyRed2HumanAI
                     {
                         string k = $"{act0} | {why}";
                         anomsByActWhy[k] = anomsByActWhy.TryGetValue(k, out int ac) ? ac + 1 : 1;
+                        if (why == "rapid_stance_flip") rapidStanceFlips++;
                         continue;
                     }
                     if (ev == "vault")
@@ -1807,6 +1903,46 @@ namespace EasyRed2HumanAI
                     Console.WriteLine($"    {kv.Key,-28}: {kv.Value}");
             }
 
+            DeathAutopsySummary autopsy = ParseDeathAutopsyFromTrace(tracePath);
+            if (autopsy.TotalDeaths > 0)
+            {
+                double covPct = autopsy.InCover * 100.0 / autopsy.TotalDeaths;
+                double openPct = autopsy.InOpen * 100.0 / autopsy.TotalDeaths;
+                Console.WriteLine("  [Live 3D Death Autopsy]");
+                Console.WriteLine($"    Total={autopsy.TotalDeaths} | InCover={autopsy.InCover} ({covPct:F1}%) | InOpen={autopsy.InOpen} ({openPct:F1}%)");
+                Console.WriteLine($"    Preventable: BleedWBandage={autopsy.BleedoutWithBandage} | Mounted={autopsy.MountedDeaths} | PostDismount<=6s={autopsy.PostDismount6sDeaths} | OpenAdvUnusedSmoke={autopsy.OpenAdvanceUnusedSmoke} | GrenadeInCover={autopsy.GrenadeInCover}");
+                Console.Write("    Causes: ");
+                Console.WriteLine(string.Join(" | ", autopsy.ByCause.OrderByDescending(x => x.Value).Select(x => $"{x.Key}={x.Value}")));
+                foreach (var kv in autopsy.ByCluster.OrderByDescending(x => x.Value).Take(8))
+                    Console.WriteLine($"      {kv.Key,-40}: {kv.Value}");
+            }
+            if (!string.IsNullOrWhiteSpace(diffTracePath) && File.Exists(diffTracePath))
+            {
+                DeathAutopsySummary baseSum = ParseDeathAutopsyFromTrace(diffTracePath);
+                Console.WriteLine($"  [Live 3D Death Autopsy A/B Diff] Base={Path.GetFileName(diffTracePath)} ({baseSum.TotalDeaths}) -> Cand={Path.GetFileName(tracePath)} ({autopsy.TotalDeaths})");
+                Console.WriteLine($"    Preventable: BleedWBandage {baseSum.BleedoutWithBandage}->{autopsy.BleedoutWithBandage} | Mounted {baseSum.MountedDeaths}->{autopsy.MountedDeaths} | PostDis<=6s {baseSum.PostDismount6sDeaths}->{autopsy.PostDismount6sDeaths} | OpenAdvUnusedSmk {baseSum.OpenAdvanceUnusedSmoke}->{autopsy.OpenAdvanceUnusedSmoke} | GrenInCov {baseSum.GrenadeInCover}->{autopsy.GrenadeInCover}");
+                var allCauses = new SortedSet<string>(baseSum.ByCause.Keys, StringComparer.Ordinal);
+                foreach (var ck in autopsy.ByCause.Keys) allCauses.Add(ck);
+                foreach (var ck in allCauses)
+                {
+                    int bv = baseSum.ByCause.TryGetValue(ck, out int bTmp) ? bTmp : 0;
+                    int cv = autopsy.ByCause.TryGetValue(ck, out int cTmp) ? cTmp : 0;
+                    int delta = cv - bv;
+                    Console.WriteLine($"      Cause {ck,-12}: {bv,4} -> {cv,4} ({(delta >= 0 ? "+" : "")}{delta})");
+                }
+            }
+
+            double windowSec = (minT < double.MaxValue && maxT > minT) ? (maxT - minT) : 0.0;
+            if (windowSec >= 60.0 && rapidStanceFlips >= 80)
+            {
+                double flipPerMin = rapidStanceFlips / (windowSec / 60.0);
+                if (flipPerMin > 85.0)
+                {
+                    AddFinding(AuditSeverity.MEDIUM, "Pass5", "LIVE_TRACE_RAPID_STANCE_FLIP_RATE",
+                        $"Live trace rapid_stance_flip rate={flipPerMin:F1}/min ({rapidStanceFlips} in {windowSec:F0}s > 85.0/min).");
+                }
+            }
+
             string logPath = Path.Combine(Path.GetDirectoryName(tracePath) ?? "", "LogOutput.log");
             if (!string.IsNullOrEmpty(logPath) && File.Exists(logPath))
             {
@@ -1846,6 +1982,27 @@ namespace EasyRed2HumanAI
                         double vr = vOk > 0 ? (double)vRej / vOk : vRej;
                         AddFinding(AuditSeverity.INFO, "Pass5", "LIVE_VAULT_REJ_RATIO",
                             $"Live LogOutput.log VaultRej/Vault ratio={vr:F1}x ({vRej}/{vOk} > 12.0x).");
+                    }
+
+                    Match mDrop = Regex.Match(lastHb, @"Drops:(\d+)");
+                    Match mFlip = Regex.Match(lastHb, @"Flip:(\d+)");
+                    if (mDrop.Success && mp2.Success && mFlip.Success &&
+                        int.TryParse(mDrop.Groups[1].Value, out int drops) &&
+                        int.TryParse(mp2.Groups[1].Value, out int flipPeeks) &&
+                        int.TryParse(mFlip.Groups[1].Value, out int flips) &&
+                        flips >= 150)
+                    {
+                        double flipRatio = (double)flips / Math.Max(1, drops + flipPeeks);
+                        if (flipRatio > 0.70)
+                        {
+                            AddFinding(AuditSeverity.HIGH, "Pass5", "LIVE_STANCE_FLIP_RATIO",
+                                $"Live LogOutput.log Flip/(Drops+Peeks)={flipRatio:F2} ({flips}/({drops}+{flipPeeks}) > 0.70).");
+                        }
+                        else if (flipRatio > 0.45)
+                        {
+                            AddFinding(AuditSeverity.MEDIUM, "Pass5", "LIVE_STANCE_FLIP_RATIO",
+                                $"Live LogOutput.log Flip/(Drops+Peeks)={flipRatio:F2} ({flips}/({drops}+{flipPeeks}) > 0.45).");
+                        }
                     }
                 }
 

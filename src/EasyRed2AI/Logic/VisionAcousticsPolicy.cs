@@ -137,6 +137,35 @@ namespace EasyRed2HumanAI.Logic
             return LogicMath.Lerp(LogicMath.Min(midHalfFov, 64.0f), LogicMath.Clamp(longHalfFov, 26.0f, 52.0f), tFar);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static float ApplyDefenderAndNightFovAdjustments(
+            float baseHalfFov,
+            float dist,
+            float closeOmni,
+            bool isAsymmetricDefender,
+            float night01,
+            bool targetMuzzleFlare)
+        {
+            float halfFov = baseHalfFov;
+            if (isAsymmetricDefender && halfFov < 110.0f)
+                halfFov = LogicMath.Min(110.0f, halfFov + 8.0f);
+
+            if (night01 > 0.05f)
+            {
+                if (targetMuzzleFlare)
+                {
+                    if (halfFov < 102.0f)
+                        halfFov = LogicMath.Min(102.0f, halfFov + 8.0f * night01);
+                }
+                else if (dist > closeOmni)
+                {
+                    halfFov *= LogicMath.Lerp(1.0f, 0.74f, night01);
+                }
+            }
+
+            return halfFov;
+        }
+
         internal static void ComputeNightDarknessAndSightFloor(
             float dayMult,
             float nvMult,

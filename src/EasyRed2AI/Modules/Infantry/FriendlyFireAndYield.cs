@@ -72,6 +72,7 @@ namespace EasyRed2HumanAI
             public byte Pose;
             public byte IndoorFlag;
             public float IndoorExpireTime;
+            public bool IsFortifiedOrTrench;
         }
 
         private static readonly Dictionary<long, CoverExposureCacheEntry> _coverExposureCache = new Dictionary<long, CoverExposureCacheEntry>(1024);

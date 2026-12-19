@@ -541,6 +541,10 @@ namespace EasyRed2HumanAI
             public int QualMedicHealsCompleted;
             public int QualResupplyCompleted;
             public int QualWastedActionPlans;
+            // Fixed-size Action(24) x Cover(2) x SupBand(3) x ThreatIsArmor(2) = 288 death autopsy buckets
+            public int[] DeathClusterCount = new int[288];
+            public int[] DeathClusterUnusedBandage = new int[288];
+            public int[] DeathClusterUnusedSmoke = new int[288];
             public List<BattleIssueSample> Issues = new List<BattleIssueSample>(4);
         }
 
@@ -1627,6 +1631,14 @@ namespace EasyRed2HumanAI
                         }
 
                         var dStep0 = sol.Emergent.HasDecision ? sol.Emergent.CurrentDecision.Step0 : EmergentEngine.EmergentActionId.None;
+                        int dActIdx = Math.Clamp((int)dStep0, 0, 23);
+                        int dCovIdx = sol.InCover ? 1 : 0;
+                        int dSupBand = sol.Suppression >= 40f ? 2 : (sol.Suppression >= 15f ? 1 : 0);
+                        int dArmIdx = sq.Board.ThreatIsArmor ? 1 : 0;
+                        int dBucket = (((dActIdx * 2 + dCovIdx) * 3 + dSupBand) * 2 + dArmIdx);
+                        res.DeathClusterCount[dBucket]++;
+                        if (sol.HasBandage) res.DeathClusterUnusedBandage[dBucket]++;
+                        if (sol.HasSmokeGrenade) res.DeathClusterUnusedSmoke[dBucket]++;
                         bool rfBandageOpen = !sol.InCover && dStep0 == EmergentEngine.EmergentActionId.SelfBandage && sol.Suppression >= 15f;
                         bool rfCqbTurnAway = sol.HasTarget && sol.TargetDist <= 9.0f && sol.QualEpEnemyDistAtDecision <= 9.0f && sol.AmmoShotsRemaining > 0 &&
                             (dStep0 == EmergentEngine.EmergentActionId.SeekCover || dStep0 == EmergentEngine.EmergentActionId.FallbackRegroup || dStep0 == EmergentEngine.EmergentActionId.SelfBandage);
@@ -2579,6 +2591,10 @@ namespace EasyRed2HumanAI
             long qAdvTotal = 0, qAdvProg = 0, qAdvDied = 0, qAdvStall = 0;
             long qFlkTotal = 0, qFlkProg = 0, qFlkDied = 0, qFlkStall = 0;
             long qSmoke = 0, qFrag = 0, qMedHeal = 0, qResup = 0, qWasted = 0;
+            long[] qClusterCount = new long[288];
+            long[] qClusterBandage = new long[288];
+            long[] qClusterSmoke = new long[288];
+            var modeDeathStats = new Dictionary<SimGameMode, (long deaths, long redFlags)>();
             double minConqBuf = 1.0, sumDiv = 0, totalBattleMin = 0;
             var allIssues = new List<BattleIssueSample>();
             var byMode = new Dictionary<SimGameMode, (int count, int inv, int def, int st)>();
@@ -2651,6 +2667,16 @@ namespace EasyRed2HumanAI
                 qMedHeal += r.QualMedicHealsCompleted;
                 qResup += r.QualResupplyCompleted;
                 qWasted += r.QualWastedActionPlans;
+                for (int bi = 0; bi < 288; bi++)
+                {
+                    qClusterCount[bi] += r.DeathClusterCount[bi];
+                    qClusterBandage[bi] += r.DeathClusterUnusedBandage[bi];
+                    qClusterSmoke[bi] += r.DeathClusterUnusedSmoke[bi];
+                }
+                if (modeDeathStats.TryGetValue(r.Mode, out var mds))
+                    modeDeathStats[r.Mode] = (mds.deaths + r.QualTotalDeaths, mds.redFlags + r.QualRedFlagDeaths);
+                else
+                    modeDeathStats[r.Mode] = (r.QualTotalDeaths, r.QualRedFlagDeaths);
                 if (r.Mode == SimGameMode.DynamicConquest && r.ConquestMinPlayerBufferRatio < minConqBuf)
                     minConqBuf = r.ConquestMinPlayerBufferRatio;
                 sumDiv += r.AvgSquadActionDiversity;
@@ -2780,6 +2806,30 @@ namespace EasyRed2HumanAI
             if (qFlkTotal > 0)
                 Console.WriteLine($"   * FlankManeuver     : {qFlkTotal:N0} ep -> Progressed>=3m={qFlkProg * 100.0 / qFlkTotal:F1}% | Died={qFlkDied * 100.0 / qFlkTotal:F1}% | Stalled<1m={qFlkStall * 100.0 / qFlkTotal:F1}%");
             Console.WriteLine($"   * Support / Hygiene : Smoke={qSmoke:N0} | Frag={qFrag:N0} | MedicHeal={qMedHeal:N0} | Resupply={qResup:N0} | WastedActionPlans={qWasted:N0}");
+            Console.WriteLine(" [DEATH AUTOPSY — TOP PREVENTABLE CLUSTERS]");
+            var topClusters = new List<(int bucket, long count, long unusedBnd, long unusedSmk)>(32);
+            for (int bi = 0; bi < 288; bi++)
+            {
+                if (qClusterCount[bi] > 0)
+                    topClusters.Add((bi, qClusterCount[bi], qClusterBandage[bi], qClusterSmoke[bi]));
+            }
+            string[] supLabels = { "0-14", "15-39", "40+" };
+            foreach (var c in topClusters.OrderByDescending(x => x.count).Take(8))
+            {
+                int rem = c.bucket;
+                int arm = rem % 2; rem /= 2;
+                int sup = rem % 3; rem /= 3;
+                int cov = rem % 2; rem /= 2;
+                int act = rem;
+                string actName = EmergentEngine.GetActionShortName((EmergentEngine.EmergentActionId)act);
+                double pct = qTotalDeaths > 0 ? c.count * 100.0 / qTotalDeaths : 0.0;
+                Console.WriteLine($"   -> {actName,-18} | {(cov == 1 ? "InCover" : "InOpen "),-7} | Sup:{supLabels[sup],-5} | {(arm == 1 ? "Armor" : "Inf  ")} : {c.count,7:N0} ({pct:F1}%) [UnusedBnd:{c.unusedBnd:N0} UnusedSmk:{c.unusedSmk:N0}]");
+            }
+            foreach (var kv in modeDeathStats.OrderBy(k => k.Key))
+            {
+                double mrfPct = kv.Value.deaths > 0 ? kv.Value.redFlags * 100.0 / kv.Value.deaths : 0.0;
+                Console.WriteLine($"   * ModeAutopsy {kv.Key,-18} : Deaths={kv.Value.deaths,7:N0} | RedFlags={kv.Value.redFlags,6:N0} ({mrfPct:F1}%)");
+            }
 
             var outlierMissions = results
                 .GroupBy(r => r.MissionKey)

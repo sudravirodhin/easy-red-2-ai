@@ -1593,6 +1593,36 @@ namespace EasyRed2HumanAI.Logic
         }
 
         /// <summary>
+        /// Anchors elevated bluff/bunker defenders and fortified seawall/trench defenders overlooking
+        /// an active Phase 1 shoreline objective so they fire down on the beach instead of charging onto sand.
+        /// </summary>
+        public static bool IsDefenderAnchoredOverlookingActiveBeachhead(
+            bool isActivelyDefendingPosition,
+            bool isAmphibiousBeachMap,
+            BattleAtmosphereArchetype atmosphere,
+            bool hasActiveWater,
+            float waterY,
+            float objPosY,
+            float myPosY,
+            float distToObj,
+            bool isInIntactCover,
+            bool isFortifiedOrTrenchCover)
+        {
+            if (!isActivelyDefendingPosition || !isInIntactCover)
+                return false;
+            if (!CommandAndHqPolicy.IsGeometricShorelineObjective(isAmphibiousBeachMap, atmosphere, hasActiveWater, waterY, objPosY))
+                return false;
+
+            if (myPosY >= objPosY + 3.0f && distToObj <= 135.0f)
+                return true;
+
+            if (isFortifiedOrTrenchCover && myPosY >= waterY + 1.0f && distToObj <= 70.0f)
+                return true;
+
+            return false;
+        }
+
+        /// <summary>
         /// Releases mid-field cover locks for attackers, counterattacking defenders, en-route reinforcements,
         /// and outer-ring defenders when a held objective is actively ticking against their side.
         /// </summary>
@@ -1603,7 +1633,8 @@ namespace EasyRed2HumanAI.Logic
             bool objectiveTickingAgainst,
             bool engagedOrUnderFire,
             bool holdingMinDwell,
-            bool keepSpecialTask)
+            bool keepSpecialTask,
+            bool anchoredOverlookingBeach = false)
         {
             if (keepSpecialTask || holdingMinDwell)
                 return false;
@@ -1611,10 +1642,44 @@ namespace EasyRed2HumanAI.Logic
             if (!isActivelyDefendingPosition)
                 return !isInsideMoveOrderArea && !engagedOrUnderFire;
 
+            if (anchoredOverlookingBeach)
+                return false;
+
             if (objectiveTickingAgainst && !isInsideObjectiveZone)
                 return true;
 
             return !isInsideMoveOrderArea && !isInsideObjectiveZone && !engagedOrUnderFire;
+        }
+
+        public static void ComputeCoverSeekSearchParams(
+            float coverSeekRadiusMeters,
+            out float probeRadius,
+            out float boundSearchRadius,
+            out float maxBoundDist)
+        {
+            float r = LogicMath.Clamp(coverSeekRadiusMeters, 14.0f, 26.0f);
+            probeRadius = r;
+            boundSearchRadius = LogicMath.Clamp(r * 0.90f, 14.0f, 23.0f);
+            maxBoundDist = LogicMath.Clamp(r + 8.0f, 22.0f, 34.0f);
+        }
+
+        public static bool ShouldTriggerStreetHazardCoverDiversion(
+            bool hasActiveSquadThreat,
+            float rawHarmNow,
+            float projHarm,
+            bool underFireActive,
+            float underFireDist,
+            float gunfireDist)
+        {
+            if (hasActiveSquadThreat)
+                return true;
+            if (rawHarmNow >= 0.16f || projHarm >= 0.16f)
+                return true;
+            if (underFireActive && underFireDist <= 75.0f)
+                return true;
+            if (gunfireDist > 0f && gunfireDist <= 65.0f)
+                return true;
+            return false;
         }
     }
 

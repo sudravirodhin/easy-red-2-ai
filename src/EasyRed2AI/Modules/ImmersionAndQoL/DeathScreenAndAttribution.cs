@@ -144,6 +144,20 @@ namespace EasyRed2HumanAI
 
         internal static float ActiveExplosionRadius => _activeExplosionRadius > 0.1f ? _activeExplosionRadius : 4.5f;
 
+        internal static byte ClassifyActiveExplosionDeathCause()
+        {
+            bool attOnVeh = AiCore.IsUnityAlive(_activeExplosionAttacker) && _activeExplosionAttacker.IsOnVehicle();
+            return CombatAndSupportPolicy.ClassifyBotDeathCause(
+                hasExplosionContext: true,
+                explosionIsArtillery: _activeExplosionIsArtillery,
+                explosionWeaponName: _activeExplosionWeaponName,
+                attackerOnVehicle: attOnVeh,
+                isFireWeaponOrBullet: false,
+                isHeOrFlakBullet: false,
+                caliberMm: 0f,
+                attackerIsMg: false);
+        }
+
         private static RemoteVisualHitRecord _lastRemoteVisualHitOnLocalPlayer;
         private static Photon.Realtime.Player _activeRpcSender;
         private static string _cachedGenericKilledText;
@@ -1918,17 +1932,36 @@ namespace EasyRed2HumanAI
                         Transform attTrHit = hasAttacker ? __4.transform : null;
                         bool hasOrigin = AiCore.IsUnityAlive(attTrHit);
                         Vector3 origin = hasOrigin ? AiCore.FastGetPosition(attTrHit) : __2;
+                        bool hasExpCtx = !string.IsNullOrEmpty(_activeExplosionWeaponName);
+                        bool attOnVeh = hasAttacker && __4.IsOnVehicle();
+                        bool isFireBul = hasBullet && __1.IsFire();
+                        bool isHeOrFlakBul = hasBullet && (__1.IsHe() || __1.IsFlak());
+                        float bulCal = hasBullet ? __1.caliber : 0f;
+                        bool attIsMg = false;
+                        if (hasAttacker && !attOnVeh && !hasExpCtx)
+                        {
+                            AiCore.SoldierFastHandles attH = AiCore.GetOrCreateSoldierHandles(__4);
+                            attIsMg = attH != null ? attH.CachedIsGunner : (__4.hasMg || __4.IsGunner());
+                        }
                         byte hitKind = 1;
-                        if (hasAttacker && __4.IsOnVehicle())
+                        if (attOnVeh)
                             hitKind = 2;
-                        else if (!string.IsNullOrEmpty(_activeExplosionWeaponName) ||
-                                 (hasBullet && (__1.IsHe() || __1.IsFlak() || __1.IsFire() || __1.caliber >= 20f)))
+                        else if (hasExpCtx || isHeOrFlakBul || isFireBul || bulCal >= 20f)
                             hitKind = 3;
+                        byte hitCause = CombatAndSupportPolicy.ClassifyBotDeathCause(
+                            hasExpCtx,
+                            _activeExplosionIsArtillery,
+                            _activeExplosionWeaponName,
+                            attOnVeh,
+                            isFireBul,
+                            isHeOrFlakBul,
+                            bulCal,
+                            attIsMg);
                         Transform vicTrHit = victim.transform;
                         float hitDist = (hasOrigin && AiCore.IsUnityAlive(vicTrHit))
                             ? AiCore.VecDist(AiCore.FastGetPosition(vicTrHit), in origin)
                             : -1f;
-                        EmergentRuntimeBridge.RecordLastHitContext(victim, hitKind, hitDist, now);
+                        EmergentRuntimeBridge.RecordLastHitContext(victim, hitKind, hitDist, now, hitCause);
                         NotifyFriendlyHitOrCasualty(victim, origin, hasOrigin, isFatalOrDown: false);
                     }
 
