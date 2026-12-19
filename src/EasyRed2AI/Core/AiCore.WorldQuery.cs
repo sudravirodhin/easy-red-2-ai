@@ -3117,6 +3117,36 @@ namespace EasyRed2HumanAI
         public static int WorldAirSquadCount;
         public static readonly bool[] SideHasLiveRadioAsset = new bool[2];
         public static readonly bool[] SideEverObservedRadioAsset = new bool[2];
+        public static string HumanPlayerSingleFaction;
+        public static bool HasSingleHumanPlayerSide;
+
+        public static int GetEffectiveTacticalIntensityTier(string unitFaction)
+        {
+            int preset = VisionConfig.TacticalIntensityPreset != null ? VisionConfig.TacticalIntensityPreset.Value : 0;
+            if (preset <= 0)
+                return 0;
+            bool vanillaPvp = VisionConfig.EnableVanillaPvpMode != null && VisionConfig.EnableVanillaPvpMode.Value;
+            bool sameSide = HasSingleHumanPlayerSide &&
+                            !string.IsNullOrEmpty(unitFaction) &&
+                            AreSameSideFactions(unitFaction, HumanPlayerSingleFaction);
+            return CommandAndHqPolicy.ResolveEffectiveTacticalIntensityTier(preset, vanillaPvp, HasSingleHumanPlayerSide, sameSide);
+        }
+
+        public static CommandAndHqPolicy.TacticalIntensityModifiers GetTacticalIntensityModifiersForFaction(string unitFaction)
+        {
+            return CommandAndHqPolicy.GetTacticalIntensityModifiers(GetEffectiveTacticalIntensityTier(unitFaction));
+        }
+
+        public static string GetTacticalIntensityShortLabel()
+        {
+            int preset = VisionConfig.TacticalIntensityPreset != null ? VisionConfig.TacticalIntensityPreset.Value : 0;
+            if (preset <= 0) return "Std";
+            if (preset == 1) return "Hrd";
+            if (preset == 2) return "Rth";
+            if (VisionConfig.EnableVanillaPvpMode != null && VisionConfig.EnableVanillaPvpMode.Value)
+                return "Std(PvP)";
+            return HasSingleHumanPlayerSide ? "ElEn" : "ElEn->Rth";
+        }
 
         private static readonly Dictionary<IntPtr, int> _worldSquadIndexByPtr = new Dictionary<IntPtr, int>(96);
         private static readonly HashSet<IntPtr> _seenWorldSoldierPtrs = new HashSet<IntPtr>(384);
@@ -3213,6 +3243,8 @@ namespace EasyRed2HumanAI
             WorldAirSquadCount = 0;
             SideHasLiveRadioAsset[0] = false;
             SideHasLiveRadioAsset[1] = false;
+            HumanPlayerSingleFaction = null;
+            HasSingleHumanPlayerSide = false;
             CachedLocalPlayerHandles = null;
             CachedLocalPlayerSquadPtr = IntPtr.Zero;
             _worldSquadIndexByPtr.Clear();
@@ -3603,6 +3635,45 @@ namespace EasyRed2HumanAI
                 Array.Clear(WorldSoldiers, WorldSoldierCount, prevSolCount - WorldSoldierCount);
             if (prevInjCount > WorldInjuredSoldierCount)
                 Array.Clear(WorldInjuredSoldiers, WorldInjuredSoldierCount, prevInjCount - WorldInjuredSoldierCount);
+
+            string singleHumanFac = null;
+            bool multipleHumanSides = false;
+            for (int i = 0; i < WorldSoldierCount; i++)
+            {
+                if (!WorldSoldiers[i].IsPlayer)
+                    continue;
+                string hf = WorldSoldiers[i].Faction;
+                if (string.IsNullOrEmpty(hf))
+                    continue;
+                if (singleHumanFac == null)
+                    singleHumanFac = hf;
+                else if (!AreSameSideFactions(singleHumanFac, hf))
+                {
+                    multipleHumanSides = true;
+                    break;
+                }
+            }
+            if (!multipleHumanSides)
+            {
+                for (int i = 0; i < WorldInjuredSoldierCount; i++)
+                {
+                    if (!WorldInjuredSoldiers[i].IsPlayer)
+                        continue;
+                    string hf = WorldInjuredSoldiers[i].Faction;
+                    if (string.IsNullOrEmpty(hf))
+                        continue;
+                    if (singleHumanFac == null)
+                        singleHumanFac = hf;
+                    else if (!AreSameSideFactions(singleHumanFac, hf))
+                    {
+                        multipleHumanSides = true;
+                        break;
+                    }
+                }
+            }
+            HumanPlayerSingleFaction = multipleHumanSides ? null : singleHumanFac;
+            HasSingleHumanPlayerSide = !multipleHumanSides && !string.IsNullOrEmpty(singleHumanFac);
+
             if (VisionConfig.EnableMod.Value &&
                 ModCompat.IsEnabled(VisionConfig.EnableAdaptiveAiTickScaling, CompatYieldFlags.AdaptiveAiTickScaling))
             {
@@ -4787,6 +4858,8 @@ namespace EasyRed2HumanAI
             WorldAirSquadCount = 0;
             SideHasLiveRadioAsset[0] = false;
             SideHasLiveRadioAsset[1] = false;
+            HumanPlayerSingleFaction = null;
+            HasSingleHumanPlayerSide = false;
             _lastWorldSnapshotTime = -999f;
             ResetCoopRpcNetworkState();
             _nextLocalPlayerRadioHintTime = 0f;

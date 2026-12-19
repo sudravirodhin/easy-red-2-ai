@@ -2028,7 +2028,8 @@ namespace EasyRed2HumanAI
             Soldier victim,
             Vector3 shooterOrOrigin,
             bool hasShooterOrigin,
-            bool isFatalOrDown)
+            bool isFatalOrDown,
+            Soldier killer = null)
         {
             if (victim == null || victim.Pointer == IntPtr.Zero)
                 return;
@@ -2083,6 +2084,18 @@ namespace EasyRed2HumanAI
             int addCapBase = isFatalOrDown ? 28 : 22;
             bool isSpike = AiCore.IsFrameSpike(0.030f);
             int losChecksLeft = 4;
+            bool hasValidEnemyKiller = isFatalOrDown &&
+                                       AiCore.IsUnityAlive(killer) &&
+                                       AiCore.IsAliveFast(killer) &&
+                                       !AiCore.HasSurrendedFast(killer) &&
+                                       !AiCore.IsOnVehicleFast(killer) &&
+                                       AiCore.AreEnemyFactions(victimFac, AiCore.GetCachedFaction(killer));
+            Vector3 killerPos = hasShooterOrigin
+                ? shooterOrOrigin
+                : (hasValidEnemyKiller && AiCore.IsUnityAlive(killer.transform) ? AiCore.FastGetPosition(killer.transform) : Vector3.zero);
+            bool hasKillerOriginOrCue = hasValidEnemyKiller && (hasShooterOrigin || AiCore.IsUnityAlive(killer.transform));
+            bool wkEnabled = VisionConfig.EnableWitnessedKillerPriority != null && VisionConfig.EnableWitnessedKillerPriority.Value;
+            float wkWindowMult = wkEnabled ? AiCore.GetTacticalIntensityModifiersForFaction(victimFac).WitnessedKillerWindowMult : 1.0f;
 
             for (int i = 0; i < wCount; i++)
             {
@@ -2107,14 +2120,15 @@ namespace EasyRed2HumanAI
                     continue;
 
                 AiCore.SoldierFastHandles ah = s.Handles ?? AiCore.GetOrCreateSoldierHandles(s.Ref);
-                if (ah == null || now < ah.NextWitnessReactTime || !AiCore.IsLocallyOwnedBot(ah))
+                if (ah == null || !AiCore.IsLocallyOwnedBot(ah))
                     continue;
 
                 float dist = Mathf.Sqrt(distSq);
                 bool isShelteredInCover = AiCore.IsOnCoverFast(ah) || now < ah.Stance.LocalCoverProtectedUntil;
                 bool isMovingOrExposed = !isShelteredInCover || (ah.Ai != null && AiCore.IsMovingFast(ah, ah.Ai, now));
+                bool needLosForWk = wkEnabled && hasKillerOriginOrCue && (dist > 14.0f || !sameSquad);
                 bool hasVisualLos = false;
-                if (losChecksLeft > 0 && !isSpike && (dist > 12.0f || isMovingOrExposed))
+                if (losChecksLeft > 0 && !isSpike && (dist > 12.0f || isMovingOrExposed || needLosForWk))
                 {
                     losChecksLeft--;
                     Transform obsRoot = ah.RootTr ?? (ah.Tr != null ? ah.Tr.root : null);
@@ -2125,6 +2139,45 @@ namespace EasyRed2HumanAI
                         out _,
                         ignoreVehicles: true);
                 }
+
+                // Witnessed Killer Target Priority (strictly non-omniscient, symmetric for AI & human killers).
+                // Runs even if a sheltered witness holds orders instead of panicking out of cover.
+                if (CoverAndStancePolicy.ShouldRecordWitnessedKiller(
+                        wkEnabled,
+                        isFatalOrDown,
+                        sameSquad,
+                        dist,
+                        hasVisualLos,
+                        hasKillerOriginOrCue))
+                {
+                    if (ah.Combat.WitnessedKillerPtr == killer.Pointer && now < ah.Combat.WitnessedKillerUntil)
+                        ah.Combat.WitnessedKillerKills = (byte)Mathf.Min(3, ah.Combat.WitnessedKillerKills + 1);
+                    else
+                    {
+                        ah.Combat.WitnessedKillerPtr = killer.Pointer;
+                        ah.Combat.WitnessedKillerKills = 1;
+                    }
+                    ah.Combat.WitnessedKillerUntil = now + CoverAndStancePolicy.WitnessedKillerWindowSeconds * wkWindowMult;
+                    ah.Combat.WitnessedKillerPos = killerPos;
+                    ah.Combat.NextHvtPriorityScanTime = Mathf.Min(ah.Combat.NextHvtPriorityScanTime, now + 0.15f);
+
+                    Vector3 toKiller = killerPos - s.Pos;
+                    toKiller.y = 0f;
+                    if (toKiller.sqrMagnitude > 0.25f)
+                    {
+                        Vector3 killerDir = toKiller.normalized;
+                        ah.Vision.ThreatSector = new ThreatSectorCache
+                        {
+                            ExpireTime = Mathf.Max(ah.Vision.ThreatSector.ExpireTime, now + 4.5f),
+                            WatchDir = killerDir,
+                            HasActiveContact = true
+                        };
+                        ah.Vision.WatchDirHoldUntil = Mathf.Max(ah.Vision.WatchDirHoldUntil, now + 2.2f);
+                    }
+                }
+
+                if (now < ah.NextWitnessReactTime)
+                    continue;
 
                 WitnessedCasualtyReaction react = CommandAndHqPolicy.EvaluateWitnessedCasualtyReaction(
                     sameSquad, dist, hasVisualLos, isMovingOrExposed, isShelteredInCover);
@@ -5148,6 +5201,8 @@ namespace EasyRed2HumanAI
                         : (VisionConfig.AiArtilleryFactionCooldownSeconds != null
                             ? Mathf.Max(0f, VisionConfig.AiArtilleryFactionCooldownSeconds.Value)
                             : 75.0f);
+                    if (cooldownSec > 0f)
+                        cooldownSec *= AiCore.GetTacticalIntensityModifiersForFaction(fac).ArtilleryCooldownMult;
                     bool dangerClose = !string.IsNullOrEmpty(fac) &&
                                        AiCore.IsIndirectFireImpactDangerClose(fac, __0, IntPtr.Zero, 45.0f, 55.0f);
                     bool highValue = !dangerClose && HasHighValueArtilleryTargetNear(fac, __0);

@@ -1126,8 +1126,9 @@ namespace EasyRed2HumanAI
                         (ReferenceEquals(newPrioTarget, null) || newPrioDist > 22.0f) &&
                         (bypassCqbThrottle || now >= h.Combat.NextCqbPriorityScanTime))
                     {
-                        h.Combat.NextCqbPriorityScanTime = now + 0.55f + ((AiCore.GetDeterministicHash(ptr, 313) & 7) * 0.03f);
                         string myFacPrio = AiCore.GetCachedFaction(h, now);
+                        float cqbScanMult = AiCore.GetTacticalIntensityModifiersForFaction(myFacPrio).HvtScanIntervalMult;
+                        h.Combat.NextCqbPriorityScanTime = now + (0.55f + ((AiCore.GetDeterministicHash(ptr, 313) & 7) * 0.03f)) * cqbScanMult;
                         AiCore.EnsureWorldSnapshot();
                         int wCount = AiCore.WorldSoldierCount;
                         var wSoldiers = AiCore.WorldSoldiers;
@@ -1193,16 +1194,31 @@ namespace EasyRed2HumanAI
                         }
                     }
 
+                    bool wkEnabled = VisionConfig.EnableWitnessedKillerPriority != null && VisionConfig.EnableWitnessedKillerPriority.Value;
+                    if (h.Combat.WitnessedKillerPtr != IntPtr.Zero && now >= h.Combat.WitnessedKillerUntil)
+                    {
+                        h.Combat.WitnessedKillerPtr = IntPtr.Zero;
+                        h.Combat.WitnessedKillerKills = 0;
+                        h.Combat.WitnessedKillerUntil = 0f;
+                    }
+                    bool hasWitnessedKiller = wkEnabled &&
+                                              h.Combat.WitnessedKillerPtr != IntPtr.Zero &&
+                                              now < h.Combat.WitnessedKillerUntil;
+                    bool hvtEnabled = VisionConfig.EnableInfantryHvtTargeting.Value;
+
                     if (ReferenceEquals(newPrioTarget, null) &&
-                        VisionConfig.EnableInfantryHvtTargeting.Value &&
+                        (hvtEnabled || hasWitnessedKiller) &&
                         !isEvadingArmor &&
                         !AiCore.HasMovementsSlowedFast(soldier, now) &&
                         ctx.CurVisVehH == null &&
                         curDistPrio > 18.0f &&
-                        (ctx.CurVisPtr != IntPtr.Zero || now < h.Vision.UnderFireUntil) &&
+                        (ctx.CurVisPtr != IntPtr.Zero || now < h.Vision.UnderFireUntil || hasWitnessedKiller) &&
                         now >= h.Combat.NextHvtPriorityScanTime)
                     {
-                        h.Combat.NextHvtPriorityScanTime = now + 1.45f + ((AiCore.GetDeterministicHash(ptr, 347) & 7) * 0.05f);
+                        string myFacHvtPre = AiCore.GetCachedFaction(h, now);
+                        var tiModHvt = AiCore.GetTacticalIntensityModifiersForFaction(myFacHvtPre);
+                        float wkMaxWindow = CoverAndStancePolicy.WitnessedKillerWindowSeconds * tiModHvt.WitnessedKillerWindowMult;
+                        h.Combat.NextHvtPriorityScanTime = now + (1.45f + ((AiCore.GetDeterministicHash(ptr, 347) & 7) * 0.05f)) * tiModHvt.HvtScanIntervalMult;
                         GenericGun hvtGun = soldier.GetHeldGun();
                         bool hasHvtGun = AiCore.IsUnityAlive(hvtGun);
                         float shooterGunRange = hasHvtGun ? hvtGun.DamageRange() : 0f;
@@ -1223,6 +1239,9 @@ namespace EasyRed2HumanAI
                                 bool shooterTargetsMedics = CoverAndStancePolicy.DoesFactionTargetUnarmedMedics(myFacHvt, AiCore.GetBattleTheaterSnapshot().Atmosphere);
                                 bool friendlyArmorNear = HasFriendlyCombatArmorWithin(myFacHvt, myPos, 90.0f);
                                 bool bonusVsCrewOrMg = GetFactionCommandProfile(myFacHvt).NationSpecial == NationSpecialKind.ItalySpecialistEmplacement;
+                                IntPtr wkPtr = hasWitnessedKiller ? h.Combat.WitnessedKillerPtr : IntPtr.Zero;
+                                float wkRemSec = hasWitnessedKiller ? (h.Combat.WitnessedKillerUntil - now) : 0f;
+                                int wkKills = hasWitnessedKiller ? h.Combat.WitnessedKillerKills : 0;
 
                                 float curHvtScore = 0f;
                                 if (hasCurTargetSol)
@@ -1233,22 +1252,29 @@ namespace EasyRed2HumanAI
                                         ? ctx.CurVisSolH.Combat.CachedIsSniper
                                         : (curTargetSol.isMarksMan || curTargetSol.IsMarksman());
                                     bool curIsUsingBipod = AiCore.UsingBipodFast(curTargetSol);
-                                    curHvtScore = CoverAndStancePolicy.ComputeInfantryHvtScore(
-                                        curDistPrio,
-                                        curIsMg,
-                                        curIsAt,
-                                        friendlyArmorNear,
-                                        curTargetSol.IsSquadLeader(),
-                                        curTargetSol.IsRadioman(),
-                                        curIsSniper,
-                                        curTargetSol.IsMedic(),
-                                        VisionPatches.HasFiredRecently(curTargetSol, curIsUsingBipod ? 6.5f : 2.5f),
-                                        ctx.CurVisSolH != null ? AiCore.IsOnCoverFast(ctx.CurVisSolH) : curTargetSol.IsOnCover(),
-                                        shooterIsMarksman,
-                                        shooterVet01,
-                                        shooterTargetsMedics,
-                                        bonusVsCrewOrMg,
-                                        curIsUsingBipod);
+                                    curHvtScore = hvtEnabled
+                                        ? CoverAndStancePolicy.ComputeInfantryHvtScore(
+                                            curDistPrio,
+                                            curIsMg,
+                                            curIsAt,
+                                            friendlyArmorNear,
+                                            curTargetSol.IsSquadLeader(),
+                                            curTargetSol.IsRadioman(),
+                                            curIsSniper,
+                                            curTargetSol.IsMedic(),
+                                            VisionPatches.HasFiredRecently(curTargetSol, curIsUsingBipod ? 6.5f : 2.5f),
+                                            ctx.CurVisSolH != null ? AiCore.IsOnCoverFast(ctx.CurVisSolH) : curTargetSol.IsOnCover(),
+                                            shooterIsMarksman,
+                                            shooterVet01,
+                                            shooterTargetsMedics,
+                                            bonusVsCrewOrMg,
+                                            curIsUsingBipod)
+                                        : 0f;
+                                    if (wkPtr != IntPtr.Zero && curTargetSol.Pointer == wkPtr)
+                                    {
+                                        curHvtScore += CoverAndStancePolicy.ComputeWitnessedKillerPriorityBonus(
+                                            true, true, wkKills, wkRemSec, wkMaxWindow) * tiModHvt.WitnessedKillerBonusMult;
+                                    }
                                 }
 
                                 float minRequiredScore = hasCurTargetSol ? (curHvtScore + 18.0f) : 10.0f;
@@ -1257,10 +1283,12 @@ namespace EasyRed2HumanAI
                                 var wSoldiers = AiCore.WorldSoldiers;
                                 float hvtMaxSq = hvtMaxRange * hvtMaxRange;
                                 IntPtr curTargetPtrHvt = hasCurTargetSol ? curTargetSol.Pointer : IntPtr.Zero;
+                                bool wkSeenAliveInSnapshot = wkPtr != IntPtr.Zero && curTargetPtrHvt == wkPtr;
 
                                 int topIdx0 = -1, topIdx1 = -1, topIdx2 = -1;
                                 float topSc0 = minRequiredScore, topSc1 = minRequiredScore, topSc2 = minRequiredScore;
                                 float topDist0 = 0f, topDist1 = 0f, topDist2 = 0f;
+                                bool topWk0 = false, topWk1 = false, topWk2 = false;
 
                                 for (int i = 0; i < wCount; i++)
                                 {
@@ -1276,56 +1304,77 @@ namespace EasyRed2HumanAI
                                     if (!AiCore.AreEnemyFactions(myFacHvt, ws.Faction))
                                         continue;
 
+                                    bool isWkCand = wkPtr != IntPtr.Zero && ws.Ptr == wkPtr;
+                                    if (isWkCand)
+                                        wkSeenAliveInSnapshot = true;
+
                                     float dSq = AiCore.VecDistSq(in ws.Pos, in myPos);
                                     if (dSq > hvtMaxSq)
+                                        continue;
+
+                                    if (!hvtEnabled && !isWkCand)
                                         continue;
 
                                     Soldier candRef = ws.Ref;
                                     bool candFired = ws.Ptr != IntPtr.Zero && VisionPatches.HasFiredRecently(candRef, ws.IsUsingBipod ? 6.5f : 2.5f);
                                     bool candFiringBipod = ws.IsUsingBipod && candFired;
                                     bool hasRoleFlag = ws.IsMachineGunner || ws.IsAntiTank || ws.IsSquadLeader || ws.IsRadioman || ws.IsSniper || ws.IsMedic || candFiringBipod;
-                                    if (!hasRoleFlag && !candFired && hasCurTargetSol)
+                                    if (!isWkCand && !hasRoleFlag && !candFired && hasCurTargetSol)
                                         continue;
 
                                     float cDist = AiCore.Sqrt(dSq);
-                                    if (hasCurTargetSol && !CoverAndStancePolicy.ShouldAllowHvtTargetCandidate(curDistPrio, cDist, shooterIsMarksman, candFiringBipod))
+                                    if (!isWkCand && hasCurTargetSol && !CoverAndStancePolicy.ShouldAllowHvtTargetCandidate(curDistPrio, cDist, shooterIsMarksman, candFiringBipod))
                                         continue;
                                     bool candInCover = ws.Ptr != IntPtr.Zero && (ws.Handles != null ? AiCore.IsOnCoverFast(ws.Handles) : candRef.IsOnCover());
-                                    float candScore = CoverAndStancePolicy.ComputeInfantryHvtScore(
-                                        cDist,
-                                        ws.IsMachineGunner,
-                                        ws.IsAntiTank,
-                                        friendlyArmorNear,
-                                        ws.IsSquadLeader,
-                                        ws.IsRadioman,
-                                        ws.IsSniper,
-                                        ws.IsMedic,
-                                        candFired,
-                                        candInCover,
-                                        shooterIsMarksman,
-                                        shooterVet01,
-                                        shooterTargetsMedics,
-                                        bonusVsCrewOrMg,
-                                        ws.IsUsingBipod);
+                                    float candScore = hvtEnabled
+                                        ? CoverAndStancePolicy.ComputeInfantryHvtScore(
+                                            cDist,
+                                            ws.IsMachineGunner,
+                                            ws.IsAntiTank,
+                                            friendlyArmorNear,
+                                            ws.IsSquadLeader,
+                                            ws.IsRadioman,
+                                            ws.IsSniper,
+                                            ws.IsMedic,
+                                            candFired,
+                                            candInCover,
+                                            shooterIsMarksman,
+                                            shooterVet01,
+                                            shooterTargetsMedics,
+                                            bonusVsCrewOrMg,
+                                            ws.IsUsingBipod)
+                                        : 0f;
+                                    if (isWkCand)
+                                    {
+                                        candScore += CoverAndStancePolicy.ComputeWitnessedKillerPriorityBonus(
+                                            true, true, wkKills, wkRemSec, wkMaxWindow) * tiModHvt.WitnessedKillerBonusMult;
+                                    }
 
                                     if (candScore < minRequiredScore)
                                         continue;
 
                                     if (candScore > topSc0)
                                     {
-                                        topIdx2 = topIdx1; topSc2 = topSc1; topDist2 = topDist1;
-                                        topIdx1 = topIdx0; topSc1 = topSc0; topDist1 = topDist0;
-                                        topIdx0 = i;       topSc0 = candScore; topDist0 = cDist;
+                                        topIdx2 = topIdx1; topSc2 = topSc1; topDist2 = topDist1; topWk2 = topWk1;
+                                        topIdx1 = topIdx0; topSc1 = topSc0; topDist1 = topDist0; topWk1 = topWk0;
+                                        topIdx0 = i;       topSc0 = candScore; topDist0 = cDist; topWk0 = isWkCand;
                                     }
                                     else if (candScore > topSc1)
                                     {
-                                        topIdx2 = topIdx1; topSc2 = topSc1; topDist2 = topDist1;
-                                        topIdx1 = i;       topSc1 = candScore; topDist1 = cDist;
+                                        topIdx2 = topIdx1; topSc2 = topSc1; topDist2 = topDist1; topWk2 = topWk1;
+                                        topIdx1 = i;       topSc1 = candScore; topDist1 = cDist; topWk1 = isWkCand;
                                     }
                                     else if (candScore > topSc2)
                                     {
-                                        topIdx2 = i;       topSc2 = candScore; topDist2 = cDist;
+                                        topIdx2 = i;       topSc2 = candScore; topDist2 = cDist; topWk2 = isWkCand;
                                     }
+                                }
+
+                                if (wkPtr != IntPtr.Zero && !wkSeenAliveInSnapshot)
+                                {
+                                    h.Combat.WitnessedKillerPtr = IntPtr.Zero;
+                                    h.Combat.WitnessedKillerKills = 0;
+                                    h.Combat.WitnessedKillerUntil = 0f;
                                 }
 
                                 for (int c = 0; c < 3; c++)
@@ -1344,6 +1393,9 @@ namespace EasyRed2HumanAI
                                         newPrioTarget = cSpot;
                                         newPrioDist = c == 0 ? topDist0 : (c == 1 ? topDist1 : topDist2);
                                         switchedViaHvt = true;
+                                        bool pickedWk = c == 0 ? topWk0 : (c == 1 ? topWk1 : topWk2);
+                                        if (pickedWk)
+                                            WitnessedKillerSwitchesCount++;
                                         break;
                                     }
                                 }
@@ -2030,7 +2082,16 @@ namespace EasyRed2HumanAI
                     }
                     else if (seqIsCharging || ctx.IsEvadingArmor || ctx.InFallbackSprint || ctx.IsStaffingEmplacement)
                     {
-                        SetBotPose(__instance, soldier, SoldierPose.Idle, true);
+                        bool suppressSprintStand = CoverAndStancePolicy.ShouldSuppressImmediateSprintStand(
+                            now < h.Combat.PlayerFireLaneHoldUntil,
+                            now < h.Stance.ArmorBlindCrouchUntil,
+                            soldier.isBleeding,
+                            seqIsCharging,
+                            remDistSq);
+                        if (suppressSprintStand)
+                            SetBotPose(__instance, soldier, SoldierPose.Crouch, soldier.m_pose == SoldierPose.Prone);
+                        else
+                            SetBotPose(__instance, soldier, SoldierPose.Idle, forceImmediate: soldier.m_pose == SoldierPose.Prone || seqIsCharging);
                     }
                     else
                     {

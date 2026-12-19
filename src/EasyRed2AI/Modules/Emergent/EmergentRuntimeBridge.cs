@@ -2182,6 +2182,7 @@ namespace EasyRed2HumanAI
                 CoverDisciplineMult = VisionConfig.CoverDisciplinePreset != null
                     ? (VisionConfig.CoverDisciplinePreset.Value <= 0 ? 0.78f : (VisionConfig.CoverDisciplinePreset.Value >= 2 ? 1.32f : 1.0f))
                     : 1.0f,
+                TacticalAggressionMult = AiCore.GetTacticalIntensityModifiersForFaction(ctx.Fac).TacticalAggressionMult,
                 IsCautiousCoverDiscipline = ctx.IsCautiousCoverDiscipline,
                 HasStreetHazardOrRecentGunfire = ctx.HasStreetHazardOrRecentGunfire,
                 CoverSettledHold = ctx.CoverSettledHold,

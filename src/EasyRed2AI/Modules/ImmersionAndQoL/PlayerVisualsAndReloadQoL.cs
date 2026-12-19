@@ -1656,6 +1656,7 @@ namespace EasyRed2HumanAI
                     {
                         _lastFireExplosionFxFrame = AiCore.FastFrameCount;
                         _lastFireExplosionFxPos = pos;
+                        CachedVanillaFireImpactPrefabName = impact_prefab_name;
                     }
 
                     if (string.IsNullOrEmpty(impact_prefab_name) ||

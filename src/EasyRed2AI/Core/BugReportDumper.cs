@@ -515,8 +515,8 @@ namespace EasyRed2HumanAI
             sb.AppendLine();
             sb.AppendLine("--- Counters ---");
             sb.AppendLine(
-                $"Drops:{VeteranAndTacticsPatches.SelfPreservationDrops} Peeks:{VeteranAndTacticsPatches.AutoPeeksTriggered} Flip:{VeteranAndTacticsPatches.RapidStanceReversalsCount} " +
-                $"HvtSw:{VeteranAndTacticsPatches.InfantryHvtSwitchesCount} UrgWake:{AiCore.TotalUrgentCqbWakes}(Sw:{AiCore.TotalCqbTargetSwitchWakes}) " +
+                $"Drops:{VeteranAndTacticsPatches.SelfPreservationDrops} Peeks:{VeteranAndTacticsPatches.AutoPeeksTriggered} Flip:{VeteranAndTacticsPatches.RapidStanceReversalsCount} Int:{AiCore.GetTacticalIntensityShortLabel()} " +
+                $"HvtSw:{VeteranAndTacticsPatches.InfantryHvtSwitchesCount} WkSw:{VeteranAndTacticsPatches.WitnessedKillerSwitchesCount} FtRupt:{VeteranAndTacticsPatches.FlamethrowerTankRupturesCount} UrgWake:{AiCore.TotalUrgentCqbWakes}(Sw:{AiCore.TotalCqbTargetSwitchWakes}) " +
                 $"CqbNoTgt:{AiCore.TotalCqbNoTargetPairs}/{AiCore.TotalCqbClosePairs} Handles:{AiCore.ActiveSoldierHandlesCount}/{AiCore.ActiveVehicleHandlesCount} " +
                 $"BotRPC:{AiCore.BotRpcBudgetGrantedCount}/{AiCore.BotRpcBudgetThrottledCount} PatchErrs:{AiCore.TotalCaughtPatchExceptions} " +
                 $"Anoms[Z:{AiCore.AnomalyZombieCount} V:{AiCore.AnomalyVehicleStuckCount} P:{AiCore.AnomalyPrisonerCount} M:{AiCore.AnomalyMeleeCount}]");

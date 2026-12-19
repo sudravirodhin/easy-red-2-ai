@@ -2341,7 +2341,22 @@ namespace EasyRed2HumanAI
                         MarkPlayerAttributionIncapacitated(__instance);
                         VeteranAndTacticsPatches.TryAwardKillVeterancyBonus(__instance, _activeDamageAttackerPtr);
                         VeteranAndTacticsPatches.RecordMechanicCasualtyIfRepairing(__instance);
-                        VeteranAndTacticsPatches.NotifyFriendlyHitOrCasualty(__instance, Vector3.zero, false, isFatalOrDown: true);
+                        float incNow = AiCore.FastTime;
+                        AiCore.SoldierFastHandles incH = AiCore.GetOrCreateSoldierHandles(__instance);
+                        if (incH == null || incH.Combat.LastFatalWitnessNotifyTime <= 0f || (incNow - incH.Combat.LastFatalWitnessNotifyTime) >= 0.75f)
+                        {
+                            if (incH != null)
+                                incH.Combat.LastFatalWitnessNotifyTime = incNow;
+                            Soldier incKiller = (incH != null &&
+                                                 incH.Combat.LastAttackerTime > 0f &&
+                                                 (incNow - incH.Combat.LastAttackerTime) <= 6.0f &&
+                                                 AiCore.IsUnityAlive(incH.Combat.LastAttackerSoldier))
+                                ? incH.Combat.LastAttackerSoldier
+                                : null;
+                            bool incHasOrigin = incKiller != null && AiCore.IsUnityAlive(incKiller.transform);
+                            Vector3 incOrigin = incHasOrigin ? AiCore.FastGetPosition(incKiller.transform) : Vector3.zero;
+                            VeteranAndTacticsPatches.NotifyFriendlyHitOrCasualty(__instance, incOrigin, incHasOrigin, isFatalOrDown: true, killer: incKiller);
+                        }
                         VeteranAndTacticsPatches.NotifySquadLeaderLost(__instance, Time.time);
                         if (__instance.m_Animator != null)
                         {
@@ -4175,6 +4190,7 @@ namespace EasyRed2HumanAI
                     h.Combat.GrenadeBraceProne = false;
                     h.Combat.GrenadeEscapeDirectLine = false;
                     h.Combat.GrenadeEscapeDestShielded = false;
+                    h.Combat.GrenadeBracingAtEscape = false;
                     h.Stance.PostGrenadeCoverReselectUntil = Mathf.Max(h.Stance.PostGrenadeCoverReselectUntil, now + 3.0f);
                 }
             }
@@ -5070,6 +5086,7 @@ namespace EasyRed2HumanAI
             {
                 AiCore.ClearBotMoveOverride(h, AiCore.BotMoveOverrideKind.GrenadeReflex);
                 SoldierOrderArbiter.Release(ref h.OrderLease, SoldierOrderPriority.GrenadeEvade);
+                h.Combat.GrenadeBracingAtEscape = false;
                 if (h.Stance.PostGrenadeCoverReselectUntil > 0f && now < h.Stance.PostGrenadeCoverReselectUntil)
                 {
                     h.Stance.PostGrenadeCoverReselectUntil = 0f;
@@ -5127,6 +5144,7 @@ namespace EasyRed2HumanAI
                     BotActionTrace.RecordEvent(soldier, BotTraceEventKind.GrenadeKick, "kicked", dist, bestFuseRem);
                     AiCore.ClearBotMoveOverride(h, AiCore.BotMoveOverrideKind.GrenadeReflex);
                     SoldierOrderArbiter.Release(ref h.OrderLease, SoldierOrderPriority.GrenadeEvade);
+                    h.Combat.GrenadeBracingAtEscape = false;
                     h.Combat.LastEvadedGrenadePtr = g.Ptr;
                     h.Combat.GrenadeReflexCooldownUntil = now + 0.65f;
                     SetBotPose(ai, soldier, SoldierPose.Crouch, true);
@@ -5183,7 +5201,15 @@ namespace EasyRed2HumanAI
                 float destDistFromGren = Vector3.Distance(h.MoveOverride.Dest, g.Pos);
                 float botToDest = Vector3.Distance(myPos, h.MoveOverride.Dest);
                 float refreshedExpire = Mathf.Max(h.MoveOverride.ExpireTime, Mathf.Min(g.ExpectedExplodeTime + 0.5f, now + 3.2f));
-                bool arrivedAtLockedEsc = botToDest <= 1.25f;
+                float escDx = h.MoveOverride.Dest.x - myPos.x;
+                float escDz = h.MoveOverride.Dest.z - myPos.z;
+                float escHorizSq = escDx * escDx + escDz * escDz;
+                float escAbsDy = Mathf.Abs(h.MoveOverride.Dest.y - myPos.y);
+                bool arrivedAtLockedEsc = Logic.GrenadeAvoidancePolicy.ShouldStayBracedAtEscapeDest(
+                    escHorizSq,
+                    escAbsDy,
+                    h.Combat.GrenadeBracingAtEscape);
+                h.Combat.GrenadeBracingAtEscape = arrivedAtLockedEsc;
                 float effBlastR = Mathf.Max(Logic.GrenadeAvoidancePolicy.MinTrackedBlastRadiusMeters, g.BlastRadius) * Logic.GrenadeAvoidancePolicy.FragmentsRadiusMult;
                 bool alreadySafeNow = dist >= effBlastR + 1.0f || (!bestHasBlastLos && dist > Mathf.Max(2.2f, g.BlastRadius * 0.40f));
 
@@ -5291,6 +5317,7 @@ namespace EasyRed2HumanAI
             {
                 AiCore.ClearBotMoveOverride(h, AiCore.BotMoveOverrideKind.GrenadeReflex);
                 SoldierOrderArbiter.Release(ref h.OrderLease, SoldierOrderPriority.GrenadeEvade);
+                h.Combat.GrenadeBracingAtEscape = false;
                 return false;
             }
 
@@ -5299,6 +5326,7 @@ namespace EasyRed2HumanAI
                 h.Combat.GrenadeBraceProne = !isOnBridge;
                 h.Combat.GrenadeEscapeDirectLine = false;
                 h.Combat.GrenadeEscapeDestShielded = false;
+                h.Combat.GrenadeBracingAtEscape = true;
                 AiCore.SetBotMoveOverride(
                     h,
                     AiCore.BotMoveOverrideKind.GrenadeReflex,
@@ -5313,6 +5341,7 @@ namespace EasyRed2HumanAI
             h.Combat.GrenadeBraceProne = false;
             h.Combat.GrenadeEscapeDirectLine = directLine;
             h.Combat.GrenadeEscapeDestShielded = destShielded;
+            h.Combat.GrenadeBracingAtEscape = false;
             SetBotPose(ai, soldier, SoldierPose.Idle, true);
             AiCore.SetBotMoveOverride(
                 h,

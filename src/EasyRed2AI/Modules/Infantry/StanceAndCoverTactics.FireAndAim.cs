@@ -744,6 +744,9 @@ namespace EasyRed2HumanAI
                             curSuppForReact,
                             jitter01,
                             eliteCqbReflex);
+                        float reactMult = AiCore.GetTacticalIntensityModifiersForFaction(myFacReact).ReactionDelayMult;
+                        if (reactMult < 0.999f)
+                            totalDelay = AiCore.Max(0.12f, totalDelay * reactMult);
                         if (forwardConeChain)
                             totalDelay = AiCore.Min(totalDelay, 0.08f);
 

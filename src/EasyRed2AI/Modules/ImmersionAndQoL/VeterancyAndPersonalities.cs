@@ -715,7 +715,17 @@ namespace EasyRed2HumanAI
             SoldierRecord rec = GetOrCreateRecord(s);
             float fullSeconds = AiCore.Max(60f, VisionConfig.VeteranFullMaturitySeconds.Value);
             float effectiveAlive = AiCore.Max(0f, AiCore.FastTime - rec.SpawnTime) + rec.StartingTourSeconds + rec.BonusSeconds;
-            return AiCore.Clamp01(effectiveAlive / fullSeconds);
+            float vet01 = AiCore.Clamp01(effectiveAlive / fullSeconds);
+            if (VisionConfig.TacticalIntensityPreset != null &&
+                VisionConfig.TacticalIntensityPreset.Value > 0 &&
+                AiCore.TryGetSoldierHandles(s.Pointer, out AiCore.SoldierFastHandles vh) &&
+                !AiCore.IsAnyHumanPlayerSoldier(vh))
+            {
+                float floor = AiCore.GetTacticalIntensityModifiersForFaction(AiCore.GetCachedFaction(vh, AiCore.FastTime)).MinVeterancyFloor;
+                if (floor > vet01)
+                    vet01 = floor;
+            }
+            return vet01;
         }
 
         public static int GetVeteranTier(Soldier s)
@@ -738,6 +748,14 @@ namespace EasyRed2HumanAI
             float fullSeconds = Mathf.Max(60f, VisionConfig.VeteranFullMaturitySeconds.Value);
             float effectiveAlive = Mathf.Max(0f, Time.time - rec.SpawnTime) + rec.StartingTourSeconds + rec.BonusSeconds;
             float v = Mathf.Clamp01(effectiveAlive / fullSeconds);
+            if (VisionConfig.TacticalIntensityPreset != null &&
+                VisionConfig.TacticalIntensityPreset.Value > 0 &&
+                !AiCore.IsAnyHumanPlayerSoldier(h))
+            {
+                float floor = AiCore.GetTacticalIntensityModifiersForFaction(AiCore.GetCachedFaction(h, AiCore.FastTime)).MinVeterancyFloor;
+                if (floor > v)
+                    v = floor;
+            }
             if (v >= 0.80f) return 3;
             if (v >= 0.50f) return 2;
             if (v >= 0.20f) return 1;

@@ -134,7 +134,9 @@ namespace EasyRed2HumanAI
         public static ConfigEntry<bool> EnableProceduralMicroCover;
         public static ConfigEntry<float> CoverSeekRadiusMeters;
         public static ConfigEntry<int> CoverDisciplinePreset;
+        public static ConfigEntry<int> TacticalIntensityPreset;
         public static ConfigEntry<bool> EnableInfantryHvtTargeting;
+        public static ConfigEntry<bool> EnableWitnessedKillerPriority;
         public static ConfigEntry<float> AiArtilleryFactionCooldownSeconds;
 
         // 7. Phase 3: Role-Based AI Personalities (3 Archetypes per Infantry & Vehicle Role)
@@ -151,6 +153,7 @@ namespace EasyRed2HumanAI
         public static ConfigEntry<float> VoicePitchSpread;
         public static ConfigEntry<bool> EnableThinCoverBulletPenetration;
         public static ConfigEntry<bool> EnableHumanBulletOverPenetration;
+        public static ConfigEntry<bool> EnableFlamethrowerTankRupture;
         public static ConfigEntry<bool> EnableRealisticVehicleArmorAndTopAttack;
         public static ConfigEntry<bool> EnableParachuteWindDrift;
         public static ConfigEntry<bool> EnableSpectatorHudRetention;

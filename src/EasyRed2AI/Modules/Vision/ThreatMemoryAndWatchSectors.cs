@@ -2485,7 +2485,12 @@ namespace EasyRed2HumanAI
 
                         Vector3 toEsc = AiCore.Vec3(h.MoveOverride.Dest.x - myPos.x, 0f, h.MoveOverride.Dest.z - myPos.z);
                         float escDistSq = AiCore.VecSqrMag(in toEsc);
-                        if (escDistSq > 1.25f * 1.25f)
+                        bool bracedAtEsc = Logic.GrenadeAvoidancePolicy.ShouldStayBracedAtEscapeDest(
+                            escDistSq,
+                            AiCore.Abs(h.MoveOverride.Dest.y - myPos.y),
+                            h.Combat.GrenadeBracingAtEscape);
+                        h.Combat.GrenadeBracingAtEscape = bracedAtEsc;
+                        if (!bracedAtEsc)
                         {
                             if (soldier.m_pose != SoldierPose.Idle)
                                 SetBotPose(__instance, soldier, SoldierPose.Idle, true);
@@ -2533,6 +2538,10 @@ namespace EasyRed2HumanAI
                         h.Vision.LastMovementRoutineCatchUpMode = 0;
                         soldier.StopMove(soldier.m_pose, __0);
                         return false;
+                    }
+                    else if (h.Combat.GrenadeBracingAtEscape)
+                    {
+                        h.Combat.GrenadeBracingAtEscape = false;
                     }
 
                     // Yield/Hold-Short for actively firing or mounted friendly player sightline

@@ -16,6 +16,7 @@ namespace EasyRed2HumanAI
     {
         public static int ProceduralMicroCoversFoundCount;
         public static int InfantryHvtSwitchesCount;
+        public static int WitnessedKillerSwitchesCount;
         public static int CoverSettledHoldsCount;
         public static int RapidStanceReversalsCount;
 
@@ -195,7 +196,23 @@ namespace EasyRed2HumanAI
 
             bool inCombatCrouchLock = sh != null && now < sh.Stance.CombatCrouchLockUntil;
             bool inCrouchStandLock = sh != null && curPose == SoldierPose.Crouch && pose == SoldierPose.Idle && now < crouchStandLockUntil;
+            bool isEmergencyImmediateBypass = sh != null &&
+                                              ((sh.MoveOverride.Kind == AiCore.BotMoveOverrideKind.GrenadeReflex && now < sh.MoveOverride.ExpireTime) ||
+                                               sh.Combat.CachedInPointBlankMelee ||
+                                               ai.knifeCharge ||
+                                               curPose == SoldierPose.Prone ||
+                                               (isBleeding && !wantsToMove && pose >= SoldierPose.Crouch));
+            bool blockRapidImmediateFlip = sh != null &&
+                                           sh.Stance.LastPoseTransitionTime > 0f &&
+                                           CoverAndStancePolicy.ShouldBlockRapidImmediatePoseReversal(
+                                               forceImmediate,
+                                               AiCore.ToInfantryPose(curPose),
+                                               AiCore.ToInfantryPose(pose),
+                                               AiCore.ToInfantryPose(sh.Stance.LastTrackedPose),
+                                               now - sh.Stance.LastPoseTransitionTime,
+                                               isEmergencyImmediateBypass);
             bool isUrgentTransition = !blockCombativeStandOverride &&
+                                      !blockRapidImmediateFlip &&
                                       CoverAndStancePolicy.ShouldBypassPoseLockForTransition(
                                           forceImmediate,
                                           isBleeding,
@@ -2440,9 +2457,11 @@ namespace EasyRed2HumanAI
                 if ((curSupp >= 35f || soldier.isBleeding) &&
                     !isOnBridge &&
                     !AiCore.IsOnVehicleFast(soldier) &&
+                    !ai.IsMoving() &&
+                    !HasActiveEscapeOrMoveIntent(ai, soldier, h, now) &&
                     soldier.m_pose == SoldierPose.Idle)
                 {
-                    SetBotPose(ai, soldier, currentlyIndoors ? SoldierPose.Crouch : SoldierPose.Prone, true);
+                    SetBotPose(ai, soldier, currentlyIndoors ? SoldierPose.Crouch : SoldierPose.Prone, curSupp >= 55f || soldier.isBleeding);
                 }
             }
 

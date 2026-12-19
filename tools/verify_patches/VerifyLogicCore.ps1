@@ -1659,6 +1659,117 @@ internal static class VerifyLogicCoreProgram
             !NativeDetourPolicy.IsRealismOverhaulPluginFileName("EasyRed2HumanAI.dll") &&
             !NativeDetourPolicy.IsRealismOverhaulPluginFileName(""));
 
+        Assert("193. GrenadeAvoidancePolicy ShouldStayBracedAtEscapeDest applies horizontal+vertical slope hysteresis",
+            GrenadeAvoidancePolicy.ShouldStayBracedAtEscapeDest(1.0f * 1.0f, 0.8f, false) &&
+            GrenadeAvoidancePolicy.ShouldStayBracedAtEscapeDest(1.35f * 1.35f, 2.5f, false) &&
+            !GrenadeAvoidancePolicy.ShouldStayBracedAtEscapeDest(1.40f * 1.40f, 0.2f, false) &&
+            !GrenadeAvoidancePolicy.ShouldStayBracedAtEscapeDest(0.5f * 0.5f, 2.8f, false) &&
+            GrenadeAvoidancePolicy.ShouldStayBracedAtEscapeDest(2.15f * 2.15f, 2.9f, true) &&
+            !GrenadeAvoidancePolicy.ShouldStayBracedAtEscapeDest(2.30f * 2.30f, 0.5f, true) &&
+            !GrenadeAvoidancePolicy.ShouldStayBracedAtEscapeDest(1.0f * 1.0f, 3.3f, true));
+
+        Assert("194. CoverAndStancePolicy ShouldSuppressImmediateSprintStand respects fire-lane, armor blind crouch, and short bleeding steps",
+            CoverAndStancePolicy.ShouldSuppressImmediateSprintStand(true, false, false, false, 100f) &&
+            CoverAndStancePolicy.ShouldSuppressImmediateSprintStand(false, true, false, false, 100f) &&
+            CoverAndStancePolicy.ShouldSuppressImmediateSprintStand(false, false, true, false, 64f) &&
+            !CoverAndStancePolicy.ShouldSuppressImmediateSprintStand(false, false, true, false, 81f) &&
+            !CoverAndStancePolicy.ShouldSuppressImmediateSprintStand(false, false, true, true, 16f) &&
+            !CoverAndStancePolicy.ShouldSuppressImmediateSprintStand(false, false, false, false, 16f));
+
+        Assert("195. CoverAndStancePolicy ShouldBlockRapidImmediatePoseReversal blocks Idle<->Crouch ping-pong within 0.95s only",
+            CoverAndStancePolicy.ShouldBlockRapidImmediatePoseReversal(true, InfantryPose.Crouch, InfantryPose.Standing, InfantryPose.Standing, 0.40f, false) &&
+            CoverAndStancePolicy.ShouldBlockRapidImmediatePoseReversal(true, InfantryPose.Standing, InfantryPose.Crouch, InfantryPose.Crouch, 0.90f, false) &&
+            !CoverAndStancePolicy.ShouldBlockRapidImmediatePoseReversal(true, InfantryPose.Crouch, InfantryPose.Standing, InfantryPose.Standing, 0.96f, false) &&
+            !CoverAndStancePolicy.ShouldBlockRapidImmediatePoseReversal(true, InfantryPose.Crouch, InfantryPose.Standing, InfantryPose.Standing, 0.40f, true) &&
+            !CoverAndStancePolicy.ShouldBlockRapidImmediatePoseReversal(true, InfantryPose.Prone, InfantryPose.Standing, InfantryPose.Standing, 0.20f, false) &&
+            !CoverAndStancePolicy.ShouldBlockRapidImmediatePoseReversal(false, InfantryPose.Crouch, InfantryPose.Standing, InfantryPose.Standing, 0.20f, false) &&
+            !CoverAndStancePolicy.ShouldBlockRapidImmediatePoseReversal(true, InfantryPose.Crouch, InfantryPose.Standing, InfantryPose.Crouch, 0.20f, false));
+
+        Assert("196. CombatAndSupportPolicy IsRearChestFlamethrowerHit requires chest hit strictly in rear torso hemisphere",
+            CombatAndSupportPolicy.IsRearChestFlamethrowerHit(true, 0f, -0.25f, 0f, 1f) &&
+            CombatAndSupportPolicy.IsRearChestFlamethrowerHit(true, -0.15f, -0.20f, 0f, 1f) &&
+            !CombatAndSupportPolicy.IsRearChestFlamethrowerHit(true, 0f, 0.25f, 0f, 1f) &&
+            !CombatAndSupportPolicy.IsRearChestFlamethrowerHit(true, 0.25f, 0f, 0f, 1f) &&
+            !CombatAndSupportPolicy.IsRearChestFlamethrowerHit(true, 0f, 0f, 0f, 1f) &&
+            !CombatAndSupportPolicy.IsRearChestFlamethrowerHit(false, 0f, -0.25f, 0f, 1f));
+
+        Assert("197. CombatAndSupportPolicy ComputeFlamethrowerTankIgnitionChance & ShouldIgniteFlamethrowerTank enforce WWII weights and guards",
+            Math.Abs(CombatAndSupportPolicy.ComputeFlamethrowerTankIgnitionChance(false, false, false, 7.62f) - 0.12f) < 0.001f &&
+            Math.Abs(CombatAndSupportPolicy.ComputeFlamethrowerTankIgnitionChance(false, false, true, 7.62f) - 0.65f) < 0.001f &&
+            Math.Abs(CombatAndSupportPolicy.ComputeFlamethrowerTankIgnitionChance(false, false, false, 12.7f) - 0.65f) < 0.001f &&
+            Math.Abs(CombatAndSupportPolicy.ComputeFlamethrowerTankIgnitionChance(false, false, true, 12.7f) - 0.75f) < 0.001f &&
+            Math.Abs(CombatAndSupportPolicy.ComputeFlamethrowerTankIgnitionChance(true, false, false, 7.62f) - 0.90f) < 0.001f &&
+            Math.Abs(CombatAndSupportPolicy.ComputeFlamethrowerTankIgnitionChance(false, true, false, 7.62f) - 0.90f) < 0.001f &&
+            CombatAndSupportPolicy.ShouldIgniteFlamethrowerTank(true, false, true, false, true, false, false, false, 7.62f, 0.11f) &&
+            !CombatAndSupportPolicy.ShouldIgniteFlamethrowerTank(true, false, true, false, true, false, false, false, 7.62f, 0.15f) &&
+            !CombatAndSupportPolicy.ShouldIgniteFlamethrowerTank(false, false, true, false, true, true, true, true, 20f, 0.01f) &&
+            !CombatAndSupportPolicy.ShouldIgniteFlamethrowerTank(true, true, true, false, true, true, true, true, 20f, 0.01f) &&
+            !CombatAndSupportPolicy.ShouldIgniteFlamethrowerTank(true, false, false, false, true, true, true, true, 20f, 0.01f) &&
+            !CombatAndSupportPolicy.ShouldIgniteFlamethrowerTank(true, false, true, true, true, true, true, true, 20f, 0.01f) &&
+            !CombatAndSupportPolicy.ShouldIgniteFlamethrowerTank(true, false, true, false, false, true, true, true, 20f, 0.01f));
+
+        Assert("198. CoverAndStancePolicy ShouldRecordWitnessedKiller & ComputeWitnessedKillerPriorityBonus stay non-omniscient and scale/decay cleanly",
+            CoverAndStancePolicy.ShouldRecordWitnessedKiller(true, true, true, 24.0f, true, true) &&
+            !CoverAndStancePolicy.ShouldRecordWitnessedKiller(true, true, true, 26.0f, true, true) &&
+            CoverAndStancePolicy.ShouldRecordWitnessedKiller(true, true, true, 12.0f, false, true) &&
+            !CoverAndStancePolicy.ShouldRecordWitnessedKiller(true, true, true, 18.0f, false, true) &&
+            CoverAndStancePolicy.ShouldRecordWitnessedKiller(true, true, false, 13.0f, true, true) &&
+            !CoverAndStancePolicy.ShouldRecordWitnessedKiller(true, true, false, 13.0f, false, true) &&
+            !CoverAndStancePolicy.ShouldRecordWitnessedKiller(true, true, false, 15.0f, true, true) &&
+            !CoverAndStancePolicy.ShouldRecordWitnessedKiller(false, true, true, 5.0f, true, true) &&
+            !CoverAndStancePolicy.ShouldRecordWitnessedKiller(true, false, true, 5.0f, true, true) &&
+            !CoverAndStancePolicy.ShouldRecordWitnessedKiller(true, true, true, 5.0f, true, false) &&
+            Math.Abs(CoverAndStancePolicy.ComputeWitnessedKillerPriorityBonus(true, true, 1, 18.0f) - 24.0f) < 0.001f &&
+            Math.Abs(CoverAndStancePolicy.ComputeWitnessedKillerPriorityBonus(true, true, 2, 18.0f) - 40.0f) < 0.001f &&
+            Math.Abs(CoverAndStancePolicy.ComputeWitnessedKillerPriorityBonus(true, true, 1, 9.0f) - 16.8f) < 0.05f &&
+            Math.Abs(CoverAndStancePolicy.ComputeWitnessedKillerPriorityBonus(true, true, 2, 0.1f) - 16.13f) < 0.25f &&
+            CoverAndStancePolicy.ComputeWitnessedKillerPriorityBonus(true, true, 2, 0.0f) == 0f &&
+            CoverAndStancePolicy.ComputeWitnessedKillerPriorityBonus(true, false, 2, 18.0f) == 0f &&
+            CoverAndStancePolicy.ComputeWitnessedKillerPriorityBonus(false, true, 2, 18.0f) == 0f);
+
+        Assert("199. CommandAndHqPolicy ResolveEffectiveTacticalIntensityTier handles presets, Elite Enemy, PvP, and no-single-human fallback",
+            CommandAndHqPolicy.ResolveEffectiveTacticalIntensityTier(-1, false, true, true) == 0 &&
+            CommandAndHqPolicy.ResolveEffectiveTacticalIntensityTier(0, false, true, false) == 0 &&
+            CommandAndHqPolicy.ResolveEffectiveTacticalIntensityTier(1, false, true, true) == 1 &&
+            CommandAndHqPolicy.ResolveEffectiveTacticalIntensityTier(1, true, false, false) == 1 &&
+            CommandAndHqPolicy.ResolveEffectiveTacticalIntensityTier(2, false, true, true) == 2 &&
+            CommandAndHqPolicy.ResolveEffectiveTacticalIntensityTier(2, true, false, false) == 2 &&
+            CommandAndHqPolicy.ResolveEffectiveTacticalIntensityTier(3, false, true, true) == 0 &&
+            CommandAndHqPolicy.ResolveEffectiveTacticalIntensityTier(3, false, true, false) == 2 &&
+            CommandAndHqPolicy.ResolveEffectiveTacticalIntensityTier(3, false, false, true) == 2 &&
+            CommandAndHqPolicy.ResolveEffectiveTacticalIntensityTier(3, false, false, false) == 2 &&
+            CommandAndHqPolicy.ResolveEffectiveTacticalIntensityTier(3, true, true, false) == 0 &&
+            CommandAndHqPolicy.ResolveEffectiveTacticalIntensityTier(3, true, false, false) == 0);
+
+        var tiStd = CommandAndHqPolicy.GetTacticalIntensityModifiers(0);
+        var tiHrd = CommandAndHqPolicy.GetTacticalIntensityModifiers(1);
+        var tiRth = CommandAndHqPolicy.GetTacticalIntensityModifiers(2);
+        var tiDef = CommandAndHqPolicy.GetTacticalIntensityModifiers(99);
+        Assert("200. CommandAndHqPolicy GetTacticalIntensityModifiers returns exact Standard/Hardened/Ruthless multipliers",
+            Math.Abs(tiStd.ReactionDelayMult - 1.0f) < 0.001f &&
+            Math.Abs(tiStd.MinVeterancyFloor - 0.0f) < 0.001f &&
+            Math.Abs(tiStd.TacticalAggressionMult - 1.0f) < 0.001f &&
+            Math.Abs(tiStd.WitnessedKillerBonusMult - 1.0f) < 0.001f &&
+            Math.Abs(tiStd.WitnessedKillerWindowMult - 1.0f) < 0.001f &&
+            Math.Abs(tiStd.HvtScanIntervalMult - 1.0f) < 0.001f &&
+            Math.Abs(tiStd.ArtilleryCooldownMult - 1.0f) < 0.001f &&
+            Math.Abs(tiHrd.ReactionDelayMult - 0.82f) < 0.001f &&
+            Math.Abs(tiHrd.MinVeterancyFloor - 0.30f) < 0.001f &&
+            Math.Abs(tiHrd.TacticalAggressionMult - 1.14f) < 0.001f &&
+            Math.Abs(tiHrd.WitnessedKillerBonusMult - 1.25f) < 0.001f &&
+            Math.Abs(tiHrd.WitnessedKillerWindowMult - 1.22f) < 0.001f &&
+            Math.Abs(tiHrd.HvtScanIntervalMult - 0.82f) < 0.001f &&
+            Math.Abs(tiHrd.ArtilleryCooldownMult - 0.85f) < 0.001f &&
+            Math.Abs(tiRth.ReactionDelayMult - 0.68f) < 0.001f &&
+            Math.Abs(tiRth.MinVeterancyFloor - 0.60f) < 0.001f &&
+            Math.Abs(tiRth.TacticalAggressionMult - 1.26f) < 0.001f &&
+            Math.Abs(tiRth.WitnessedKillerBonusMult - 1.50f) < 0.001f &&
+            Math.Abs(tiRth.WitnessedKillerWindowMult - 1.44f) < 0.001f &&
+            Math.Abs(tiRth.HvtScanIntervalMult - 0.65f) < 0.001f &&
+            Math.Abs(tiRth.ArtilleryCooldownMult - 0.72f) < 0.001f &&
+            Math.Abs(tiDef.ReactionDelayMult - 1.0f) < 0.001f &&
+            Math.Abs(tiDef.ArtilleryCooldownMult - 1.0f) < 0.001f);
+
         Console.WriteLine($"VerifyLogicCore: {_passed} passed, {_failed} failed");
         return _failed == 0 ? 0 : 1;
     }

@@ -360,6 +360,7 @@ namespace EasyRed2HumanAI
             public byte RapidStanceFlipStreak;
             public float LastRapidFlipAlertTime;
             public bool NoCoverDestIsSheltered;
+            public float ArmorBlindCrouchUntil;
         }
 
         internal struct SoldierCombatState
@@ -419,6 +420,15 @@ namespace EasyRed2HumanAI
             public bool GrenadeBraceProne;
             public bool GrenadeEscapeDirectLine;
             public bool GrenadeEscapeDestShielded;
+            public bool GrenadeBracingAtEscape;
+            public bool FuelTankRuptured;
+            public IntPtr WitnessedKillerPtr;
+            public float WitnessedKillerUntil;
+            public Vector3 WitnessedKillerPos;
+            public byte WitnessedKillerKills;
+            public Soldier LastAttackerSoldier;
+            public float LastAttackerTime;
+            public float LastFatalWitnessNotifyTime;
             public Vector3 PendingSmokeAimPoint;
             public float PendingSmokeAimUntil;
             public IntPtr PendingSmokePrefabPtr;

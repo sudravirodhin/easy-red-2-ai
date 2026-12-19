@@ -769,6 +769,7 @@ namespace EasyRed2HumanAI
             public bool AidOverwatchSameSquad;
             public float SquadCohesionBonus; // [0..1] soft attraction to staying near living squadmates
             public float CoverDisciplineMult;
+            public float TacticalAggressionMult;
             public bool IsCautiousCoverDiscipline;
             public bool HasStreetHazardOrRecentGunfire;
             public bool CoverSettledHold;
@@ -1600,6 +1601,7 @@ namespace EasyRed2HumanAI
             bool ambushFightBack = s.AmbushFightBack;
             bool openFieldMidFireHold = s.OpenFieldMidFireHold;
             float sqAff = s.SqAff;
+            float tactAgg = inp.TacticalAggressionMult > 0.5f ? inp.TacticalAggressionMult : 1.0f;
 
             // 0. CloseBreach (hold melee/point-blank commitment seamlessly after entry reflex)
             if (inp.PointBlankThreat && inp.CanHarmTarget > 0.10f)
@@ -1610,7 +1612,7 @@ namespace EasyRed2HumanAI
                     EmergentActionId.CloseBreach,
                     EmergentActionId.None,
                     0f,
-                    (0.55f + inp.ObjectiveUrgency * 0.15f) * inp.CanHarmTarget * w.BiasBayonet,
+                    (0.55f + inp.ObjectiveUrgency * 0.15f) * inp.CanHarmTarget * w.BiasBayonet * tactAgg,
                     0f,
                     0f,
                     1.20f + ussrCqbBonus,
@@ -1988,6 +1990,7 @@ namespace EasyRed2HumanAI
             bool ambushFightBack = s.AmbushFightBack;
             bool openFieldMidFireHold = s.OpenFieldMidFireHold;
             float sqAff = s.SqAff;
+            float tactAgg = inp.TacticalAggressionMult > 0.5f ? inp.TacticalAggressionMult : 1.0f;
 
             // 3. HoldAndFight (Lethality strictly gated on CanHarmTarget > 0) + Reload/Resupply prereq
             if (inp.NeedsPrimaryWeaponUpgrade &&
@@ -2223,7 +2226,7 @@ namespace EasyRed2HumanAI
                     EmergentActionId.SuppressPin,
                     EmergentActionId.None,
                     supHarmAfter,
-                    0.18f * w.BiasSuppress,
+                    0.18f * w.BiasSuppress * tactAgg,
                     supAid,
                     supHarmAfter,
                     inp.IsMachineGunnerOrBipod ? 0.14f : 0.04f,
@@ -2249,7 +2252,7 @@ namespace EasyRed2HumanAI
                     EmergentActionId.FragFlush,
                     EmergentActionId.None,
                     Mathf.Max(0f, curHarm - 0.30f),
-                    (0.38f + clusterWin) * w.BiasFrag,
+                    (0.38f + clusterWin) * w.BiasFrag * tactAgg,
                     0.10f,
                     curHarm * 0.78f,
                     clusterBonus,
@@ -2281,8 +2284,8 @@ namespace EasyRed2HumanAI
                 if (flankHarm <= w.RiskThreshold + 0.12f)
                 {
                     float flankWin = hammerOrdered
-                        ? (0.40f + inp.ObjectiveUrgency * 0.14f + effFlankRelief * 0.20f) * w.BiasFlank
-                        : (0.34f + effFlankRelief * 0.20f) * w.BiasFlank;
+                        ? (0.40f + inp.ObjectiveUrgency * 0.14f + effFlankRelief * 0.20f) * w.BiasFlank * tactAgg
+                        : (0.34f + effFlankRelief * 0.20f) * w.BiasFlank * tactAgg;
                     float gerBlitzFlank = (inp.NationSpecial == 1 && inp.FriendlyArmorNearby) ? 0.08f : 0f;
                     ConsiderCandidate(
                         ref s,

@@ -53,7 +53,7 @@ namespace EasyRed2HumanAI.Logic
     /// medic safety/approach, shelling escape, hold-fire release, stall recovery,
     /// terminal ballistics, and reload/blood queue policies (zero engine dependencies).
     /// </summary>
-    public static class CombatAndSupportPolicy
+    public static partial class CombatAndSupportPolicy
     {
         public const float VeteranFireBurstXpSeconds = 2.0f;
         public const float VeteranFireBurstCooldownSeconds = 4.0f;
@@ -979,5 +979,74 @@ namespace EasyRed2HumanAI.Logic
         FireWp = 7,
         Bleedout = 8,
         Roadkill = 9
+    }
+
+    public static partial class CombatAndSupportPolicy
+    {
+        /// <summary>
+        /// Verifies a direct chest impact landed on the rear hemisphere of a soldier's torso
+        /// (horizontal dot product &lt; -0.10 against victim facing forward).
+        /// </summary>
+        public static bool IsRearChestFlamethrowerHit(
+            bool isChestBodyPart,
+            float hitMinusChestX,
+            float hitMinusChestZ,
+            float victimFwdX,
+            float victimFwdZ)
+        {
+            if (!isChestBodyPart)
+                return false;
+
+            float hitLenSq = hitMinusChestX * hitMinusChestX + hitMinusChestZ * hitMinusChestZ;
+            float fwdLenSq = victimFwdX * victimFwdX + victimFwdZ * victimFwdZ;
+            if (hitLenSq < 1e-4f || fwdLenSq < 1e-4f)
+                return false;
+
+            float dot = (hitMinusChestX * victimFwdX + hitMinusChestZ * victimFwdZ) /
+                        (float)Math.Sqrt(hitLenSq * fwdLenSq);
+            return dot < -0.10f;
+        }
+
+        /// <summary>
+        /// Grounded WWII flamethrower backpack ignition odds weighted by projectile type.
+        /// Standard rifle/SMG ball rarely sparks thickened fuel; tracers, heavy MG (>=12.7mm),
+        /// fire/incendiary, and HE/explosives ignite reliably.
+        /// </summary>
+        public static float ComputeFlamethrowerTankIgnitionChance(
+            bool isFireOrIncendiary,
+            bool isHeOrExplosive,
+            bool isTracer,
+            float caliberMm)
+        {
+            if (isFireOrIncendiary || isHeOrExplosive)
+                return 0.90f;
+
+            bool isHeavy = caliberMm >= 12.7f;
+            if (isTracer && isHeavy)
+                return 0.75f;
+            if (isTracer || isHeavy)
+                return 0.65f;
+
+            return 0.12f;
+        }
+
+        public static bool ShouldIgniteFlamethrowerTank(
+            bool featureEnabled,
+            bool vanillaPvpMode,
+            bool isFlamethrowerCarrier,
+            bool alreadyRuptured,
+            bool isRearChestHit,
+            bool isFireOrIncendiary,
+            bool isHeOrExplosive,
+            bool isTracer,
+            float caliberMm,
+            float roll01)
+        {
+            if (!featureEnabled || vanillaPvpMode || !isFlamethrowerCarrier || alreadyRuptured || !isRearChestHit)
+                return false;
+
+            float chance = ComputeFlamethrowerTankIgnitionChance(isFireOrIncendiary, isHeOrExplosive, isTracer, caliberMm);
+            return roll01 < chance;
+        }
     }
 }

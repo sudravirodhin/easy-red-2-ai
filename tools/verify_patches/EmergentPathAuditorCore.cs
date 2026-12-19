@@ -1943,7 +1943,10 @@ namespace EasyRed2HumanAI
                 }
             }
 
-            string logPath = Path.Combine(Path.GetDirectoryName(tracePath) ?? "", "LogOutput.log");
+            string archivedLogPath = Path.ChangeExtension(tracePath, ".log");
+            string logPath = (!string.IsNullOrEmpty(archivedLogPath) && File.Exists(archivedLogPath))
+                ? archivedLogPath
+                : Path.Combine(Path.GetDirectoryName(tracePath) ?? "", "LogOutput.log");
             if (!string.IsNullOrEmpty(logPath) && File.Exists(logPath))
             {
                 string lastHb = null;

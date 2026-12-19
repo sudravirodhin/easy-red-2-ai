@@ -1681,6 +1681,88 @@ namespace EasyRed2HumanAI.Logic
                 return true;
             return false;
         }
+
+        public const float WitnessedKillerWindowSeconds = 18.0f;
+
+        /// <summary>
+        /// True when a bot should stay crouched rather than forcing an immediate upright sprint stand
+        /// (player fire-lane yield, close AT tank blind-zone/turret sweep, or short bleeding step).
+        /// </summary>
+        public static bool ShouldSuppressImmediateSprintStand(
+            bool inPlayerFireLaneHold,
+            bool inArmorBlindCrouch,
+            bool isBleeding,
+            bool isCharging,
+            float remDistSq)
+        {
+            return inPlayerFireLaneHold ||
+                   inArmorBlindCrouch ||
+                   (isBleeding && !isCharging && remDistSq <= 8.0f * 8.0f);
+        }
+
+        /// <summary>
+        /// Blocks rapid back-and-forth Idle&lt;-&gt;Crouch reversals triggered with forceImmediate within 0.95s
+        /// while permitting immediate Prone lifts and genuine emergency bypasses (grenade reflex, melee,
+        /// stationary bleeding drop).
+        /// </summary>
+        public static bool ShouldBlockRapidImmediatePoseReversal(
+            bool forceImmediate,
+            InfantryPose curPose,
+            InfantryPose desiredPose,
+            InfantryPose lastTrackedPose,
+            float secondsSinceLastTransition,
+            bool isEmergencyBypass)
+        {
+            if (!forceImmediate || isEmergencyBypass)
+                return false;
+
+            if (curPose == InfantryPose.Prone || desiredPose == InfantryPose.Prone || curPose == desiredPose)
+                return false;
+
+            return desiredPose == lastTrackedPose &&
+                   secondsSinceLastTransition >= 0f &&
+                   secondsSinceLastTransition < 0.95f;
+        }
+
+        /// <summary>
+        /// Non-omniscient gate determining whether an ally witnessed a fatal/downing casualty close enough
+        /// to attribute priority against the killer (symmetric for AI and human killers).
+        /// </summary>
+        public static bool ShouldRecordWitnessedKiller(
+            bool featureEnabled,
+            bool isFatalOrDown,
+            bool sameSquad,
+            float witnessDistMeters,
+            bool hasVisualLosToCasualty,
+            bool hasKillerOriginOrCue)
+        {
+            if (!featureEnabled || !isFatalOrDown || !hasKillerOriginOrCue)
+                return false;
+
+            if (sameSquad)
+                return (hasVisualLosToCasualty && witnessDistMeters <= 25.0f) || witnessDistMeters <= 14.0f;
+
+            return hasVisualLosToCasualty && witnessDistMeters <= 14.0f;
+        }
+
+        /// <summary>
+        /// Smoothly decaying HVT score bonus for targeting a witnessed killer (1 kill = +24 peak, 2+ = +40 peak,
+        /// decaying down to 40% across <paramref name="maxWindowSeconds"/>).
+        /// </summary>
+        public static float ComputeWitnessedKillerPriorityBonus(
+            bool featureEnabled,
+            bool isMatchingKiller,
+            int witnessedKillCount,
+            float remainingSeconds,
+            float maxWindowSeconds = WitnessedKillerWindowSeconds)
+        {
+            if (!featureEnabled || !isMatchingKiller || witnessedKillCount <= 0 || remainingSeconds <= 0f || maxWindowSeconds <= 0f)
+                return 0f;
+
+            float baseBonus = witnessedKillCount >= 2 ? 40.0f : 24.0f;
+            float t01 = LogicMath.Clamp(remainingSeconds / maxWindowSeconds, 0f, 1f);
+            return baseBonus * (0.40f + 0.60f * t01);
+        }
     }
 
     public enum CloseAmbushSuppressionResponse : byte

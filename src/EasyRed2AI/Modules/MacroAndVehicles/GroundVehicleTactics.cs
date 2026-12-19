@@ -1150,6 +1150,8 @@ namespace EasyRed2HumanAI
             if (dist <= 12.5f)
             {
                 // Inside the tank hull's 11.5m dead-angle depression blind zone: stay crouched while closing for the throw/plant!
+                if (atSh != null)
+                    atSh.Stance.ArmorBlindCrouchUntil = now + 2.2f;
                 if (soldier.m_pose == SoldierPose.Idle)
                     SetBotPose(ai, soldier, SoldierPose.Crouch, true);
                 return false;
@@ -1159,6 +1161,8 @@ namespace EasyRed2HumanAI
             {
                 // Tank turret or Commander periscope is sweeping over us: drop to Crouch (or Prone if stationary in cover)
                 // so we don't sprint upright through the tank's optics!
+                if (atSh != null)
+                    atSh.Stance.ArmorBlindCrouchUntil = now + 2.2f;
                 if (!ai.IsMoving() && soldier.IsOnCover() && dist > 18.0f)
                     SetBotPose(ai, soldier, SoldierPose.Prone);
                 else if (soldier.m_pose == SoldierPose.Idle)
@@ -1191,6 +1195,8 @@ namespace EasyRed2HumanAI
                     bool hasWater = AiCore.TryGetActiveWaterLevel(out float waterY);
                     if (AiCore.TrySnapWalkableGroundProbe(myPos, flankPoint, 10.0f, 22.0f, 0.55f, 2.5f, hasWater, waterY, out Vector3 snappedFlank))
                     {
+                        if (tankLookingAtMe)
+                            sh.Stance.ArmorBlindCrouchUntil = now + 2.2f;
                         SetBotPose(ai, soldier, tankLookingAtMe ? SoldierPose.Crouch : SoldierPose.Idle, true);
                         AiCore.MoveBotTowardPosition(ai, soldier, snappedFlank, 1.5f, 2.4f);
                         return true;

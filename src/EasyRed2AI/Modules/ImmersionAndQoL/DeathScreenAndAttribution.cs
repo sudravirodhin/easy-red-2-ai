@@ -1683,6 +1683,176 @@ namespace EasyRed2HumanAI
             }
         }
 
+        public static int FlamethrowerTankRupturesCount;
+        private static bool _inFlamethrowerTankRupture;
+
+        private static string ResolveFlamethrowerFirePrefab(Soldier victim)
+        {
+            try
+            {
+                if (AiCore.IsUnityAlive(victim))
+                {
+                    GenericGun held = victim.GetHeldGun();
+                    if (AiCore.IsUnityAlive(held) && held.isFlamethrower)
+                    {
+                        BulletData bd = held.GetBulletData();
+                        if (bd != null && !string.IsNullOrEmpty(bd.explosion_particle_prefab))
+                            return bd.explosion_particle_prefab;
+                    }
+
+                    if (victim.inventory != null &&
+                        victim.inventory.inventory != null &&
+                        victim.inventory.inventory.items != null)
+                    {
+                        var items = victim.inventory.inventory.items;
+                        for (int i = 0; i < items.Count; i++)
+                        {
+                            var item = items[i];
+                            if (item == null)
+                                continue;
+                            GenericGun gun = item.TryCast<GenericGun>();
+                            if (AiCore.IsUnityAlive(gun) && gun.isFlamethrower)
+                            {
+                                BulletData bd = gun.GetBulletData();
+                                if (bd != null && !string.IsNullOrEmpty(bd.explosion_particle_prefab))
+                                    return bd.explosion_particle_prefab;
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            return CachedVanillaFireImpactPrefabName;
+        }
+
+        internal static bool ExecuteFlamethrowerTankRupture(Soldier victim, Vector3 rupturePos, Soldier shooter)
+        {
+            if (_inFlamethrowerTankRupture || !AiCore.IsUnityAlive(victim))
+                return false;
+
+            AiCore.SoldierFastHandles vh = AiCore.GetOrCreateSoldierHandles(victim);
+            if (vh == null || vh.Combat.FuelTankRuptured)
+                return false;
+
+            vh.Combat.FuelTankRuptured = true;
+            FlamethrowerTankRupturesCount++;
+            _inFlamethrowerTankRupture = true;
+            try
+            {
+                Soldier validShooter = AiCore.IsUnityAlive(shooter) ? shooter : null;
+                string firePrefab = ResolveFlamethrowerFirePrefab(victim);
+
+                Corvostudio.Weapons.Explosion.CreateExplosion(
+                    rupturePos,
+                    115f,
+                    15f,
+                    3.2f,
+                    validShooter,
+                    null,
+                    HitType.Fire,
+                    true);
+
+                try
+                {
+                    ResourcesManager.ExplosionDecal(rupturePos, 2.2f);
+                }
+                catch { }
+
+                bool spawnedPrefabFlame = false;
+                if (!string.IsNullOrEmpty(firePrefab))
+                {
+                    try
+                    {
+                        Soldier capturedShooter = validShooter;
+                        var cb = Il2CppInterop.Runtime.DelegateSupport.ConvertDelegate<Il2CppSystem.Action<GameObject>>(
+                            new Action<GameObject>(hitfx =>
+                            {
+                                try
+                                {
+                                    if (!AiCore.IsUnityAlive(hitfx))
+                                        return;
+                                    Flame f = hitfx.GetComponent(Il2CppType.Of<Flame>())?.TryCast<Flame>();
+                                    if (AiCore.IsUnityAlive(f))
+                                    {
+                                        f.shooter = capturedShooter;
+                                        f.damageRadius = 2.4f;
+                                        f.damageDuration = 4.5f;
+                                        f.damagePerRefresh = 22f;
+                                        f.refreshTime = 0.75f;
+                                        f.canEnd = true;
+                                    }
+                                }
+                                catch { }
+                            }));
+                        ResourcesManager.PlayImpactEffect(
+                            rupturePos,
+                            Quaternion.identity,
+                            firePrefab,
+                            false,
+                            true,
+                            "er2bundle",
+                            300,
+                            true,
+                            cb);
+                        spawnedPrefabFlame = true;
+                    }
+                    catch (Exception ex)
+                    {
+                        Plugin.Log?.LogWarning($"[FlamethrowerRupture] PlayImpactEffect('{firePrefab}') failed: {ex.Message}");
+                    }
+                }
+
+                // Always guarantee a short-lived burning ground patch even if no fire prefab name was cached.
+                if (!spawnedPrefabFlame)
+                {
+                    try
+                    {
+                        GameObject fireGo = new GameObject("BH_FlameTankFire");
+                        fireGo.transform.position = rupturePos;
+                        Flame f = fireGo.AddComponent<Flame>();
+                        if (AiCore.IsUnityAlive(f))
+                        {
+                            f.refreshTime = 0.75f;
+                            f.damagePerRefresh = 22f;
+                            f.damageRadius = 2.4f;
+                            f.damageDuration = 4.5f;
+                            f.canEnd = true;
+                            f.shooter = validShooter;
+                        }
+                        UnityEngine.Object.Destroy(fireGo, 6.0f);
+                    }
+                    catch { }
+                }
+
+                string victimName = victim.name ?? "soldier";
+                string shooterName = validShooter != null ? (validShooter.name ?? "shooter") : "none";
+                Plugin.Log?.LogInfo($"[FlamethrowerRupture] Triggered carrier={victimName} shooter={shooterName} pos=({rupturePos.x:F1},{rupturePos.y:F1},{rupturePos.z:F1}) prefab={(string.IsNullOrEmpty(firePrefab) ? "<fallback>" : firePrefab)} count={FlamethrowerTankRupturesCount}");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log?.LogWarning($"[FlamethrowerRupture] Failed: {ex.Message}");
+                return false;
+            }
+            finally
+            {
+                _inFlamethrowerTankRupture = false;
+            }
+        }
+
+        internal static bool TryBenchSmokeFlamethrowerRupture(Soldier victim, Soldier shooter)
+        {
+            if (!AiCore.IsUnityAlive(victim) || !victim.IsFlamethrowerCarrier())
+                return false;
+
+            Transform vTr = victim.transform;
+            Vector3 pos = AiCore.IsUnityAlive(vTr)
+                ? AiCore.FastGetPosition(vTr) + Vector3.up * 1.15f - AiCore.FastGetForward(vTr) * 0.25f
+                : Vector3.zero;
+            return ExecuteFlamethrowerTankRupture(victim, pos, shooter);
+        }
+
         public struct BulletDamagePatchState
         {
             public Soldier BotCalloutVictim;
@@ -1702,6 +1872,17 @@ namespace EasyRed2HumanAI
             public Soldier DisguiseCheckVictim;
             public int DisguisePreLife;
             public bool DisguisePreAlive;
+            public Soldier FlameCheckVictim;
+            public Vector3 FlameCheckHitPos;
+            public int FlameCheckPreLife;
+            public bool FlameCheckPreAlive;
+            public bool FlameCheckPreInjured;
+            public bool FlameCheckPreBleeding;
+            public Soldier WitnessVictim;
+            public Vector3 WitnessOrigin;
+            public bool WitnessHasOrigin;
+            public bool WitnessPreAlive;
+            public bool WitnessPreInjured;
         }
 
         [HarmonyPatch(typeof(Bullet), nameof(Bullet.BulletDamage))]
@@ -1962,7 +2143,66 @@ namespace EasyRed2HumanAI
                             ? AiCore.VecDist(AiCore.FastGetPosition(vicTrHit), in origin)
                             : -1f;
                         EmergentRuntimeBridge.RecordLastHitContext(victim, hitKind, hitDist, now, hitCause);
-                        NotifyFriendlyHitOrCasualty(victim, origin, hasOrigin, isFatalOrDown: false);
+                        bool enemyHit = hasAttacker &&
+                                        victim.Pointer != __4.Pointer &&
+                                        !AiCore.AreSameSideFactions(AiCore.GetCachedFaction(__4), AiCore.GetCachedFaction(victim));
+                        if (enemyHit)
+                        {
+                            AiCore.SoldierFastHandles vicH = AiCore.GetOrCreateSoldierHandles(victim);
+                            if (vicH != null)
+                            {
+                                vicH.Combat.LastAttackerSoldier = __4;
+                                vicH.Combat.LastAttackerTime = now;
+                            }
+                            __state.WitnessVictim = victim;
+                            __state.WitnessOrigin = origin;
+                            __state.WitnessHasOrigin = hasOrigin;
+                            __state.WitnessPreAlive = victim.IsAlive;
+                            __state.WitnessPreInjured = victim.IsInjured;
+                        }
+                        NotifyFriendlyHitOrCasualty(victim, origin, hasOrigin, isFatalOrDown: false, killer: enemyHit ? __4 : null);
+
+                        if (!_inFlamethrowerTankRupture &&
+                            VisionConfig.EnableFlamethrowerTankRupture != null &&
+                            VisionConfig.EnableFlamethrowerTankRupture.Value &&
+                            !VisionConfig.EnableVanillaPvpMode.Value &&
+                            AiCore.IsUnityAlive(bp) &&
+                            victim.IsFlamethrowerCarrier())
+                        {
+                            AiCore.SoldierFastHandles vicFlameH = AiCore.GetOrCreateSoldierHandles(victim);
+                            if (vicFlameH != null && !vicFlameH.Combat.FuelTankRuptured)
+                            {
+                                BodyPartType resolvedPart = bp.bodyPart == BodyPartType.auto_detect
+                                    ? bp.GetNearestBodyPart(__2)
+                                    : bp.bodyPart;
+                                if (resolvedPart == BodyPartType.chest)
+                                {
+                                    Transform vicTrFlame = victim.transform;
+                                    Transform chestTr = bp.transform;
+                                    if (AiCore.IsUnityAlive(vicTrFlame))
+                                    {
+                                        Vector3 chestCenter = AiCore.IsUnityAlive(chestTr)
+                                            ? AiCore.FastGetPosition(chestTr)
+                                            : AiCore.FastGetPosition(vicTrFlame) + Vector3.up * 1.15f;
+                                        Vector3 vicFwd = AiCore.FastGetForward(vicTrFlame);
+                                        if (CombatAndSupportPolicy.IsRearChestFlamethrowerHit(
+                                                true,
+                                                __2.x - chestCenter.x,
+                                                __2.z - chestCenter.z,
+                                                vicFwd.x,
+                                                vicFwd.z))
+                                        {
+                                            __state.FlameCheckVictim = victim;
+                                            __state.FlameCheckHitPos = __2;
+                                            __state.FlameCheckPreLife = victim.life_total.Value;
+                                            __state.FlameCheckPreAlive = victim.IsAlive;
+                                            __state.FlameCheckPreInjured = victim.IsInjured;
+                                            __state.FlameCheckPreBleeding = victim.isBleeding;
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     if (AiCore.HasAnyDisguisedHuman &&
@@ -2187,6 +2427,81 @@ namespace EasyRed2HumanAI
                             {
                                 TrySendRemotePlayerDeathAttribution(attrVictim, in finalAttr);
                             }
+                        }
+                    }
+                }
+                catch { }
+
+                try
+                {
+                    Soldier flameVictim = __state.FlameCheckVictim;
+                    if (flameVictim != null &&
+                        flameVictim.Pointer != IntPtr.Zero &&
+                        !_inFlamethrowerTankRupture &&
+                        VisionConfig.EnableFlamethrowerTankRupture != null &&
+                        VisionConfig.EnableFlamethrowerTankRupture.Value &&
+                        !VisionConfig.EnableVanillaPvpMode.Value)
+                    {
+                        bool flameDmgConfirmed =
+                            (flameVictim.life_total.Value < __state.FlameCheckPreLife) ||
+                            (__state.FlameCheckPreAlive && !flameVictim.IsAlive) ||
+                            (!__state.FlameCheckPreInjured && flameVictim.IsInjured) ||
+                            (!__state.FlameCheckPreBleeding && flameVictim.isBleeding);
+                        AiCore.SoldierFastHandles vfH = AiCore.GetOrCreateSoldierHandles(flameVictim);
+                        bool hasAuthority = !Photon.Pun.PhotonNetwork.InRoom;
+                        if (!hasAuthority)
+                        {
+                            SyncSoldier syn = vfH != null ? AiCore.GetCachedSoldierSyncher(vfH) : null;
+                            hasAuthority = (syn != null && AiCore.IsOwnSyncherFast(syn)) ||
+                                           (Photon.Pun.PhotonNetwork.IsMasterClient && !AiCore.IsAnyHumanPlayerSoldier(flameVictim));
+                        }
+                        if (flameDmgConfirmed && hasAuthority)
+                        {
+                            bool alreadyRuptured = vfH != null && vfH.Combat.FuelTankRuptured;
+                            bool hasBd = !ReferenceEquals(__1, null) && __1.Pointer != IntPtr.Zero;
+                            bool isFire = hasBd && (__1.IsFire() || __1.shellType == ShellType.Fire || __1.behaviour == BulletBehaviour.Fire);
+                            bool isHe = hasBd && (__1.IsHe() || __1.IsFlak() || __1.behaviour == BulletBehaviour.ExplodeOnImpact || __1.explosion_radius > 0.1f);
+                            bool isTracer = hasBd && (__1.always_tracer || !string.IsNullOrEmpty(__1.tracer_prefab));
+                            float caliberMm = hasBd ? __1.caliber : 7.62f;
+                            if (CombatAndSupportPolicy.ShouldIgniteFlamethrowerTank(
+                                    true,
+                                    false,
+                                    flameVictim.IsFlamethrowerCarrier(),
+                                    alreadyRuptured,
+                                    true,
+                                    isFire,
+                                    isHe,
+                                    isTracer,
+                                    caliberMm,
+                                    UnityEngine.Random.value))
+                            {
+                                ExecuteFlamethrowerTankRupture(flameVictim, __state.FlameCheckHitPos, __4);
+                            }
+                        }
+                    }
+                }
+                catch { }
+
+                try
+                {
+                    Soldier witnessVictim = __state.WitnessVictim;
+                    if (witnessVictim != null &&
+                        witnessVictim.Pointer != IntPtr.Zero &&
+                        ((__state.WitnessPreAlive && !witnessVictim.IsAlive) ||
+                         (!__state.WitnessPreInjured && witnessVictim.IsInjured)))
+                    {
+                        float wNow = AiCore.FastTime;
+                        AiCore.SoldierFastHandles wvh = AiCore.GetOrCreateSoldierHandles(witnessVictim);
+                        if (wvh == null || wvh.Combat.LastFatalWitnessNotifyTime <= 0f || (wNow - wvh.Combat.LastFatalWitnessNotifyTime) >= 0.75f)
+                        {
+                            if (wvh != null)
+                                wvh.Combat.LastFatalWitnessNotifyTime = wNow;
+                            NotifyFriendlyHitOrCasualty(
+                                witnessVictim,
+                                __state.WitnessOrigin,
+                                __state.WitnessHasOrigin,
+                                isFatalOrDown: true,
+                                killer: __4);
                         }
                     }
                 }

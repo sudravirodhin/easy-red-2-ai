@@ -2560,5 +2560,75 @@ namespace EasyRed2HumanAI.Logic
             endIdx = pos;
             return true;
         }
+
+        public struct TacticalIntensityModifiers
+        {
+            public float ReactionDelayMult;
+            public float MinVeterancyFloor;
+            public float TacticalAggressionMult;
+            public float WitnessedKillerBonusMult;
+            public float WitnessedKillerWindowMult;
+            public float HvtScanIntervalMult;
+            public float ArtilleryCooldownMult;
+        }
+
+        public static int ResolveEffectiveTacticalIntensityTier(
+            int preset,
+            bool vanillaPvpMode,
+            bool hasSingleHumanSide,
+            bool unitSameSideAsHumans)
+        {
+            if (preset <= 0)
+                return 0;
+            if (preset == 1)
+                return 1;
+            if (preset == 2)
+                return 2;
+            if (vanillaPvpMode)
+                return 0;
+            if (!hasSingleHumanSide)
+                return 2;
+            return unitSameSideAsHumans ? 0 : 2;
+        }
+
+        public static TacticalIntensityModifiers GetTacticalIntensityModifiers(int effectiveTier)
+        {
+            switch (effectiveTier)
+            {
+                case 1:
+                    return new TacticalIntensityModifiers
+                    {
+                        ReactionDelayMult = 0.82f,
+                        MinVeterancyFloor = 0.30f,
+                        TacticalAggressionMult = 1.14f,
+                        WitnessedKillerBonusMult = 1.25f,
+                        WitnessedKillerWindowMult = 1.22f,
+                        HvtScanIntervalMult = 0.82f,
+                        ArtilleryCooldownMult = 0.85f
+                    };
+                case 2:
+                    return new TacticalIntensityModifiers
+                    {
+                        ReactionDelayMult = 0.68f,
+                        MinVeterancyFloor = 0.60f,
+                        TacticalAggressionMult = 1.26f,
+                        WitnessedKillerBonusMult = 1.50f,
+                        WitnessedKillerWindowMult = 1.44f,
+                        HvtScanIntervalMult = 0.65f,
+                        ArtilleryCooldownMult = 0.72f
+                    };
+                default:
+                    return new TacticalIntensityModifiers
+                    {
+                        ReactionDelayMult = 1.0f,
+                        MinVeterancyFloor = 0.0f,
+                        TacticalAggressionMult = 1.0f,
+                        WitnessedKillerBonusMult = 1.0f,
+                        WitnessedKillerWindowMult = 1.0f,
+                        HvtScanIntervalMult = 1.0f,
+                        ArtilleryCooldownMult = 1.0f
+                    };
+            }
+        }
     }
 }

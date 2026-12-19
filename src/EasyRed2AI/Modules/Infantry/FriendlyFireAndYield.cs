@@ -118,6 +118,7 @@ namespace EasyRed2HumanAI
             _meleeTargetSlots.Clear();
             _staticCoverMetaCache.Clear();
             RapidStanceReversalsCount = 0;
+            WitnessedKillerSwitchesCount = 0;
             LandingFanOutsCount = 0;
             LaneReservationsShiftedCount = 0;
             SmoothOrderPivotsCount = 0;

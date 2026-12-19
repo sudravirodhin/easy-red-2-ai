@@ -95,6 +95,7 @@ namespace EasyRed2HumanAI
             if (forceClear)
             {
                 _activeIncendiaryGrenades.Clear();
+                FlamethrowerTankRupturesCount = 0;
                 ClearVoicePersonaCaches();
                 ResetObjectiveBarFactionState();
                 ResetTacticalReloadCancelState();
@@ -2122,6 +2123,7 @@ namespace EasyRed2HumanAI
         // ============================================================================
         private static readonly List<ItemGrenade> _activeIncendiaryGrenades = new List<ItemGrenade>(16);
         private static int _lastFireExplosionFxFrame = -1;
+        internal static string CachedVanillaFireImpactPrefabName;
         private static Vector3 _lastFireExplosionFxPos;
 
         private static bool IsIncendiaryString(string s)

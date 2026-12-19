@@ -359,5 +359,24 @@ namespace EasyRed2HumanAI.Logic
 
             return fuseRemainingSec <= LastChanceBraceFuseSeconds || (arrivedAtEscapeDest && !canContinueFleeing);
         }
+
+        public const float EscapeBraceEnterHorizMeters = 1.35f;
+        public const float EscapeBraceExitHorizMeters = 2.25f;
+        public const float EscapeBraceEnterVertMeters = 2.50f;
+        public const float EscapeBraceExitVertMeters = 3.20f;
+
+        /// <summary>
+        /// Hysteresis gate for staying braced at a grenade escape destination so bots on sloped ground
+        /// or ledges do not oscillate between Upright sprint and Crouch/Prone brace across a single radius.
+        /// </summary>
+        public static bool ShouldStayBracedAtEscapeDest(
+            float horizDistSq,
+            float absVerticalDelta,
+            bool currentlyBracing)
+        {
+            float maxHoriz = currentlyBracing ? EscapeBraceExitHorizMeters : EscapeBraceEnterHorizMeters;
+            float maxVert = currentlyBracing ? EscapeBraceExitVertMeters : EscapeBraceEnterVertMeters;
+            return horizDistSq <= maxHoriz * maxHoriz && absVerticalDelta <= maxVert;
+        }
     }
 }
