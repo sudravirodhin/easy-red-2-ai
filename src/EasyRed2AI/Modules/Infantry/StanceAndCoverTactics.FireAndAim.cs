@@ -1607,9 +1607,11 @@ namespace EasyRed2HumanAI
                         bool inObjZone = (lockTask == null || lockTask.Pointer == IntPtr.Zero || covH.Tr == null)
                             ? inMoveArea
                             : lockTask.IsInsideTaskArea(covH.Tr.position, 1.0f);
+                        SquadBlackboard lockBoard = default;
                         bool objTickingAgainst = lockSq != null &&
-                                                 _squadBlackboards.TryGetValue(lockSq.Pointer, out SquadBlackboard lockBoard) &&
+                                                 _squadBlackboards.TryGetValue(lockSq.Pointer, out lockBoard) &&
                                                  lockBoard.IsObjectiveTickingAgainstUs(now);
+                        bool criticalContest = objTickingAgainst && lockBoard.ObjectiveCaptureProgress >= 0.45f;
                         bool isFortifiedBeachCover = intactCover &&
                                                      covH.CachedCover != null &&
                                                      covH.CachedCover.Pointer != IntPtr.Zero &&
@@ -1617,6 +1619,10 @@ namespace EasyRed2HumanAI
                         bool anchoredBeach = covH.Tr != null &&
                                              AiCore.IsDefenderAnchoredOverlookingActiveBeach(
                                                  lockSq, covH.Tr.position, isDefLock, intactCover, isFortifiedBeachCover);
+                        bool anchoredFortified = anchoredBeach ||
+                                                 (covH.Tr != null &&
+                                                  AiCore.IsDefenderAnchoredInFortifiedPosition(
+                                                      lockSq, covH.Tr.position, isDefLock, intactCover, isFortifiedBeachCover));
                         attackerLeftBehind = CoverAndStancePolicy.ShouldReleaseDefenderCoverLockToContest(
                             isDefLock,
                             inMoveArea,
@@ -1625,7 +1631,9 @@ namespace EasyRed2HumanAI
                             engagedRecently,
                             inAttackerMinDwell,
                             keepSpecialTask: soldier.isBleeding || soldier.GetSuppressionValue() >= 22.0f,
-                            anchoredOverlookingBeach: anchoredBeach);
+                            anchoredOverlookingBeach: anchoredBeach,
+                            isFortifiedDefenderPosition: anchoredFortified,
+                            isCriticalContest: criticalContest);
                         if (inAttackerMinDwell)
                         {
                             settledCoverLocked = true;
@@ -2058,7 +2066,17 @@ namespace EasyRed2HumanAI
                         MissionTask curMt = __instance.currentTask.TryCast<MissionTask>();
                         bool isBoxTask = curMt != null && curMt.shape == ObjectiveShape.Box;
 
-                        if (dTaskSqXZ <= 8.0f * 8.0f)
+                        bool preservePacificPerimeterCover =
+                            AiCore.IsLateWarPacificDefenseTheater() &&
+                            (__instance.order == Order.defend ||
+                             IsSquadActivelyDefendingHeldObjective(__instance, __instance.Leader != null ? AiCore.GetCachedFaction(__instance.Leader) : null));
+
+                        if (preservePacificPerimeterCover)
+                        {
+                            float maxPacSpread = taskRadius * 1.15f;
+                            __1 = Mathf.Min(Mathf.Max(__1, taskRadius), maxPacSpread);
+                        }
+                        else if (dTaskSqXZ <= 8.0f * 8.0f)
                         {
                             Vector3 refPos = (__instance.Leader != null && __instance.Leader.transform != null)
                                 ? __instance.Leader.transform.position

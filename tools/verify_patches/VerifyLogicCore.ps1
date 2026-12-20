@@ -1749,26 +1749,85 @@ internal static class VerifyLogicCoreProgram
             Math.Abs(tiStd.ReactionDelayMult - 1.0f) < 0.001f &&
             Math.Abs(tiStd.MinVeterancyFloor - 0.0f) < 0.001f &&
             Math.Abs(tiStd.TacticalAggressionMult - 1.0f) < 0.001f &&
+            Math.Abs(tiStd.DefenderHoldMult - 1.0f) < 0.001f &&
             Math.Abs(tiStd.WitnessedKillerBonusMult - 1.0f) < 0.001f &&
             Math.Abs(tiStd.WitnessedKillerWindowMult - 1.0f) < 0.001f &&
             Math.Abs(tiStd.HvtScanIntervalMult - 1.0f) < 0.001f &&
             Math.Abs(tiStd.ArtilleryCooldownMult - 1.0f) < 0.001f &&
             Math.Abs(tiHrd.ReactionDelayMult - 0.82f) < 0.001f &&
             Math.Abs(tiHrd.MinVeterancyFloor - 0.30f) < 0.001f &&
-            Math.Abs(tiHrd.TacticalAggressionMult - 1.14f) < 0.001f &&
+            Math.Abs(tiHrd.TacticalAggressionMult - 1.12f) < 0.001f &&
+            Math.Abs(tiHrd.DefenderHoldMult - 1.18f) < 0.001f &&
             Math.Abs(tiHrd.WitnessedKillerBonusMult - 1.25f) < 0.001f &&
             Math.Abs(tiHrd.WitnessedKillerWindowMult - 1.22f) < 0.001f &&
             Math.Abs(tiHrd.HvtScanIntervalMult - 0.82f) < 0.001f &&
-            Math.Abs(tiHrd.ArtilleryCooldownMult - 0.85f) < 0.001f &&
+            Math.Abs(tiHrd.ArtilleryCooldownMult - 0.96f) < 0.001f &&
             Math.Abs(tiRth.ReactionDelayMult - 0.68f) < 0.001f &&
             Math.Abs(tiRth.MinVeterancyFloor - 0.60f) < 0.001f &&
-            Math.Abs(tiRth.TacticalAggressionMult - 1.26f) < 0.001f &&
+            Math.Abs(tiRth.TacticalAggressionMult - 1.20f) < 0.001f &&
+            Math.Abs(tiRth.DefenderHoldMult - 1.32f) < 0.001f &&
             Math.Abs(tiRth.WitnessedKillerBonusMult - 1.50f) < 0.001f &&
             Math.Abs(tiRth.WitnessedKillerWindowMult - 1.44f) < 0.001f &&
             Math.Abs(tiRth.HvtScanIntervalMult - 0.65f) < 0.001f &&
-            Math.Abs(tiRth.ArtilleryCooldownMult - 0.72f) < 0.001f &&
+            Math.Abs(tiRth.ArtilleryCooldownMult - 0.92f) < 0.001f &&
             Math.Abs(tiDef.ReactionDelayMult - 1.0f) < 0.001f &&
+            Math.Abs(tiDef.DefenderHoldMult - 1.0f) < 0.001f &&
             Math.Abs(tiDef.ArtilleryCooldownMult - 1.0f) < 0.001f);
+
+        Assert("201. CoverAndStancePolicy IsFortifiedCoverName matches bunkers, trenches, caves, dugouts, blockhouses, spiderholes, revetments and rejects foliage/roads",
+            CoverAndStancePolicy.IsFortifiedCoverName("Iwo_Cave_Entrance_01") &&
+            CoverAndStancePolicy.IsFortifiedCoverName("TunnelExit") &&
+            CoverAndStancePolicy.IsFortifiedCoverName("Log_Dugout") &&
+            CoverAndStancePolicy.IsFortifiedCoverName("Concrete_Blockhouse") &&
+            CoverAndStancePolicy.IsFortifiedCoverName("Spiderhole_A") &&
+            CoverAndStancePolicy.IsFortifiedCoverName("Gun_Revetment") &&
+            CoverAndStancePolicy.IsFortifiedCoverName("Bunker_MG") &&
+            CoverAndStancePolicy.IsFortifiedCoverName("Pillbox_North") &&
+            CoverAndStancePolicy.IsFortifiedCoverName("Trench_Wall") &&
+            !CoverAndStancePolicy.IsFortifiedCoverName("PineTree_04") &&
+            !CoverAndStancePolicy.IsFortifiedCoverName("Bush_Green") &&
+            !CoverAndStancePolicy.IsFortifiedCoverName("DirtRoad_Main") &&
+            !CoverAndStancePolicy.IsFortifiedCoverName("TallGrass_Patch") &&
+            !CoverAndStancePolicy.IsFortifiedCoverName(""));
+
+        Assert("202. CoverAndStancePolicy IsDefenderAnchoredInFortifiedPosition generalizes beyond beachheads",
+            CoverAndStancePolicy.IsDefenderAnchoredInFortifiedPosition(true, false, BattleAtmosphereArchetype.PacificBunkerAndNightGyokusai, true, false, 0f, 50f, 50f, 110f, true, true) &&
+            CoverAndStancePolicy.IsDefenderAnchoredInFortifiedPosition(true, false, BattleAtmosphereArchetype.UrbanFortress, false, false, 0f, 10f, 10f, 75f, true, true) &&
+            CoverAndStancePolicy.IsDefenderAnchoredInFortifiedPosition(true, false, BattleAtmosphereArchetype.MountainRidgeGrind, false, false, 0f, 20f, 26f, 95f, true, false) &&
+            !CoverAndStancePolicy.IsDefenderAnchoredInFortifiedPosition(false, false, BattleAtmosphereArchetype.PacificBunkerAndNightGyokusai, true, false, 0f, 50f, 50f, 50f, true, true) &&
+            !CoverAndStancePolicy.IsDefenderAnchoredInFortifiedPosition(true, false, BattleAtmosphereArchetype.UrbanFortress, false, false, 0f, 10f, 10f, 60f, true, false) &&
+            !CoverAndStancePolicy.IsDefenderAnchoredInFortifiedPosition(true, false, BattleAtmosphereArchetype.UrbanFortress, false, false, 0f, 10f, 10f, 95f, true, true) &&
+            !CoverAndStancePolicy.IsDefenderAnchoredInFortifiedPosition(true, false, BattleAtmosphereArchetype.PacificBunkerAndNightGyokusai, true, false, 0f, 50f, 50f, 140f, true, true));
+
+        Assert("203. CoverAndStancePolicy ShouldReleaseDefenderCoverLockToContest holds fortified defenders except critical unengaged contests",
+            !CoverAndStancePolicy.ShouldReleaseDefenderCoverLockToContest(true, false, false, false, false, false, false, false, true, false) &&
+            !CoverAndStancePolicy.ShouldReleaseDefenderCoverLockToContest(true, true, false, true, false, false, false, false, true, false) &&
+            !CoverAndStancePolicy.ShouldReleaseDefenderCoverLockToContest(true, true, false, true, true, false, false, false, true, true) &&
+            CoverAndStancePolicy.ShouldReleaseDefenderCoverLockToContest(true, true, false, true, false, false, false, false, true, true));
+
+        Assert("204. CommandAndHqPolicy ShouldDeploySurplusDefenseScreen blocks Kuribayashi/Pacific defenders and allows European defenders",
+            !CommandAndHqPolicy.ShouldDeploySurplusDefenseScreen(true, true, BattleAtmosphereArchetype.PacificBunkerAndNightGyokusai) &&
+            !CommandAndHqPolicy.ShouldDeploySurplusDefenseScreen(true, true, BattleAtmosphereArchetype.AmphibiousBeachhead) &&
+            !CommandAndHqPolicy.ShouldDeploySurplusDefenseScreen(true, false, BattleAtmosphereArchetype.PacificBunkerAndNightGyokusai) &&
+            CommandAndHqPolicy.ShouldDeploySurplusDefenseScreen(false, true, BattleAtmosphereArchetype.PacificBunkerAndNightGyokusai) &&
+            CommandAndHqPolicy.ShouldDeploySurplusDefenseScreen(true, false, BattleAtmosphereArchetype.UrbanFortress));
+
+        float vCalmNorm = VisionAcousticsPolicy.ComputeVoiceAudibleRadius(false, 0f, 0f);
+        float vCalmUrg = VisionAcousticsPolicy.ComputeVoiceAudibleRadius(true, 0f, 0f);
+        float vRainNorm = VisionAcousticsPolicy.ComputeVoiceAudibleRadius(false, 1.0f, 0f);
+        float vBlastNorm = VisionAcousticsPolicy.ComputeVoiceAudibleRadius(false, 0f, 0.85f);
+        float vStormBlast = VisionAcousticsPolicy.ComputeVoiceAudibleRadius(false, 1.0f, 0.85f);
+        Assert("205. VisionAcousticsPolicy ComputeVoiceAudibleRadius scales calm 16m/19m and damps sharply in rain/deafening",
+            Math.Abs(vCalmNorm - 16.0f) < 0.01f &&
+            Math.Abs(vCalmUrg - 19.0f) < 0.01f &&
+            Math.Abs(vRainNorm - 8.8f) < 0.05f &&
+            vBlastNorm < 6.5f &&
+            vStormBlast < 4.0f);
+
+        Assert("206. CompatYieldFlags.FlamethrowerTankRupture is unique bit 27",
+            CompatYieldFlags.FlamethrowerTankRupture == (CompatYieldFlags)(1u << 27) &&
+            (CompatYieldFlags.FlamethrowerTankRupture & CompatYieldFlags.AutoPeekOverCover) == CompatYieldFlags.None &&
+            (CompatYieldFlags.FlamethrowerTankRupture & CompatYieldFlags.RealisticVehicleArmor) == CompatYieldFlags.None);
 
         Console.WriteLine($"VerifyLogicCore: {_passed} passed, {_failed} failed");
         return _failed == 0 ? 0 : 1;

@@ -1969,7 +1969,7 @@ namespace EasyRed2HumanAI
                                     h.CachedCover != null &&
                                     h.CachedCover.Pointer != IntPtr.Zero &&
                                     VeteranAndTacticsPatches.GetOrCacheStaticCoverMeta(h.CachedCover, h.CachedCover.Pointer).IsFortifiedOrTrench;
-            ctx.AnchoredOverlookingBeach = AiCore.IsDefenderAnchoredOverlookingActiveBeach(
+            ctx.AnchoredOverlookingBeach = AiCore.IsDefenderAnchoredInFortifiedPosition(
                 sq, myPos, effIsHomeGroundDef, inIntactCombatCover, isFortifiedCover);
 
             float gfDist = -1f;
@@ -2183,6 +2183,7 @@ namespace EasyRed2HumanAI
                     ? (VisionConfig.CoverDisciplinePreset.Value <= 0 ? 0.78f : (VisionConfig.CoverDisciplinePreset.Value >= 2 ? 1.32f : 1.0f))
                     : 1.0f,
                 TacticalAggressionMult = AiCore.GetTacticalIntensityModifiersForFaction(ctx.Fac).TacticalAggressionMult,
+                DefenderHoldMult = AiCore.GetTacticalIntensityModifiersForFaction(ctx.Fac).DefenderHoldMult,
                 IsCautiousCoverDiscipline = ctx.IsCautiousCoverDiscipline,
                 HasStreetHazardOrRecentGunfire = ctx.HasStreetHazardOrRecentGunfire,
                 CoverSettledHold = ctx.CoverSettledHold,

@@ -285,6 +285,19 @@ namespace EasyRed2HumanAI.Logic
             return isSprinting ? 18.0f : 11.5f;
         }
 
+        public static float ComputeVoiceCalloutBaseRadius(bool isUrgentOrShout)
+        {
+            return isUrgentOrShout ? 19.0f : 16.0f;
+        }
+
+        public static float ComputeVoiceAudibleRadius(bool isUrgentOrShout, float rain01, float deafening01)
+        {
+            float baseR = ComputeVoiceCalloutBaseRadius(isUrgentOrShout);
+            float rainMult = LogicMath.Lerp(1.0f, 0.55f, LogicMath.Clamp01(rain01));
+            float deafMult = LogicMath.Lerp(1.0f, 0.25f, LogicMath.Clamp01(deafening01));
+            return LogicMath.Clamp(baseR * rainMult * deafMult, 0.0f, 20.0f);
+        }
+
         internal static bool EvaluateFriendlyGunfireGlanceEligibility(
             bool featureEnabled,
             bool observerHasActiveContact,

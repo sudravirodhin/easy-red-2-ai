@@ -1,6 +1,6 @@
-![Easy Red 2: Battle Hardened v1.2.9](docs/images/hero-banner.jpg)
+![Easy Red 2: Battle Hardened v1.2.10](docs/images/hero-banner.jpg)
 
-# Easy Red 2: Battle Hardened (`v1.2.9`)
+# Easy Red 2: Battle Hardened (`v1.2.10`)
 *Tactical AI, human sight and hearing, squad radio teamwork, vehicle tactics, and Host-Only Co-op QoL for Easy Red 2*
 
 > **Compatibility:** Built and tested on **Easy Red 2 Steam Public** (`Iwo Jima` `buildid 27471949`) and **`publicbeta`** from the same single DLL.
@@ -51,7 +51,7 @@ There are no aimbots, no 360-degree vision, and no HP bloat. Both teams deal wit
 | :--- | :--- |
 | **Game Version** | **Easy Red 2** on Steam `public` (`Iwo Jima` `buildid 27471949`) + Steam `publicbeta` from the same DLL |
 | **Mod Loader** | **BepInEx 6 Bleeding Edge (`Unity.IL2CPP-win-x64`, build `#791+` recommended)** (included in the full zip) |
-| **Last Confirmed** | **December 18, 2026** (`2026-12-18`) |
+| **Last Confirmed** | **December 20, 2026** (`2026-12-20`) |
 
 Download from **[GitHub Releases](https://github.com/sudravirodhin/easy-red-2-ai/releases)** or **[Nexus Mods](https://www.nexusmods.com/easyred2/mods/180)**:
 
@@ -60,23 +60,23 @@ Download **[`Launch-BattleHardened.bat`](Launch-BattleHardened.bat)** and run it
 * Automatically locates your Steam *Easy Red 2* folder, checks GitHub for updates (with checksum verification), installs or updates the mod, and launches *Easy Red 2* via Steam.
 * Want to update without launching? Run **[`Update-BattleHardened.bat`](Update-BattleHardened.bat)** instead. No need to drag and replace `EasyRed2HumanAI.dll` manually on each patch.
 
-### Option 2: Quartermaster Mod Manager or Existing BepInEx (`EasyRed2HumanAI-v1.2.9-Plugin-Only.zip`)
-* **Using [Quartermaster - ER2 Mod Manager](https://www.nexusmods.com/easyred2/mods/107):** Let Quartermaster set up BepInEx 6 IL2CPP, download **`EasyRed2HumanAI-v1.2.9-Plugin-Only.zip`**, and import it directly in Quartermaster's Mods tab (*do not* import the `with-BepInEx` zip).
+### Option 2: Quartermaster Mod Manager or Existing BepInEx (`EasyRed2HumanAI-v1.2.10-Plugin-Only.zip`)
+* **Using [Quartermaster - ER2 Mod Manager](https://www.nexusmods.com/easyred2/mods/107):** Let Quartermaster set up BepInEx 6 IL2CPP, download **`EasyRed2HumanAI-v1.2.10-Plugin-Only.zip`**, and import it directly in Quartermaster's Mods tab (*do not* import the `with-BepInEx` zip).
 * **Already have BepInEx 6 BE (`Unity.IL2CPP-win-x64`) installed manually?** Extract the plugin so it lands at:
   ```text
   Easy Red 2\BepInEx\plugins\EasyRed2HumanAI.dll
   ```
 
-### Option 3: Manual Fresh Install (`EasyRed2HumanAI-v1.2.9-with-BepInEx.zip`)
+### Option 3: Manual Fresh Install (`EasyRed2HumanAI-v1.2.10-with-BepInEx.zip`)
 1. Open your **Easy Red 2** folder (next to `Easy Red 2.exe`).
-2. Extract **`EasyRed2HumanAI-v1.2.9-with-BepInEx.zip`** directly into that folder.
+2. Extract **`EasyRed2HumanAI-v1.2.10-with-BepInEx.zip`** directly into that folder.
 3. Launch the game via Steam or `Launch-BattleHardened.bat`.
 
 <details>
 <summary><b>Linux &amp; Steam Deck (Proton) + Experimental macOS Setup</b></summary>
 
 1. In Steam: right-click **Easy Red 2** -> **Properties** -> **Compatibility** -> check **Force the use of a specific Steam Play compatibility tool** -> select **Proton Experimental** or **Proton 9.0+**.
-2. Open **Manage** -> **Browse local files** and extract **`EasyRed2HumanAI-v1.2.9-with-BepInEx.zip`** directly into that folder.
+2. Open **Manage** -> **Browse local files** and extract **`EasyRed2HumanAI-v1.2.10-with-BepInEx.zip`** directly into that folder.
 3. Under **Properties** -> **General** -> **Launch Options**, paste:
    ```bash
    WINEDLLOVERRIDES="winhttp=n,b" %command%
@@ -96,7 +96,7 @@ Download **[`Launch-BattleHardened.bat`](Launch-BattleHardened.bat)** and run it
 ### 1. Vision, Hearing & Stealth
 * **Stance Spotting & Night Light Scaling:** Bots spot farther or closer based on your stance (`150m` standing / `80m` crouched / `40m` prone), use narrow long-range sight cones instead of 360-degree eyes, and scale stealth with the **Night Light** difficulty slider.
 * **Human Reaction Times & Shooter-Only Reveals:** Soldiers react after `0.12s-0.65s` delays rather than instant snap-aiming, and firing exposes only the shooter (with directional muzzle-flash spotting through bushes) rather than exposing the whole squad.
-* **Player-Parity Hearing:** Soldiers turn toward close footsteps (`<= 17m` sprint / `<= 9.5m` walk), crouch silently, and track gunfire and tank engines, with hearing reduced by rain and heavy Artillery blasts.
+* **Player-Parity Hearing:** Soldiers turn toward close footsteps (`<= 17m` sprint / `<= 9.5m` walk) and nearby enemy voice callouts (`<= 16-19m`, enclosed vehicle crew excluded), crouch silently, and track gunfire and tank engines, with hearing reduced by rain and heavy Artillery blasts.
 * **Enemy Uniform Disguise & Gunfire Glances:** Optional **Enemy Uniform Disguise** lets you slip past foes until you attack one (resets after `20s` out of sight beyond `35m`). Non-squad friendlies shoot at enemy clothes on sight until you strip them via `"Take off uniform"`.
 
 ### 2. Infantry, Cover & Survival
@@ -134,7 +134,7 @@ Download **[`Launch-BattleHardened.bat`](Launch-BattleHardened.bat)** and run it
 
 **Automatic Multi-Mod Compatibility (Zero Manual Config Edits):**
 * **Clean Companions:** *BloodWorks v2.0.0*, *Gore Enhanced*, *Lights-Out Death Effect*, *SSM v2.0.0*, *Post Scriptum Sound Mod*, *Gunplay Overhaul*, *Better Scopes*, *HDRI Lighting*, *Asset Streaming Overhaul*, *Modern UI Overhaul*, *Cochonnes Dynamic ER2*, *ER2 Mod Manager*, plus **100+ additional verified BepInEx 6 QoL, audio, weapon, HUD, and weather plugins**.
-* **Gameplay Companions & Live Bridges (Full `NativeDetours` Kept ON):** *AI Rescue System* (`v0.2` & `v2.0` live rescue/medic cooperation bridge), *Cochonnes Immersive HUD* (projects HQ Command Net onto its Topographic Map), *Advanced Weapon Handling*, *Magfix*, *Easy Red Gate*, *Artillery Cooldown* (keeps BH danger-close safety), *Stix's UngodlyBallistics*, and *AI Grenade Avoidance*.
+* **Gameplay Companions & Live Bridges (Full `NativeDetours` Kept ON):** *AI Rescue System* (`v0.2` & `v2.0` live rescue/medic cooperation bridge), *Cochonnes Immersive HUD* (projects HQ Command Net onto its Topographic Map), *Advanced Weapon Handling*, *Magfix*, *Easy Red Gate*, *Artillery Cooldown* (keeps BH danger-close safety), *Stix's UngodlyBallistics*, *AI Grenade Avoidance*, and *ER2 Explosive Flamethrower Tank*.
 * **Major Overhauls (*ACM*, *ER2 Realism Overhaul*, *sfg1145 Realism Overhaul*, *ER-V 2.0 / ER2 Battle HUD*, *UngodlyAI*, *Cochonnes Enhanced AI / Vehicle Realism*):** Automatically yields overlapping hooks at startup without changing your config file (`BepInEx 6.0.0-be.791+` recommended for *ER-V*). Any yielded feature is marked `[YIELDED]` in `F6`, and you can flip manual overrides live whenever you want.
 
 See the complete **[Tested Mod Compatibility Matrix (`130+` Mods)](docs/mod-compatibility-matrix.md)** (and [`docs/technical-reference.md`](docs/technical-reference.md) for Co-op sync details).
@@ -227,5 +227,5 @@ Want the technical specs, Photon Co-op table, companion plugin IDs, automated QA
 **Inspiration & Loader:**  
 Credit to **[AtlasActual (`Easy-Red-2-Realism-Overhaul`)](https://github.com/AtlasActual/Easy-Red-2-Realism-Overhaul)** for inspiring parts of the combined-arms roadmap, and the **[BepInEx Team](https://github.com/BepInEx/BepInEx)** for the IL2CPP loader.
 
-**Community Testers & Contributors (`v1.1.0-v1.2.9`):**  
-Thanks to **`sysuah` / `naruto6440752`**, **`Muruyamaliangshu`**, **`BerenOneHand`**, **`Animal Xavier`**, **`YouMoMCallME` / `YouMoMCallMee` / `YOUMOMCALLMEE`**, **`Placeholder`**, **`2ndarium` / `2ndary`** (*AI Rescue System* and tactical map symbol pack), **`vros`**, **`NeptuneTheGreat`**, **`TheCalcMan`**, **`Monsieur`**, **`Ineloquent Reverie`**, **`maggotnum`**, **`Se7enupMustang`**, **`lovlxshed`** (*ACM* continuation, *Lights-Out Death Effect*, and *ER2 Grenade Avoidance*), **`Biarchus Longpretzel Misholder`**, **`MainQuestish`**, **`qin666yy`**, **`BobCranesTripod`**, **`kijin13`**, **`MeguminAura`**, **`Disconnect`**, **`Quentin | Jagdpanzer IV`**, **`CaptainFrostty`**, **`afc1915`**, **`Kismakkasz`**, **`BB15NYC`**, **`Tiny42069`**, and **`Prince.ofPride`** for the bug reports, diagnostics, and feedback.
+**Community Testers & Contributors (`v1.1.0-v1.2.10`):**  
+Thanks to **`sysuah` / `naruto6440752`**, **`Muruyamaliangshu`**, **`BerenOneHand`**, **`Animal Xavier`**, **`YouMoMCallME` / `YouMoMCallMee` / `YOUMOMCALLMEE`**, **`Placeholder`**, **`2ndarium` / `2ndary`** (*AI Rescue System* and tactical map symbol pack), **`vros`**, **`NeptuneTheGreat`**, **`TheCalcMan`**, **`Monsieur`**, **`Ineloquent Reverie`**, **`maggotnum`**, **`Se7enupMustang`**, **`lovlxshed`** (*ACM* continuation, *Lights-Out Death Effect*, and *ER2 Grenade Avoidance*), **`Biarchus Longpretzel Misholder`**, **`MainQuestish`**, **`qin666yy`**, **`BobCranesTripod`**, **`kijin13`**, **`MeguminAura`**, **`Disconnect`**, **`Quentin | Jagdpanzer IV`**, **`CaptainFrostty`**, **`afc1915`**, **`Kismakkasz`**, **`BB15NYC`**, **`Tiny42069`**, **`Prince.ofPride`**, and **`chenxiang6666`** for the bug reports, diagnostics, and feedback.

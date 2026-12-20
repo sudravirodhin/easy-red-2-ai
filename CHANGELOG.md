@@ -5,6 +5,37 @@ For pre-compiled downloads, see **[GitHub Releases](https://github.com/sudraviro
 
 ---
 
+## `v1.2.10` — Tactical Intensity Balance, Fortified Defender Anchoring, Enemy Voice Acoustic Cues, Flamethrower Fire FX & Explosive Flamethrower Tank Compat
+
+> **TL;DR:** Rebalances Hardened and Ruthless tactical intensity so defenders hold their ground instead of getting rolled by artillery and grenades, keeps dug-in bunker, cave, trench, and ridge defenders anchored, adds close-range enemy voice callout hearing (16-19m), fixes the flamethrower rupture fire effect bundle, and adds auto-compat for ER2 Explosive Flamethrower Tank.
+> - Rebalanced Hardened and Ruthless tactical intensity so defending infantry get stronger cover hold poise (including angles slightly back from the flag) and stop breaking out of cover to flank, while toning down attacker artillery cooldown and grenade-flush scaling (Standard unchanged; thanks to chenxiang6666)
+> - Anchored dug-in defenders in bunkers, caves, tunnels, trenches, dugouts, and elevated ridge overlooks on Pacific and fortified maps, disabled surplus flank screens on late-war Pacific defenses like Iwo Jima, and preserved perimeter cover assignments unless a flag is slipping away uncontested (thanks to vros)
+> - Added close-range enemy voice acoustic cues so bots turn toward and cautiously investigate nearby shouting enemies within roughly 16-19m (reduced by rain and heavy gunfire; enclosed vehicle crew excluded; idea by 2ndary)
+> - Fixed flamethrower fuel-tank rupture fire effects to load from the vanilla fire FX bundle so flames render reliably across maps
+> - Added automatic compatibility with ER2 Explosive Flamethrower Tank v1.0.0 so Battle Hardened yields its own fuel-tank detonation cleanly with zero double explosions or detour fallbacks (thanks to vros)
+
+### 1. Tactical Intensity Attacker/Defender Balance (`Logic/CommandAndHqPolicy.cs`, `Modules/Emergent/EmergentDecisionCore.cs`, `Modules/Emergent/EmergentRuntimeBridge.cs`, `Modules/Infantry/StanceAndCoverTactics.FireAndAim.cs`)
+* **Defender hold symmetry & outer-ring coverage:** Added `DefenderHoldMult` (`1.18x` Hardened / `1.32x` Ruthless) on `HoldAndFight` (`direct_engage` and `hold_angle_overwatch`, including cover-holding defenders beyond `26m`), blocked `TacticalAggressionMult` from boosting `FlankManeuver` on holding defenders, softened `TacticalAggressionMult` (`1.12x` / `1.20x`) and `ArtilleryCooldownMult` (`0.96x` / `0.92x`), and dampened `FragFlush` aggression scaling to `45%` of the delta (`Standard` unchanged at `1.0x`).
+
+### 2. Fortified & Pacific Defender Anchoring (`Logic/CoverAndStancePolicy.cs`, `Logic/CommandAndHqPolicy.cs`, `Core/AiCore.WorldQuery.cs`, `Modules/Infantry/StanceAndCoverTactics.cs`, `Modules/MacroAndVehicles/MacroObjectiveDirector.cs`, `Modules/MacroAndVehicles/CombinedArmsAndTurrets.cs`)
+* **Expanded fortified detection & anchoring:** Expanded `IsFortifiedCoverName` (`bunker`, `cave`, `tunnel`, `dugout`, `blockhouse`, `spiderhole`, `revetment`, `trench`, `foxhole`, `pillbox`, `casemate`, `sandbag`, `seawall`), generalized `IsDefenderAnchoredInFortifiedPosition` (Pacific/late-war up to `125m`, inland fortified up to `85m`, elevated ridge/bluff `+4.5m` up to `110m`), added `ShouldDeploySurplusDefenseScreen` to disable surplus flank screens on Kuribayashi / late-war Pacific defenses, reserved dug-in fortified squads inside `MacroObjectiveDirector`, and preserved perimeter cover radii in `Squad_SendUnitsToCovers_Patch`.
+
+### 3. Close-Range Enemy Voice Acoustic Cues (`Logic/VisionAcousticsPolicy.cs`, `Modules/Vision/VisionRangeAndCamo.cs`, `Modules/ImmersionAndQoL/BallisticsAndArmorRealism.cs`)
+* **Zero-alloc voice cue ring:** Added a 16-slot `_voiceCueRing` fed by enemy `SayClip` callouts (`~16m` normal / `~19m` urgent, damped by rain and gunfire deafening, `2.4s` decay, `<= 5.0m` vertical band, enclosed vehicle crew excluded) feeding existing close acoustic threat alerts so bots turn toward and cautiously check nearby shouting enemies without blind grenade spam.
+
+### 4. Flamethrower Rupture Fire Bundle & Auto-Compat (`Core/ModCompat.cs`, `Core/FeatureDescriptor.cs`, `Logic/CommandAndHqPolicy.cs`, `Modules/ImmersionAndQoL/DeathScreenAndAttribution.cs`, `Modules/ImmersionAndQoL/PlayerVisualsAndReloadQoL.cs`)
+* **Vanilla `"er2fxs"` bundle lookup:** Cached `CachedVanillaFireImpactBundleName` and preferred `"er2fxs"` for `explosion_*` fire prefabs (`explosion_molotov` / `FireFX`) instead of hardcoding `"er2bundle"`.
+* **Auto-Compat `ER2 Explosive Flamethrower Tank v1.0.0`:** Registered `com.er2mods.FlamethrowerExplode` as `GameplayCompanion` yielding `CompatYieldFlags.FlamethrowerTankRupture` (bit 27, `BitCount = 28`) with `[CompatDomain(CompatYieldFlags.FlamethrowerTankRupture)]` on `Bullet_BulletDamage_Patch` and `ModCompat.IsEnabled(...)` gating.
+
+### Verification (`v1.2.10`)
+* **Automated (`.\build.ps1 -Test`):** `61` C# files (`16` pure `Logic` files, `146` `FeatureDescriptor` bindings), `252` HarmonyPatch signatures, `20` Win64 `INativeDetour` hooks, `394` TypeRefs, `2,193` MemberRefs, and `38` cross-branch enums verified across `stable_interop` & `beta_interop` (`0` mismatches); **`206/206` Pure Logic Core Contract tests**; **`103/103` Emergent H.A.R.M. tests**; **`1,110` Physics/Geometry/Vision/Armor/Compat assertions (`0` failures)**; **`756` deterministic battles** (`6,108,618` plans, `0` across all `8` zero-tolerance loss counters); Path Auditor `CRITICAL:0 HIGH:0 MEDIUM:0 INFO:0`.
+* **Live Overnight & Auto-Compat Suite (`1920x1080`, `PatchErrs:0`, `0` real mod exceptions, Path Audit `CRITICAL:0 HIGH:0 MEDIUM:0` on every run):**
+  * **Compat Smoke (`ER2 Explosive Flamethrower Tank v1.0.0`, *Iwo Jima: Blackest Sands*, `90s` `Ruthless`):** `358.9 FPS` avg, `0.19 ms/f` Mod CPU, `Patches: 232/232 OK`, `NativeDetours: 20` (`SmartFallbacks:0`, `DetourFails:0`), yielded `FlamethrowerTankRupture` cleanly.
+  * **8-Run Standard vs. Ruthless Matrix (*Blackest Sands*, *Suribachi Fortress*, *Anzio Nettuno*, *Stalingrad Residential*):** `188.5–288.8 FPS`, `0.23–0.35 ms/f` Mod CPU, confirmed `er2fxs` fire prefabs (`explosion_molotov` & `FireFX`), anchored trench/ridge defenders, and bounded voice cue alerts (`acoustDist>=0`: `70–462`, `reflex_close_acoustic`: `14–128`).
+  * **Loop 1 Ruthless Re-Runs (`900s` each, Seed `1337`):** *Stalingrad Residential* `242.8 FPS` / `0.26 ms/f` (`Inv:Def` `1.13 -> 0.53`, `Grenades` `7/210 -> 1/60`, end `p3 -> p0 1/2`), *Suribachi Fortress* `202.4 FPS` / `0.34 ms/f` (`Inv:Def` `0.81 -> 0.44`, `DEF` Cover `32.0% -> 36.8%`, `Grenades` `8/134 -> 4/81`, end `p3 -> p2`).
+
+---
+
 ## `v1.2.9` — Flamethrower Fuel-Tank Rupture, Witnessed Killer Target Priority, Opt-In Tactical Intensity, Stance Flip Fix & QA Tooling
 
 > **TL;DR:** Adds realistic rear-hit flamethrower fuel-tank ruptures, makes squadmates prioritize fighting back at killers they actually see drop a buddy, adds an opt-in Tactical Intensity preset (Standard, Hardened, Ruthless, or Elite Enemy) for tougher firefights without unfair cheats, cuts rapid stance flip-flopping on slopes and firefights by over 7x on Nettuno, and fixes archived-log auditing plus the live bench toast version.

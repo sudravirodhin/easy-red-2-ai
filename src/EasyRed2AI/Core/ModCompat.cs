@@ -20,7 +20,7 @@ namespace EasyRed2HumanAI
     /// </summary>
     public static class ModCompat
     {
-        private const int BitCount = 27;
+        private const int BitCount = 28;
         private const string AiRescueGuid = "2ndarium.Rescue.System";
         private const string DeathScreenEffectGuid = "er2.deathscreen.effect";
         private const string ImmersiveHudGuid = "cochonnes.er2.immersivehud";
@@ -113,6 +113,13 @@ namespace EasyRed2HumanAI
                 "F8 (God View), M (RTS Rally)",
                 "Easy Red Gate",
                 new[] { KeyCode.F8, KeyCode.M }),
+            new ModRule(
+                "com.er2mods.FlamethrowerExplode",
+                "Flamethrower Explode",
+                CompatModTier.GameplayCompanion,
+                CompatYieldFlags.FlamethrowerTankRupture,
+                null,
+                "ER2 Explosive Flamethrower Tank"),
 
             // Heavy Overhauls (yield overlapping AI/vehicle subsystems; Smart NativeDetours fallback per-method)
             new ModRule(

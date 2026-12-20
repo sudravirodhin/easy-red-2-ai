@@ -825,8 +825,7 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
-                    if (__state.FinalPitch <= 0.01f ||
-                        ReferenceEquals(__instance, null) ||
+                    if (ReferenceEquals(__instance, null) ||
                         __instance == null ||
                         __instance.Pointer == IntPtr.Zero ||
                         __0 == null)
@@ -838,8 +837,43 @@ namespace EasyRed2HumanAI
                     if (clipLen <= 0.01f)
                         return;
 
-                    // Only scale volume, talk/lock timers & FMOD filter lifetime if native SayClip actually started playing
-                    if (Mathf.Abs(__instance.talkEndTime - (Time.unscaledTime + clipLen)) < 0.06f)
+                    // Only run when native SayClip actually started playing
+                    bool clipStarted = Mathf.Abs(__instance.talkEndTime - (Time.unscaledTime + clipLen)) < 0.06f;
+                    if (!clipStarted)
+                    {
+                        if (__state.FiltersApplied &&
+                            AiCore.TryGetSoldierHandles(__instance.Pointer, out AiCore.SoldierFastHandles skipH) &&
+                            Time.unscaledTime > skipH.VoiceFiltersExpireUnscaledTime)
+                        {
+                            DisableSoldierVoiceFilters(skipH);
+                        }
+                        return;
+                    }
+
+                    if (VisionConfig.EnableMod.Value &&
+                        __instance.IsAlive &&
+                        !AiCore.HasSurrendedFast(__instance))
+                    {
+                        bool enclosedCrew = false;
+                        if (AiCore.IsOnVehicleFast(__instance))
+                        {
+                            Vehicle voiceVeh = __instance.GetCurrentVehicle();
+                            enclosedCrew = voiceVeh != null && IsSoldierInEnclosedVehicleSeat(voiceVeh, __instance);
+                        }
+
+                        if (!enclosedCrew)
+                        {
+                            bool isUrgent = __1 || AiCore.GetSuppressionFast(__instance) >= 15.0f;
+                            AiCore.SoldierFastHandles voiceH = AiCore.GetOrCreateSoldierHandles(__instance);
+                            if (voiceH != null)
+                                VisionPatches.RecordSoldierVoiceCue(voiceH, isUrgent);
+                        }
+                    }
+
+                    if (__state.FinalPitch <= 0.01f)
+                        return;
+
+                    // Scale volume, talk/lock timers & FMOD filter lifetime
                     {
                         AudioSource src = __instance.voiceSoundEmitter;
                         if (src != null && Mathf.Abs(__state.VolumeMult - 1.0f) > 0.005f)
@@ -861,11 +895,6 @@ namespace EasyRed2HumanAI
                                 _activeVoiceFilterHandles.Add(h);
                             }
                         }
-                    }
-                    else if (__state.FiltersApplied && AiCore.TryGetSoldierHandles(__instance.Pointer, out AiCore.SoldierFastHandles skipH))
-                    {
-                        if (Time.unscaledTime > skipH.VoiceFiltersExpireUnscaledTime)
-                            DisableSoldierVoiceFilters(skipH);
                     }
                 }
                 catch { }
@@ -2124,6 +2153,7 @@ namespace EasyRed2HumanAI
         private static readonly List<ItemGrenade> _activeIncendiaryGrenades = new List<ItemGrenade>(16);
         private static int _lastFireExplosionFxFrame = -1;
         internal static string CachedVanillaFireImpactPrefabName;
+        internal static string CachedVanillaFireImpactBundleName;
         private static Vector3 _lastFireExplosionFxPos;
 
         private static bool IsIncendiaryString(string s)

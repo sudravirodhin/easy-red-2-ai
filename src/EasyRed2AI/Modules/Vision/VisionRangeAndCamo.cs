@@ -60,6 +60,52 @@ namespace EasyRed2HumanAI
         private static readonly FootstepEntry[] _footstepRing = new FootstepEntry[FootstepRingSize];
         private static int _footstepRingHead;
 
+        private const int VoiceCueRingSize = 16;
+        private const int VoiceCueRingMask = VoiceCueRingSize - 1;
+        private static readonly FootstepEntry[] _voiceCueRing = new FootstepEntry[VoiceCueRingSize];
+        private static int _voiceCueRingHead;
+
+        public static void RecordSoldierVoiceCue(AiCore.SoldierFastHandles h, bool isUrgentOrShout)
+        {
+            if (h == null || ReferenceEquals(h.Ref, null) || h.Tr == null)
+                return;
+
+            Soldier s = h.Ref;
+            if (!s.IsAlive || AiCore.HasSurrendedFast(s))
+                return;
+
+            float now = Time.time;
+            IntPtr ptr = h.Ptr;
+            Vector3 pos = h.Tr.position;
+            string fac = AiCore.GetCachedFaction(h, now);
+            if (string.IsNullOrEmpty(fac))
+                return;
+
+            float baseRadius = VisionAcousticsPolicy.ComputeVoiceCalloutBaseRadius(isUrgentOrShout);
+            for (int i = 0; i < VoiceCueRingSize; i++)
+            {
+                if (_voiceCueRing[i].SoldierPtr == ptr)
+                {
+                    _voiceCueRing[i].Pos = pos;
+                    _voiceCueRing[i].Faction = fac;
+                    _voiceCueRing[i].StepTime = now;
+                    _voiceCueRing[i].AudibleRadius = baseRadius;
+                    return;
+                }
+            }
+
+            int slot = _voiceCueRingHead & VoiceCueRingMask;
+            _voiceCueRingHead = (slot + 1) & VoiceCueRingMask;
+            _voiceCueRing[slot] = new FootstepEntry
+            {
+                SoldierPtr = ptr,
+                Pos = pos,
+                Faction = fac,
+                StepTime = now,
+                AudibleRadius = baseRadius
+            };
+        }
+
         private static void RecordSoldierFootstep(AiCore.SoldierFastHandles h)
         {
             if (h == null || ReferenceEquals(h.Ref, null) || h.Tr == null)
@@ -179,6 +225,36 @@ namespace EasyRed2HumanAI
 
                 bestDistSq = distSq;
                 soundPos = fe.Pos;
+                isGunfire = false;
+                found = true;
+            }
+
+            for (int i = 0; i < VoiceCueRingSize; i++)
+            {
+                ref FootstepEntry ve = ref _voiceCueRing[i];
+                if (ve.SoldierPtr == IntPtr.Zero)
+                    continue;
+
+                float age = now - ve.StepTime;
+                if (age < 0f || age > 2.4f)
+                    continue;
+
+                float dy = ve.Pos.y - observerPos.y;
+                if (AiCore.Abs(dy) > 5.0f)
+                    continue;
+
+                float maxR = VisionAcousticsPolicy.ComputeVoiceAudibleRadius(ve.AudibleRadius > 17.5f, rain01, deafening01);
+                float dx = ve.Pos.x - observerPos.x;
+                float dz = ve.Pos.z - observerPos.z;
+                float distSq = dx * dx + dy * dy + dz * dz;
+                if (distSq > maxR * maxR || distSq >= bestDistSq)
+                    continue;
+
+                if (!AiCore.AreEnemyFactions(observerFaction, ve.Faction))
+                    continue;
+
+                bestDistSq = distSq;
+                soundPos = ve.Pos;
                 isGunfire = false;
                 found = true;
             }
@@ -1097,6 +1173,8 @@ namespace EasyRed2HumanAI
             _lastExplosionRecordedTime = -999f;
             Array.Clear(_footstepRing, 0, FootstepRingSize);
             _footstepRingHead = 0;
+            Array.Clear(_voiceCueRing, 0, VoiceCueRingSize);
+            _voiceCueRingHead = 0;
             Array.Clear(_friendlyCueRing, 0, FriendlyCueRingSize);
             _friendlyCueRingHead = 0;
             _nextCleanupTime = 0f;

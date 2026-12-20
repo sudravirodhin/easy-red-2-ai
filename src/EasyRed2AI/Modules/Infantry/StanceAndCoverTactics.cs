@@ -3072,22 +3072,10 @@ namespace EasyRed2HumanAI
             try
             {
                 Transform tr = cov.transform;
-                for (int depth = 0; depth < 3 && tr != null && !isFortifiedOrTrench; depth++)
+                for (int depth = 0; depth < 4 && tr != null && !isFortifiedOrTrench; depth++)
                 {
-                    string goName = tr.name;
-                    if (!string.IsNullOrEmpty(goName) &&
-                        (goName.IndexOf("trench", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                         goName.IndexOf("bunker", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                         goName.IndexOf("pillbox", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                         goName.IndexOf("sandbag", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                         goName.IndexOf("seawall", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                         goName.IndexOf("fortif", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                         goName.IndexOf("foxhole", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                         goName.IndexOf("casemate", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                         goName.IndexOf("emplac", StringComparison.OrdinalIgnoreCase) >= 0))
-                    {
+                    if (CoverAndStancePolicy.IsFortifiedCoverName(tr.name))
                         isFortifiedOrTrench = true;
-                    }
                     tr = tr.parent;
                 }
             }

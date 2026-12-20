@@ -1593,6 +1593,31 @@ namespace EasyRed2HumanAI.Logic
         }
 
         /// <summary>
+        /// Case-insensitive matcher for fortified defensive cover prefab/object names (bunkers, trenches, caves, dugouts, etc.).
+        /// </summary>
+        public static bool IsFortifiedCoverName(string goName)
+        {
+            if (string.IsNullOrEmpty(goName))
+                return false;
+
+            return goName.IndexOf("trench", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   goName.IndexOf("bunker", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   goName.IndexOf("pillbox", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   goName.IndexOf("sandbag", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   goName.IndexOf("seawall", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   goName.IndexOf("fortif", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   goName.IndexOf("foxhole", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   goName.IndexOf("casemate", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   goName.IndexOf("emplac", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   goName.IndexOf("cave", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   goName.IndexOf("tunnel", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   goName.IndexOf("dugout", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   goName.IndexOf("blockhouse", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   goName.IndexOf("spiderhole", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   goName.IndexOf("revetment", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        /// <summary>
         /// Anchors elevated bluff/bunker defenders and fortified seawall/trench defenders overlooking
         /// an active Phase 1 shoreline objective so they fire down on the beach instead of charging onto sand.
         /// </summary>
@@ -1623,8 +1648,65 @@ namespace EasyRed2HumanAI.Logic
         }
 
         /// <summary>
+        /// Generalized fortified-position anchor covering beachhead overlooks, Pacific caves/bunkers/trenches
+        /// (Kuribayashi defense-in-depth up to 125m), inland fortified cover (up to 85m on any map),
+        /// and elevated ridge/bluff overlooks (up to 110m when +4.5m above the defended objective).
+        /// </summary>
+        public static bool IsDefenderAnchoredInFortifiedPosition(
+            bool isActivelyDefendingPosition,
+            bool isAmphibiousBeachMap,
+            BattleAtmosphereArchetype atmosphere,
+            bool isLateWarPacificAttrition,
+            bool hasActiveWater,
+            float waterY,
+            float objPosY,
+            float myPosY,
+            float distToObj,
+            bool isInIntactCover,
+            bool isFortifiedOrTrenchCover)
+        {
+            if (!isActivelyDefendingPosition || !isInIntactCover)
+                return false;
+
+            if (IsDefenderAnchoredOverlookingActiveBeachhead(
+                    isActivelyDefendingPosition,
+                    isAmphibiousBeachMap,
+                    atmosphere,
+                    hasActiveWater,
+                    waterY,
+                    objPosY,
+                    myPosY,
+                    distToObj,
+                    isInIntactCover,
+                    isFortifiedOrTrenchCover))
+            {
+                return true;
+            }
+
+            if (isFortifiedOrTrenchCover)
+            {
+                if (distToObj <= 125.0f &&
+                    (isLateWarPacificAttrition ||
+                     atmosphere == BattleAtmosphereArchetype.PacificBunkerAndNightGyokusai ||
+                     myPosY >= objPosY + 3.0f))
+                {
+                    return true;
+                }
+
+                if (distToObj <= 85.0f)
+                    return true;
+            }
+
+            if (myPosY >= objPosY + 4.5f && distToObj <= 110.0f)
+                return true;
+
+            return false;
+        }
+
+        /// <summary>
         /// Releases mid-field cover locks for attackers, counterattacking defenders, en-route reinforcements,
         /// and outer-ring defenders when a held objective is actively ticking against their side.
+        /// Fortified defenders only leave perimeter bunkers/trenches during a critical unengaged contest.
         /// </summary>
         public static bool ShouldReleaseDefenderCoverLockToContest(
             bool isActivelyDefendingPosition,
@@ -1634,7 +1716,9 @@ namespace EasyRed2HumanAI.Logic
             bool engagedOrUnderFire,
             bool holdingMinDwell,
             bool keepSpecialTask,
-            bool anchoredOverlookingBeach = false)
+            bool anchoredOverlookingBeach = false,
+            bool isFortifiedDefenderPosition = false,
+            bool isCriticalContest = false)
         {
             if (keepSpecialTask || holdingMinDwell)
                 return false;
@@ -1644,6 +1728,14 @@ namespace EasyRed2HumanAI.Logic
 
             if (anchoredOverlookingBeach)
                 return false;
+
+            if (isFortifiedDefenderPosition)
+            {
+                if (objectiveTickingAgainst && !isInsideObjectiveZone)
+                    return isCriticalContest && !engagedOrUnderFire;
+
+                return false;
+            }
 
             if (objectiveTickingAgainst && !isInsideObjectiveZone)
                 return true;

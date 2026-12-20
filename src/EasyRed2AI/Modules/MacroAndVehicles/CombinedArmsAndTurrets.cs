@@ -2477,6 +2477,7 @@ namespace EasyRed2HumanAI
                                 ? inOrderArea
                                 : sqCurTask.IsInsideTaskArea(coverHandles.Tr.position, 1.0f);
                             bool objTickingAgainst = hasSquadBoard && cb.IsObjectiveTickingAgainstUs(now);
+                            bool criticalContest = objTickingAgainst && cb.ObjectiveCaptureProgress >= 0.45f;
 
                             bool isFortifiedCover = intactCover &&
                                                     coverHandles.CachedCover != null &&
@@ -2484,6 +2485,9 @@ namespace EasyRed2HumanAI
                                                     VeteranAndTacticsPatches.GetOrCacheStaticCoverMeta(coverHandles.CachedCover, coverHandles.CachedCover.Pointer).IsFortifiedOrTrench;
                             bool anchoredBeach = AiCore.IsDefenderAnchoredOverlookingActiveBeach(
                                 sq, coverHandles.Tr.position, isTrueDefender, intactCover, isFortifiedCover);
+                            bool anchoredFortified = anchoredBeach ||
+                                                     AiCore.IsDefenderAnchoredInFortifiedPosition(
+                                                         sq, coverHandles.Tr.position, isTrueDefender, intactCover, isFortifiedCover);
 
                             if (CoverAndStancePolicy.ShouldReleaseDefenderCoverLockToContest(
                                     isTrueDefender,
@@ -2493,7 +2497,9 @@ namespace EasyRed2HumanAI
                                     engagedOrUnderFire,
                                     holdingMinAttackerDwell,
                                     keepSpecialTask,
-                                    anchoredBeach))
+                                    anchoredBeach,
+                                    anchoredFortified,
+                                    criticalContest))
                             {
                                 coverHandles.Stance.LocalCoverProtectedUntil = 0f;
                                 coverHandles.Stance.CoverSettledUntil = 0f;

@@ -1777,6 +1777,105 @@ $partB
                 Check("34. Cautious regular attacker in quiet rear cover advances on objective instead of holding overwatch",
                     decCautAttk.Step0 == EmergentEngine.EmergentActionId.AdvanceObjective,
                     $"{decCautAttk.Step0} ({decCautAttk.Reason})");
+
+                // 35. Ruthless Tactical Intensity balance: cover-holding defenders & anchored fortified defenders stay steady on HoldAndFight
+                var ruthlessDefInp = new EmergentEngine.EmergentInput
+                {
+                    Now = 212f,
+                    InCover = true,
+                    CoverSettledHold = true,
+                    CoverAvailable = true,
+                    IsHomeGroundDefender = true,
+                    AnchoredOverlookingBeach = false,
+                    HasObjectiveTask = false,
+                    InsideObjectiveZone = false,
+                    ObjectiveDist = 24f,
+                    ObjectiveUrgency = 0.55f,
+                    HasVisibleEnemy = true,
+                    VisibleEnemyDist = 38f,
+                    CanHarmTarget = 0.55f,
+                    FlankCoverAvailable = true,
+                    AllyPinningThreat = true,
+                    SmoothedHarmNow = 0.14f,
+                    RawHarmNow = 0.14f,
+                    TacticalAggressionMult = 1.20f,
+                    DefenderHoldMult = 1.32f
+                };
+                var decRuthlessDef = EmergentEngine.EvaluateDeliberative(in ruthlessDefInp, in wDefault, default, 212f);
+                Check("35a. Ruthless cover-holding defender selects HoldAndFight instead of FlankManeuver",
+                    decRuthlessDef.Step0 == EmergentEngine.EmergentActionId.HoldAndFight,
+                    $"{decRuthlessDef.Step0} ({decRuthlessDef.Reason})");
+
+                var ruthlessAnchoredInp = ruthlessDefInp;
+                ruthlessAnchoredInp.HasObjectiveTask = true;
+                ruthlessAnchoredInp.AnchoredOverlookingBeach = true;
+                ruthlessAnchoredInp.ObjectiveTickingAgainstUs = true;
+                ruthlessAnchoredInp.CanHarmTarget = 0.45f;
+                ruthlessAnchoredInp.SquadDirective = EmergentEngine.Tier2SquadDirective.HammerFlank;
+                var decRuthlessAnchored = EmergentEngine.EvaluateDeliberative(in ruthlessAnchoredInp, in wDefault, default, 214f);
+                Check("35b. Ruthless anchored fortified/Iwo Jima defender holds position (never FlankManeuver or AdvanceObjective)",
+                    decRuthlessAnchored.Step0 == EmergentEngine.EmergentActionId.HoldAndFight &&
+                    decRuthlessAnchored.Step0 != EmergentEngine.EmergentActionId.FlankManeuver &&
+                    decRuthlessAnchored.Step0 != EmergentEngine.EmergentActionId.AdvanceObjective,
+                    $"{decRuthlessAnchored.Step0} ({decRuthlessAnchored.Reason})");
+
+                var ruthlessAtkInp = new EmergentEngine.EmergentInput
+                {
+                    Now = 216f,
+                    InCover = false,
+                    CoverAvailable = true,
+                    IsHomeGroundDefender = false,
+                    HasObjectiveTask = true,
+                    InsideObjectiveZone = false,
+                    ObjectiveDist = 55f,
+                    ObjectiveUrgency = 0.72f,
+                    HasVisibleEnemy = true,
+                    VisibleEnemyDist = 34f,
+                    CanHarmTarget = 0.45f,
+                    FlankCoverAvailable = true,
+                    AllyPinningThreat = true,
+                    SquadDirective = EmergentEngine.Tier2SquadDirective.HammerFlank,
+                    SmoothedHarmNow = 0.12f,
+                    RawHarmNow = 0.12f,
+                    TacticalAggressionMult = 1.20f,
+                    DefenderHoldMult = 1.32f
+                };
+                var decRuthlessAtk = EmergentEngine.EvaluateDeliberative(in ruthlessAtkInp, in wDefault, default, 216f);
+                Check("35c. Ruthless attacker with HammerFlank + AllyPinningThreat still aggressively picks FlankManeuver",
+                    decRuthlessAtk.Step0 == EmergentEngine.EmergentActionId.FlankManeuver,
+                    $"{decRuthlessAtk.Step0} ({decRuthlessAtk.Reason})");
+
+                var outerDefBase = new EmergentEngine.EmergentInput
+                {
+                    Now = 218f,
+                    InCover = true,
+                    CoverSettledHold = false,
+                    CoverAvailable = true,
+                    IsHomeGroundDefender = true,
+                    AnchoredOverlookingBeach = false,
+                    HasObjectiveTask = true,
+                    InsideObjectiveZone = false,
+                    ObjectiveDist = 42f,
+                    ObjectiveUrgency = 0.45f,
+                    ObjectiveTickingAgainstUs = false,
+                    HasVisibleEnemy = false,
+                    HasLastKnownThreat = true,
+                    LastKnownThreatDist = 35f,
+                    SmoothedHarmNow = 0.14f,
+                    RawHarmNow = 0.14f,
+                    TacticalAggressionMult = 1.0f,
+                    DefenderHoldMult = 1.0f
+                };
+                var decOuterDefStd = EmergentEngine.EvaluateDeliberative(in outerDefBase, in wDefault, default, 218f);
+                var outerDefRuth = outerDefBase;
+                outerDefRuth.TacticalAggressionMult = 1.20f;
+                outerDefRuth.DefenderHoldMult = 1.32f;
+                var decOuterDefRth = EmergentEngine.EvaluateDeliberative(in outerDefRuth, in wDefault, default, 218f);
+                Check("35d. Ruthless outer-ring (>26m) cover-holding defender gets boosted hold_angle_overwatch score and holds over AdvanceObjective",
+                    decOuterDefRth.Step0 == EmergentEngine.EmergentActionId.HoldAndFight &&
+                    decOuterDefRth.Reason == "hold_angle_overwatch" &&
+                    (decOuterDefStd.Step0 != EmergentEngine.EmergentActionId.HoldAndFight || decOuterDefRth.Score > decOuterDefStd.Score),
+                    $"std={decOuterDefStd.Step0}({decOuterDefStd.Reason},{decOuterDefStd.Score:F3}) rth={decOuterDefRth.Step0}({decOuterDefRth.Reason},{decOuterDefRth.Score:F3})");
             }
             finally
             {

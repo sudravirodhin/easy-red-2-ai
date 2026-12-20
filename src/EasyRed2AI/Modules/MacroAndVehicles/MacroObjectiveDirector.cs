@@ -2446,10 +2446,11 @@ namespace EasyRed2HumanAI
                                     if (sq.currentTask != null && sq.currentTask.Pointer == quietTaskPtr)
                                     {
                                         quietSquadCount++;
-                                        // Never strip player squads, recently reassigned squads, or squads in active local firefights
+                                        // Never strip player squads, recently reassigned squads, active local firefights, or dug-in fortified squads (unless urgent frontline emergency)
                                         if (AiCore.HasAnyHumanPlayerInSquad(sq) ||
                                             (_squadTaskCommittedUntil.TryGetValue(sq.Pointer, out float qCommit) && now < qCommit && primaryThreatSq > 55f * 55f) ||
-                                            (_squadBlackboards.TryGetValue(sq.Pointer, out SquadBlackboard qBoard) && qBoard.HasActiveThreat))
+                                            (_squadBlackboards.TryGetValue(sq.Pointer, out SquadBlackboard qBoard) && qBoard.HasActiveThreat) ||
+                                            (primaryThreatSq > 55f * 55f && IsSquadDugInFortifiedCover(sq)))
                                         {
                                             continue;
                                         }
@@ -4443,6 +4444,38 @@ namespace EasyRed2HumanAI
             }
         }
 
+        private static bool IsSquadDugInFortifiedCover(Squad sq)
+        {
+            if (sq == null || sq.Pointer == IntPtr.Zero || sq.units == null)
+                return false;
+
+            int fortifiedCount = 0;
+            var units = sq.units;
+            int count = units.Count;
+            for (int i = 0; i < count; i++)
+            {
+                Soldier u = units[i];
+                if (u == null || u.Pointer == IntPtr.Zero || !u.IsAlive || !u.IsOnCover())
+                    continue;
+                if (!AiCore.TryGetSoldierHandles(u.Pointer, out AiCore.SoldierFastHandles uh) || uh == null)
+                    continue;
+                if (AiCore.ResolveTargetDestination(uh) != AiCore.CachedDestKind.CombatCover ||
+                    !AiCore.IsCombatCoverIntact(uh.CachedCover) ||
+                    uh.CachedCover == null ||
+                    uh.CachedCover.Pointer == IntPtr.Zero)
+                {
+                    continue;
+                }
+                if (VeteranAndTacticsPatches.GetOrCacheStaticCoverMeta(uh.CachedCover, uh.CachedCover.Pointer).IsFortifiedOrTrench)
+                {
+                    fortifiedCount++;
+                    if (fortifiedCount >= 2)
+                        return true;
+                }
+            }
+            return false;
+        }
+
         private static void TryDeploySurplusDefenseScreen(
             string faction,
             List<MissionObjective> heldObjectives,
@@ -4455,6 +4488,15 @@ namespace EasyRed2HumanAI
                 return;
 
             BattleData bd = _currentDirectorBattleData ?? BattleManager.GetCurrentBattleData();
+            bool isDefFac = bd != null && !string.IsNullOrEmpty(faction) && bd.IsDefenderFaction(faction);
+            AiCore.BattleTheaterSnapshot theater = AiCore.GetBattleTheaterSnapshot();
+            if (!CommandAndHqPolicy.ShouldDeploySurplusDefenseScreen(
+                    isDefFac,
+                    AiCore.IsLateWarPacificDefenseTheater(),
+                    theater.Atmosphere))
+            {
+                return;
+            }
             bool hasWater = AiCore.TryGetActiveWaterLevel(out float waterY);
             bool syncOnline = Photon.Pun.PhotonNetwork.InRoom;
 
@@ -4623,8 +4665,8 @@ namespace EasyRed2HumanAI
 
                 if (!urgentUndefendedRescue)
                 {
-                    // Respect task commitment hysteresis so reserve squads don't get ping-ponged mid-march
-                    if (IsSquadCommittedToActiveObjective(cand, heldObjectives, now))
+                    // Respect task commitment hysteresis and keep dug-in fortified squads anchored
+                    if (IsSquadCommittedToActiveObjective(cand, heldObjectives, now) || IsSquadDugInFortifiedCover(cand))
                         continue;
                 }
                 else
@@ -4689,6 +4731,11 @@ namespace EasyRed2HumanAI
                 if (cand.currentTask != null && sameTaskCount <= 1)
                 {
                     dSq *= 4.0f;
+                }
+
+                if (urgentUndefendedRescue && IsSquadDugInFortifiedCover(cand))
+                {
+                    dSq *= 2.5f;
                 }
 
                 if (dSq < bestScore)

@@ -40,6 +40,7 @@ Battle Hardened automatically inspects loaded BepInEx 6 IL2CPP plugins at startu
 | **Artillery Cooldown** | `#133` | `1.x` | `easyred2.artillerycooldown` | Yields `AiArtilleryFactionCooldown` while keeping BH danger-close safety. | — |
 | **AI Grenade Avoidance** | `#102` | `1.7.6` | `er2.grenade_avoidance` | Yields `LiveGrenadeReflexes`. | — |
 | **ER2 Vehicle Realism** *(Cochonnes)* | `#72` | `1.9.26` | `cochonnes.er2.vehiclerealism` | Yields `RealisticVehicleArmor`, `SmartTankCrewRepair`, `PlaneAudioSmoothing`. Smart NativeDetours auto-chains `TurretAI.AutoPilot` via HarmonyX while keeping `19/20` Win64 `NativeDetours` active (`20/20` if TankRealism is disabled). | — |
+| **ER2 Explosive Flamethrower Tank** | — | `1.0.0` | `com.er2mods.FlamethrowerExplode` | Yields `FlamethrowerTankRupture` cleanly while keeping `20/20` Win64 `NativeDetours` active so both mods coexist without double-detonation. | — |
 
 ---
 

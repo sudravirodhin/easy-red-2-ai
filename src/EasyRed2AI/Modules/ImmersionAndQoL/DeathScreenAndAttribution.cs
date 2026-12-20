@@ -1785,13 +1785,17 @@ namespace EasyRed2HumanAI
                                 }
                                 catch { }
                             }));
+                        string fireBundle = (!string.IsNullOrEmpty(CachedVanillaFireImpactBundleName) &&
+                                             string.Equals(firePrefab, CachedVanillaFireImpactPrefabName, StringComparison.OrdinalIgnoreCase))
+                            ? CachedVanillaFireImpactBundleName
+                            : (firePrefab.StartsWith("explosion_", StringComparison.OrdinalIgnoreCase) ? "er2fxs" : "er2bundle");
                         ResourcesManager.PlayImpactEffect(
                             rupturePos,
                             Quaternion.identity,
                             firePrefab,
                             false,
                             true,
-                            "er2bundle",
+                            fireBundle,
                             300,
                             true,
                             cb);
@@ -1887,6 +1891,7 @@ namespace EasyRed2HumanAI
 
         [HarmonyPatch(typeof(Bullet), nameof(Bullet.BulletDamage))]
         [CompatDomain(CompatYieldFlags.RealisticVehicleArmor)]
+        [CompatDomain(CompatYieldFlags.FlamethrowerTankRupture)]
         public static class Bullet_BulletDamage_Patch
         {
             public static bool Prefix(
@@ -2163,8 +2168,7 @@ namespace EasyRed2HumanAI
                         NotifyFriendlyHitOrCasualty(victim, origin, hasOrigin, isFatalOrDown: false, killer: enemyHit ? __4 : null);
 
                         if (!_inFlamethrowerTankRupture &&
-                            VisionConfig.EnableFlamethrowerTankRupture != null &&
-                            VisionConfig.EnableFlamethrowerTankRupture.Value &&
+                            ModCompat.IsEnabled(VisionConfig.EnableFlamethrowerTankRupture, CompatYieldFlags.FlamethrowerTankRupture) &&
                             !VisionConfig.EnableVanillaPvpMode.Value &&
                             AiCore.IsUnityAlive(bp) &&
                             victim.IsFlamethrowerCarrier())
@@ -2438,8 +2442,7 @@ namespace EasyRed2HumanAI
                     if (flameVictim != null &&
                         flameVictim.Pointer != IntPtr.Zero &&
                         !_inFlamethrowerTankRupture &&
-                        VisionConfig.EnableFlamethrowerTankRupture != null &&
-                        VisionConfig.EnableFlamethrowerTankRupture.Value &&
+                        ModCompat.IsEnabled(VisionConfig.EnableFlamethrowerTankRupture, CompatYieldFlags.FlamethrowerTankRupture) &&
                         !VisionConfig.EnableVanillaPvpMode.Value)
                     {
                         bool flameDmgConfirmed =

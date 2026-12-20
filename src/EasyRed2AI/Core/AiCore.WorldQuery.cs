@@ -325,6 +325,53 @@ namespace EasyRed2HumanAI
                 isFortifiedOrTrench);
         }
 
+        internal static bool IsLateWarPacificDefenseTheater()
+        {
+            BattleTheaterSnapshot theater = GetBattleTheaterSnapshot();
+            return theater.Atmosphere == Logic.BattleAtmosphereArchetype.PacificBunkerAndNightGyokusai ||
+                   Logic.CommandAndHqPolicy.IsLateWarPacificAttritionBattle(
+                       theater.LocationLower,
+                       theater.Year,
+                       theater.IsJungleOrAtollMap,
+                       theater.DefendersFactionId);
+        }
+
+        internal static bool IsDefenderAnchoredInFortifiedPosition(
+            Squad sq,
+            Vector3 myPos,
+            bool isActivelyDefending,
+            bool isInIntactCover,
+            bool isFortifiedOrTrench)
+        {
+            if (!isActivelyDefending || !isInIntactCover || ReferenceEquals(sq, null) || sq.Pointer == IntPtr.Zero)
+                return false;
+            SquadTask task = sq.currentTask;
+            if (ReferenceEquals(task, null) || task.Pointer == IntPtr.Zero)
+                return false;
+
+            BattleTheaterSnapshot theater = GetBattleTheaterSnapshot();
+            bool isLateWarPacific = Logic.CommandAndHqPolicy.IsLateWarPacificAttritionBattle(
+                theater.LocationLower,
+                theater.Year,
+                theater.IsJungleOrAtollMap,
+                theater.DefendersFactionId);
+            bool hasWater = TryGetActiveWaterLevel(out float wl);
+            Vector3 objPos = task.GetTaskDestination();
+            float distToObj = VecDist(in myPos, in objPos);
+            return Logic.CoverAndStancePolicy.IsDefenderAnchoredInFortifiedPosition(
+                isActivelyDefending,
+                theater.IsAmphibiousBeachMap,
+                theater.Atmosphere,
+                isLateWarPacific,
+                hasWater,
+                hasWater ? wl : 0f,
+                objPos.y,
+                myPos.y,
+                distToObj,
+                isInIntactCover,
+                isFortifiedOrTrench);
+        }
+
         /// <summary>
         /// Universal game-mode objective classifier supporting Classic Invasion (<c>MissionTaskConquerArea</c>,
         /// <c>MissionTaskDestroyVehicles</c>, <c>MissionTaskClearArea</c>), <c>MissionTaskRetreat</c>,

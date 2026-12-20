@@ -770,6 +770,7 @@ namespace EasyRed2HumanAI
             public float SquadCohesionBonus; // [0..1] soft attraction to staying near living squadmates
             public float CoverDisciplineMult;
             public float TacticalAggressionMult;
+            public float DefenderHoldMult;
             public bool IsCautiousCoverDiscipline;
             public bool HasStreetHazardOrRecentGunfire;
             public bool CoverSettledHold;
@@ -1991,6 +1992,7 @@ namespace EasyRed2HumanAI
             bool openFieldMidFireHold = s.OpenFieldMidFireHold;
             float sqAff = s.SqAff;
             float tactAgg = inp.TacticalAggressionMult > 0.5f ? inp.TacticalAggressionMult : 1.0f;
+            float defHold = inp.DefenderHoldMult > 0.5f ? inp.DefenderHoldMult : 1.0f;
 
             // 3. HoldAndFight (Lethality strictly gated on CanHarmTarget > 0) + Reload/Resupply prereq
             if (inp.NeedsPrimaryWeaponUpgrade &&
@@ -2091,6 +2093,8 @@ namespace EasyRed2HumanAI
                     if (cqbImmediate)
                         afterFightHarm = Mathf.Max(0f, afterFightHarm - 0.22f);
                     float offWin = (0.34f + inp.ObjectiveUrgency * 0.24f) * inp.CanHarmTarget * w.BiasStandoff;
+                    if (defenderHoldingGround || (inp.IsHomeGroundDefender && safeInCover))
+                        offWin *= defHold;
                     if (!safeInCover && !cqbImmediate && inp.HasObjectiveTask && !inp.InsideObjectiveZone)
                     {
                         if (inp.SmokeActive || inp.AllyPinningThreat || inp.EnemyRelief >= 0.15f)
@@ -2161,10 +2165,14 @@ namespace EasyRed2HumanAI
                 {
                     float overwatchWin = (inp.InsideObjectiveZone ? 0.42f : (inp.IsVantageOrOverwatchSpot ? 0.38f : 0.24f)) * w.BiasStandoff * (inp.IsMachineGunnerOrBipod ? 1.25f : 1.0f);
                     float overwatchBonus = (inp.HasLastKnownThreat ? 0.14f : 0.06f) + 0.10f * Mathf.Clamp01(1.10f - w.Individualism);
-                    if (defenderHoldingGround && (inp.InsideObjectiveZone || inp.CoverSettledHold || inp.IsVantageOrOverwatchSpot))
+                    if (defenderHoldingGround && (inp.InsideObjectiveZone || inp.CoverSettledHold || inp.IsVantageOrOverwatchSpot || inp.AnchoredOverlookingBeach))
                     {
-                        overwatchWin *= 1.18f;
+                        overwatchWin *= 1.18f * defHold;
                         overwatchBonus += 0.08f;
+                    }
+                    else if (inp.IsHomeGroundDefender && safeInCover && defHold > 1.001f)
+                    {
+                        overwatchWin *= defHold;
                     }
                     if (inp.PostKillOrContactHold)
                         overwatchBonus += 0.34f;
@@ -2247,12 +2255,13 @@ namespace EasyRed2HumanAI
                     ? (0.26f + 0.08f * Mathf.Min(2, inp.ClusteredEnemiesAtThreat - 2))
                     : (inp.DoorwayFreshCasualtyAhead ? 0.24f : 0f);
                 float clusterBonus = roomOrCluster ? 0.18f : 0.08f;
+                float fragAgg = 1.0f + (tactAgg - 1.0f) * 0.45f;
                 ConsiderCandidate(
                     ref s,
                     EmergentActionId.FragFlush,
                     EmergentActionId.None,
                     Mathf.Max(0f, curHarm - 0.30f),
-                    (0.38f + clusterWin) * w.BiasFrag * tactAgg,
+                    (0.38f + clusterWin) * w.BiasFrag * fragAgg,
                     0.10f,
                     curHarm * 0.78f,
                     clusterBonus,
@@ -2270,6 +2279,7 @@ namespace EasyRed2HumanAI
                                         (inp.HasVisibleEnemy && inp.VisibleEnemyDist <= 42.0f) ||
                                         (inp.HasLastKnownThreat && inp.LastKnownThreatDist <= 38.0f && inp.SquadCohesionBonus <= 0.35f));
             if (!blockFlankConsolidate &&
+                !inp.AnchoredOverlookingBeach &&
                 !cqbImmediate && !inp.IsLeader && !inp.IsRadioman && !inp.IsMachineGunnerOrBipod && !inp.IsOnBridge && !inp.InsideObjectiveZone && inp.FlankCoverAvailable &&
                 (!inp.UncounterableArmorClose || inp.IsAtCapable) &&
                 !(safeInCover && inp.HasVisibleEnemy && inp.CanHarmTarget >= 0.70f) &&
@@ -2283,9 +2293,10 @@ namespace EasyRed2HumanAI
                     : curHarm * ((inp.AllyPinningThreat || inp.SmokeActive) ? 0.46f : 0.66f);
                 if (flankHarm <= w.RiskThreshold + 0.12f)
                 {
+                    float flankAgg = (defenderHoldingGround || (inp.IsHomeGroundDefender && safeInCover)) ? 1.0f : tactAgg;
                     float flankWin = hammerOrdered
-                        ? (0.40f + inp.ObjectiveUrgency * 0.14f + effFlankRelief * 0.20f) * w.BiasFlank * tactAgg
-                        : (0.34f + effFlankRelief * 0.20f) * w.BiasFlank * tactAgg;
+                        ? (0.40f + inp.ObjectiveUrgency * 0.14f + effFlankRelief * 0.20f) * w.BiasFlank * flankAgg
+                        : (0.34f + effFlankRelief * 0.20f) * w.BiasFlank * flankAgg;
                     float gerBlitzFlank = (inp.NationSpecial == 1 && inp.FriendlyArmorNearby) ? 0.08f : 0f;
                     ConsiderCandidate(
                         ref s,

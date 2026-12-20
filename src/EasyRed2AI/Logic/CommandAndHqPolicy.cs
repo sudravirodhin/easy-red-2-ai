@@ -62,7 +62,8 @@ namespace EasyRed2HumanAI.Logic
         ParachuteWindDrift = 1u << 23,
         SpectatorHudRetention = 1u << 24,
         ProceduralMicroCover = 1u << 25,
-        AutoPeekOverCover = 1u << 26
+        AutoPeekOverCover = 1u << 26,
+        FlamethrowerTankRupture = 1u << 27
     }
 
     public enum CompatModTier
@@ -2228,6 +2229,24 @@ namespace EasyRed2HumanAI.Logic
         }
 
         /// <summary>
+        /// Prevents pulling Kuribayashi / late-war Pacific defenders out of bunkers and caves onto open
+        /// surplus flank screens while allowing European/mobile defenders to deploy screens normally.
+        /// </summary>
+        public static bool ShouldDeploySurplusDefenseScreen(
+            bool isDefenderFaction,
+            bool isLateWarPacificAttrition,
+            BattleAtmosphereArchetype atmosphere)
+        {
+            if (isDefenderFaction &&
+                (isLateWarPacificAttrition || atmosphere == BattleAtmosphereArchetype.PacificBunkerAndNightGyokusai))
+            {
+                return false;
+            }
+
+            return true;
+        }
+
+        /// <summary>
         /// Identifies late-war Pacific defense-in-depth theaters (Iwo Jima, Peleliu, Okinawa, 1945+ Japan Defense)
         /// where Kuribayashi doctrine forbids wasteful banzai charges and counter-assaults onto lost ground.
         /// </summary>
@@ -2566,6 +2585,7 @@ namespace EasyRed2HumanAI.Logic
             public float ReactionDelayMult;
             public float MinVeterancyFloor;
             public float TacticalAggressionMult;
+            public float DefenderHoldMult;
             public float WitnessedKillerBonusMult;
             public float WitnessedKillerWindowMult;
             public float HvtScanIntervalMult;
@@ -2600,22 +2620,24 @@ namespace EasyRed2HumanAI.Logic
                     {
                         ReactionDelayMult = 0.82f,
                         MinVeterancyFloor = 0.30f,
-                        TacticalAggressionMult = 1.14f,
+                        TacticalAggressionMult = 1.12f,
+                        DefenderHoldMult = 1.18f,
                         WitnessedKillerBonusMult = 1.25f,
                         WitnessedKillerWindowMult = 1.22f,
                         HvtScanIntervalMult = 0.82f,
-                        ArtilleryCooldownMult = 0.85f
+                        ArtilleryCooldownMult = 0.96f
                     };
                 case 2:
                     return new TacticalIntensityModifiers
                     {
                         ReactionDelayMult = 0.68f,
                         MinVeterancyFloor = 0.60f,
-                        TacticalAggressionMult = 1.26f,
+                        TacticalAggressionMult = 1.20f,
+                        DefenderHoldMult = 1.32f,
                         WitnessedKillerBonusMult = 1.50f,
                         WitnessedKillerWindowMult = 1.44f,
                         HvtScanIntervalMult = 0.65f,
-                        ArtilleryCooldownMult = 0.72f
+                        ArtilleryCooldownMult = 0.92f
                     };
                 default:
                     return new TacticalIntensityModifiers
@@ -2623,6 +2645,7 @@ namespace EasyRed2HumanAI.Logic
                         ReactionDelayMult = 1.0f,
                         MinVeterancyFloor = 0.0f,
                         TacticalAggressionMult = 1.0f,
+                        DefenderHoldMult = 1.0f,
                         WitnessedKillerBonusMult = 1.0f,
                         WitnessedKillerWindowMult = 1.0f,
                         HvtScanIntervalMult = 1.0f,

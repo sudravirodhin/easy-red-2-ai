@@ -473,11 +473,14 @@ if ($cfgHudRaw -notmatch '\[MethodImpl\(MethodImplOptions\.NoInlining\)\][\s\S]{
     throw "Regression: ConfigMenuAndHud NoInlining UnityInput guard, Squad_GiveRadioRequest_Patch __runOriginal check, or Plugin.IsLegacyBepInEx6Runtime guard is missing!"
 }
 $balRaw = Get-Content $balFile -Raw
-if ($modCompatRaw -notmatch 'private\s+const\s+int\s+BitCount\s*=\s*27;' -or
+if ($modCompatRaw -notmatch 'private\s+const\s+int\s+BitCount\s*=\s*28;' -or
     $tnRaw -notmatch 'Squad_GiveRadioRequest_Patch[\s\S]{0,140}\[HarmonyPriority\(Priority\.High\)\][\s\S]{0,140}Prefix' -or
     $tnRaw -notmatch 'Squad_GiveRadioRequest_Patch[\s\S]*?CompatYieldFlags\.AiArtilleryFactionCooldown' -or
-    $balRaw -notmatch 'VehiclePlane_UpdateMotorSound_Patch[\s\S]*?ModCompat\.IsEnabled\(VisionConfig\.EnablePlaneAudioSmoothing,\s*CompatYieldFlags\.PlaneAudioSmoothing\)') {
-    throw "Regression: BitCount=27, Squad_GiveRadioRequest_Patch Priority.High/AiArtilleryFactionCooldown yield, or PlaneAudioSmoothing yield guard is missing!"
+    $balRaw -notmatch 'VehiclePlane_UpdateMotorSound_Patch[\s\S]*?ModCompat\.IsEnabled\(VisionConfig\.EnablePlaneAudioSmoothing,\s*CompatYieldFlags\.PlaneAudioSmoothing\)' -or
+    $balRaw -notmatch 'RecordSoldierVoiceCue\(' -or
+    $visRaw -notmatch 'RecordSoldierVoiceCue\(' -or
+    $visRaw -notmatch 'Array\.Clear\(_voiceCueRing') {
+    throw "Regression: BitCount=28, Squad_GiveRadioRequest_Patch Priority.High/AiArtilleryFactionCooldown yield, PlaneAudioSmoothing yield guard, or enemy voice cue ring wiring is missing!"
 }
 $activeHealFnMatch = [regex]::Match($tnRaw, 'internal static bool IsActivelyHealingTeammate[\s\S]*?\r?\n        \}')
 if (-not $activeHealFnMatch.Success -or
@@ -4526,6 +4529,40 @@ $mcRulesPart
                            Mathf.Abs(hOnScreen4 - 170f) < 0.01f &&
                            Mathf.Abs(hUnmeasured - 75f) < 0.01f,
                         $"ComputeSquadHeaderAnchoredY mismatch: normal1={hNormal1}, stranded={hStrandedPilot}, onScreen4={hOnScreen4}, unmeasured={hUnmeasured}");
+
+                    // Feedback v1.2.10: ER2 Explosive Flamethrower Tank AutoCompat + Voice Cue Acoustic Wake/Damping
+                    int ftGuidIdx = ModCompatHarness.MatchKnownModRuleIndex("com.er2mods.FlamethrowerExplode", "Unrelated");
+                    int ftNameIdx = ModCompatHarness.MatchKnownModRuleIndex("unknown.ft", "ER2 Explosive Flamethrower Tank 1.0.0");
+                    Assert(ftGuidIdx >= 0 && ftGuidIdx == ftNameIdx &&
+                           ModCompatHarness.GetRuleTier(ftGuidIdx) == CompatModTier.GameplayCompanion &&
+                           ModCompatHarness.GetRuleYieldFlags(ftGuidIdx) == CompatYieldFlags.FlamethrowerTankRupture &&
+                           (ModCompatHarness.GetRuleYieldFlags(ftGuidIdx) & CompatYieldFlags.NativeDetours) == 0,
+                        $"FlamethrowerExplode AutoCompat mismatch: gIdx={ftGuidIdx}, nIdx={ftNameIdx}");
+
+                    string voiceObsFac = "UnitedStates_allies";
+                    var voiceRing = new (IntPtr Ptr, Vector3 Pos, string Fac, float Time, bool Urgent)[]
+                    {
+                        (new IntPtr(0x9101), new Vector3(14f, 0f, 0f), "Germany_axis", 10.0f, false),
+                        (new IntPtr(0x9102), new Vector3(6f, 0f, 0f), "UnitedStates_allies", 10.0f, true)
+                    };
+                    bool VoiceDetected(float nowV, float rainV, float deafV)
+                    {
+                        for (int vi = 0; vi < voiceRing.Length; vi++)
+                        {
+                            var ve = voiceRing[vi];
+                            float age = nowV - ve.Time;
+                            if (age < 0f || age > 2.4f) continue;
+                            if (!AiCore.AreEnemyFactions(voiceObsFac, ve.Fac)) continue;
+                            float maxR = VisionAcousticsPolicy.ComputeVoiceAudibleRadius(ve.Urgent, rainV, deafV);
+                            float dx = ve.Pos.x; float dz = ve.Pos.z;
+                            if (dx * dx + dz * dz <= maxR * maxR) return true;
+                        }
+                        return false;
+                    }
+                    Assert(VoiceDetected(10.5f, 0.0f, 0.0f) &&
+                           !VoiceDetected(10.5f, 1.0f, 0.85f) &&
+                           !VoiceDetected(13.0f, 0.0f, 0.0f),
+                        "Enemy voice cue acoustic check failed: calm 14m enemy voice must wake, heavy rain+blast or >2.4s expiry must mask, and friendly 6m shout must be ignored!");
                 }
                 finally
                 {

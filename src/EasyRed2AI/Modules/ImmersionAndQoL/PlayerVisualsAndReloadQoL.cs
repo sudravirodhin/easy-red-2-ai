@@ -1638,6 +1638,7 @@ namespace EasyRed2HumanAI
                 Vector3 pos,
                 ref string impact_prefab_name,
                 bool isExplosion,
+                string bundle,
                 int maxSpawnDistance,
                 bool forceSpawnIfNotLooking,
                 ref Il2CppSystem.Action<GameObject> gameObjectFx,
@@ -1657,6 +1658,8 @@ namespace EasyRed2HumanAI
                         _lastFireExplosionFxFrame = AiCore.FastFrameCount;
                         _lastFireExplosionFxPos = pos;
                         CachedVanillaFireImpactPrefabName = impact_prefab_name;
+                        if (!string.IsNullOrEmpty(bundle))
+                            CachedVanillaFireImpactBundleName = bundle;
                     }
 
                     if (string.IsNullOrEmpty(impact_prefab_name) ||
