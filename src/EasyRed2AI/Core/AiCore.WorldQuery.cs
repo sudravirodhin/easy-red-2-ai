@@ -2013,6 +2013,14 @@ namespace EasyRed2HumanAI
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool IsVehicleColliderHit(in RaycastHit hit) => GetColliderEnvMetaFromHit(in hit).IsVehicle;
 
+        public static bool IsHitOnVehicleRoot(in RaycastHit hit, Transform expectedRoot)
+        {
+            if (ReferenceEquals(expectedRoot, null) || !IsUnityNativePtrAlive(expectedRoot.Pointer))
+                return false;
+            ColliderEnvMeta meta = GetColliderEnvMetaFromHit(in hit);
+            return meta.IsVehicle && meta.RootPtr == expectedRoot.Pointer;
+        }
+
         /// <summary>
         /// Zero-allocation <see cref="RaycastHit.colliderInstanceID"/> query classifying the hit collider as
         /// hard cover, soft wood, or foliage/generic concealment for smart cover selection.
@@ -3116,6 +3124,7 @@ namespace EasyRed2HumanAI
             public bool IsPlayer;
             public int OwnerActorNr;
             public bool IsOnVehicle;
+            public bool IsExposedStaticGunner;
             public bool IsSquadLeader;
             public bool IsRadioman;
             public bool HasSurrendered;
@@ -3451,6 +3460,7 @@ namespace EasyRed2HumanAI
                                 IsPlayer = isHuman,
                                 OwnerActorNr = ownerActorNr,
                                 IsOnVehicle = isOnVeh,
+                                IsExposedStaticGunner = isOnVeh && uVh != null && uVh.IsStaticEmplacement && !uVh.IsAir && !IsButtonedUpArmoredVehicleCrew(uHandles, uVh),
                                 IsSquadLeader = leaderAlive && uHandles.Ptr == leaderHandles.Ptr,
                                 IsRadioman = uIsRadioman,
                                 HasSurrendered = uSurr,
@@ -3656,6 +3666,7 @@ namespace EasyRed2HumanAI
                             Faction = GetCachedFaction(dh, now),
                             IsPlayer = IsAnyHumanPlayerSoldier(dh),
                             IsOnVehicle = u.IsOnVehicle(),
+                            IsExposedStaticGunner = IsExposedStaticEmplacementGunner(dh, now),
                             IsSquadLeader = false,
                             HasSurrendered = IsTrueSurrenderedPrisoner(u, dh),
                             IsSpotted = u.IsSpotted,

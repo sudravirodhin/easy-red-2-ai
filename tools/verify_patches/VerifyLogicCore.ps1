@@ -1829,6 +1829,42 @@ internal static class VerifyLogicCoreProgram
             (CompatYieldFlags.FlamethrowerTankRupture & CompatYieldFlags.AutoPeekOverCover) == CompatYieldFlags.None &&
             (CompatYieldFlags.FlamethrowerTankRupture & CompatYieldFlags.RealisticVehicleArmor) == CompatYieldFlags.None);
 
+        float gs15Vet = CombatAndSupportPolicy.ComputeLethalGrenadeScatterRadius(15f, 0.65f, 0f);
+        float gs15Rookie = CombatAndSupportPolicy.ComputeLethalGrenadeScatterRadius(15f, 1.0f, 0f);
+        float gs25Supp = CombatAndSupportPolicy.ComputeLethalGrenadeScatterRadius(25f, 1.0f, 80f);
+        Assert("207. CombatAndSupportPolicy ComputeLethalGrenadeScatterRadius widens realistic scatter within [0.90, 4.20]",
+            gs15Rookie > gs15Vet &&
+            gs15Rookie >= 1.95f &&
+            gs15Vet >= 1.25f &&
+            gs25Supp > gs15Rookie &&
+            gs25Supp <= 4.20f &&
+            CombatAndSupportPolicy.ComputeLethalGrenadeScatterRadius(2f, 0.1f, 0f) == 0.90f &&
+            CombatAndSupportPolicy.ComputeLethalGrenadeScatterRadius(80f, 1.0f, 100f) == 4.20f);
+
+        Assert("208. CombatAndSupportPolicy ShouldTrackLiveGrenadeTargetAtRelease blocks blind/no-LOS/vehicle tracking",
+            CombatAndSupportPolicy.ShouldTrackLiveGrenadeTargetAtRelease(false, false, true) &&
+            !CombatAndSupportPolicy.ShouldTrackLiveGrenadeTargetAtRelease(true, false, true) &&
+            !CombatAndSupportPolicy.ShouldTrackLiveGrenadeTargetAtRelease(false, true, true) &&
+            !CombatAndSupportPolicy.ShouldTrackLiveGrenadeTargetAtRelease(false, false, false));
+
+        Assert("209. VisionAcousticsPolicy ApplyQuietFlankerCloseFovCap narrows rear bubble past 2.5m for quiet crouch/prone flankers",
+            VisionAcousticsPolicy.ApplyQuietFlankerCloseFovCap(180f, 2.0f, true, false) == 180f &&
+            VisionAcousticsPolicy.ApplyQuietFlankerCloseFovCap(180f, 6.0f, true, false) == 105f &&
+            VisionAcousticsPolicy.ApplyQuietFlankerCloseFovCap(90f, 18.0f, true, false) == 90f &&
+            VisionAcousticsPolicy.ApplyQuietFlankerCloseFovCap(180f, 6.0f, false, false) == 180f &&
+            VisionAcousticsPolicy.ApplyQuietFlankerCloseFovCap(180f, 6.0f, true, true) == 180f);
+
+        float twistClamped = CoverAndStancePolicy.ClampTorsoTwistStep(0f, 35f, 0.005f, 140f);
+        float twistNeg = CoverAndStancePolicy.ClampTorsoTwistStep(10f, -25f, 0.01f, 140f);
+        Assert("210. CoverAndStancePolicy ComputeCombatTurnRateCapDegPerSec & ClampTorsoTwistStep bound snap-turns cleanly",
+            CoverAndStancePolicy.ComputeCombatTurnRateCapDegPerSec(InfantryPose.Standing, false) == 300f &&
+            CoverAndStancePolicy.ComputeCombatTurnRateCapDegPerSec(InfantryPose.Crouch, false) == 260f &&
+            CoverAndStancePolicy.ComputeCombatTurnRateCapDegPerSec(InfantryPose.Prone, false) == 185f &&
+            CoverAndStancePolicy.ComputeCombatTurnRateCapDegPerSec(InfantryPose.Standing, true) == 170f &&
+            Math.Abs(twistClamped - 0.7f) < 0.01f &&
+            Math.Abs(twistNeg - 8.6f) < 0.01f &&
+            Math.Abs(CoverAndStancePolicy.ClampTorsoTwistStep(5f, 6f, 0.02f, 140f) - 6f) < 0.001f);
+
         Console.WriteLine($"VerifyLogicCore: {_passed} passed, {_failed} failed");
         return _failed == 0 ? 0 : 1;
     }

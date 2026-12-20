@@ -1625,9 +1625,11 @@ namespace EasyRed2HumanAI
                     float nowThrow = Time.time;
                     bool keepFixedBlindPoint = h.Combat.PendingLethalFixedBlindPoint && nowThrow <= h.Combat.PendingLethalAimUntil;
                     Vector3 lethalTargetPos = keepFixedBlindPoint ? h.Combat.PendingLethalAimPoint : __1.GetCenterOfUnit();
+                    float dist = Vector3.Distance(h.Tr.position, lethalTargetPos);
+                    bool lethalIsVeh = __1.IsWheeledVehicleOrTank();
+                    bool throwBlocked = false;
                     if (VisionConfig.FriendlyFireConeDegrees.Value > 0.1f)
                     {
-                        float dist = Vector3.Distance(h.Tr.position, lethalTargetPos);
                         float reqSafeRadius = 11.5f;
                         if (AiCore.TryGetThrowablePrefabInfo(__0, out AiCore.ThrowablePrefabInfo tInfo) &&
                             tInfo.IsValid)
@@ -1643,20 +1645,30 @@ namespace EasyRed2HumanAI
                                     reqSafeRadius = Mathf.Max(reqSafeRadius, 16.0f);
                             }
                         }
-                        if (!IsSafeToThrowGrenadeAt(__instance, lethalTargetPos, dist, reqSafeRadius))
+                        if (!IsSafeToThrowGrenadeAt(__instance, lethalTargetPos, dist, reqSafeRadius) ||
+                            !HasClearBallisticThrowArc(__instance, __0, lethalTargetPos, lethalIsVeh))
                         {
-                            float abortNow = Time.time;
-                            h.Combat.NextGrenadeRetryAfterAbortTime = abortNow + 0.85f;
-                            h.Combat.AbortedThrowTargetPtr = __1.Pointer;
-                            h.Combat.AbortedThrowReevalUntil = abortNow + 4.5f;
-                            if (VisionConfig.DebugLogging.Value)
-                            {
-                                AiCore.LogDebug(
-                                    "GrenadeFFBlocked",
-                                    $"Blocked danger-close lethal grenade throw by {AiCore.GetCachedFaction(h, Time.time)} soldier ({dist:F0}m).");
-                            }
-                            return false;
+                            throwBlocked = true;
                         }
+                    }
+                    else if (AiCore.HasLowCeilingOverhead(h.Tr.position, 5.2f) ||
+                             !HasClearBallisticThrowArc(__instance, __0, lethalTargetPos, lethalIsVeh))
+                    {
+                        throwBlocked = true;
+                    }
+                    if (throwBlocked)
+                    {
+                        float abortNow = Time.time;
+                        h.Combat.NextGrenadeRetryAfterAbortTime = abortNow + 0.85f;
+                        h.Combat.AbortedThrowTargetPtr = __1.Pointer;
+                        h.Combat.AbortedThrowReevalUntil = abortNow + 4.5f;
+                        if (VisionConfig.DebugLogging.Value)
+                        {
+                            AiCore.LogDebug(
+                                "GrenadeFFBlocked",
+                                $"Blocked unsafe/blocked lethal grenade throw by {AiCore.GetCachedFaction(h, Time.time)} soldier ({dist:F0}m).");
+                        }
+                        return false;
                     }
 
                     h.Combat.PendingLethalAimPoint = lethalTargetPos;

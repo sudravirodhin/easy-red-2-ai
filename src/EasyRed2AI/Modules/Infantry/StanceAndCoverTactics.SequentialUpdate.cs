@@ -1146,7 +1146,7 @@ namespace EasyRed2HumanAI
                                 ws.Ptr == ctx.CurVisPtr ||
                                 ws.Ptr == newPrioId ||
                                 ws.HasSurrendered ||
-                                ws.IsOnVehicle ||
+                                (ws.IsOnVehicle && !ws.IsExposedStaticGunner) ||
                                 ws.Handles == null)
                             {
                                 continue;
@@ -1246,12 +1246,13 @@ namespace EasyRed2HumanAI
                                 float curHvtScore = 0f;
                                 if (hasCurTargetSol)
                                 {
-                                    bool curIsMg = ctx.CurVisSolH != null ? ctx.CurVisSolH.CachedIsGunner : curTargetSol.IsGunner();
+                                    bool curIsExposedStatic = ctx.CurVisSolH != null && AiCore.IsExposedStaticEmplacementGunner(ctx.CurVisSolH, now);
+                                    bool curIsMg = curIsExposedStatic || (ctx.CurVisSolH != null ? ctx.CurVisSolH.CachedIsGunner : curTargetSol.IsGunner());
                                     bool curIsAt = ctx.CurVisSolH != null && ctx.CurVisSolH.Combat.CachedHasUsableAt;
                                     bool curIsSniper = ctx.CurVisSolH != null
                                         ? ctx.CurVisSolH.Combat.CachedIsSniper
                                         : (curTargetSol.isMarksMan || curTargetSol.IsMarksman());
-                                    bool curIsUsingBipod = AiCore.UsingBipodFast(curTargetSol);
+                                    bool curIsUsingBipod = curIsExposedStatic || AiCore.UsingBipodFast(curTargetSol);
                                     curHvtScore = hvtEnabled
                                         ? CoverAndStancePolicy.ComputeInfantryHvtScore(
                                             curDistPrio,
@@ -1296,7 +1297,7 @@ namespace EasyRed2HumanAI
                                     if (ws.Ptr == IntPtr.Zero ||
                                         ws.Ptr == ptr ||
                                         ws.Ptr == curTargetPtrHvt ||
-                                        ws.IsOnVehicle ||
+                                        (ws.IsOnVehicle && !ws.IsExposedStaticGunner) ||
                                         ws.HasSurrendered)
                                     {
                                         continue;
@@ -1316,9 +1317,11 @@ namespace EasyRed2HumanAI
                                         continue;
 
                                     Soldier candRef = ws.Ref;
-                                    bool candFired = ws.Ptr != IntPtr.Zero && VisionPatches.HasFiredRecently(candRef, ws.IsUsingBipod ? 6.5f : 2.5f);
-                                    bool candFiringBipod = ws.IsUsingBipod && candFired;
-                                    bool hasRoleFlag = ws.IsMachineGunner || ws.IsAntiTank || ws.IsSquadLeader || ws.IsRadioman || ws.IsSniper || ws.IsMedic || candFiringBipod;
+                                    bool candIsBipodOrStatic = ws.IsUsingBipod || ws.IsExposedStaticGunner;
+                                    bool candIsMg = ws.IsMachineGunner || ws.IsExposedStaticGunner;
+                                    bool candFired = ws.Ptr != IntPtr.Zero && VisionPatches.HasFiredRecently(candRef, candIsBipodOrStatic ? 6.5f : 2.5f);
+                                    bool candFiringBipod = candIsBipodOrStatic && candFired;
+                                    bool hasRoleFlag = candIsMg || ws.IsAntiTank || ws.IsSquadLeader || ws.IsRadioman || ws.IsSniper || ws.IsMedic || candFiringBipod;
                                     if (!isWkCand && !hasRoleFlag && !candFired && hasCurTargetSol)
                                         continue;
 
@@ -1329,7 +1332,7 @@ namespace EasyRed2HumanAI
                                     float candScore = hvtEnabled
                                         ? CoverAndStancePolicy.ComputeInfantryHvtScore(
                                             cDist,
-                                            ws.IsMachineGunner,
+                                            candIsMg,
                                             ws.IsAntiTank,
                                             friendlyArmorNear,
                                             ws.IsSquadLeader,
@@ -1342,7 +1345,7 @@ namespace EasyRed2HumanAI
                                             shooterVet01,
                                             shooterTargetsMedics,
                                             bonusVsCrewOrMg,
-                                            ws.IsUsingBipod)
+                                            candIsBipodOrStatic)
                                         : 0f;
                                     if (isWkCand)
                                     {

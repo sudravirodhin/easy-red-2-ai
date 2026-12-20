@@ -527,6 +527,24 @@ namespace EasyRed2HumanAI.Logic
             return dt < maxDtForCap ? dt : maxDtForCap;
         }
 
+        public static float ComputeCombatTurnRateCapDegPerSec(InfantryPose pose, bool usingBipod)
+        {
+            if (usingBipod) return 170.0f;
+            if (pose == InfantryPose.Prone) return 185.0f;
+            if (pose == InfantryPose.Crouch) return 260.0f;
+            return 300.0f;
+        }
+
+        public static float ClampTorsoTwistStep(float prevLeftRight, float newLeftRight, float rawDt, float maxTorsoDegPerSec)
+        {
+            float dt = LogicMath.Clamp(rawDt, 0.001f, 0.05f);
+            float maxStep = LogicMath.Max(0.5f, maxTorsoDegPerSec * dt);
+            float delta = newLeftRight - prevLeftRight;
+            if (delta > maxStep) return prevLeftRight + maxStep;
+            if (delta < -maxStep) return prevLeftRight - maxStep;
+            return newLeftRight;
+        }
+
         public static bool ShouldHaltMovingBotForCloseFlank(
             float targetDist,
             float angleDegToTarget,

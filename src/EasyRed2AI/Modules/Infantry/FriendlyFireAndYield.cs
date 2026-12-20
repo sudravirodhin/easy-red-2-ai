@@ -183,7 +183,9 @@ namespace EasyRed2HumanAI
 
             Transform shooterTr = shooter.transform;
             Transform myRoot = AiCore.IsUnityAlive(shooterTr) ? shooterTr.root : null;
-            bool targetIsVehicle = target.IsWheeledVehicleOrTank();
+            bool targetIsVehicle = target.IsWheeledVehicleOrTank() ||
+                                   (AiCore.TryGetSoldierHandles(target.Pointer, out AiCore.SoldierFastHandles tgtSolH) &&
+                                    AiCore.IsExposedStaticEmplacementGunner(tgtSolH, AiCore.FastTime));
             Vector3 eyePos = shooter.FacePosition();
             Vector3 targetSpot = target.SpotPosition();
 

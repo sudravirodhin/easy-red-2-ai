@@ -1350,13 +1350,14 @@ namespace EasyRed2HumanAI
                     ? AiCore.NightDarkness01
                     : 0f;
                 float rawSinceShot = h.Vision.LastFiredTime > 0f ? (now - h.Vision.LastFiredTime) : 999f;
-                float sinceShot = (AiCore.UsingBipodFast(s) && rawSinceShot <= 2.6f)
+                bool isExposedStaticGunner = AiCore.IsExposedStaticEmplacementGunner(h, now);
+                float sinceShot = ((AiCore.UsingBipodFast(s) || isExposedStaticGunner) && rawSinceShot <= 2.6f)
                     ? rawSinceShot * (1.85f / 2.6f)
                     : rawSinceShot;
                 float firingBonus = night01 > 0.05f ? 0f : GetFiringVisibilityBonus(s);
 
                 return VisionAcousticsPolicy.ComputeEffectiveSoldierSightRange(
-                    AiCore.ToInfantryPose(s.m_pose),
+                    isExposedStaticGunner ? InfantryPose.Standing : AiCore.ToInfantryPose(s.m_pose),
                     aware,
                     VisionConfig.PreserveStanceStealthInCombat.Value,
                     VisionConfig.StandingSightRange.Value,
@@ -1443,6 +1444,37 @@ namespace EasyRed2HumanAI
                     "Spottable");
             }
 
+            public struct CanSeePatchState
+            {
+                public long TotalStart;
+                internal bool CanRescue;
+                internal AiCore.SoldierFastHandles ObsH, TgtSolH;
+                internal AiCore.VehicleFastHandles StaticVehH;
+                internal Vector3 ObserverPos, TargetPos, ToTarget;
+                internal float Dist;
+                internal Transform ObsRoot;
+            }
+
+            private static bool TryRescueExposedStaticGunnerCanSee(in CanSeePatchState ctx)
+            {
+                if (!ctx.CanRescue || ctx.Dist <= 0.45f || ctx.ObsH == null || ctx.TgtSolH == null || ctx.StaticVehH == null || ReferenceEquals(ctx.StaticVehH.RootTr, null))
+                    return false;
+
+                float nv = AiCore.Clamp01(ctx.ObsH.Ref.GetNightVision());
+                float maxSight = ctx.TgtSolH.Ref.CamoDistance() * (0.2f + 0.8f * nv);
+                float fogLimit = Corvostudio.SuperDayNightCycle.DayNightCycle.FogVisionLimit;
+                if (fogLimit > 0.1f && fogLimit < maxSight)
+                    maxSight = fogLimit;
+                if (ctx.Dist > maxSight)
+                    return false;
+
+                Vector3 dir = AiCore.VecScale(in ctx.ToTarget, 1f / ctx.Dist);
+                Vector3 rayStart = AiCore.VecAddScaled(in ctx.ObserverPos, in dir, 0.40f);
+                return Physics.Raycast(rayStart, dir, out RaycastHit vHit, maxSight, ResourcesManager.visionMask.value, QueryTriggerInteraction.Ignore) &&
+                       AiCore.IsHitOnVehicleRoot(in vHit, ctx.StaticVehH.RootTr) &&
+                       !AiCore.LinecastEnvironment(ctx.ObserverPos, ctx.TargetPos, ctx.ObsRoot, out _, ignoreVehicles: true);
+            }
+
             private static byte NativeCanSeeDetour(IntPtr selfPtr, IntPtr targetPtr, IntPtr methodInfo)
             {
                 long totalStart = HitchProfiler.Begin();
@@ -1452,11 +1484,7 @@ namespace EasyRed2HumanAI
                     if (!VisionConfig.EnableMod.Value || selfPtr == IntPtr.Zero || targetPtr == IntPtr.Zero)
                         return _origCanSee != null ? _origCanSee(selfPtr, targetPtr, methodInfo) : (byte)0;
 
-                    bool passThrough = EvaluateCanSeePrefix(
-                        selfPtr,
-                        targetPtr,
-                        out bool forcedResult,
-                        out bool runVanillaLinecast);
+                    bool passThrough = EvaluateCanSeePrefix(selfPtr, targetPtr, out bool forcedResult, out bool runVanillaLinecast, out CanSeePatchState staticRescue);
 
                     byte res;
                     if (!passThrough)
@@ -1468,6 +1496,8 @@ namespace EasyRed2HumanAI
                         if (runVanillaLinecast)
                             HitchProfiler.RecordCanSeeLinecastPassThrough();
                         res = _origCanSee != null ? _origCanSee(selfPtr, targetPtr, methodInfo) : (byte)0;
+                        if (res == 0 && staticRescue.CanRescue && TryRescueExposedStaticGunnerCanSee(in staticRescue))
+                            res = 1;
                     }
 
                     if (res == 0 && VisionConfig.EnableMod.Value)
@@ -1487,9 +1517,10 @@ namespace EasyRed2HumanAI
                 }
             }
 
-            public static bool Prefix(Creature __instance, Spottable __0, ref bool __result, out long __state)
+            public static bool Prefix(Creature __instance, Spottable __0, ref bool __result, out CanSeePatchState __state)
             {
-                __state = HitchProfiler.Begin();
+                long totalStart = HitchProfiler.Begin();
+                __state = new CanSeePatchState { TotalStart = totalStart };
                 _currentObserverOpticMultiplier = 1.0f; _currentObserverFacingFlashWithin35Deg = false;
                 if (!VisionConfig.EnableMod.Value || ReferenceEquals(__instance, null) || ReferenceEquals(__0, null))
                 {
@@ -1502,7 +1533,8 @@ namespace EasyRed2HumanAI
                 if (selfPtr == IntPtr.Zero || targetPtr == IntPtr.Zero)
                     return true;
 
-                bool passThrough = EvaluateCanSeePrefix(selfPtr, targetPtr, out bool forcedResult, out bool runVanillaLinecast);
+                bool passThrough = EvaluateCanSeePrefix(selfPtr, targetPtr, out bool forcedResult, out bool runVanillaLinecast, out __state);
+                __state.TotalStart = totalStart;
                 if (!passThrough)
                 {
                     __result = forcedResult;
@@ -1513,25 +1545,30 @@ namespace EasyRed2HumanAI
                 return true;
             }
 
-            public static void Postfix(bool __result, long __state)
+            public static void Postfix(ref bool __result, CanSeePatchState __state)
             {
                 if (!__result && VisionConfig.EnableMod.Value)
                 {
-                    BlockedByRange++;
+                    if (__state.CanRescue && TryRescueExposedStaticGunnerCanSee(in __state))
+                        __result = true;
+                    else
+                        BlockedByRange++;
                 }
                 _currentObserverOpticMultiplier = 1.0f; _currentObserverFacingFlashWithin35Deg = false;
-                HitchProfiler.End(HitchBucket.CanSeeTotal, __state);
+                HitchProfiler.End(HitchBucket.CanSeeTotal, __state.TotalStart);
             }
 
             private static bool EvaluateCanSeePrefix(
                 IntPtr selfPtr,
                 IntPtr targetPtr,
                 out bool forcedResult,
-                out bool runVanillaLinecast)
+                out bool runVanillaLinecast,
+                out CanSeePatchState staticRescue)
             {
                 long pStart = HitchProfiler.BeginModScope();
                 forcedResult = false;
                 runVanillaLinecast = true;
+                staticRescue = default;
                 try
                 {
                     if (!AiCore.TryResolveSpottableByPtr(
@@ -1548,6 +1585,7 @@ namespace EasyRed2HumanAI
                     float now = AiCore.FastTime;
                     int frameCount = AiCore.FastFrameCount;
                     Soldier targetSoldier = targetSolH != null ? targetSolH.Ref : null;
+                    AiCore.VehicleFastHandles exposedStaticVehH = null;
                     if (!ReferenceEquals(targetSoldier, null) && AiCore.IsOnVehicleFast(targetSoldier))
                     {
                         AiCore.VehicleFastHandles tvH = AiCore.GetCachedCurrentVehicleHandles(targetSolH, now);
@@ -1560,6 +1598,8 @@ namespace EasyRed2HumanAI
                             runVanillaLinecast = false;
                             return false;
                         }
+                        if (tvH != null && tvH.IsStaticEmplacement && !tvH.IsAir)
+                            exposedStaticVehH = tvH;
                     }
 
                     TotalSightChecks++;
@@ -1705,6 +1745,15 @@ namespace EasyRed2HumanAI
                             VisionConfig.MidRangeMaxDistance.Value,
                             VisionConfig.MidRangeHalfFOV.Value,
                             VisionConfig.LongRangeHalfFOV.Value);
+                        bool isQuietCrouchOrProneFlanker = isQuietFlanker &&
+                                                           !ReferenceEquals(targetSoldier, null) &&
+                                                           !AiCore.IsOnVehicleFast(targetSoldier) &&
+                                                           targetSoldier.m_pose != SoldierPose.Idle;
+                        allowedHalfFOV = VisionAcousticsPolicy.ApplyQuietFlankerCloseFovCap(
+                            allowedHalfFOV,
+                            dist,
+                            isQuietCrouchOrProneFlanker,
+                            isActiveUnderFireAttacker);
                         allowedHalfFOV = VisionAcousticsPolicy.ApplyDefenderAndNightFovAdjustments(
                             allowedHalfFOV,
                             dist,
@@ -1833,6 +1882,15 @@ namespace EasyRed2HumanAI
                         forcedResult = false;
                         runVanillaLinecast = false;
                         return false;
+                    }
+
+                    if (exposedStaticVehH != null)
+                    {
+                        staticRescue = new CanSeePatchState
+                        {
+                            CanRescue = true, ObsH = obsH, TgtSolH = targetSolH, StaticVehH = exposedStaticVehH,
+                            ObserverPos = observerPos, TargetPos = targetPos, ToTarget = toTarget, Dist = dist, ObsRoot = obsRoot
+                        };
                     }
 
                     return true;

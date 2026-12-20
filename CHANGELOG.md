@@ -5,6 +5,31 @@ For pre-compiled downloads, see **[GitHub Releases](https://github.com/sudraviro
 
 ---
 
+## `v1.2.11` — Hotfix: Grenade Realism & Indoor Safety, Mounted MG Targeting & CQB Turn Clamps
+
+> **TL;DR:** Quick hotfix (automated-tested only, not human playtested yet) removing blind wall-tracking on enemy grenades, widening frag throw scatter and indoor ceiling safety, fixing AI ignoring gunners on mounted MGs, clamping CQB torso snap-twists, and letting silent crouch-sneakers approach behind bots in rooms.
+> - Removed blind wall-tracking on enemy grenades after losing sight of you, widened frag throw scatter so grenades threaten an area instead of landing on your helmet, dropped 64-degree mortar lobs, and tightened indoor ceiling and arc safety checks before throwing (thanks to anthony1098)
+> - Fixed infantry ignoring gunners on static mounted MGs by preventing tripod and gun-shield colliders from hiding exposed gunners from sightlines or muzzle wall-blocks, removing crouch camo caps on seated static gunners, and letting CQB and HVT target switching engage mounted MG gunners (thanks to anthony1098)
+> - Clamped close-quarters body rotation and framerate-unlocked torso snap-twists to realistic human turn speeds, and narrowed the 360-degree room awareness bubble to 2.5m against silent crouching or prone flankers so room sneaking works properly (thanks to anthony1098)
+> - Note: shipped as an automated-tested hotfix (full offline suite plus short live Anzio and Iwo Jima smoke runs, not yet manually playtested) so let me know if turn speed, grenade scatter, or MG targeting feels off
+
+### 1. Grenade Realism & Indoor Safety (`Logic/CombatAndSupportPolicy.cs`, `Modules/Vision/ThreatMemoryAndWatchSectors.cs`, `Modules/ImmersionAndQoL/VeterancyAndPersonalities.cs`, `Modules/Infantry/CloseCombatAndSupport.cs`)
+* **Blind ESP removed & area scatter (`ComputeLethalGrenadeScatterRadius`, `ShouldTrackLiveGrenadeTargetAtRelease`):** Frozen last-known frag throws strictly onto `LastSeenPos` (min `0.75s` dwell), gated release-time live tracking strictly to visible infantry (`<= 2.5m` clamp), and widened lethal frag scatter to `1.35m` base + `0.10m/m` (scaled by veterancy and suppression, clamped `[0.90, 4.20]m`).
+* **Indoor ceiling & arc safety:** Raised lethal ceiling guard from `3.2m` to `5.2m`, enforced `HasClearBallisticThrowArc` in `Soldier_Throw_Patch.Prefix` regardless of `FriendlyFireConeDegrees`, dropped the `64°` mortar lob (`{ 54f, 30f, 22f }`), and selected the flatter angle if all candidates block at release.
+
+### 2. Mounted MG Visibility, Targeting & Wall-Block Fix (`Core/AiCore.Handles.cs`, `Core/AiCore.WorldQuery.cs`, `Modules/Vision/VisionRangeAndCamo.cs`, `Modules/Infantry/StanceAndCoverTactics.SequentialUpdate.cs`, `Modules/Infantry/FriendlyFireAndYield.cs`, `Modules/Infantry/StanceAndCoverTactics.FireAndAim.cs`)
+* **Static emplacement gunner LOS rescue:** Added `IsExposedStaticEmplacementGunner`, `IsHitOnVehicleRoot` (zero `GetComponentInParent`), and `SoldierSnapshot.IsExposedStaticGunner` (both snapshot paths). Wired `TryRescueExposedStaticGunnerCanSee` into both `NativeCanSeeDetour` and `Postfix` (rescues only when vanilla's ray hits the gunner's own static MG root and `LinecastEnvironment(..., ignoreVehicles: true)` is clear), bypassed crouch/prone camo caps on seated static gunners, enabled CQB/HVT/witnessed-killer targeting of exposed static gunners, and passed `ignoreVehicles: true` for them in wall/muzzle checks.
+
+### 3. CQB Turn Clamps & Quiet Room Sneaking (`Logic/VisionAcousticsPolicy.cs`, `Logic/CoverAndStancePolicy.cs`, `Modules/Vision/VisionRangeAndCamo.cs`, `Modules/Infantry/StanceAndCoverTactics.FireAndAim.cs`)
+* **Bounded body & torso turn rates (`ComputeCombatTurnRateCapDegPerSec`, `ClampTorsoTwistStep`):** Clamped combat rotation (`300 / 260 / 185 / 170` deg/s for Standing / Crouch / Prone / Bipod) and framerate-unlocked `lookRotation.leftRight` torso snaps (`140` deg/s, `dt`-scaled) via stack-only `RotateAndFirePatchState` (`ref float __1`) in `SoldierAI_RotateAndFireToward_Patch` (`Prefix` + `Postfix`).
+* **Rear awareness vs. silent crouch/prone flankers (`ApplyQuietFlankerCloseFovCap`):** Preserves `180°` at `<= 2.5m` bump range, caps quiet crouching/prone non-firing flankers to `105°` half-FOV at `2.6–12m`, and keeps `180°` for standing or under-fire attackers.
+
+### Verification (`v1.2.11` Hotfix)
+* **Automated (`.\build.ps1 -Test`):** `61` C# files (`16` pure `Logic` files, `146` `FeatureDescriptor` bindings unchanged), `252` HarmonyPatch signatures, `20` Win64 `INativeDetour` hooks, `394` TypeRefs, `2,196` MemberRefs, and `38` cross-branch enums verified across `stable_interop` & `beta_interop` (`0` mismatches); **`210/210` Pure Logic Core Contract tests** (incl. `#207–#210`); **`103/103` Emergent H.A.R.M. tests**; **`1,110` Physics/Geometry/Vision/Armor/Compat assertions (`0` failures)**; **`756` deterministic battles** (`6,108,618` plans, `0` across all `8` zero-tolerance loss counters); Path Auditor `CRITICAL:0 HIGH:0 MEDIUM:0 INFO:0`.
+* **Live `1920x1080` Smoke Tests (`180s` each, `Standard`, Seed `1337`; no manual playtest yet):** *Anzio: Shores East of Nettuno* `182.2 FPS` avg (`172.2` steady) / `0.33 ms/f` Mod CPU / `HvtSwitch: 51` / `Emplace: 3`; *Iwo Jima: Suribachi Fortress* `223.2 FPS` avg (`211.0` steady) / `0.33 ms/f` Mod CPU / `HvtSwitch: 71` / `Emplace: 4`. Both `PatchErrs:0`, `0` real errors, Path Audit `CRITICAL:0 HIGH:0 MEDIUM:0 INFO:1`.
+
+---
+
 ## `v1.2.10` — Tactical Intensity Balance, Fortified Defender Anchoring, Enemy Voice Acoustic Cues, Flamethrower Fire FX & Explosive Flamethrower Tank Compat
 
 > **TL;DR:** Rebalances Hardened and Ruthless tactical intensity so defenders hold their ground instead of getting rolled by artillery and grenades, keeps dug-in bunker, cave, trench, and ridge defenders anchored, adds close-range enemy voice callout hearing (16-19m), fixes the flamethrower rupture fire effect bundle, and adds auto-compat for ER2 Explosive Flamethrower Tank.

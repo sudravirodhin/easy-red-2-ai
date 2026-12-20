@@ -138,6 +138,18 @@ namespace EasyRed2HumanAI.Logic
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static float ApplyQuietFlankerCloseFovCap(
+            float baseHalfFov,
+            float dist,
+            bool isQuietCrouchOrProneFlanker,
+            bool isActiveUnderFireAttacker)
+        {
+            if (!isQuietCrouchOrProneFlanker || isActiveUnderFireAttacker || dist <= 2.5f)
+                return baseHalfFov;
+            return baseHalfFov > 105.0f ? 105.0f : baseHalfFov;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static float ApplyDefenderAndNightFovAdjustments(
             float baseHalfFov,
             float dist,

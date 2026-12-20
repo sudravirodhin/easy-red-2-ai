@@ -214,6 +214,42 @@ namespace EasyRed2HumanAI
                 public bool BlockFire;
                 public bool WallBlocked;
                 public bool InPointBlankMelee;
+                public float RawDeltaTime;
+                public float PrevLeftRight;
+                public float MaxTorsoDegPerSec;
+                public bool ClampTorsoTwist;
+            }
+
+            private static void PrepareBoundedCombatTurn(
+                AiCore.SoldierFastHandles h,
+                Soldier soldier,
+                float aimAngleDeg,
+                ref float deltaTime,
+                ref RotateAndFirePatchState state)
+            {
+                if (h == null || AiCore.IsOnVehicleFast(soldier) || deltaTime <= 0f)
+                    return;
+
+                state.RawDeltaTime = deltaTime;
+                float maxBodyRate = CoverAndStancePolicy.ComputeCombatTurnRateCapDegPerSec(
+                    AiCore.ToInfantryPose(soldier.m_pose),
+                    AiCore.UsingBipodFast(soldier));
+                if (aimAngleDeg > 1.0f)
+                    deltaTime = CoverAndStancePolicy.ClampTurnDeltaForMaxRate(aimAngleDeg, deltaTime, maxBodyRate);
+
+                LookParameters lookRot = h.CachedLookRot;
+                if (!h.LookRotChecked)
+                {
+                    lookRot = soldier.lookRotation;
+                    h.CachedLookRot = lookRot;
+                    h.LookRotChecked = true;
+                }
+                if (lookRot != null)
+                {
+                    state.PrevLeftRight = lookRot.leftRight;
+                    state.MaxTorsoDegPerSec = 140.0f;
+                    state.ClampTorsoTwist = true;
+                }
             }
 
             private struct RotateFireContext
@@ -264,7 +300,7 @@ namespace EasyRed2HumanAI
                 }
             }
 
-            public static bool Prefix(SoldierAI __instance, ref Vector3 __0, float __1, out RotateAndFirePatchState __state)
+            public static bool Prefix(SoldierAI __instance, ref Vector3 __0, ref float __1, out RotateAndFirePatchState __state)
             {
                 __state = new RotateAndFirePatchState { ProfStamp = HitchProfiler.Begin() };
                 try
@@ -399,6 +435,7 @@ namespace EasyRed2HumanAI
                             {
                                 TryRefreshLiveAimingEnemy(__instance, soldier, curVisPtr, myCatchPos, __0, __state.Dist, now);
                             }
+                            PrepareBoundedCombatTurn(h, soldier, __state.AimAngleDeg, ref __1, ref __state);
                             return true;
                         }
 
@@ -450,6 +487,8 @@ namespace EasyRed2HumanAI
                     EvaluateRotateStanceAndWallMuzzleCheck(ref ctx);
                     bool continueVanilla = EvaluateRotateFriendlyFireAndFinalize(ref ctx, out __state);
                     __0 = ctx.TargetPos;
+                    if (continueVanilla)
+                        PrepareBoundedCombatTurn(h, soldier, __state.AimAngleDeg, ref __1, ref __state);
                     return continueVanilla;
                 }
                 catch { }
@@ -959,7 +998,11 @@ namespace EasyRed2HumanAI
                         if (angleToTarget <= 35f)
                         {
                             h.Stance.NextWallCheckTime = now + 0.15f;
-                            bool targetIsVehicle = ctx.VisIsWheeledOrTank;
+                            bool targetIsVehicle = ctx.VisIsWheeledOrTank ||
+                                                   (ctx.CurVisPtr != IntPtr.Zero &&
+                                                    !ctx.VisIsVeh &&
+                                                    AiCore.TryGetSoldierHandles(ctx.CurVisPtr, out AiCore.SoldierFastHandles wallTgtH) &&
+                                                    AiCore.IsExposedStaticEmplacementGunner(wallTgtH, now));
                             bool blockedAtRaw = IsMuzzleBlockedByWall(soldier, rawTargetPos, dist, targetIsVehicle);
 
                             // If the immediate muzzle is clear, still lift aim to exposed head/shoulders when the
@@ -983,7 +1026,7 @@ namespace EasyRed2HumanAI
                                     Vector3 toRaw = AiCore.VecSub(in rawTargetPos, in shOrigin);
                                     float rawLen = AiCore.VecMag(in toRaw);
                                     if (rawLen > 1.2f &&
-                                        AiCore.RaycastEnvironment(shOrigin, AiCore.VecScale(in toRaw, 1f / rawLen), rawLen - 0.35f, h.RootTr, out _))
+                                        AiCore.RaycastEnvironment(shOrigin, AiCore.VecScale(in toRaw, 1f / rawLen), rawLen - 0.35f, h.RootTr, out _, ignoreVehicles: targetIsVehicle))
                                     {
                                         torsoOccluded = true;
                                     }
@@ -1331,6 +1374,14 @@ namespace EasyRed2HumanAI
                 try
                 {
                     AiCore.SoldierFastHandles h = __state.Handles;
+                    if (h != null && __state.ClampTorsoTwist && !__state.BlockFire && h.CachedLookRot != null)
+                    {
+                        h.CachedLookRot.leftRight = CoverAndStancePolicy.ClampTorsoTwistStep(
+                            __state.PrevLeftRight,
+                            h.CachedLookRot.leftRight,
+                            __state.RawDeltaTime,
+                            __state.MaxTorsoDegPerSec);
+                    }
                     if (h != null &&
                         !__state.BlockFire &&
                         !__state.InPointBlankMelee &&

@@ -2545,12 +2545,13 @@ namespace EasyRed2HumanAI
         private static bool _activeLethalBallisticIsVehicle;
         private static bool _activeLethalUseCallerTarget;
         private static float _activeLethalBallisticVetScale;
+        private static float _activeLethalBallisticSupp;
         private static Transform _activeBallisticIgnoreRoot;
         private static bool _activeBallisticIgnoreVehicles;
         private static Vector3 _activeBallisticPullbackPos;
         private static bool _activeBallisticHasPullback;
 
-        private static readonly float[] _ballisticCandidateAngles = { 54f, 64f, 30f, 22f };
+        private static readonly float[] _ballisticCandidateAngles = { 54f, 30f, 22f };
         private static readonly Func<Vector3, Vector3, bool> _activeBallisticSegmentBlockedCheck = IsBallisticSegmentBlockedForActiveThrow;
 
         private static bool IsBallisticSegmentBlockedForActiveThrow(Vector3 a, Vector3 b)
@@ -2641,7 +2642,7 @@ namespace EasyRed2HumanAI
             Vector3 fallbackVel = default;
             float fallbackAngle = defaultAngle;
 
-            for (int c = 0; c < 6; c++)
+            for (int c = 0; c < 5; c++)
             {
                 float candAngle = c == 0
                     ? defaultAngle
@@ -2656,7 +2657,7 @@ namespace EasyRed2HumanAI
                     fallbackVel = candVel;
                     fallbackAngle = candAngle;
                 }
-                else if (isSegmentBlocked != null && candAngle > fallbackAngle)
+                else if (isSegmentBlocked != null && candAngle < fallbackAngle)
                 {
                     fallbackVel = candVel;
                     fallbackAngle = candAngle;
@@ -2772,7 +2773,7 @@ namespace EasyRed2HumanAI
             _activeBallisticIgnoreVehicles = ignoreVehicles;
             try
             {
-                for (int c = 0; c < 6; c++)
+                for (int c = 0; c < 5; c++)
                 {
                     float candAngle = c == 0
                         ? defaultAngle
@@ -2962,23 +2963,26 @@ namespace EasyRed2HumanAI
                         }
                         else if (aimTarget != null && AiCore.IsValidAliveSpottable(aimTarget))
                         {
+                            bool stillSeesTarget = !ReferenceEquals(h.Ai, null) &&
+                                                   AiCore.GetRawVisibleTargetPtr(h.Ai) == aimTarget.Pointer &&
+                                                   AiCore.HasEnemyAndCanFireAtHimFast(h.Ai);
                             if (isVeh)
                             {
                                 useCallerTarget = true;
                             }
-                            else
+                            else if (CombatAndSupportPolicy.ShouldTrackLiveGrenadeTargetAtRelease(fixedBlindPoint, isVeh, stillSeesTarget))
                             {
                                 Vector3 livePos = aimTarget.GetCenterOfUnit();
                                 Vector3 diff = AiCore.VecSub(in livePos, in effectivePos);
                                 float diffSq = AiCore.VecSqrMag(in diff);
-                                if (diffSq <= 6.5f * 6.5f)
+                                if (diffSq <= 2.5f * 2.5f)
                                 {
                                     effectivePos = livePos;
                                 }
                                 else if (diffSq > 0.01f)
                                 {
                                     float diffLen = MathF.Sqrt(diffSq);
-                                    effectivePos = AiCore.VecAddScaled(in effectivePos, AiCore.VecScale(in diff, 1f / diffLen), 6.5f);
+                                    effectivePos = AiCore.VecAddScaled(in effectivePos, AiCore.VecScale(in diff, 1f / diffLen), 2.5f);
                                 }
                             }
                         }
@@ -2992,6 +2996,7 @@ namespace EasyRed2HumanAI
                         _activeLethalBallisticIsVehicle = isVeh;
                         _activeLethalUseCallerTarget = useCallerTarget;
                         _activeLethalBallisticVetScale = AiCore.Clamp(h.Combat.PendingLethalVetScale, 0.55f, 1.0f);
+                        _activeLethalBallisticSupp = AiCore.GetSuppressionFast(thrower);
                         _activeBallisticIgnoreRoot = h.Tr != null ? h.Tr.root : null;
                         _activeBallisticIgnoreVehicles = isVeh;
                         _activeBallisticHasPullback = false;
@@ -3010,6 +3015,7 @@ namespace EasyRed2HumanAI
                 _activeLethalBallisticOverride = false;
                 _activeLethalBallisticIsVehicle = false;
                 _activeLethalUseCallerTarget = false;
+                _activeLethalBallisticSupp = 0f;
                 _activeBallisticIgnoreRoot = null;
                 _activeBallisticIgnoreVehicles = false;
                 _activeBallisticHasPullback = false;
@@ -3071,11 +3077,14 @@ namespace EasyRed2HumanAI
                             aimY -= 0.35f;
 
                         Vector3 aimedTarget = AiCore.Vec3(baseTarget.x, aimY, baseTarget.z);
-                        if (!_activeLethalBallisticIsVehicle && flatDist > 8.5f)
+                        if (!_activeLethalBallisticIsVehicle && flatDist > 6.5f)
                         {
                             Vector3 flatDir = AiCore.Vec3(dx / flatDist, 0f, dz / flatDist);
                             Vector3 perp = AiCore.Vec3(flatDir.z, 0f, -flatDir.x);
-                            float spreadRadius = (0.35f + (flatDist - 8.5f) * 0.035f) * AiCore.Clamp(_activeLethalBallisticVetScale, 0.55f, 1.0f);
+                            float spreadRadius = CombatAndSupportPolicy.ComputeLethalGrenadeScatterRadius(
+                                flatDist,
+                                _activeLethalBallisticVetScale,
+                                _activeLethalBallisticSupp);
                             float latOff = UnityEngine.Random.Range(-1f, 1f) * spreadRadius;
                             float rngOff = UnityEngine.Random.Range(-1f, 1f) * spreadRadius;
                             aimedTarget.x += perp.x * latOff + flatDir.x * rngOff;

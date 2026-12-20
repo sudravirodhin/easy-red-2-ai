@@ -679,7 +679,7 @@ namespace EasyRed2HumanAI
             }
 
             // Never throw grenades from indoors beneath a low ceiling (high risk of bouncing off window lintel/ceiling)
-            if (AiCore.HasLowCeilingOverhead(myPos, 3.2f))
+            if (AiCore.HasLowCeilingOverhead(myPos, 5.2f))
             {
                 VeteranAndTacticsPatches.WallsBlocked++;
                 return false;
@@ -894,7 +894,7 @@ namespace EasyRed2HumanAI
                 return false;
 
             float elapsed = now - lastInfo.LastSeenTime;
-            if (elapsed < 0.35f || elapsed > 6.0f)
+            if (elapsed < 0.75f || elapsed > 6.0f)
                 return false;
 
             if (lastInfo.Target == null || lastInfo.Target.Pointer == IntPtr.Zero)
@@ -910,24 +910,25 @@ namespace EasyRed2HumanAI
             }
 
             Vector3 myPos = soldier.transform.position;
-            Vector3 liveTargetPos = targetSoldier != null ? targetSoldier.GetCenterOfUnit() : lastInfo.LastSeenPos;
             float dist = Vector3.Distance(myPos, lastInfo.LastSeenPos);
-            if (elapsed <= 4.5f && (liveTargetPos - lastInfo.LastSeenPos).sqrMagnitude <= 7.0f * 7.0f)
+            if (elapsed <= 4.5f)
             {
-                float liveDist = Vector3.Distance(myPos, liveTargetPos);
+                sh.Combat.PendingLethalAimPoint = lastInfo.LastSeenPos;
+                sh.Combat.PendingLethalAimUntil = now + 2.35f;
+                sh.Combat.PendingLethalFixedBlindPoint = true;
                 if (!TryThrowTacticalFragGrenade(
                         soldier,
                         lastInfo.Target,
-                        liveTargetPos,
-                        liveDist,
+                        lastInfo.LastSeenPos,
+                        dist,
                         10.0f,
                         30.0f,
                         11.5f,
                         now,
-                        sayVoice: true,
-                        extraSafetyPos: lastInfo.LastSeenPos,
-                        extraSafetyDist: dist))
+                        sayVoice: true))
                 {
+                    sh.Combat.PendingLethalFixedBlindPoint = false;
+                    sh.Combat.PendingLethalAimUntil = 0f;
                     return false;
                 }
 

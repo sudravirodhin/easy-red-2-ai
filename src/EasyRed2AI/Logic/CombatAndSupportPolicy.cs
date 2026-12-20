@@ -878,6 +878,20 @@ namespace EasyRed2HumanAI.Logic
             offsetZ = ((bz / 255.0f) * 1.2f) - 0.6f;
         }
 
+        public static float ComputeLethalGrenadeScatterRadius(float flatDist, float vetScale, float suppression)
+        {
+            float clampedDist = flatDist > 8.5f ? (flatDist - 8.5f) : 0f;
+            float baseRad = 1.35f + clampedDist * 0.10f;
+            float vetMult = LogicMath.Clamp(vetScale, 0.65f, 1.0f);
+            float suppMult = 1.0f + LogicMath.Clamp01(suppression / 80.0f) * 0.25f;
+            return LogicMath.Clamp(baseRad * vetMult * suppMult, 0.90f, 4.20f);
+        }
+
+        public static bool ShouldTrackLiveGrenadeTargetAtRelease(bool isFixedBlindPoint, bool isVehicle, bool throwerStillSeesTarget)
+        {
+            return !isFixedBlindPoint && !isVehicle && throwerStillSeesTarget;
+        }
+
         public static bool ShouldCancelAttackOnSurrenderingEnemy(
             bool targetHasSurrendered,
             float now,

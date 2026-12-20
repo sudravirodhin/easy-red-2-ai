@@ -1055,6 +1055,16 @@ namespace EasyRed2HumanAI
             return buttoned;
         }
 
+        public static bool IsExposedStaticEmplacementGunner(SoldierFastHandles solH, float now)
+        {
+            if (solH == null || ReferenceEquals(solH.Ref, null) || !IsOnVehicleFast(solH.Ref))
+                return false;
+            VehicleFastHandles vh = GetCachedCurrentVehicleHandles(solH, now);
+            if (vh == null || !vh.IsStaticEmplacement || vh.IsAir)
+                return false;
+            return !IsButtonedUpArmoredVehicleCrew(solH, vh);
+        }
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool TryGetSoldierHandles(IntPtr ptr, out SoldierFastHandles h)
         {

@@ -1064,6 +1064,7 @@ namespace EasyRed2HumanAI
         public static BattleTheaterSnapshot GetBattleTheaterSnapshot() => CurrentTheater;
 
         public static bool TryGetSoldierHandles(IntPtr ptr, out SoldierFastHandles h) => MockHandles.TryGetValue(ptr, out h);
+        public static bool IsExposedStaticEmplacementGunner(SoldierFastHandles h, float now) => false;
         public static SoldierFastHandles GetOrCreateSoldierHandles(Soldier s)
         {
             if (s == null)
