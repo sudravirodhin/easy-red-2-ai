@@ -121,5 +121,21 @@ namespace EasyRed2HumanAI.Logic
             return sawLightsOut && !lightsOutActive &&
                    (respawnPanelEnabled || isSelectingSquad || hasNewLivingPlayer || elapsed >= 2.8f);
         }
+
+        /// <summary>
+        /// Pure two-click confirmation state transition (e.g., Reset All Defaults):
+        /// returns true when clicked again while armed (<c>now &lt; armedUntil</c>), otherwise arms a new window.
+        /// </summary>
+        public static bool EvaluateTwoClickConfirm(float armedUntil, float now, float windowSec, out float nextArmedUntil)
+        {
+            if (armedUntil > 0f && now < armedUntil)
+            {
+                nextArmedUntil = 0f;
+                return true;
+            }
+
+            nextArmedUntil = now + (windowSec > 0.5f ? windowSec : 5.0f);
+            return false;
+        }
     }
 }

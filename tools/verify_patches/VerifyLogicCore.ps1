@@ -1742,6 +1742,15 @@ internal static class VerifyLogicCoreProgram
             VisionAcousticsPolicy.ShouldTreatInfantryTargetAsVehicleMountedForLos(false, true) &&
             !VisionAcousticsPolicy.ShouldTreatInfantryTargetAsVehicleMountedForLos(false, false));
 
+        float confirmNext = 0f;
+        bool rstC1 = DeathScreenAndHotkeyPolicy.EvaluateTwoClickConfirm(0f, 100f, 5f, out confirmNext);
+        bool rstC2 = DeathScreenAndHotkeyPolicy.EvaluateTwoClickConfirm(confirmNext, 103.5f, 5f, out float confirmAfter);
+        bool rstC3 = DeathScreenAndHotkeyPolicy.EvaluateTwoClickConfirm(105f, 105.1f, 5f, out float confirmRearm);
+        Assert("198c. DeathScreenAndHotkeyPolicy EvaluateTwoClickConfirm arms, confirms inside window, and expires cleanly",
+            !rstC1 && Math.Abs(confirmNext - 105f) < 0.001f &&
+            rstC2 && confirmAfter == 0f &&
+            !rstC3 && Math.Abs(confirmRearm - 110.1f) < 0.001f);
+
         Assert("199. CommandAndHqPolicy ResolveEffectiveTacticalIntensityTier handles presets, Elite Enemy, PvP, and no-single-human fallback",
             CommandAndHqPolicy.ResolveEffectiveTacticalIntensityTier(-1, false, true, true) == 0 &&
             CommandAndHqPolicy.ResolveEffectiveTacticalIntensityTier(0, false, true, false) == 0 &&

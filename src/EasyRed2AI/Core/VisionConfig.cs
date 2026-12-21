@@ -10,6 +10,7 @@ namespace EasyRed2HumanAI
         public const int CurrentStartupFieldGuideRevision = 2;
 
         public static ConfigEntry<bool> EnableMod;
+        public static ConfigEntry<bool> F6ShowAdvancedTabs;
         public static ConfigEntry<bool> ShowStartupFieldGuide;
         public static ConfigEntry<int> StartupFieldGuideRevision;
         public static ConfigEntry<bool> DebugLogging;
@@ -190,6 +191,11 @@ namespace EasyRed2HumanAI
 
         private static ConfigEntry<bool>[] GetVanillaPvpEntries()
             => FeatureRegistry.GetVanillaPvpEntries();
+
+        internal static void ClearVanillaPvpSnapshot()
+        {
+            _prePvpSnapshot = null;
+        }
 
         public static void ApplyVanillaPvpMode(bool enabled)
         {

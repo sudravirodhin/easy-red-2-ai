@@ -2053,8 +2053,11 @@ namespace EasyRed2HumanAI
                 }
             }
 
-            private static float ComputeConfigPanelHeight(int tabIndex, float rowH, float headerTopOffset, float conflictH)
+            private static float ComputeConfigPanelHeight(bool showAdvanced, int tabIndex, float rowH, float headerTopOffset, float conflictH)
             {
+                if (!showAdvanced)
+                    return Mathf.Max(500f, headerTopOffset + 24f + 22f + 11f * rowH + 56f);
+
                 float leftH = 0f;
                 float rightH = 0f;
                 FeatureSectionDescriptor[] sections = FeatureRegistry.Sections;
@@ -2087,19 +2090,22 @@ namespace EasyRed2HumanAI
                 EnsureDescriptorUiCache();
                 EnsureDynamicUiLabels();
 
+                bool showAdvanced = VisionConfig.F6ShowAdvancedTabs != null && VisionConfig.F6ShowAdvancedTabs.Value;
                 bool hasHealthWarn = !string.IsNullOrEmpty(Plugin.StartupHealthWarning);
                 float warnBarOffset = hasHealthWarn ? 26f : 0f;
                 float panelW = 1020f;
                 float colW = 482f;
-                float rowH = 23f;
-                float headerTopOffset = (ModCompat.DetectedOtherModCount > 0 ? 96f : 74f) + warnBarOffset;
+                float rowH = showAdvanced ? 23f : 26f;
+                float headerTopOffset = (showAdvanced
+                    ? (ModCompat.DetectedOtherModCount > 0 ? 126f : 102f)
+                    : (ModCompat.DetectedOtherModCount > 0 ? 96f : 74f)) + warnBarOffset;
 
                 GUIStyle lbl = GUI.skin != null ? GUI.skin.label : null;
                 GUIStyle btn = GUI.skin != null ? GUI.skin.button : null;
 
                 string t5Conflict = string.Empty;
                 float conflictH = 0f;
-                if (_activeConfigTab == 4)
+                if (showAdvanced && _activeConfigTab == 4)
                 {
                     KeyCode t5CfgKey = VisionConfig.ConfigMenuHotkey != null ? VisionConfig.ConfigMenuHotkey.Value : KeyCode.F6;
                     KeyCode t5MpKey = VisionConfig.MapPickerHotkey != null ? VisionConfig.MapPickerHotkey.Value : KeyCode.F5;
@@ -2109,15 +2115,15 @@ namespace EasyRed2HumanAI
                     conflictH = MeasureTab4ConflictHeight(t5Conflict, colW, lbl);
                 }
 
-                float panelH = ComputeConfigPanelHeight(_activeConfigTab, rowH, headerTopOffset, conflictH);
+                float panelH = ComputeConfigPanelHeight(showAdvanced, _activeConfigTab, rowH, headerTopOffset, conflictH);
                 if (panelH > virtualH - 16f)
                 {
-                    rowH = 21f;
-                    panelH = ComputeConfigPanelHeight(_activeConfigTab, rowH, headerTopOffset, conflictH);
+                    rowH = showAdvanced ? 21f : 23f;
+                    panelH = ComputeConfigPanelHeight(showAdvanced, _activeConfigTab, rowH, headerTopOffset, conflictH);
                     if (panelH > virtualH - 16f)
                     {
-                        rowH = 19f;
-                        panelH = Mathf.Min(virtualH - 16f, ComputeConfigPanelHeight(_activeConfigTab, rowH, headerTopOffset, conflictH));
+                        rowH = showAdvanced ? 19f : 21f;
+                        panelH = Mathf.Min(virtualH - 16f, ComputeConfigPanelHeight(showAdvanced, _activeConfigTab, rowH, headerTopOffset, conflictH));
                     }
                 }
 
@@ -2248,26 +2254,79 @@ namespace EasyRed2HumanAI
                         GUI.Label(new Rect(panelX + 28f, panelY + 37f, panelW - 56f, 20f), Plugin.StartupHealthWarning);
                     }
 
-                    float tabY = panelY + 38f + warnBarOffset;
-                    float tabW = (panelW - 40f - 16f) / 5f;
-                    for (int t = 0; t < _configTabNames.Length; t++)
+                    float modeBarY = panelY + 38f + warnBarOffset;
+                    GUI.color = !showAdvanced
+                        ? new Color(1.0f, 0.86f, 0.32f, 1.0f)
+                        : new Color(0.68f, 0.74f, 0.82f, 0.92f);
+                    if (GUI.Button(new Rect(panelX + 20f, modeBarY, 354f, 26f), "Quick Setup (14 Dials)"))
                     {
-                        bool active = _activeConfigTab == t;
-                        GUI.color = active
-                            ? new Color(1.0f, 0.86f, 0.32f, 1.0f)
-                            : new Color(0.68f, 0.74f, 0.82f, 0.92f);
-                        if (GUI.Button(new Rect(panelX + 20f + t * (tabW + 4f), tabY, tabW, 26f), _configTabNames[t]))
+                        if (VisionConfig.F6ShowAdvancedTabs != null)
                         {
-                            _activeConfigTab = t;
+                            VisionConfig.F6ShowAdvancedTabs.Value = false;
+                            Plugin.Instance.Config.Save();
                         }
+                        showAdvanced = false;
+                        _resetDefaultsConfirmUntil = 0f;
+                    }
+
+                    GUI.color = showAdvanced
+                        ? new Color(1.0f, 0.86f, 0.32f, 1.0f)
+                        : new Color(0.68f, 0.74f, 0.82f, 0.92f);
+                    if (GUI.Button(new Rect(panelX + 380f, modeBarY, 354f, 26f), "Advanced: All 5 Tabs"))
+                    {
+                        if (VisionConfig.F6ShowAdvancedTabs != null)
+                        {
+                            VisionConfig.F6ShowAdvancedTabs.Value = true;
+                            Plugin.Instance.Config.Save();
+                        }
+                        showAdvanced = true;
+                        _resetDefaultsConfirmUntil = 0f;
+                    }
+
+                    float uNowReset = AiCore.FastUnscaledTime;
+                    if (_resetDefaultsConfirmUntil > 0f && uNowReset >= _resetDefaultsConfirmUntil)
+                        _resetDefaultsConfirmUntil = 0f;
+                    bool resetArmed = _resetDefaultsConfirmUntil > 0f && uNowReset < _resetDefaultsConfirmUntil;
+                    GUI.color = resetArmed
+                        ? new Color(1.0f, 0.50f, 0.32f, 1.0f)
+                        : new Color(0.88f, 0.72f, 0.72f, 0.94f);
+                    string resetLabel = resetArmed
+                        ? $"Confirm Reset? ({Mathf.Max(1, Mathf.CeilToInt(_resetDefaultsConfirmUntil - uNowReset))}s)"
+                        : "Reset All Defaults";
+                    if (GUI.Button(new Rect(panelX + 740f, modeBarY, 260f, 26f), resetLabel))
+                    {
+                        if (DeathScreenAndHotkeyPolicy.EvaluateTwoClickConfirm(_resetDefaultsConfirmUntil, uNowReset, 5.0f, out _resetDefaultsConfirmUntil))
+                        {
+                            ResetAllDefaultsAndRefresh();
+                            showAdvanced = VisionConfig.F6ShowAdvancedTabs != null && VisionConfig.F6ShowAdvancedTabs.Value;
+                        }
+                    }
+
+                    float bannerBaseY = modeBarY + 30f;
+                    if (showAdvanced)
+                    {
+                        float tabY = modeBarY + 30f;
+                        float tabW = (panelW - 40f - 16f) / 5f;
+                        for (int t = 0; t < _configTabNames.Length; t++)
+                        {
+                            bool active = _activeConfigTab == t;
+                            GUI.color = active
+                                ? new Color(1.0f, 0.86f, 0.32f, 1.0f)
+                                : new Color(0.68f, 0.74f, 0.82f, 0.92f);
+                            if (GUI.Button(new Rect(panelX + 20f + t * (tabW + 4f), tabY, tabW, 26f), _configTabNames[t]))
+                            {
+                                _activeConfigTab = t;
+                            }
+                        }
+                        bannerBaseY = tabY + 30f;
                     }
 
                     float colLeftX = panelX + 20f;
                     float colRightX = panelX + 518f;
-                    float startY = panelY + 74f + warnBarOffset;
+                    float startY = bannerBaseY + 4f;
                     if (ModCompat.DetectedOtherModCount > 0)
                     {
-                        float bannerY = panelY + 68f + warnBarOffset;
+                        float bannerY = bannerBaseY;
                         float bannerH = 22f;
                         Color bannerColor = ModCompat.HasHeavyOverhaul
                             ? new Color(1.0f, 0.78f, 0.32f, 0.96f)
@@ -2302,16 +2361,23 @@ namespace EasyRed2HumanAI
                             }
                         }
 
-                        startY = panelY + 96f + warnBarOffset;
+                        startY = bannerBaseY + 28f;
                     }
                     float yL = startY;
                     float yR = startY;
 
-                    DrawTabSections(_activeConfigTab, colLeftX, colRightX, colW, rowH, ref yL, ref yR);
-                    if (_activeConfigTab == 4)
+                    if (showAdvanced)
                     {
-                        DrawTab4LeftFooter(colLeftX, ref yL, colW);
-                        DrawTab4RightFooter(colRightX, ref yR, colW, t5Conflict, conflictH);
+                        DrawTabSections(_activeConfigTab, colLeftX, colRightX, colW, rowH, ref yL, ref yR);
+                        if (_activeConfigTab == 4)
+                        {
+                            DrawTab4LeftFooter(colLeftX, ref yL, colW);
+                            DrawTab4RightFooter(colRightX, ref yR, colW, t5Conflict, conflictH);
+                        }
+                    }
+                    else
+                    {
+                        DrawQuickSetupView(panelX, panelW, colLeftX, colRightX, colW, rowH, startY, lbl);
                     }
 
                     // Bottom Action Buttons (4 balanced buttons across panelW = 1020f)
@@ -2355,6 +2421,7 @@ namespace EasyRed2HumanAI
                     if (GUI.Button(new Rect(panelX + 764f, bottomY, 236f, 26f), _cachedCloseBtnText))
                     {
                         _rebindingTarget = HotkeyRebindTarget.None;
+                        _resetDefaultsConfirmUntil = 0f;
                         _showConfigMenu = false;
                         _lastModOverlayClosedFrame = Time.frameCount;
                     }
@@ -2379,14 +2446,138 @@ namespace EasyRed2HumanAI
                 }
             }
 
+            internal static float _resetDefaultsConfirmUntil;
+            private static Dictionary<string, FeatureDescriptor> _descriptorByKey;
+
             private static void EnsureDescriptorUiCache()
             {
-                if (_cachedSectionRows != null && ReferenceEquals(_cachedDescriptorBindMarker, VisionConfig.EnableMod))
+                if (_cachedSectionRows != null && _descriptorByKey != null && ReferenceEquals(_cachedDescriptorBindMarker, VisionConfig.EnableMod))
                     return;
 
                 _cachedDescriptorBindMarker = VisionConfig.EnableMod;
                 _cachedSectionRows = FeatureRegistry.BuildSectionRows();
                 _cachedSectionBundles = FeatureRegistry.BuildSectionBundles(_cachedSectionRows);
+                var byKey = new Dictionary<string, FeatureDescriptor>(FeatureRegistry.All.Length, StringComparer.Ordinal);
+                for (int i = 0; i < FeatureRegistry.All.Length; i++)
+                {
+                    FeatureDescriptor d = FeatureRegistry.All[i];
+                    if (d != null && !string.IsNullOrEmpty(d.ConfigKey))
+                        byKey[d.ConfigKey] = d;
+                }
+                _descriptorByKey = byKey;
+            }
+
+            private static void ResetAllDefaultsAndRefresh()
+            {
+                FeatureRegistry.ResetAllToDefaults();
+                VisionConfig.ClearVanillaPvpSnapshot();
+                Plugin.Instance.Config.Save();
+                ModCompat.RefreshActiveMask();
+                AiCore.RefreshHotFlags();
+                HitchProfiler.RefreshConfigState();
+                BotActionTrace.RefreshConfigState();
+                BehaviorTelemetry.RefreshConfigState();
+                VeteranAndTacticsPatches.SyncPtfoRoomPropertyIfMaster();
+                VeteranAndTacticsPatches.RefreshBottomLeftSquadRosterVisuals();
+                ShowToast($"[Battle Hardened v{Plugin.PluginVersion}] Restored all {FeatureRegistry.All.Length} settings to defaults!");
+            }
+
+            private static void DrawQuickFeatureByKey(string key, float colX, ref float y, float colW, float rowH)
+            {
+                if (_descriptorByKey == null || !_descriptorByKey.TryGetValue(key, out FeatureDescriptor d))
+                    return;
+                if (d.UiWidget == FeatureUiWidget.Toggle)
+                    DrawToggleFeatureRow(colX, ref y, colW, rowH, d);
+                else if (d.UiWidget == FeatureUiWidget.CustomCycle)
+                    DrawCustomFeatureRow(colX, ref y, colW, rowH, d);
+            }
+
+            private static void DrawQuickSetupView(float panelX, float panelW, float colLeftX, float colRightX, float colW, float rowH, float startY, GUIStyle lbl)
+            {
+                if (lbl != null)
+                {
+                    lbl.alignment = TextAnchor.MiddleCenter;
+                    lbl.fontStyle = FontStyle.Normal;
+                }
+                GUI.color = new Color(0.72f, 0.84f, 0.96f, 0.92f);
+                GUI.Label(new Rect(panelX + 20f, startY, panelW - 40f, 20f), $"Quick Setup \u2014 14 high-impact dials & toggles. Switch to 'Advanced: All 5 Tabs' anytime for all {FeatureRegistry.All.Length} settings.");
+
+                float yL = startY + 24f;
+                float yR = startY + 24f;
+
+                if (lbl != null)
+                {
+                    lbl.alignment = TextAnchor.MiddleLeft;
+                    lbl.fontStyle = FontStyle.Bold;
+                }
+                GUI.color = new Color(0.95f, 0.86f, 0.45f, 1.0f);
+                GUI.Label(new Rect(colLeftX, yL, colW, 20f), "=== Combat, AI Pacing & Intensity ===");
+                GUI.Label(new Rect(colRightX, yR, colW, 20f), "=== Realism, Co-op & Player QoL ===");
+                if (lbl != null)
+                {
+                    lbl.fontStyle = FontStyle.Normal;
+                }
+                yL += 22f;
+                yR += 22f;
+
+                // Left Column — 7 core AI/Combat dials
+                DrawQuickFeatureByKey("EnableMod", colLeftX, ref yL, colW, rowH);
+                DrawQuickFeatureByKey("TacticalIntensityPreset", colLeftX, ref yL, colW, rowH);
+                DrawQuickFeatureByKey("CoverDisciplinePreset", colLeftX, ref yL, colW, rowH);
+                DrawQuickFeatureByKey("AiIndividualismScale", colLeftX, ref yL, colW, rowH);
+                DrawQuickFeatureByKey("TransportDismountDistanceScale", colLeftX, ref yL, colW, rowH);
+                DrawQuickFeatureByKey("AiArtilleryFactionCooldownSeconds", colLeftX, ref yL, colW, rowH);
+                DrawQuickFeatureByKey("InvaderFlagGarrisonMode", colLeftX, ref yL, colW, rowH);
+
+                // Subtle hotkey reference card in Left lower space
+                yL += 14f;
+                GUI.color = new Color(0.66f, 0.78f, 0.90f, 0.88f);
+                KeyCode qCfg = VisionConfig.ConfigMenuHotkey != null ? VisionConfig.ConfigMenuHotkey.Value : KeyCode.F6;
+                KeyCode qMp = VisionConfig.MapPickerHotkey != null ? VisionConfig.MapPickerHotkey.Value : KeyCode.F5;
+                KeyCode qDt = VisionConfig.DogTagArchiveHotkey != null ? VisionConfig.DogTagArchiveHotkey.Value : KeyCode.F7;
+                GUI.Label(new Rect(colLeftX + 4f, yL, colW - 8f, 20f), $"Hotkeys: {FormatKeyLabel(qMp)} Map Picker  \u2022  {FormatKeyLabel(qCfg)} Menu  \u2022  Shift+{FormatKeyLabel(qCfg)} Guide  \u2022  {FormatKeyLabel(qDt)} Dogtags");
+                yL += 20f;
+                GUI.Label(new Rect(colLeftX + 4f, yL, colW - 8f, 20f), $"Debug: {FormatDebugHotkeyLabel(KeyCode.F8)} Toggle Mod  \u2022  {FormatDebugHotkeyLabel(KeyCode.F9)} Reload .cfg  \u2022  {FormatDebugHotkeyLabel(KeyCode.F10)} Live Stats");
+
+                // Right Column — 7 Realism / Co-op / QoL groups
+                DrawQuickFeatureByKey("EnableRealisticNightDarkness", colRightX, ref yR, colW, rowH);
+                DrawQuickFeatureByKey("EnableFlamethrowerTankRupture", colRightX, ref yR, colW, rowH);
+                DrawQuickFeatureByKey("EnableVanillaPvpMode", colRightX, ref yR, colW, rowH);
+                DrawQuickFeatureByKey("EnableObjectiveTeamplayScoring", colRightX, ref yR, colW, rowH);
+                DrawQuickFeatureByKey("DeathScreenMaxSeconds", colRightX, ref yR, colW, rowH);
+                DrawQuickFeatureByKey("EnableDynamicSoldierVoicePitch", colRightX, ref yR, colW, rowH);
+                DrawQuickFeatureByKey("VoicePitchSpread", colRightX, ref yR, colW, rowH);
+                DrawQuickFeatureByKey("EnableAlwaysShowSquadNames", colRightX, ref yR, colW, rowH);
+                DrawQuickFeatureByKey("EnableInWorldSquadMemberNames", colRightX, ref yR, colW, rowH);
+                DrawQuickFeatureByKey("OrderNotificationMode", colRightX, ref yR, colW, rowH);
+
+                // Inline 1-row UI Scale stepper
+                float curMult = VisionConfig.UiScaleMultiplier != null
+                    ? Mathf.Clamp(VisionConfig.UiScaleMultiplier.Value, 0.75f, 1.50f)
+                    : 1.0f;
+                int curPct = Mathf.RoundToInt(curMult * 100f);
+                GUI.color = new Color(0.68f, 0.88f, 1.0f, 1.0f);
+                GUI.Label(new Rect(colRightX + 2f, yR, 198f, rowH - 2f), $"UI Scale: {curPct}% (4K / High-DPI)");
+                float sBtnW = 90f;
+                float sStartX = colRightX + 200f;
+                GUI.color = new Color(0.82f, 0.90f, 1.0f, 1.0f);
+                if (GUI.Button(new Rect(sStartX, yR, sBtnW, rowH - 2f), "- 10%") && VisionConfig.UiScaleMultiplier != null)
+                {
+                    VisionConfig.UiScaleMultiplier.Value = Mathf.Clamp(Mathf.Round((curMult - 0.10f) * 20f) / 20f, 0.75f, 1.50f);
+                    Plugin.Instance.Config.Save();
+                }
+                GUI.color = new Color(1.0f, 0.88f, 0.42f, 1.0f);
+                if (GUI.Button(new Rect(sStartX + sBtnW + 6f, yR, sBtnW, rowH - 2f), "100%") && VisionConfig.UiScaleMultiplier != null)
+                {
+                    VisionConfig.UiScaleMultiplier.Value = 1.0f;
+                    Plugin.Instance.Config.Save();
+                }
+                GUI.color = new Color(0.82f, 0.90f, 1.0f, 1.0f);
+                if (GUI.Button(new Rect(sStartX + (sBtnW + 6f) * 2f, yR, sBtnW, rowH - 2f), "+ 10%") && VisionConfig.UiScaleMultiplier != null)
+                {
+                    VisionConfig.UiScaleMultiplier.Value = Mathf.Clamp(Mathf.Round((curMult + 0.10f) * 20f) / 20f, 0.75f, 1.50f);
+                    Plugin.Instance.Config.Save();
+                }
             }
 
             private static void EnsureDynamicUiLabels()
@@ -3161,6 +3352,7 @@ namespace EasyRed2HumanAI
                 if (GUI.Button(new Rect(x, y, width, height - 2f), text))
                 {
                     onClick?.Invoke();
+                    AiCore.RefreshHotFlags();
                     Plugin.Instance.Config.Save();
                 }
                 y += height;

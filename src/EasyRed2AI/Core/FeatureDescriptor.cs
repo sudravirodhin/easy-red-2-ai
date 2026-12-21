@@ -88,6 +88,7 @@ namespace EasyRed2HumanAI
         public bool IncludeInSectionBundle { get; }
         public FeatureUiDynamicLabel DynamicLabel { get; }
         public FeatureToggleHook ToggleHook { get; }
+        public ConfigEntryBase BoundEntry { get; internal set; }
 
         private readonly Action<ConfigFile, FeatureDescriptor> _bindAction;
 
@@ -146,6 +147,31 @@ namespace EasyRed2HumanAI
         }
 
         public void Bind(ConfigFile config) => _bindAction(config, this);
+
+        public void ResetToDefault()
+        {
+            if (BoundEntry == null)
+                return;
+
+            switch (ValueKind)
+            {
+                case FeatureValueKind.Bool:
+                    if (BoundEntry is ConfigEntry<bool> b) b.Value = BoolDefault;
+                    break;
+                case FeatureValueKind.Float:
+                    if (BoundEntry is ConfigEntry<float> f) f.Value = FloatDefault;
+                    break;
+                case FeatureValueKind.Int:
+                    if (BoundEntry is ConfigEntry<int> i) i.Value = IntDefault;
+                    break;
+                case FeatureValueKind.String:
+                    if (BoundEntry is ConfigEntry<string> s) s.Value = StringDefault;
+                    break;
+                case FeatureValueKind.KeyCode:
+                    if (BoundEntry is ConfigEntry<KeyCode> k) k.Value = KeyCodeDefault;
+                    break;
+            }
+        }
     }
 
     internal static class FeatureRegistry
@@ -174,6 +200,7 @@ namespace EasyRed2HumanAI
         public static readonly FeatureDescriptor[] All = new FeatureDescriptor[]
         {
             Bool("0. General", "EnableMod", true, "Master toggle for the Easy Red 2 Humanized AI Vision & Awareness mod.", e => VisionConfig.EnableMod = e, () => VisionConfig.EnableMod, sectionId: 14, uiOrder: 0, uiWidget: FeatureUiWidget.Toggle, includeInSectionBundle: false, dynamicLabel: FeatureUiDynamicLabel.MasterModF8),
+            Bool("0. General", "F6ShowAdvancedTabs", false, "F6 Feature Menu View: false = Quick Setup landing page (14 curated controls, default), true = Advanced (All 5 Tabs).", e => VisionConfig.F6ShowAdvancedTabs = e, () => VisionConfig.F6ShowAdvancedTabs),
             Bool("0. General", "ShowStartupFieldGuide", true, "Show the one-time Battle Hardened Field Guide card on the Main Menu at startup (auto-turns OFF once dismissed; re-open anytime from F6).", e => VisionConfig.ShowStartupFieldGuide = e, () => VisionConfig.ShowStartupFieldGuide, sectionId: 13, uiOrder: 0, uiWidget: FeatureUiWidget.Toggle, uiLabel: "Show Welcome Field Guide on Startup"),
             Int("0. General", "StartupFieldGuideRevision", 0, "Internal revision counter for one-time Welcome Field Guide updates (automatically updated when dismissed).", e => VisionConfig.StartupFieldGuideRevision = e),
             Bool("0. General", "EnableVanillaPvpMode", false, "Vanilla PvP Mode: disables local-player ballistics, reload-cancel, spotting, and HUD/spectator advantages for fair PvP with unmodded clients while keeping Host AI upgrades active.", e => VisionConfig.EnableVanillaPvpMode = e, () => VisionConfig.EnableVanillaPvpMode, sectionId: 11, uiOrder: 1, uiWidget: FeatureUiWidget.Toggle, uiLabel: "Vanilla PvP Mode (Disable Local Ballistics/HUD Edge)", toggleHook: FeatureToggleHook.VanillaPvpModeApply),
@@ -329,6 +356,12 @@ namespace EasyRed2HumanAI
             AiCore.RefreshHotFlags();
         }
 
+        public static void ResetAllToDefaults()
+        {
+            for (int i = 0; i < All.Length; i++)
+                All[i].ResetToDefault();
+        }
+
         public static ConfigEntry<bool>[] GetVanillaPvpEntries()
         {
             if (_cachedVanillaPvpEntries != null)
@@ -434,7 +467,12 @@ namespace EasyRed2HumanAI
                 configSection, configKey, description, FeatureValueKind.Bool,
                 defaultVal, 0f, 0, null, KeyCode.None,
                 false, 0f, 0f, 0, 0,
-                (cfg, d) => assign(cfg.Bind(d.ConfigSection, d.ConfigKey, d.BoolDefault, d.Description)),
+                (cfg, d) =>
+                {
+                    ConfigEntry<bool> bound = cfg.Bind(d.ConfigSection, d.ConfigKey, d.BoolDefault, d.Description);
+                    d.BoundEntry = bound;
+                    assign(bound);
+                },
                 get, compatFlag, isVanillaPvpEntry, sectionId, uiOrder, uiWidget,
                 uiLabel, includeInSectionBundle, dynamicLabel, toggleHook);
         }
@@ -457,9 +495,14 @@ namespace EasyRed2HumanAI
                 configSection, configKey, description, FeatureValueKind.Float,
                 false, defaultVal, 0, null, KeyCode.None,
                 hasRange, minVal ?? 0f, maxVal ?? 0f, 0, 0,
-                (cfg, d) => assign(d.HasRange
-                    ? cfg.Bind(d.ConfigSection, d.ConfigKey, d.FloatDefault, new ConfigDescription(d.Description, new AcceptableValueRange<float>(d.MinFloat, d.MaxFloat)))
-                    : cfg.Bind(d.ConfigSection, d.ConfigKey, d.FloatDefault, d.Description)),
+                (cfg, d) =>
+                {
+                    ConfigEntry<float> bound = d.HasRange
+                        ? cfg.Bind(d.ConfigSection, d.ConfigKey, d.FloatDefault, new ConfigDescription(d.Description, new AcceptableValueRange<float>(d.MinFloat, d.MaxFloat)))
+                        : cfg.Bind(d.ConfigSection, d.ConfigKey, d.FloatDefault, d.Description);
+                    d.BoundEntry = bound;
+                    assign(bound);
+                },
                 null, compatFlag, false, sectionId, uiOrder, uiWidget,
                 "", false, FeatureUiDynamicLabel.None, FeatureToggleHook.None);
         }
@@ -482,9 +525,14 @@ namespace EasyRed2HumanAI
                 configSection, configKey, description, FeatureValueKind.Int,
                 false, 0f, defaultVal, null, KeyCode.None,
                 hasRange, 0f, 0f, minVal ?? 0, maxVal ?? 0,
-                (cfg, d) => assign(d.HasRange
-                    ? cfg.Bind(d.ConfigSection, d.ConfigKey, d.IntDefault, new ConfigDescription(d.Description, new AcceptableValueRange<int>(d.MinInt, d.MaxInt)))
-                    : cfg.Bind(d.ConfigSection, d.ConfigKey, d.IntDefault, d.Description)),
+                (cfg, d) =>
+                {
+                    ConfigEntry<int> bound = d.HasRange
+                        ? cfg.Bind(d.ConfigSection, d.ConfigKey, d.IntDefault, new ConfigDescription(d.Description, new AcceptableValueRange<int>(d.MinInt, d.MaxInt)))
+                        : cfg.Bind(d.ConfigSection, d.ConfigKey, d.IntDefault, d.Description);
+                    d.BoundEntry = bound;
+                    assign(bound);
+                },
                 null, compatFlag, false, sectionId, uiOrder, uiWidget,
                 "", false, FeatureUiDynamicLabel.None, FeatureToggleHook.None);
         }
@@ -500,7 +548,12 @@ namespace EasyRed2HumanAI
                 configSection, configKey, description, FeatureValueKind.String,
                 false, 0f, 0, defaultVal, KeyCode.None,
                 false, 0f, 0f, 0, 0,
-                (cfg, d) => assign(cfg.Bind(d.ConfigSection, d.ConfigKey, d.StringDefault, d.Description)),
+                (cfg, d) =>
+                {
+                    ConfigEntry<string> bound = cfg.Bind(d.ConfigSection, d.ConfigKey, d.StringDefault, d.Description);
+                    d.BoundEntry = bound;
+                    assign(bound);
+                },
                 null, CompatYieldFlags.None, false, -1, 0, FeatureUiWidget.None,
                 "", false, FeatureUiDynamicLabel.None, FeatureToggleHook.None);
         }
@@ -516,7 +569,12 @@ namespace EasyRed2HumanAI
                 configSection, configKey, description, FeatureValueKind.KeyCode,
                 false, 0f, 0, null, defaultVal,
                 false, 0f, 0f, 0, 0,
-                (cfg, d) => assign(cfg.Bind(d.ConfigSection, d.ConfigKey, d.KeyCodeDefault, d.Description)),
+                (cfg, d) =>
+                {
+                    ConfigEntry<KeyCode> bound = cfg.Bind(d.ConfigSection, d.ConfigKey, d.KeyCodeDefault, d.Description);
+                    d.BoundEntry = bound;
+                    assign(bound);
+                },
                 null, CompatYieldFlags.None, false, -1, 0, FeatureUiWidget.None,
                 "", false, FeatureUiDynamicLabel.None, FeatureToggleHook.None);
         }
