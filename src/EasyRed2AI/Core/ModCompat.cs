@@ -24,6 +24,7 @@ namespace EasyRed2HumanAI
         private const string AiRescueGuid = "2ndarium.Rescue.System";
         private const string DeathScreenEffectGuid = "er2.deathscreen.effect";
         private const string ImmersiveHudGuid = "cochonnes.er2.immersivehud";
+        private const string UnitDynamicsGuid = "er2.unitdynamics";
 
         private readonly struct ModRule
         {
@@ -132,6 +133,13 @@ namespace EasyRed2HumanAI
                 CompatYieldFlags.SmartApcDismount,
                 null,
                 "Tank AI Overhaul"),
+            new ModRule(
+                UnitDynamicsGuid,
+                "Unit Anim Overhaul",
+                CompatModTier.GameplayCompanion,
+                CompatYieldFlags.AutoPeekOverCover,
+                null,
+                "Unit Animation Overhaul"),
 
             // Heavy Overhauls (yield overlapping AI/vehicle subsystems; Smart NativeDetours fallback per-method)
             new ModRule(
@@ -567,6 +575,13 @@ namespace EasyRed2HumanAI
                                     effectiveHotkeyNote = dsToggle == KeyCode.F8 ? "F8 (Master Toggle)" : $"{dsToggle} (Toggle)";
                                 }
                             }
+                            if (string.Equals(rule.Guid, UnitDynamicsGuid, StringComparison.OrdinalIgnoreCase))
+                            {
+                                bool animEnabled = !TryReadExternalConfigBool("er2.unitdynamics.cfg", "Animation", "Enabled", out bool parsedAnimEn) || parsedAnimEn;
+                                bool coverAimEnabled = !TryReadExternalConfigBool("er2.unitdynamics.cfg", "Animation", "CoverAim", out bool parsedCoverAim) || parsedCoverAim;
+                                if (!animEnabled || !coverAimEnabled)
+                                    effectiveRuleFlags &= ~CompatYieldFlags.AutoPeekOverCover;
+                            }
 
                             _detectedMods.Add(new DetectedModInfo(guid, rule.ShortName, ver, rule.Tier, effectiveRuleFlags, effectiveHotkeyNote, effectiveSharedHotkeys));
                             RecordSharedHotkeys(effectiveSharedHotkeys, rule.ShortName);
@@ -865,6 +880,52 @@ namespace EasyRed2HumanAI
 
                     string v = trimmed.Substring(eq + 1).Trim();
                     return Enum.TryParse(v, ignoreCase: true, out parsedKey);
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        private static bool TryReadExternalConfigBool(string cfgFileName, string sectionName, string keyName, out bool parsedBool)
+        {
+            parsedBool = false;
+            try
+            {
+                string cfgRoot = Paths.ConfigPath;
+                if (string.IsNullOrEmpty(cfgRoot))
+                    return false;
+                string cfgPath = Path.Combine(cfgRoot, cfgFileName);
+                if (!File.Exists(cfgPath))
+                    return false;
+
+                bool inSection = string.IsNullOrEmpty(sectionName);
+                string[] lines = File.ReadAllLines(cfgPath);
+                for (int i = 0; i < lines.Length; i++)
+                {
+                    string trimmed = lines[i].Trim();
+                    if (trimmed.Length == 0 || trimmed[0] == '#' || trimmed[0] == ';')
+                        continue;
+
+                    if (trimmed[0] == '[' && trimmed[trimmed.Length - 1] == ']')
+                    {
+                        string sec = trimmed.Substring(1, trimmed.Length - 2).Trim();
+                        inSection = string.Equals(sec, sectionName, StringComparison.OrdinalIgnoreCase);
+                        continue;
+                    }
+
+                    if (!inSection)
+                        continue;
+
+                    int eq = trimmed.IndexOf('=');
+                    if (eq <= 0)
+                        continue;
+
+                    string k = trimmed.Substring(0, eq).Trim();
+                    if (!string.Equals(k, keyName, StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    string v = trimmed.Substring(eq + 1).Trim();
+                    return bool.TryParse(v, out parsedBool);
                 }
             }
             catch { }

@@ -4557,6 +4557,14 @@ $mcRulesPart
                            (ModCompatHarness.GetRuleYieldFlags(tankAiGuidIdx) & CompatYieldFlags.NativeDetours) == 0,
                         $"ER2_TankAIOverhaul AutoCompat mismatch: gIdx={tankAiGuidIdx}, nIdx={tankAiNameIdx}");
 
+                    int udGuidIdx = ModCompatHarness.MatchKnownModRuleIndex("er2.unitdynamics", "Unrelated");
+                    int udNameIdx = ModCompatHarness.MatchKnownModRuleIndex("unknown.ud", "Unit Animation Overhaul 1.18.0");
+                    Assert(udGuidIdx >= 0 && udGuidIdx == udNameIdx &&
+                           ModCompatHarness.GetRuleTier(udGuidIdx) == CompatModTier.GameplayCompanion &&
+                           ModCompatHarness.GetRuleYieldFlags(udGuidIdx) == CompatYieldFlags.AutoPeekOverCover &&
+                           (ModCompatHarness.GetRuleYieldFlags(udGuidIdx) & CompatYieldFlags.NativeDetours) == 0,
+                        $"Unit Animation Overhaul AutoCompat mismatch: gIdx={udGuidIdx}, nIdx={udNameIdx}");
+
                     string voiceObsFac = "UnitedStates_allies";
                     var voiceRing = new (IntPtr Ptr, Vector3 Pos, string Fac, float Time, bool Urgent)[]
                     {

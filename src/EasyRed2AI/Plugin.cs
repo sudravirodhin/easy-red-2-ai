@@ -76,6 +76,7 @@ namespace EasyRed2HumanAI
     [BepInDependency("er2.combattweaks", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("er2.deaththroes", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("er2.ragdolldown", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("er2.unitdynamics", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("com.er2.modernuioverhaul", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("alkern.reinforcement", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("easyred2.aitankignore", BepInDependency.DependencyFlags.SoftDependency)]
