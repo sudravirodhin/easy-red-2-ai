@@ -2258,7 +2258,7 @@ namespace EasyRed2HumanAI
                     GUI.color = !showAdvanced
                         ? new Color(1.0f, 0.86f, 0.32f, 1.0f)
                         : new Color(0.68f, 0.74f, 0.82f, 0.92f);
-                    if (GUI.Button(new Rect(panelX + 20f, modeBarY, 354f, 26f), "Quick Setup (14 Dials)"))
+                    if (GUI.Button(new Rect(panelX + 20f, modeBarY, 354f, 26f), "Quick Setup"))
                     {
                         if (VisionConfig.F6ShowAdvancedTabs != null)
                         {
@@ -2500,7 +2500,7 @@ namespace EasyRed2HumanAI
                     lbl.fontStyle = FontStyle.Normal;
                 }
                 GUI.color = new Color(0.72f, 0.84f, 0.96f, 0.92f);
-                GUI.Label(new Rect(panelX + 20f, startY, panelW - 40f, 20f), $"Quick Setup \u2014 14 high-impact dials & toggles. Switch to 'Advanced: All 5 Tabs' anytime for all {FeatureRegistry.All.Length} settings.");
+                GUI.Label(new Rect(panelX + 20f, startY, panelW - 40f, 20f), $"Quick Setup \u2014 Everyday dials & toggles. Switch to 'Advanced: All 5 Tabs' anytime for all {FeatureRegistry.All.Length} settings.");
 
                 float yL = startY + 24f;
                 float yR = startY + 24f;

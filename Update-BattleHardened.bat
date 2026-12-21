@@ -19,7 +19,14 @@ function Resolve-EasyRed2Dir {
 
     $candidates = [System.Collections.Generic.List[string]]::new()
     if (-not [string]::IsNullOrWhiteSpace($ScriptDir)) {
-        $candidates.Add($ScriptDir.TrimEnd('\'))
+        $trimmed = $ScriptDir.TrimEnd('\')
+        $candidates.Add($trimmed)
+        $parent1 = Split-Path $trimmed -Parent
+        if ($parent1) {
+            $candidates.Add($parent1)
+            $parent2 = Split-Path $parent1 -Parent
+            if ($parent2) { $candidates.Add($parent2) }
+        }
     }
     if (-not [string]::IsNullOrWhiteSpace($env:EASY_RED_2_DIR)) {
         $candidates.Add($env:EASY_RED_2_DIR.TrimEnd('\'))
