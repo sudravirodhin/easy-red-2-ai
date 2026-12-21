@@ -381,7 +381,7 @@ namespace EasyRed2HumanAI
                                 if (cH != null)
                                     cH.Stance.CombatCrouchLockUntil = 0f;
                                 if (cUnit.aiController != null)
-                                    SetBotPose(cUnit.aiController, cUnit, SoldierPose.Idle, true);
+                                    SetBotPose(cUnit.aiController, cUnit, SoldierPose.Idle, true, priority: SoldierStancePriority.MovementOverrideOrVault);
                                 AiCore.AssignBotCoverOrDestination(cUnit.aiController, cUnit, veh.Cast<AiDestination>());
                                 StaticGunsStaffedCount++;
                                 TrySayTacticalVoice(cUnit, partialCrewSq, VoiceManager.VoiceClip.illTakeHisSeat, 0.2f);
@@ -520,7 +520,7 @@ namespace EasyRed2HumanAI
                                 if (AiCore.TryGetSoldierHandles(bestGunner.Pointer, out var gH))
                                     gH.Stance.CombatCrouchLockUntil = 0f;
                                 if (bestGunner.aiController != null)
-                                    SetBotPose(bestGunner.aiController, bestGunner, SoldierPose.Idle, true);
+                                    SetBotPose(bestGunner.aiController, bestGunner, SoldierPose.Idle, true, priority: SoldierStancePriority.MovementOverrideOrVault);
                                 AiCore.AssignBotCoverOrDestination(bestGunner.aiController, bestGunner, veh.Cast<AiDestination>());
                                 if (bestGunnerDistSq <= 14.0f * 14.0f)
                                 {
@@ -775,7 +775,7 @@ namespace EasyRed2HumanAI
                         candHandles.Stance.CombatCrouchLockUntil = 0f;
                     if (bestCandidate.aiController != null)
                     {
-                        SetBotPose(bestCandidate.aiController, bestCandidate, SoldierPose.Idle, true);
+                        SetBotPose(bestCandidate.aiController, bestCandidate, SoldierPose.Idle, true, priority: SoldierStancePriority.MovementOverrideOrVault);
                     }
                     AiDestination vehDest = veh.Cast<AiDestination>();
                     AiCore.AssignBotCoverOrDestination(bestCandidate.aiController, bestCandidate, vehDest);
@@ -1303,7 +1303,7 @@ namespace EasyRed2HumanAI
             _assignedEmplacementVehicle[h.Ptr] = empPtr;
             h.Stance.CombatCrouchLockUntil = 0f;
             if (h.Ai != null)
-                SetBotPose(h.Ai, soldier, SoldierPose.Idle, true);
+                SetBotPose(h.Ai, soldier, SoldierPose.Idle, true, priority: SoldierStancePriority.MovementOverrideOrVault);
             AiCore.AssignBotCoverOrDestination(h.Ai, soldier, veh.Cast<AiDestination>());
             h.PendingEmplacementPtr = IntPtr.Zero;
             h.PendingEmplacementUntil = 0f;
@@ -1670,7 +1670,7 @@ namespace EasyRed2HumanAI
                     if ((selfPreservationBail || flankedBlindSpot) && occ.aiController != null)
                     {
                         TrySeekNearbyCover(occ.aiController, occ);
-                        SetBotPose(occ.aiController, occ, SoldierPose.Crouch, true);
+                        SetBotPose(occ.aiController, occ, SoldierPose.Crouch, true, priority: SoldierStancePriority.MovementOverrideOrVault);
                     }
 
                     if (VisionConfig.DebugLogging.Value)
@@ -2152,7 +2152,7 @@ namespace EasyRed2HumanAI
                             if (AiCore.TryGetSoldierHandles(u.Pointer, out var uh))
                                 uh.Stance.CombatCrouchLockUntil = 0f;
                             if (u.aiController != null)
-                                SetBotPose(u.aiController, u, SoldierPose.Idle, true);
+                                SetBotPose(u.aiController, u, SoldierPose.Idle, true, priority: SoldierStancePriority.MovementOverrideOrVault);
                         }
                     }
 
@@ -2174,7 +2174,7 @@ namespace EasyRed2HumanAI
                         if (AiCore.TryGetSoldierHandles(sqLeader.Pointer, out var lh))
                             lh.Stance.CombatCrouchLockUntil = 0f;
                         if (sqLeader.aiController != null)
-                            SetBotPose(sqLeader.aiController, sqLeader, SoldierPose.Idle, true);
+                            SetBotPose(sqLeader.aiController, sqLeader, SoldierPose.Idle, true, priority: SoldierStancePriority.MovementOverrideOrVault);
                     }
 
                     AiCore.VehicleFastHandles vehH = AiCore.GetOrCreateVehicleHandles(__0);
@@ -3236,7 +3236,7 @@ namespace EasyRed2HumanAI
                 u.CoverPosition(veh.Cast<AiDestination>());
                 if (u.aiController != null)
                 {
-                    SetBotPose(u.aiController, u, SoldierPose.Idle, true);
+                    SetBotPose(u.aiController, u, SoldierPose.Idle, true, priority: SoldierStancePriority.MovementOverrideOrVault);
                     u.aiController.moveDirectlyToward_end = 0f;
                     try { u.aiController.UpdatePath(); } catch { }
                 }

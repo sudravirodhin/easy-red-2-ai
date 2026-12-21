@@ -1122,5 +1122,16 @@ namespace EasyRed2HumanAI.Logic
 
             return elapsed < 3.5f;
         }
+
+        /// <summary>
+        /// Returns true when an LOS/muzzle environment check must ignore vehicle colliders because
+        /// the target is either a wheeled/tracked vehicle or an exposed static emplacement gunner seated on one.
+        /// </summary>
+        public static bool ShouldTreatInfantryTargetAsVehicleMountedForLos(
+            bool targetIsWheeledOrTank,
+            bool targetIsExposedStaticGunner)
+        {
+            return targetIsWheeledOrTank || targetIsExposedStaticGunner;
+        }
     }
 }

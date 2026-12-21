@@ -1727,6 +1727,21 @@ internal static class VerifyLogicCoreProgram
             CoverAndStancePolicy.ComputeWitnessedKillerPriorityBonus(true, false, 2, 18.0f) == 0f &&
             CoverAndStancePolicy.ComputeWitnessedKillerPriorityBonus(false, true, 2, 18.0f) == 0f);
 
+        Assert("198b. CoverAndStancePolicy stance lease arbitration & VisionAcousticsPolicy target vehicle LOS helper",
+            CoverAndStancePolicy.EvaluateStanceLeaseDecision(0, 0f, 1, 10f, false) &&
+            CoverAndStancePolicy.EvaluateStanceLeaseDecision(3, 15f, 3, 10f, false) &&
+            CoverAndStancePolicy.EvaluateStanceLeaseDecision(3, 15f, 4, 10f, false) &&
+            !CoverAndStancePolicy.EvaluateStanceLeaseDecision(4, 15f, 2, 10f, false) &&
+            CoverAndStancePolicy.EvaluateStanceLeaseDecision(4, 9f, 2, 10f, false) &&
+            CoverAndStancePolicy.EvaluateStanceLeaseDecision(5, 15f, 6, 10f, true) &&
+            !CoverAndStancePolicy.EvaluateStanceLeaseDecision(5, 15f, 3, 10f, true) &&
+            Math.Abs(CoverAndStancePolicy.ComputeMergedStanceLeaseExpire(12f, 10f, 4f) - 14f) < 0.001f &&
+            Math.Abs(CoverAndStancePolicy.ComputeMergedStanceLeaseExpire(16f, 10f, 4f) - 16f) < 0.001f &&
+            Math.Abs(CoverAndStancePolicy.ComputeMergedStanceLeaseExpire(0f, 10f, 0.01f) - 10.05f) < 0.001f &&
+            VisionAcousticsPolicy.ShouldTreatInfantryTargetAsVehicleMountedForLos(true, false) &&
+            VisionAcousticsPolicy.ShouldTreatInfantryTargetAsVehicleMountedForLos(false, true) &&
+            !VisionAcousticsPolicy.ShouldTreatInfantryTargetAsVehicleMountedForLos(false, false));
+
         Assert("199. CommandAndHqPolicy ResolveEffectiveTacticalIntensityTier handles presets, Elite Enemy, PvP, and no-single-human fallback",
             CommandAndHqPolicy.ResolveEffectiveTacticalIntensityTier(-1, false, true, true) == 0 &&
             CommandAndHqPolicy.ResolveEffectiveTacticalIntensityTier(0, false, true, false) == 0 &&

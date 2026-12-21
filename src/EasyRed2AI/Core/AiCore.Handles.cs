@@ -361,6 +361,7 @@ namespace EasyRed2HumanAI
             public float LastRapidFlipAlertTime;
             public bool NoCoverDestIsSheltered;
             public float ArmorBlindCrouchUntil;
+            public SoldierStanceLease StanceLease;
         }
 
         internal struct SoldierCombatState

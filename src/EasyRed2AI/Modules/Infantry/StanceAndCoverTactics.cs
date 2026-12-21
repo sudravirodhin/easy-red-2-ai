@@ -28,38 +28,76 @@ namespace EasyRed2HumanAI
         // =====================================================================
         // Synchronized Bot Stance, Cover Seeking & Gunner Bipod Wall Mount
         // =====================================================================
-        internal static void SetBotPose(SoldierAI ai, Soldier soldier, SoldierPose pose, bool forceImmediate = false)
+        internal static void SetBotPose(
+            SoldierAI ai,
+            Soldier soldier,
+            SoldierPose pose,
+            bool forceImmediate = false,
+            SoldierStancePriority priority = SoldierStancePriority.TacticalCoverOrCombat,
+            float leaseSec = 0f,
+            float poseLerpTime = 0.2f)
         {
-            if (!AiCore.IsUnityAlive(ai) || !AiCore.IsUnityAlive(soldier) || AiCore.IsSoldierInVehicleOrTransition(soldier))
+            if (!AiCore.IsUnityAlive(soldier) || AiCore.IsSoldierInVehicleOrTransition(soldier))
                 return;
 
+            bool hasAi = AiCore.IsUnityAlive(ai);
             float now = AiCore.FastTime;
             AiCore.SoldierFastHandles sh = AiCore.GetOrCreateSoldierHandles(soldier);
             SoldierPose curPose = soldier.m_pose;
-            bool isMoving = AiCore.IsMovingFast(sh, ai, now);
+            bool isSurrenderImmediate = priority == SoldierStancePriority.EmergencyReflex && poseLerpTime < 0f;
+
+            if (sh != null &&
+                !isSurrenderImmediate &&
+                !forceImmediate &&
+                SoldierStanceArbiter.IsBlockedByHigherPriority(in sh.Stance.StanceLease, priority, now))
+            {
+                if (hasAi)
+                    ai.actualPose = curPose;
+                return;
+            }
+
+            if (isSurrenderImmediate)
+            {
+                if (hasAi)
+                    ai.actualPose = pose;
+                if (curPose != pose)
+                {
+                    soldier.SetPose(pose, true, false, poseLerpTime);
+                }
+                if (sh != null && leaseSec > 0f)
+                    SoldierStanceArbiter.TryAcquire(ref sh.Stance.StanceLease, priority, soldier.m_pose, now, leaseSec);
+                return;
+            }
+
+            bool isMoving = hasAi && AiCore.IsMovingFast(sh, ai, now);
 
             // Fast-path when already in desired non-prone pose to avoid allocating soldier.Params wrapper on redundant calls
             if (!forceImmediate && pose != SoldierPose.Prone && curPose == pose)
             {
-                ai.actualPose = pose;
+                if (hasAi)
+                    ai.actualPose = pose;
                 if (pose == SoldierPose.Crouch &&
                     !isMoving &&
+                    hasAi &&
                     (AiCore.HasEnemyAndCanFireAtHimFast(ai) || AiCore.GetSuppressionFast(soldier) >= 8f))
                 {
                     float lockUntil = now + 3.5f;
                     if (sh != null && lockUntil > sh.Stance.CombatCrouchLockUntil)
                         sh.Stance.CombatCrouchLockUntil = lockUntil;
                 }
+                if (sh != null && leaseSec > 0f)
+                    SoldierStanceArbiter.TryAcquire(ref sh.Stance.StanceLease, priority, pose, now, leaseSec);
                 return;
             }
 
             if (AiCore.UsingBipodFast(soldier) || AiCore.IsBipodTransitioningFast(soldier) || (!forceImmediate && !AiCore.CanBotChangePoseAutonomously(soldier)))
             {
-                ai.actualPose = curPose;
+                if (hasAi)
+                    ai.actualPose = curPose;
                 return;
             }
 
-            bool wantsToMove = isMoving || HasActiveEscapeOrMoveIntent(ai, soldier, sh, now);
+            bool wantsToMove = isMoving || (hasAi && HasActiveEscapeOrMoveIntent(ai, soldier, sh, now));
             bool inBodyAnim = soldier.isInBodyAnimation;
 
             if (pose == SoldierPose.Idle &&
@@ -77,7 +115,8 @@ namespace EasyRed2HumanAI
                     {
                         // Native Soldier.SetPose blocks leaving Prone while stopHandsAnim_end is active;
                         // queue Crouch on actualPose so Soldier.Move lifts him the exact frame it finishes.
-                        ai.actualPose = SoldierPose.Crouch;
+                        if (hasAi)
+                            ai.actualPose = SoldierPose.Crouch;
                         if (sh != null)
                         {
                             sh.Stance.NextStandLiftAttemptTime = AiCore.Max(now + 0.25f, soldier.stopHandsAnim_end);
@@ -87,7 +126,8 @@ namespace EasyRed2HumanAI
                 }
                 else
                 {
-                    ai.actualPose = curPose;
+                    if (hasAi)
+                        ai.actualPose = curPose;
                     return;
                 }
             }
@@ -127,7 +167,7 @@ namespace EasyRed2HumanAI
                     Vector3 feetPos = sh != null && AiCore.IsUnityAlive(sh.Tr)
                         ? AiCore.GetCachedPosition(sh, AiCore.FastFrameCount)
                         : AiCore.FastGetPosition(soldier.transform);
-                    if (VisionConfig.EnableIndoorCeilingPronePrevention.Value &&
+                    if (AiCore.IsHotEnabled(AiCore.HotFlag.EnableIndoorCeilingPronePrevention) &&
                         AiCore.HasLowCeilingOverhead(feetPos, 3.0f))
                     {
                         pose = SoldierPose.Crouch;
@@ -138,14 +178,14 @@ namespace EasyRed2HumanAI
                             {
                                 sh.Stance.NextIndoorCeilingCountTime = now + 5.0f;
                                 IndoorPronePreventedCount++;
-                                if (VisionConfig.DebugLogging.Value)
+                                if (AiCore.IsHotEnabled(AiCore.HotFlag.DebugLogging))
                                 {
                                     AiCore.LogDebug("CeilingCrouch", $"{soldier.faction} indoor soldier kept in Crouch instead of Prone beneath low ceiling.");
                                 }
                             }
                         }
                     }
-                    else if (VisionConfig.EnableBridgeCrossingDiscipline.Value &&
+                    else if (AiCore.IsHotEnabled(AiCore.HotFlag.EnableBridgeCrossingDiscipline) &&
                              AiCore.IsOnBridgeOrNarrowCrossing(feetPos))
                     {
                         pose = SoldierPose.Crouch;
@@ -157,7 +197,7 @@ namespace EasyRed2HumanAI
                 }
             }
 
-            bool hasEnemyFire = AiCore.HasEnemyAndCanFireAtHimFast(ai);
+            bool hasEnemyFire = hasAi && AiCore.HasEnemyAndCanFireAtHimFast(ai);
             if (pose >= SoldierPose.Crouch &&
                 !isMoving &&
                 (hasEnemyFire || AiCore.GetSuppressionFast(soldier) >= 8f))
@@ -174,7 +214,10 @@ namespace EasyRed2HumanAI
 
             if (curPose == pose)
             {
-                ai.actualPose = pose;
+                if (hasAi)
+                    ai.actualPose = pose;
+                if (sh != null && leaseSec > 0f)
+                    SoldierStanceArbiter.TryAcquire(ref sh.Stance.StanceLease, priority, pose, now, leaseSec);
                 return;
             }
 
@@ -199,7 +242,7 @@ namespace EasyRed2HumanAI
             bool isEmergencyImmediateBypass = sh != null &&
                                               ((sh.MoveOverride.Kind == AiCore.BotMoveOverrideKind.GrenadeReflex && now < sh.MoveOverride.ExpireTime) ||
                                                sh.Combat.CachedInPointBlankMelee ||
-                                               ai.knifeCharge ||
+                                               (hasAi && ai.knifeCharge) ||
                                                curPose == SoldierPose.Prone ||
                                                (isBleeding && !wantsToMove && pose >= SoldierPose.Crouch));
             bool blockRapidImmediateFlip = sh != null &&
@@ -226,13 +269,15 @@ namespace EasyRed2HumanAI
             {
                 if (inBodyAnim || now < sh.Stance.PoseLockUntil || inCrouchStandLock)
                 {
-                    ai.actualPose = curPose;
+                    if (hasAi)
+                        ai.actualPose = curPose;
                     return;
                 }
             }
 
-            ai.actualPose = pose;
-            soldier.SetPose(pose, true, false, 0.2f);
+            if (hasAi)
+                ai.actualPose = pose;
+            soldier.SetPose(pose, true, false, poseLerpTime);
             SoldierPose afterPose = soldier.m_pose;
 
             // Native Soldier.SetPose (0x180767A70) checks 0.8m upward clearance for Prone -> Idle
@@ -240,13 +285,18 @@ namespace EasyRed2HumanAI
             // trench beam, branch, or steep bank, fall back to Crouch instead of belly-crawling.
             if (curPose == SoldierPose.Prone && pose == SoldierPose.Idle && afterPose == SoldierPose.Prone)
             {
-                ai.actualPose = SoldierPose.Crouch;
-                soldier.SetPose(SoldierPose.Crouch, true, false, 0.2f);
+                if (hasAi)
+                    ai.actualPose = SoldierPose.Crouch;
+                soldier.SetPose(SoldierPose.Crouch, true, false, poseLerpTime);
                 afterPose = soldier.m_pose;
             }
 
             if (sh != null)
             {
+                if (leaseSec > 0f && afterPose == pose)
+                {
+                    SoldierStanceArbiter.TryAcquire(ref sh.Stance.StanceLease, priority, afterPose, now, leaseSec);
+                }
                 if (afterPose != curPose)
                 {
                     if (curPose != SoldierPose.Prone &&
@@ -288,13 +338,16 @@ namespace EasyRed2HumanAI
                     // Sync ai.actualPose back to afterPose so 60 Hz Move/StopMove does not pop upright later
                     // outside PoseLockUntil once the overhang/animation clears (except intentional Prone move queue).
                     sh.Stance.NextStandLiftAttemptTime = AiCore.Max(now + 0.25f, stopHandsAnimEnd);
-                    if (curPose == SoldierPose.Prone && wantsToMove)
+                    if (hasAi)
                     {
-                        ai.actualPose = SoldierPose.Crouch;
-                    }
-                    else
-                    {
-                        ai.actualPose = afterPose;
+                        if (curPose == SoldierPose.Prone && wantsToMove)
+                        {
+                            ai.actualPose = SoldierPose.Crouch;
+                        }
+                        else
+                        {
+                            ai.actualPose = afterPose;
+                        }
                     }
                 }
             }
@@ -339,7 +392,7 @@ namespace EasyRed2HumanAI
             if (!soldier.IsOnCover() && (ai.IsMoving() || ai.HasPath || ai.moveDirectlyToward_end > now))
                 ai.Stop(true);
 
-            SetBotPose(ai, soldier, pose, forceImmediate: true);
+            SetBotPose(ai, soldier, pose, forceImmediate: true, priority: SoldierStancePriority.BandagingOrStabilize);
         }
 
         internal static Vector3 GetCachedMoveEndpoint(AiCore.SoldierFastHandles h, SoldierAI ai, Soldier soldier, out int nodesCount)
@@ -679,11 +732,11 @@ namespace EasyRed2HumanAI
             if (desired == SoldierPose.Idle)
             {
                 if (soldier.m_pose != SoldierPose.Idle || ai.actualPose != SoldierPose.Idle)
-                    SetBotPose(ai, soldier, SoldierPose.Idle, soldier.m_pose == SoldierPose.Prone);
+                    SetBotPose(ai, soldier, SoldierPose.Idle, soldier.m_pose == SoldierPose.Prone, priority: SoldierStancePriority.OutOfCombatStand);
             }
             else
             {
-                SetBotPose(ai, soldier, SoldierPose.Crouch, soldier.m_pose == SoldierPose.Prone);
+                SetBotPose(ai, soldier, SoldierPose.Crouch, soldier.m_pose == SoldierPose.Prone, priority: SoldierStancePriority.TacticalCoverOrCombat);
             }
         }
 
@@ -2461,7 +2514,7 @@ namespace EasyRed2HumanAI
                     !HasActiveEscapeOrMoveIntent(ai, soldier, h, now) &&
                     soldier.m_pose == SoldierPose.Idle)
                 {
-                    SetBotPose(ai, soldier, currentlyIndoors ? SoldierPose.Crouch : SoldierPose.Prone, curSupp >= 55f || soldier.isBleeding);
+                    SetBotPose(ai, soldier, currentlyIndoors ? SoldierPose.Crouch : SoldierPose.Prone, curSupp >= 55f || soldier.isBleeding, priority: SoldierStancePriority.ArmorOrSuppressionDuck);
                 }
             }
 
@@ -3409,7 +3462,7 @@ namespace EasyRed2HumanAI
             {
                 if (soldier.ScanBipodSurface(bip, out Vector3 curAnchor, out Collider curSupport) && AiCore.IsUnityAlive(curSupport))
                 {
-                    SetBotPose(ai, soldier, soldier.m_pose);
+                    SetBotPose(ai, soldier, soldier.m_pose, priority: SoldierStancePriority.TacticalCoverOrCombat);
                     if (soldier.m_pose == SoldierPose.Idle)
                     {
                         bipH.Stance.BipodStandUntil = now + 4.5f;
@@ -3459,7 +3512,7 @@ namespace EasyRed2HumanAI
 
                 if (foundCrouchMount && (soldier.m_pose != SoldierPose.Crouch || isOnBridge || !ai.HasEnemyAndCanFireAtHim))
                 {
-                    SetBotPose(ai, soldier, SoldierPose.Crouch, true);
+                    SetBotPose(ai, soldier, SoldierPose.Crouch, true, priority: SoldierStancePriority.TacticalCoverOrCombat);
                     bipH.Stance.BipodStandUntil = now + 3.5f;
                     bipH.Stance.NoProneUntil = now + 10.0f;
                     soldier.OperateBipod(bip, crouchAnchor, crouchSupport, true, false);
@@ -3503,7 +3556,7 @@ namespace EasyRed2HumanAI
                     now >= bipH.Stance.PostDuckCrouchFloorUntil &&
                     now >= bipH.Stance.PoseLockUntil)
                 {
-                    SetBotPose(ai, soldier, SoldierPose.Idle, true);
+                    SetBotPose(ai, soldier, SoldierPose.Idle, true, priority: SoldierStancePriority.OutOfCombatStand);
                     if (soldier.m_pose == SoldierPose.Idle)
                     {
                         bipH.Stance.BipodStandUntil = now + 4.5f;
@@ -3537,7 +3590,7 @@ namespace EasyRed2HumanAI
                 }
                 else
                 {
-                    SetBotPose(ai, soldier, SoldierPose.Prone);
+                    SetBotPose(ai, soldier, SoldierPose.Prone, priority: SoldierStancePriority.TacticalCoverOrCombat);
                 }
             }
         }

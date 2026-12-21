@@ -1340,6 +1340,8 @@ internal static class VerifyPatches
             "OwnSyncher",
             "IsMine("
         };
+        var botRpcFilesPending = new List<(string RelPath, string FamilyKey)>();
+        var familiesWithOwnerGuard = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (string filePath in files)
         {
@@ -1527,27 +1529,37 @@ internal static class VerifyPatches
 
             if (checkBotRpc)
             {
+                string fileNameOnly = Path.GetFileName(relPath);
+                int firstDot = fileNameOnly.IndexOf('.');
+                string familyStem = firstDot > 0 ? fileNameOnly.Substring(0, firstDot) : Path.GetFileNameWithoutExtension(fileNameOnly);
+                string familyKey = Path.GetDirectoryName(relPath)?.Replace('\\', '/') + "/" + familyStem;
+
+                bool hasOwnerGuard = false;
+                for (int i = 0; i < ownerGuardMarkers.Length && !hasOwnerGuard; i++)
+                    hasOwnerGuard = noComments.Contains(ownerGuardMarkers[i], StringComparison.Ordinal);
+                if (hasOwnerGuard)
+                    familiesWithOwnerGuard.Add(familyKey);
+
                 bool touchedBotRpc = false;
                 for (int i = 0; i < botRpcCallMarkers.Length && !touchedBotRpc; i++)
                     touchedBotRpc = noComments.Contains(botRpcCallMarkers[i], StringComparison.Ordinal);
 
-                if (touchedBotRpc)
-                {
-                    bool hasOwnerGuard = false;
-                    for (int i = 0; i < ownerGuardMarkers.Length && !hasOwnerGuard; i++)
-                        hasOwnerGuard = noComments.Contains(ownerGuardMarkers[i], StringComparison.Ordinal);
-
-                    if (!hasOwnerGuard)
-                    {
-                        Console.Error.WriteLine($"  [COOP OWNER ERROR] {relPath} invokes networked bot actions without an ownership guard (IsLocallyOwnedBot / IsMasterClient / OwnSyncher).");
-                        errors++;
-                    }
-                }
+                if (touchedBotRpc && !hasOwnerGuard)
+                    botRpcFilesPending.Add((relPath, familyKey));
             }
 
             if (hasDllImport && !noComments.Contains("OperatingSystem.IsWindows()", StringComparison.Ordinal))
             {
                 Console.Error.WriteLine($"  [STATIC LINT ERROR] {relPath} uses [DllImport] without an OperatingSystem.IsWindows() runtime guard.");
+                errors++;
+            }
+        }
+
+        foreach (var pending in botRpcFilesPending)
+        {
+            if (!familiesWithOwnerGuard.Contains(pending.FamilyKey))
+            {
+                Console.Error.WriteLine($"  [COOP OWNER ERROR] {pending.RelPath} invokes networked bot actions without an ownership guard (IsLocallyOwnedBot / IsMasterClient / OwnSyncher).");
                 errors++;
             }
         }
@@ -2056,7 +2068,15 @@ internal static class VerifyPatches
 
         // 4. Bidirectional [CompatDomain] gate enforcement
         int compatDomainCount = 0;
-        string[] compatCheckPrefixes = { "ModCompat.IsEnabled(", "ModCompat.IsYielded(" };
+        string[] compatCheckPrefixes = { "ModCompat.IsEnabled(", "ModCompat.IsYielded(", "AiCore.IsHotEnabled(" };
+        var compatFlagNames = new HashSet<string>(StringComparer.Ordinal);
+        Type compatEnumType = modAsm.GetType("EasyRed2HumanAI.Logic.CompatYieldFlags");
+        if (compatEnumType != null && compatEnumType.IsEnum)
+        {
+            foreach (string n in Enum.GetNames(compatEnumType))
+                compatFlagNames.Add(n);
+        }
+
         foreach (Type t in modAsm.GetTypes())
         {
             var declaredFlags = new HashSet<string>(StringComparer.Ordinal);
@@ -2094,18 +2114,22 @@ internal static class VerifyPatches
             if (declaredFlags.Count > 0)
                 compatDomainCount++;
 
-            string classBody = null;
+            System.Text.StringBuilder classBodySb = null;
             string matchedRelPath = null;
             foreach (var fileEntry in fileCodeNoStrings)
             {
                 string body = ExtractClassBodyFromStripped(fileEntry.FullCode, t.Name);
                 if (body != null)
                 {
-                    classBody = body;
-                    matchedRelPath = fileEntry.RelPath;
-                    break;
+                    if (classBodySb == null)
+                    {
+                        classBodySb = new System.Text.StringBuilder(body.Length + 256);
+                        matchedRelPath = fileEntry.RelPath;
+                    }
+                    classBodySb.Append('\n').Append(body);
                 }
             }
+            string classBody = classBodySb != null ? classBodySb.ToString() : null;
 
             if (classBody == null)
             {
@@ -2118,13 +2142,15 @@ internal static class VerifyPatches
             }
 
             bool hasCompatCall = classBody.Contains("ModCompat.IsEnabled(", StringComparison.Ordinal) ||
-                                 classBody.Contains("ModCompat.IsYielded(", StringComparison.Ordinal);
+                                 classBody.Contains("ModCompat.IsYielded(", StringComparison.Ordinal) ||
+                                 classBody.Contains("AiCore.IsHotEnabled(", StringComparison.Ordinal);
             foreach (string flagName in declaredFlags)
             {
-                bool hasFlagRef = classBody.Contains("CompatYieldFlags." + flagName, StringComparison.Ordinal);
+                bool hasFlagRef = classBody.Contains("CompatYieldFlags." + flagName, StringComparison.Ordinal) ||
+                                  classBody.Contains("HotFlag." + flagName, StringComparison.Ordinal);
                 if (!hasFlagRef || !hasCompatCall)
                 {
-                    Console.Error.WriteLine($"  [COMPAT CONTRACT ERROR] {matchedRelPath} ({t.Name}) declares [CompatDomain(CompatYieldFlags.{flagName})] without checking ModCompat.IsEnabled/IsYielded(..., CompatYieldFlags.{flagName}).");
+                    Console.Error.WriteLine($"  [COMPAT CONTRACT ERROR] {matchedRelPath} ({t.Name}) declares [CompatDomain(CompatYieldFlags.{flagName})] without checking ModCompat.IsEnabled/IsYielded/AiCore.IsHotEnabled for {flagName}.");
                     errors++;
                 }
             }
@@ -2134,6 +2160,8 @@ internal static class VerifyPatches
                 var missingReported = new HashSet<string>(StringComparer.Ordinal);
                 foreach (string prefix in compatCheckPrefixes)
                 {
+                    bool isHotPrefix = prefix == "AiCore.IsHotEnabled(";
+                    string tokenPrefix = isHotPrefix ? "HotFlag." : "CompatYieldFlags.";
                     int searchIdx = 0;
                     while ((searchIdx = classBody.IndexOf(prefix, searchIdx, StringComparison.Ordinal)) >= 0)
                     {
@@ -2150,18 +2178,20 @@ internal static class VerifyPatches
                         }
 
                         int fScan = openParen;
-                        while ((fScan = classBody.IndexOf("CompatYieldFlags.", fScan, pScan - fScan, StringComparison.Ordinal)) >= 0)
+                        while ((fScan = classBody.IndexOf(tokenPrefix, fScan, pScan - fScan, StringComparison.Ordinal)) >= 0)
                         {
-                            int fnStart = fScan + "CompatYieldFlags.".Length;
+                            int fnStart = fScan + tokenPrefix.Length;
                             int fnEnd = fnStart;
                             while (fnEnd < pScan && IsIdentChar(classBody[fnEnd]))
                                 fnEnd++;
                             if (fnEnd > fnStart)
                             {
                                 string usedFlag = classBody.Substring(fnStart, fnEnd - fnStart);
-                                if (!declaredFlags.Contains(usedFlag) && missingReported.Add(usedFlag))
+                                if ((!isHotPrefix || compatFlagNames.Contains(usedFlag)) &&
+                                    !declaredFlags.Contains(usedFlag) &&
+                                    missingReported.Add(usedFlag))
                                 {
-                                    Console.Error.WriteLine($"  [COMPAT CONTRACT ERROR] {matchedRelPath} ({t.Name}) checks ModCompat(..., CompatYieldFlags.{usedFlag}) without [CompatDomain(CompatYieldFlags.{usedFlag})].");
+                                    Console.Error.WriteLine($"  [COMPAT CONTRACT ERROR] {matchedRelPath} ({t.Name}) checks {prefix}{tokenPrefix}{usedFlag}) without [CompatDomain(CompatYieldFlags.{usedFlag})].");
                                     errors++;
                                 }
                             }

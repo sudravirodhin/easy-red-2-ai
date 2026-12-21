@@ -1873,6 +1873,33 @@ namespace EasyRed2HumanAI.Logic
             float t01 = LogicMath.Clamp(remainingSeconds / maxWindowSeconds, 0f, 1f);
             return baseBonus * (0.40f + 0.60f * t01);
         }
+
+        /// <summary>
+        /// Pure stance-lease arbitration rule matching <c>SoldierStanceArbiter</c>: permits a pose request
+        /// when its priority meets or exceeds the active unexpired lease, or when an emergency reflex forces immediate override.
+        /// </summary>
+        public static bool EvaluateStanceLeaseDecision(
+            byte activePriority,
+            float activeExpireTime,
+            byte requestedPriority,
+            float now,
+            bool forceImmediate)
+        {
+            byte effectiveActive = (activePriority != 0 && now < activeExpireTime) ? activePriority : (byte)0;
+            if (requestedPriority >= effectiveActive)
+                return true;
+
+            return forceImmediate && requestedPriority >= 6;
+        }
+
+        /// <summary>
+        /// Computes the minimum-safe stance lease expiration timestamp (<c>max(currentExpire, now + max(0.05, leaseSec))</c>).
+        /// </summary>
+        public static float ComputeMergedStanceLeaseExpire(float currentExpire, float now, float leaseSec)
+        {
+            float candidate = now + (leaseSec > 0.05f ? leaseSec : 0.05f);
+            return candidate > currentExpire ? candidate : currentExpire;
+        }
     }
 
     public enum CloseAmbushSuppressionResponse : byte

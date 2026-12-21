@@ -74,8 +74,8 @@ $mcRulesPart = Slice-LinesBetween $mcLines '^\s*private const string AiRescueGui
 # Static anti-regression source guards for over-wall shooting, auto-peek, turret/plane/crew raycast invariants & stealth-crouch
 $ffRaw       = Get-Content $ffFile -Raw
 $stRaw       = ((Get-ChildItem -Path (Join-Path $workspace "src\EasyRed2AI\Modules\Infantry") -Filter "StanceAndCoverTactics*.cs" | Sort-Object Name | ForEach-Object { Get-Content $_.FullName -Raw }) -join "`n")
-$thmRaw      = Get-Content $thmFile -Raw
-$goapExecRaw = Get-Content $goapExecFile -Raw
+$thmRaw      = ((Get-ChildItem -Path (Join-Path $workspace "src\EasyRed2AI\Modules\Vision") -Filter "ThreatMemoryAndWatchSectors*.cs" | Sort-Object Name | ForEach-Object { Get-Content $_.FullName -Raw }) -join "`n")
+$goapExecRaw = ((Get-ChildItem -Path (Join-Path $workspace "src\EasyRed2AI\Modules\Goap") -Filter "SoldierGoapExecution*.cs" | Sort-Object Name | ForEach-Object { Get-Content $_.FullName -Raw }) -join "`n")
 $wqRaw       = Get-Content $wqFile -Raw
 $vetRaw      = Get-Content $vetFile -Raw
 $tbRaw  = Get-Content $tbFile -Raw
@@ -83,7 +83,7 @@ $airRaw = Get-Content $airFile -Raw
 $visRaw = Get-Content $visFile -Raw
 $aiCoreRaw = ((Get-ChildItem -Path (Join-Path $workspace "src\EasyRed2AI\Core") -Filter "AiCore*.cs" | Where-Object { $_.Name -ne "AiCore.WorldQuery.cs" } | Sort-Object Name | ForEach-Object { Get-Content $_.FullName -Raw }) -join "`n")
 $locRaw    = Get-Content $locFile -Raw
-$cfgHudRaw = Get-Content $cfgHudFile -Raw
+$cfgHudRaw = ((Get-ChildItem -Path (Join-Path $workspace "src\EasyRed2AI\UI") -Filter "ConfigMenuAndHud*.cs" | Sort-Object Name | ForEach-Object { Get-Content $_.FullName -Raw }) -join "`n")
 $mpRaw     = Get-Content $mpFile -Raw
 if ($tbRaw -notmatch 'TurretGun_SetGunTriggerPressed_Patch[\s\S]*?IsAirVehicle\(\)') {
     throw "Regression: TurretGun_SetGunTriggerPressed_Patch in TurretAmmoAndBailout.cs must early-skip IsAirVehicle()!"
@@ -1065,6 +1065,8 @@ namespace EasyRed2HumanAI
 
         public static bool TryGetSoldierHandles(IntPtr ptr, out SoldierFastHandles h) => MockHandles.TryGetValue(ptr, out h);
         public static bool IsExposedStaticEmplacementGunner(SoldierFastHandles h, float now) => false;
+        public static bool ShouldIgnoreVehiclesForTargetLos(SoldierFastHandles h, float now) => h != null && IsExposedStaticEmplacementGunner(h, now);
+        public static bool ShouldIgnoreVehiclesForTargetLos(Spottable target, float now) => target != null && target.IsWheeledVehicleOrTank();
         public static SoldierFastHandles GetOrCreateSoldierHandles(Soldier s)
         {
             if (s == null)

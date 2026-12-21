@@ -705,6 +705,7 @@ namespace EasyRed2HumanAI
                 _activeYieldMask |= CompatYieldFlags.NativeDetours;
 
             ActiveYieldedHookCount = CountBits(_activeYieldMask);
+            AiCore.RefreshHotFlags();
             RebuildBannerText();
         }
 

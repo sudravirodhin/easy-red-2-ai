@@ -2860,7 +2860,7 @@ namespace EasyRed2HumanAI
                         !ai.IsMoving() &&
                         AiCore.CanBotChangePoseAutonomously(h))
                     {
-                        VeteranAndTacticsPatches.SetBotPose(ai, soldier, SoldierPose.Crouch);
+                        VeteranAndTacticsPatches.SetBotPose(ai, soldier, SoldierPose.Crouch, priority: SoldierStancePriority.TacticalCoverOrCombat);
                     }
 
                     if (now >= h.Stance.NextLocalCoverSeekTime &&

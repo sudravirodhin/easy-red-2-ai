@@ -208,7 +208,7 @@ namespace EasyRed2HumanAI
             if (vh != null)
                 vh.NextFriendlyYieldCountTime = now + 4.5f;
             FriendlyRoadkillsPreventedCount++;
-            return VisionConfig.DebugLogging.Value;
+            return AiCore.IsHotEnabled(AiCore.HotFlag.DebugLogging);
         }
 
         private static Collider[] GetCachedVehicleSolidColliders(Vehicle veh)
@@ -342,7 +342,7 @@ namespace EasyRed2HumanAI
 
         internal static void UpdatePlayerVehicleInfantryEvacuation()
         {
-            if (!VisionConfig.EnableMod.Value || !ModCompat.IsEnabled(VisionConfig.EnableFriendlyVehicleRightOfWay, CompatYieldFlags.FriendlyVehicleRightOfWay) || Time.timeScale <= 0.01f)
+            if (!AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) || !AiCore.IsHotEnabled(AiCore.HotFlag.FriendlyVehicleRightOfWay) || Time.timeScale <= 0.01f)
                 return;
 
             float now = Time.time;
@@ -473,10 +473,7 @@ namespace EasyRed2HumanAI
 
             if (s.m_pose == SoldierPose.Prone)
             {
-                if (!ReferenceEquals(sAi, null) && sAi != null)
-                    SetBotPose(sAi, s, SoldierPose.Idle, true);
-                else
-                    s.SetPose(SoldierPose.Idle, false);
+                SetBotPose(sAi, s, SoldierPose.Idle, forceImmediate: true, priority: SoldierStancePriority.EmergencyReflex);
             }
 
             if (sHandles.MoveOverride.Kind == AiCore.BotMoveOverrideKind.VehicleEvade &&
@@ -501,7 +498,7 @@ namespace EasyRed2HumanAI
             float neededLat = Mathf.Max(2.2f, (halfWidth + 2.65f) - Mathf.Abs(latSigned));
             int solidMask = AiCore.GetSolidEnvironmentMask();
             Transform sRoot = sHandles.RootTr;
-            bool onBridge = VisionConfig.EnableBridgeCrossingDiscipline.Value && AiCore.IsOnBridgeOrNarrowCrossing(sPos);
+            bool onBridge = AiCore.IsHotEnabled(AiCore.HotFlag.EnableBridgeCrossingDiscipline) && AiCore.IsOnBridgeOrNarrowCrossing(sPos);
 
             Vector3 candidatePos = Vector3.zero;
             bool primaryValid = false;
@@ -789,7 +786,7 @@ namespace EasyRed2HumanAI
             A.d vehPath = !isReversing ? AiCore.GetCachedAiVehiclePath(bvh, aiVeh) : null;
             VeteranAndTacticsPatches.TryUpdateTrackedTankArmorFacing(aiVeh, veh, bvh, isReversing, vehPath, now);
 
-            if (!ModCompat.IsEnabled(VisionConfig.EnableFriendlyVehicleRightOfWay, CompatYieldFlags.FriendlyVehicleRightOfWay) || aiVeh.placingInUnstuck)
+            if (!AiCore.IsHotEnabled(AiCore.HotFlag.FriendlyVehicleRightOfWay) || aiVeh.placingInUnstuck)
                 return bvh;
 
             if (!AiCore.IsAnyHumanPlayerInsideVehicle(veh) && AiCore.IsVehicleReservedByNearbyActiveHuman(veh, now))
@@ -942,7 +939,7 @@ namespace EasyRed2HumanAI
                 bool modOn = false;
                 try
                 {
-                    modOn = VisionConfig.EnableMod.Value && selfPtr != IntPtr.Zero && AiCore.IsUnityNativePtrAlive(selfPtr);
+                    modOn = AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) && selfPtr != IntPtr.Zero && AiCore.IsUnityNativePtrAlive(selfPtr);
                     if (modOn)
                     {
                         bvh = AiCore.GetOrCreateVehicleHandlesByAiVehiclePtr(selfPtr);
@@ -979,7 +976,7 @@ namespace EasyRed2HumanAI
                 };
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value || !AiCore.IsUnityAlive(__instance))
+                    if (!AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) || !AiCore.IsUnityAlive(__instance))
                         return;
 
                     __state.Vh = ApplyMovableVehicleRoutinePrefix(__instance, null);
@@ -991,7 +988,7 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value || !AiCore.IsUnityAlive(__instance))
+                    if (!AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) || !AiCore.IsUnityAlive(__instance))
                         return;
 
                     ApplyMovableVehicleRoutinePostfix(__instance, __state.Vh);
@@ -1018,7 +1015,18 @@ namespace EasyRed2HumanAI
                 if (!AiCore.IsUnityAlive(go))
                     return true;
 
-                soldier = go.GetComponent<Soldier>() ?? go.GetComponentInParent<Soldier>();
+                soldier = go.GetComponent<Soldier>();
+                if (!AiCore.IsUnityAlive(soldier))
+                {
+                    Transform goTr = go.transform;
+                    Transform rootTr = AiCore.IsUnityAlive(goTr) ? goTr.root : null;
+                    if (!ReferenceEquals(rootTr, null) && rootTr.Pointer != IntPtr.Zero)
+                    {
+                        soldier = AiCore.TryGetSoldierHandles(rootTr.Pointer, out AiCore.SoldierFastHandles rootSolH)
+                            ? rootSolH.Ref
+                            : rootTr.GetComponent<Soldier>();
+                    }
+                }
                 if (!AiCore.IsUnityAlive(soldier))
                 {
                     if (_nonSoldierTriggerColliders.Count >= 2048)
@@ -1111,8 +1119,8 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
-                    if (VisionConfig.EnableMod.Value &&
-                        ModCompat.IsEnabled(VisionConfig.EnableFriendlyVehicleRightOfWay, CompatYieldFlags.FriendlyVehicleRightOfWay) &&
+                    if (AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) &&
+                        AiCore.IsHotEnabled(AiCore.HotFlag.FriendlyVehicleRightOfWay) &&
                         selfPtr != IntPtr.Zero &&
                         colPtr != IntPtr.Zero &&
                         !_nonSoldierTriggerColliders.Contains(colPtr) &&
@@ -1141,8 +1149,8 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value ||
-                        !ModCompat.IsEnabled(VisionConfig.EnableFriendlyVehicleRightOfWay, CompatYieldFlags.FriendlyVehicleRightOfWay) ||
+                    if (!AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) ||
+                        !AiCore.IsHotEnabled(AiCore.HotFlag.FriendlyVehicleRightOfWay) ||
                         !AiCore.IsUnityAlive(__instance) ||
                         !AiCore.IsUnityAlive(__0))
                     {
@@ -1168,7 +1176,7 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value ||
+                    if (!AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) ||
                         !ModCompat.IsEnabled(VisionConfig.EnableSmartApcDismount, CompatYieldFlags.SmartApcDismount) ||
                         __instance == null)
                     {

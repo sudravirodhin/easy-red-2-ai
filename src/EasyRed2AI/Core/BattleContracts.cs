@@ -206,6 +206,67 @@ namespace EasyRed2HumanAI
         }
     }
 
+    public enum SoldierStancePriority : byte
+    {
+        Vanilla = 0,
+        OutOfCombatStand = 1,
+        TacticalCoverOrCombat = 2,
+        ArmorOrSuppressionDuck = 3,
+        BandagingOrStabilize = 4,
+        MovementOverrideOrVault = 5,
+        EmergencyReflex = 6
+    }
+
+    public struct SoldierStanceLease
+    {
+        public SoldierStancePriority Priority;
+        public SoldierPose Pose;
+        public float ExpireTime;
+    }
+
+    /// <summary>
+    /// Single-authority zero-allocation arbitration contract for soldier stance/pose writes
+    /// so lower-priority lifts and tactical updates cannot clobber active emergency, movement, or bandaging poses.
+    /// </summary>
+    public static class SoldierStanceArbiter
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static SoldierStancePriority GetActivePriority(in SoldierStanceLease lease, float now)
+        {
+            return (lease.Priority != SoldierStancePriority.Vanilla && now < lease.ExpireTime)
+                ? lease.Priority
+                : SoldierStancePriority.Vanilla;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool IsBlockedByHigherPriority(in SoldierStanceLease lease, SoldierStancePriority requester, float now)
+        {
+            return GetActivePriority(in lease, now) > requester;
+        }
+
+        public static bool TryAcquire(
+            ref SoldierStanceLease lease,
+            SoldierStancePriority priority,
+            SoldierPose pose,
+            float now,
+            float durationSec)
+        {
+            if (GetActivePriority(in lease, now) > priority)
+                return false;
+
+            lease.Priority = priority;
+            lease.Pose = pose;
+            lease.ExpireTime = CoverAndStancePolicy.ComputeMergedStanceLeaseExpire(lease.ExpireTime, now, durationSec);
+            return true;
+        }
+
+        public static void Release(ref SoldierStanceLease lease, SoldierStancePriority priority)
+        {
+            if (lease.Priority == priority)
+                lease = default;
+        }
+    }
+
     /// <summary>
     /// Single-authority coordination contract for vehicle crew seat assignments, player seat locks,
     /// human vehicle takeovers, and transport crew swaps.

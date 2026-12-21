@@ -408,7 +408,7 @@ namespace EasyRed2HumanAI
                         Soldier cc = lp.Soldier;
                         if (cc.HasDestinationAssigned &&
                             AiCore.GetRawTargetDestinationPtr(cc) != IntPtr.Zero &&
-                            (!sq.Leader.IsPlayer() || cc.targetDestination.TryCast<DestinationWaypoint>() != null))
+                            (!AiCore.IsAnyHumanPlayerSoldier(sq.Leader) || cc.targetDestination.TryCast<DestinationWaypoint>() != null))
                         {
                             worldPos = cc.targetDestination.GetCoverPosition() + Vector3.up;
                         }

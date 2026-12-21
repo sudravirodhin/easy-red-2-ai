@@ -431,7 +431,7 @@ namespace EasyRed2HumanAI
 
             if (soldier.m_pose != desiredPose || ai.actualPose != desiredPose)
             {
-                SetBotPose(ai, soldier, desiredPose, true);
+                SetBotPose(ai, soldier, desiredPose, true, priority: SoldierStancePriority.EmergencyReflex);
             }
 
             bool inBodyAnim = soldier.isInBodyAnimation;
@@ -1071,7 +1071,7 @@ namespace EasyRed2HumanAI
             if (enemy.m_pose == SoldierPose.Prone || enemy.m_pose == SoldierPose.Crouch || isSeatedLowGunner)
             {
                 if (soldier.m_pose != SoldierPose.Crouch || ai.actualPose != SoldierPose.Crouch)
-                    SetBotPose(ai, soldier, SoldierPose.Crouch, true);
+                    SetBotPose(ai, soldier, SoldierPose.Crouch, true, priority: SoldierStancePriority.EmergencyReflex);
 
                 if (AiCore.CanBotChangePoseAutonomously(soldier) &&
                     ((!enemy.IsOnVehicle() && (soldier.FacePosition().y - enemy.transform.position.y) > 1.34f) ||
@@ -1580,7 +1580,7 @@ namespace EasyRed2HumanAI
                     banzaiAi.knifeCharge = soldier.HoldsMeleeWeapon || soldier.HasBayonetReady;
                     banzaiAi.moveLookingTarget = true;
                     AiCore.SetBotMoveOverride(surH, AiCore.BotMoveOverrideKind.GoapAction, closestEnemyPos, now + 4.0f);
-                    SetBotPose(banzaiAi, soldier, SoldierPose.Idle, true);
+                    SetBotPose(banzaiAi, soldier, SoldierPose.Idle, true, priority: SoldierStancePriority.EmergencyReflex);
                     soldier.SetAlertedFor(5.0f);
                     return true;
                 }
@@ -1832,7 +1832,7 @@ namespace EasyRed2HumanAI
 
             if (s.m_pose != SoldierPose.Idle && !AiCore.IsSoldierInVehicleOrTransition(s))
             {
-                s.SetPose(SoldierPose.Idle, true, false, -1f);
+                SetBotPose(ai, s, SoldierPose.Idle, forceImmediate: true, priority: SoldierStancePriority.EmergencyReflex, leaseSec: 0f, poseLerpTime: -1f);
             }
 
             Animator anim = s.m_Animator;
@@ -2061,7 +2061,7 @@ namespace EasyRed2HumanAI
                 {
                     ai.knifeCharge = soldier.HoldsMeleeWeapon || soldier.HasBayonetReady;
                     AiCore.SetBotMoveOverride(h, AiCore.BotMoveOverrideKind.GoapAction, nearestEnemyPos, now + 8.0f);
-                    SetBotPose(ai, soldier, SoldierPose.Idle, true);
+                    SetBotPose(ai, soldier, SoldierPose.Idle, true, priority: SoldierStancePriority.EmergencyReflex);
                     TrySayTacticalVoice(soldier, soldier.joinedSquad, VoiceManager.VoiceClip.imCharging, 0.25f);
                 }
                 else
@@ -5156,11 +5156,11 @@ namespace EasyRed2HumanAI
                     h.Combat.GrenadeBracingAtEscape = false;
                     h.Combat.LastEvadedGrenadePtr = g.Ptr;
                     h.Combat.GrenadeReflexCooldownUntil = now + 0.65f;
-                    SetBotPose(ai, soldier, SoldierPose.Crouch, true);
+                    SetBotPose(ai, soldier, SoldierPose.Crouch, true, priority: SoldierStancePriority.EmergencyReflex);
                     return true;
                 }
 
-                SetBotPose(ai, soldier, SoldierPose.Idle, true);
+                SetBotPose(ai, soldier, SoldierPose.Idle, true, priority: SoldierStancePriority.EmergencyReflex);
                 AiCore.SetBotMoveOverride(h, AiCore.BotMoveOverrideKind.GrenadeReflex, g.Pos, now + 1.2f);
                 AiCore.MoveBotTowardPosition(ai, soldier, g.Pos, 0.1f, 0.9f);
                 return true;
@@ -5228,7 +5228,7 @@ namespace EasyRed2HumanAI
                     if (ai.IsMoving() || ai.moveDirectlyToward_end > now)
                         ai.Stop(true);
                     AiCore.SetBotMoveOverride(h, AiCore.BotMoveOverrideKind.GrenadeReflex, myPos, refreshedExpire);
-                    SetBotPose(ai, soldier, SoldierPose.Crouch, true);
+                    SetBotPose(ai, soldier, SoldierPose.Crouch, true, priority: SoldierStancePriority.EmergencyReflex);
                     return true;
                 }
 
@@ -5242,7 +5242,7 @@ namespace EasyRed2HumanAI
                     if (ai.IsMoving() || ai.moveDirectlyToward_end > now)
                         ai.Stop(true);
                     AiCore.SetBotMoveOverride(h, AiCore.BotMoveOverrideKind.GrenadeReflex, myPos, refreshedExpire);
-                    SetBotPose(ai, soldier, SoldierPose.Prone, true);
+                    SetBotPose(ai, soldier, SoldierPose.Prone, true, priority: SoldierStancePriority.EmergencyReflex);
                     return true;
                 }
 
@@ -5262,7 +5262,7 @@ namespace EasyRed2HumanAI
                     AiCore.SetBotMoveOverride(h, AiCore.BotMoveOverrideKind.GrenadeReflex, lockedEsc, refreshedExpire);
                     if (canMoveNow && !arrivedAtLockedEsc)
                     {
-                        SetBotPose(ai, soldier, SoldierPose.Idle, true);
+                        SetBotPose(ai, soldier, SoldierPose.Idle, true, priority: SoldierStancePriority.EmergencyReflex);
                         bool needPathRefresh = (ai.MoveDestination - lockedEsc).sqrMagnitude > 1.2f * 1.2f ||
                                                (!ai.HasPath && !ai.HasPathRequest && ai.moveDirectlyToward_end <= now);
                         if (needPathRefresh)
@@ -5343,7 +5343,7 @@ namespace EasyRed2HumanAI
                     Mathf.Min(g.ExpectedExplodeTime + 0.35f, now + 2.2f));
                 if (ai.IsMoving() || ai.moveDirectlyToward_end > now)
                     ai.Stop(true);
-                SetBotPose(ai, soldier, isOnBridge ? SoldierPose.Crouch : SoldierPose.Prone, true);
+                SetBotPose(ai, soldier, isOnBridge ? SoldierPose.Crouch : SoldierPose.Prone, true, priority: SoldierStancePriority.EmergencyReflex);
                 return true;
             }
 
@@ -5351,7 +5351,7 @@ namespace EasyRed2HumanAI
             h.Combat.GrenadeEscapeDirectLine = directLine;
             h.Combat.GrenadeEscapeDestShielded = destShielded;
             h.Combat.GrenadeBracingAtEscape = false;
-            SetBotPose(ai, soldier, SoldierPose.Idle, true);
+            SetBotPose(ai, soldier, SoldierPose.Idle, true, priority: SoldierStancePriority.EmergencyReflex);
             AiCore.SetBotMoveOverride(
                 h,
                 AiCore.BotMoveOverrideKind.GrenadeReflex,
@@ -5694,7 +5694,7 @@ namespace EasyRed2HumanAI
 
                         if (ai.IsMoving())
                             ai.Stop(false);
-                        SetBotPose(ai, soldier, SoldierPose.Crouch, true);
+                        SetBotPose(ai, soldier, SoldierPose.Crouch, true, priority: SoldierStancePriority.BandagingOrStabilize);
                         AiCore.RotateBodyWithoutRaisingGun(soldier, casPos - myPos, Time.deltaTime > 0f ? Time.deltaTime : 0.02f, 360f);
 
                         if (now - h.StabilizeStartTime >= Logic.FieldStabilizationPolicy.DefaultStabilizeDurationSeconds)

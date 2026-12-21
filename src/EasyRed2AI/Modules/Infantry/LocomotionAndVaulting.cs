@@ -1208,7 +1208,7 @@ namespace EasyRed2HumanAI
                         if (AiCore.TryConsumeBotRpcBudget(0.35f))
                         {
                             if (stoodUpFromCrouch)
-                                SetBotPose(__instance, soldier, SoldierPose.Idle, forceImmediate: true);
+                                SetBotPose(__instance, soldier, SoldierPose.Idle, forceImmediate: true, priority: SoldierStancePriority.MovementOverrideOrVault);
                             soldier.Vault(vaultPos);
                             h.Combat.NextVaultCheckTime = now + 2.20f;
                             WallsVaulted++;

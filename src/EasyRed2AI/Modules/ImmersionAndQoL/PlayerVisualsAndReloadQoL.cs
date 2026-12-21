@@ -575,7 +575,28 @@ namespace EasyRed2HumanAI
 
                     if (curLock.Pointer != _lastNormalizedFreeCamLockonPtr)
                     {
-                        Vehicle veh = curLock.GetComponentInParent<Vehicle>();
+                        Vehicle veh = null;
+                        Transform rootTr = curLock.root;
+                        if (!ReferenceEquals(rootTr, null) && rootTr.Pointer != IntPtr.Zero &&
+                            AiCore.TryGetVehicleHandles(rootTr.Pointer, out AiCore.VehicleFastHandles rootVehH))
+                        {
+                            veh = rootVehH.Ref;
+                        }
+                        if (veh == null)
+                            veh = curLock.GetComponent<Vehicle>();
+                        if (veh == null && !ReferenceEquals(rootTr, null))
+                            veh = rootTr.GetComponent<Vehicle>();
+                        if (veh == null)
+                        {
+                            Transform walk = curLock.parent;
+                            for (int hop = 0; hop < 4 && AiCore.IsUnityAlive(walk); hop++)
+                            {
+                                veh = walk.GetComponent<Vehicle>();
+                                if (veh != null)
+                                    break;
+                                walk = walk.parent;
+                            }
+                        }
                         if (veh != null && veh.transform != null && veh.transform.Pointer != curLock.Pointer)
                         {
                             Vector3 worldLockPt = curLock.TransformPoint(CinematicCameraController.lockonLocalPosition);

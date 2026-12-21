@@ -1142,7 +1142,7 @@ namespace EasyRed2HumanAI
             if ((rangedAtRange > 0f && dist <= Mathf.Max(45f, rangedAtRange)) || activeAtCommitOrSwitch)
             {
                 if (!ai.IsMoving())
-                    SetBotPose(ai, soldier, SoldierPose.Crouch);
+                    SetBotPose(ai, soldier, SoldierPose.Crouch, priority: SoldierStancePriority.TacticalCoverOrCombat);
                 return false;
             }
 
@@ -1153,7 +1153,7 @@ namespace EasyRed2HumanAI
                 if (atSh != null)
                     atSh.Stance.ArmorBlindCrouchUntil = now + 2.2f;
                 if (soldier.m_pose == SoldierPose.Idle)
-                    SetBotPose(ai, soldier, SoldierPose.Crouch, true);
+                    SetBotPose(ai, soldier, SoldierPose.Crouch, true, priority: SoldierStancePriority.ArmorOrSuppressionDuck);
                 return false;
             }
 
@@ -1164,9 +1164,9 @@ namespace EasyRed2HumanAI
                 if (atSh != null)
                     atSh.Stance.ArmorBlindCrouchUntil = now + 2.2f;
                 if (!ai.IsMoving() && soldier.IsOnCover() && dist > 18.0f)
-                    SetBotPose(ai, soldier, SoldierPose.Prone);
+                    SetBotPose(ai, soldier, SoldierPose.Prone, priority: SoldierStancePriority.ArmorOrSuppressionDuck);
                 else if (soldier.m_pose == SoldierPose.Idle)
-                    SetBotPose(ai, soldier, SoldierPose.Crouch, true);
+                    SetBotPose(ai, soldier, SoldierPose.Crouch, true, priority: SoldierStancePriority.ArmorOrSuppressionDuck);
             }
 
             // When closing from 15m-42m with close-assault AT grenades/satchels/mines, arc 55 degrees off the main turret's
@@ -1197,7 +1197,7 @@ namespace EasyRed2HumanAI
                     {
                         if (tankLookingAtMe)
                             sh.Stance.ArmorBlindCrouchUntil = now + 2.2f;
-                        SetBotPose(ai, soldier, tankLookingAtMe ? SoldierPose.Crouch : SoldierPose.Idle, true);
+                        SetBotPose(ai, soldier, tankLookingAtMe ? SoldierPose.Crouch : SoldierPose.Idle, true, priority: SoldierStancePriority.TacticalCoverOrCombat);
                         AiCore.MoveBotTowardPosition(ai, soldier, snappedFlank, 1.5f, 2.4f);
                         return true;
                     }
@@ -1565,7 +1565,7 @@ namespace EasyRed2HumanAI
 
                     if (__0.aiController != null)
                     {
-                        SetBotPose(__0.aiController, __0, SoldierPose.Crouch);
+                        SetBotPose(__0.aiController, __0, SoldierPose.Crouch, forceImmediate: false, priority: SoldierStancePriority.MovementOverrideOrVault);
                         __0.SetGunTriggerPressed(false);
 
                         // Tank repair is absolute priority for dismounted crews—only abort for point-blank self-defense (< 6.0m)
@@ -1579,7 +1579,7 @@ namespace EasyRed2HumanAI
                     }
                     else
                     {
-                        __0.SetPose(SoldierPose.Crouch, true, false, 0.2f);
+                        SetBotPose(null, __0, SoldierPose.Crouch, forceImmediate: false, priority: SoldierStancePriority.MovementOverrideOrVault);
                     }
 
                     if (_countedRepairTasks.Add(__instance.Pointer))

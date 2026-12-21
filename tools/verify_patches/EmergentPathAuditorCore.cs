@@ -1378,13 +1378,15 @@ namespace EasyRed2HumanAI
 
             string bridgePath = Path.Combine(workspace, @"src\EasyRed2AI\Modules\Emergent\EmergentRuntimeBridge.cs");
             string corePath = Path.Combine(workspace, @"src\EasyRed2AI\Modules\Emergent\EmergentDecisionCore.cs");
-            string goapExecPath = Path.Combine(workspace, @"src\EasyRed2AI\Modules\Goap\SoldierGoapExecution.cs");
+            string goapExecDir = Path.Combine(workspace, @"src\EasyRed2AI\Modules\Goap");
             string cqbPath = Path.Combine(workspace, @"src\EasyRed2AI\Modules\Infantry\CloseCombatAndSupport.cs");
             string teamPath = Path.Combine(workspace, @"src\EasyRed2AI\Modules\Goap\TeamNetAndSquadCommand.cs");
 
             string bridgeSrc = File.ReadAllText(bridgePath);
             string coreSrc = File.ReadAllText(corePath);
-            string goapExecSrc = File.ReadAllText(goapExecPath);
+            string[] goapExecParts = Directory.GetFiles(goapExecDir, "SoldierGoapExecution*.cs");
+            Array.Sort(goapExecParts, StringComparer.OrdinalIgnoreCase);
+            string goapExecSrc = string.Join("\n", Array.ConvertAll(goapExecParts, File.ReadAllText));
             string cqbSrc = File.ReadAllText(cqbPath);
             string teamSrc = File.ReadAllText(teamPath);
 

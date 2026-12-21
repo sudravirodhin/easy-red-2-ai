@@ -3140,6 +3140,35 @@ namespace EasyRed2HumanAI
             public bool IsUsingBipod;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool IsEligibleInfantryCombatTarget(in SoldierSnapshot ws, bool allowExposedStaticGunner = true)
+        {
+            return ws.Ptr != IntPtr.Zero &&
+                   !ws.HasSurrendered &&
+                   (!ws.IsOnVehicle || (allowExposedStaticGunner && ws.IsExposedStaticGunner));
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool ShouldIgnoreVehiclesForTargetLos(in SoldierSnapshot ws)
+        {
+            return ws.IsExposedStaticGunner;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool ShouldIgnoreVehiclesForTargetLos(SoldierFastHandles tgtSolH, float now)
+        {
+            return tgtSolH != null && IsExposedStaticEmplacementGunner(tgtSolH, now);
+        }
+
+        public static bool ShouldIgnoreVehiclesForTargetLos(Spottable target, float now)
+        {
+            if (ReferenceEquals(target, null) || target.Pointer == IntPtr.Zero)
+                return false;
+            return VisionAcousticsPolicy.ShouldTreatInfantryTargetAsVehicleMountedForLos(
+                target.IsWheeledVehicleOrTank(),
+                TryGetSoldierHandles(target.Pointer, out SoldierFastHandles tgtSolH) && IsExposedStaticEmplacementGunner(tgtSolH, now));
+        }
+
         private static void RefreshSoldierRoleTagsIfNeeded(Soldier u, SoldierFastHandles h, float now)
         {
             if (u == null || h == null)

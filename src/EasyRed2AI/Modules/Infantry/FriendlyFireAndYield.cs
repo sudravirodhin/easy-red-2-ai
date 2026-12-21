@@ -183,9 +183,7 @@ namespace EasyRed2HumanAI
 
             Transform shooterTr = shooter.transform;
             Transform myRoot = AiCore.IsUnityAlive(shooterTr) ? shooterTr.root : null;
-            bool targetIsVehicle = target.IsWheeledVehicleOrTank() ||
-                                   (AiCore.TryGetSoldierHandles(target.Pointer, out AiCore.SoldierFastHandles tgtSolH) &&
-                                    AiCore.IsExposedStaticEmplacementGunner(tgtSolH, AiCore.FastTime));
+            bool targetIsVehicle = AiCore.ShouldIgnoreVehiclesForTargetLos(target, AiCore.FastTime);
             Vector3 eyePos = shooter.FacePosition();
             Vector3 targetSpot = target.SpotPosition();
 
@@ -573,7 +571,7 @@ namespace EasyRed2HumanAI
             // If standing right in front of the shooter (<= 5.0m), duck into a crouch so the gunner can fire over them immediately
             if (distSq <= 5.0f * 5.0f && friend.m_pose == SoldierPose.Idle && hasFriendAi)
             {
-                SetBotPose(friendAi, friend, SoldierPose.Crouch);
+                SetBotPose(friendAi, friend, SoldierPose.Crouch, priority: SoldierStancePriority.TacticalCoverOrCombat);
                 friendH.Stance.CombatCrouchLockUntil = AiCore.Max(friendH.Stance.CombatCrouchLockUntil, now + 2.2f);
                 friendH.Stance.NoProneUntil = AiCore.Max(friendH.Stance.NoProneUntil, now + 2.5f);
             }
@@ -845,8 +843,8 @@ namespace EasyRed2HumanAI
 
         public static void UpdateFriendlyPlayerCrosshairYield()
         {
-            if (!VisionConfig.EnableMod.Value ||
-                !VisionConfig.EnableFriendlyFireAvoidance.Value ||
+            if (!AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) ||
+                !AiCore.IsHotEnabled(AiCore.HotFlag.EnableFriendlyFireAvoidance) ||
                 Time.timeScale <= 0.01f)
             {
                 return;
@@ -882,7 +880,7 @@ namespace EasyRed2HumanAI
 
             var squads = AiCore.WorldSquads;
             var soldiers = AiCore.WorldSoldiers;
-            bool checkBridges = VisionConfig.EnableBridgeCrossingDiscipline.Value;
+            bool checkBridges = AiCore.IsHotEnabled(AiCore.HotFlag.EnableBridgeCrossingDiscipline);
 
             for (int pIdx = 0; pIdx < laneCount; pIdx++)
             {
@@ -986,7 +984,7 @@ namespace EasyRed2HumanAI
                                 bot.m_pose == SoldierPose.Idle &&
                                 AiCore.CanBotChangePoseAutonomously(bot))
                             {
-                                SetBotPose(botAi, bot, SoldierPose.Crouch, true);
+                                SetBotPose(botAi, bot, SoldierPose.Crouch, true, priority: SoldierStancePriority.MovementOverrideOrVault);
                                 botH.Stance.CombatCrouchLockUntil = now + 2.2f;
                                 botH.Stance.NoProneUntil = now + 2.5f;
                                 yielded = true;
@@ -1174,7 +1172,7 @@ namespace EasyRed2HumanAI
                                 if (botAi.IsMoving())
                                     botAi.Stop(false);
                                 if (!lane.IsProne && bot.m_pose == SoldierPose.Idle && AiCore.CanBotChangePoseAutonomously(bot))
-                                    SetBotPose(botAi, bot, SoldierPose.Crouch, true);
+                                    SetBotPose(botAi, bot, SoldierPose.Crouch, true, priority: SoldierStancePriority.MovementOverrideOrVault);
                                 botH.Combat.NextFriendlyStepAsideTime = now + 0.10f;
                                 PlayerCrosshairYieldsCount++;
                                 FriendlyFirePrevented++;
@@ -1191,7 +1189,7 @@ namespace EasyRed2HumanAI
 
                             if (!lane.IsProne && AiCore.CanBotChangePoseAutonomously(bot))
                             {
-                                SetBotPose(botAi, bot, SoldierPose.Crouch, true);
+                                SetBotPose(botAi, bot, SoldierPose.Crouch, true, priority: SoldierStancePriority.MovementOverrideOrVault);
                                 botH.Stance.CombatCrouchLockUntil = now + 2.0f;
                                 botH.Stance.NoProneUntil = now + 2.5f;
                                 botH.Combat.NextFriendlyStepAsideTime = now + 1.60f;

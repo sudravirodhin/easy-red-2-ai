@@ -326,6 +326,7 @@ namespace EasyRed2HumanAI
             _cachedVanillaPvpEntries = null;
             for (int i = 0; i < All.Length; i++)
                 All[i].Bind(config);
+            AiCore.RefreshHotFlags();
         }
 
         public static ConfigEntry<bool>[] GetVanillaPvpEntries()

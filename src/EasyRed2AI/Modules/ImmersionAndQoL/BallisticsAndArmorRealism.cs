@@ -166,7 +166,7 @@ namespace EasyRed2HumanAI
                                 float targetTime = ((vh.PlaneAudioPhaseOffset + t * 0.29f) % 0.82f + 0.08f) * len;
                                 src.time = AiCore.Clamp(targetTime, 0.05f, len - 0.05f);
                                 PlaneAudioLoopsDesyncedCount++;
-                                if (VisionConfig.DebugLogging.Value)
+                                if (AiCore.IsHotEnabled(AiCore.HotFlag.DebugLogging))
                                     AiCore.LogDebug("PlaneAudio", $"Desynchronized plane motor loop '{clip.name}' to {src.time:F2}s/{len:F2}s (detune={vh.PlaneAudioPitchDetune:+0.000;-0.000}).", 8.0f);
                             }
                         }
@@ -209,7 +209,7 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value ||
+                    if (!AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) ||
                         !ModCompat.IsEnabled(VisionConfig.EnablePlaneAudioSmoothing, CompatYieldFlags.PlaneAudioSmoothing) ||
                         !AiCore.IsUnityAlive(__instance))
                     {
@@ -304,7 +304,7 @@ namespace EasyRed2HumanAI
         {
             try
             {
-                if (!VisionConfig.EnableMod.Value || !VisionConfig.EnableDynamicSoldierVoicePitch.Value)
+                if (!AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) || !VisionConfig.EnableDynamicSoldierVoicePitch.Value)
                     return -1;
 
                 VoiceManager vm = s._voice;
@@ -461,7 +461,7 @@ namespace EasyRed2HumanAI
             bool isSyncSay,
             bool applyNonUrgentSpatialSpacing)
         {
-            if (!VisionConfig.EnableMod.Value || ReferenceEquals(s, null) || s == null || s.Pointer == IntPtr.Zero)
+            if (!AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) || ReferenceEquals(s, null) || s == null || s.Pointer == IntPtr.Zero)
                 return true;
             if (AiCore.IsAnyHumanPlayerSoldier(s) || !s.IsAI())
                 return true;
@@ -562,7 +562,7 @@ namespace EasyRed2HumanAI
                 return;
             _nextVoiceFilterSweepUnscaledTime = nowUnscaled + 0.40f;
 
-            bool voiceFeatureOn = VisionConfig.EnableMod.Value && VisionConfig.EnableDynamicSoldierVoicePitch.Value;
+            bool voiceFeatureOn = AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) && VisionConfig.EnableDynamicSoldierVoicePitch.Value;
             for (int i = _activeVoiceFilterHandles.Count - 1; i >= 0; i--)
             {
                 AiCore.SoldierFastHandles h = _activeVoiceFilterHandles[i];
@@ -594,7 +594,7 @@ namespace EasyRed2HumanAI
                 if (__instance.IsDead && (int)__0 != DeathVoiceClipId)
                     return false;
 
-                if (VisionConfig.EnableMod.Value)
+                if (AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod))
                 {
                     if (!ShouldAllowAiVoiceCallout(__instance, __0, isSyncSay: false, applyNonUrgentSpatialSpacing: __0 == VoiceManager.VoiceClip.coveringFire))
                         return false;
@@ -629,7 +629,7 @@ namespace EasyRed2HumanAI
                 if (ReferenceEquals(syncher, null) || syncher == null || syncher.Pointer == IntPtr.Zero)
                     return false;
 
-                if (VisionConfig.EnableMod.Value)
+                if (AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod))
                 {
                     if (!ShouldAllowAiVoiceCallout(__instance, __0, isSyncSay: true, applyNonUrgentSpatialSpacing: __0 == VoiceManager.VoiceClip.coveringFire))
                         return false;
@@ -669,7 +669,7 @@ namespace EasyRed2HumanAI
                     if (src == null)
                         return;
 
-                    if (!VisionConfig.EnableMod.Value || !VisionConfig.EnableDynamicSoldierVoicePitch.Value)
+                    if (!AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) || !VisionConfig.EnableDynamicSoldierVoicePitch.Value)
                     {
                         if (Mathf.Abs(src.pitch - 1.0f) > 0.001f)
                             src.pitch = 1.0f;
@@ -850,7 +850,7 @@ namespace EasyRed2HumanAI
                         return;
                     }
 
-                    if (VisionConfig.EnableMod.Value &&
+                    if (AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) &&
                         __instance.IsAlive &&
                         !AiCore.HasSurrendedFast(__instance))
                     {
@@ -989,7 +989,7 @@ namespace EasyRed2HumanAI
                     _activeOnHitShooter = rawShooter;
                     VeteranAndTacticsPatches.BeginProjectileImpactContext(__instance, bulletData, hitDirection);
 
-                    if (!VisionConfig.EnableMod.Value)
+                    if (!AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod))
                         return true;
 
                     int colId = hit.m_Collider;
@@ -1088,11 +1088,11 @@ namespace EasyRed2HumanAI
                     if (__state)
                         return;
 
-                    if (!VisionConfig.EnableMod.Value)
+                    if (!AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod))
                         return;
 
-                    bool allowWoodPen = ModCompat.IsEnabled(VisionConfig.EnableThinCoverBulletPenetration, CompatYieldFlags.ThinCoverPenetration);
-                    bool allowHumanPen = VisionConfig.EnableHumanBulletOverPenetration.Value;
+                    bool allowWoodPen = AiCore.IsHotEnabled(AiCore.HotFlag.ThinCoverPenetration);
+                    bool allowHumanPen = AiCore.IsHotEnabled(AiCore.HotFlag.EnableHumanBulletOverPenetration);
                     if (!allowWoodPen && !allowHumanPen)
                         return;
 
@@ -1479,15 +1479,31 @@ namespace EasyRed2HumanAI
                 try
                 {
                     // Stage-1 base builder already handled TerrainCollider, VehicleDamagablePart, and BodyPart.
+                    Transform colTr = col.transform;
+                    Transform rootTr = AiCore.IsUnityAlive(colTr) ? colTr.root : null;
+                    IntPtr rootPtr = !ReferenceEquals(rootTr, null) ? rootTr.Pointer : IntPtr.Zero;
                     if (col.GetComponent<ItemHelmet>() != null)
                     {
-                        helmetVictim = col.GetComponentInParent<Creature>();
+                        if (rootPtr != IntPtr.Zero && AiCore.TryGetSoldierHandles(rootPtr, out AiCore.SoldierFastHandles helmSolH))
+                            helmetVictim = helmSolH.Ref;
+                        else if (!ReferenceEquals(rootTr, null))
+                            helmetVictim = rootTr.GetComponent<Creature>() ?? col.GetComponent<Creature>();
+                        else
+                            helmetVictim = col.GetComponent<Creature>();
                         return ImpactHumanHelmet;
                     }
-                    if (col.GetComponentInParent<Creature>() != null)
-                        return ImpactUnknownOrBlocked;
-                    if (col.GetComponentInParent<Vehicle>() != null)
-                        return ImpactUnknownOrBlocked;
+                    if (rootPtr != IntPtr.Zero)
+                    {
+                        if (AiCore.TryGetSoldierHandles(rootPtr, out _) || !ReferenceEquals(rootTr.GetComponent<Creature>(), null))
+                            return ImpactUnknownOrBlocked;
+                        if (AiCore.TryGetVehicleHandles(rootPtr, out _) || !ReferenceEquals(rootTr.GetComponent<Vehicle>(), null))
+                            return ImpactUnknownOrBlocked;
+                    }
+                    else
+                    {
+                        if (col.GetComponent<Creature>() != null || col.GetComponent<Vehicle>() != null)
+                            return ImpactUnknownOrBlocked;
+                    }
 
                     // CRITICAL IL2CPP FIX: ImpactSpecifier is an IL2CPP interface (Il2CppObjectBase), so generic
                     // col.GetComponent<ImpactSpecifier>() fails in IL2CPP! Use Il2CppType.Of<ImpactSpecifier>() + TryCast.
@@ -1572,7 +1588,7 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value || ReferenceEquals(__instance, null) || __instance.Pointer == IntPtr.Zero || !AiCore.IsUnityAlive(__0))
+                    if (!AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) || ReferenceEquals(__instance, null) || __instance.Pointer == IntPtr.Zero || !AiCore.IsUnityAlive(__0))
                         return;
 
                     Vector3 cur = __instance.curPos;
@@ -1601,7 +1617,7 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value || ReferenceEquals(__instance, null) || __instance.Pointer == IntPtr.Zero)
+                    if (!AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) || ReferenceEquals(__instance, null) || __instance.Pointer == IntPtr.Zero)
                         return;
 
                     TracerBehaviour tracer = __instance.tracerInstance;
@@ -1626,7 +1642,7 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value || ReferenceEquals(__instance, null) || __instance.Pointer == IntPtr.Zero)
+                    if (!AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) || ReferenceEquals(__instance, null) || __instance.Pointer == IntPtr.Zero)
                         return true;
 
                     // Plunging mortar and heavy indirect-fire artillery shells should detonate/impact cleanly
@@ -1711,7 +1727,7 @@ namespace EasyRed2HumanAI
 
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value)
+                    if (!AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod))
                         return;
 
                     __state.PrevAttackerPtr = _activeDamageAttackerPtr;
@@ -1870,7 +1886,7 @@ namespace EasyRed2HumanAI
 
             public static void Postfix(Soldier __instance, bool __state)
             {
-                if (!__state || !VisionConfig.EnableMod.Value)
+                if (!__state || !AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod))
                     return;
 
                 try
@@ -2063,7 +2079,7 @@ namespace EasyRed2HumanAI
                 long profStart = HitchProfiler.BeginModScope();
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value ||
+                    if (!AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) ||
                         __instance == null ||
                         __instance.unit == null)
                     {
@@ -2234,7 +2250,7 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value ||
+                    if (!AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) ||
                         !ModCompat.IsEnabled(VisionConfig.EnableRealisticVehicleArmorAndTopAttack, CompatYieldFlags.RealisticVehicleArmor) ||
                         !IsIncendiaryGrenadeObject(__instance))
                     {
@@ -2264,7 +2280,7 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value || !ModCompat.IsEnabled(VisionConfig.EnableRealisticVehicleArmorAndTopAttack, CompatYieldFlags.RealisticVehicleArmor))
+                    if (!AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) || !ModCompat.IsEnabled(VisionConfig.EnableRealisticVehicleArmorAndTopAttack, CompatYieldFlags.RealisticVehicleArmor))
                         return true;
 
                     if (__4 == HitType.Fire ||
@@ -2292,7 +2308,7 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value ||
+                    if (!AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) ||
                         __instance == null ||
                         __instance.Pointer == IntPtr.Zero)
                     {
@@ -2444,7 +2460,7 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value || __instance == null || __instance.Pointer == IntPtr.Zero)
+                    if (!AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) || __instance == null || __instance.Pointer == IntPtr.Zero)
                         return;
 
                     _activeCollidingVehiclePtr = __instance.Pointer;
@@ -2488,7 +2504,7 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value || __instance == null || __instance.Pointer == IntPtr.Zero)
+                    if (!AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) || __instance == null || __instance.Pointer == IntPtr.Zero)
                         return true;
 
                     Vehicle rootVeh = __instance.rootVeh;
@@ -2571,7 +2587,7 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value || !ModCompat.IsEnabled(VisionConfig.EnableParachuteWindDrift, CompatYieldFlags.ParachuteWindDrift))
+                    if (!AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) || !ModCompat.IsEnabled(VisionConfig.EnableParachuteWindDrift, CompatYieldFlags.ParachuteWindDrift))
                         return;
 
                     if (__instance == null || __instance.Pointer == IntPtr.Zero || __instance.transform == null)
@@ -2601,7 +2617,7 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value || !ModCompat.IsEnabled(VisionConfig.EnableParachuteWindDrift, CompatYieldFlags.ParachuteWindDrift))
+                    if (!AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) || !ModCompat.IsEnabled(VisionConfig.EnableParachuteWindDrift, CompatYieldFlags.ParachuteWindDrift))
                         return;
 
                     if (__instance == null || __instance.Pointer == IntPtr.Zero || __instance.transform == null)

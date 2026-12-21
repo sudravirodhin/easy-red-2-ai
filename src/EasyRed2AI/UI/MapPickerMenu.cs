@@ -132,6 +132,7 @@ namespace EasyRed2HumanAI
             _mpTransitionBannerOldBmPtr = bm != null ? bm.Pointer : IntPtr.Zero;
             _mpTransitionBannerLastSec = -1;
             _mpTransitionBannerCachedText = "";
+            SyncStandaloneOnGuiHostEnabled();
         }
 
         [HarmonyPatch]
@@ -223,6 +224,11 @@ namespace EasyRed2HumanAI
         {
             public MpTransitionBannerBehaviour(IntPtr ptr) : base(ptr) { }
 
+            public void Awake()
+            {
+                useGUILayout = false;
+            }
+
             public void Update()
             {
                 try
@@ -231,8 +237,19 @@ namespace EasyRed2HumanAI
                     if (!inBattle)
                         AiCore.RecordFrameTiming();
                     PollModHotkeys(inBattle);
+                    SyncStandaloneOnGuiHostEnabled(inBattle);
                 }
                 catch { }
+            }
+        }
+
+        public sealed class StandaloneOnGuiHost : MonoBehaviour
+        {
+            public StandaloneOnGuiHost(IntPtr ptr) : base(ptr) { }
+
+            public void Awake()
+            {
+                useGUILayout = false;
             }
 
             public void OnGUI()

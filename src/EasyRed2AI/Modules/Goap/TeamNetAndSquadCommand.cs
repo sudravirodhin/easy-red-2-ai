@@ -1919,7 +1919,7 @@ namespace EasyRed2HumanAI
                 fbHandles.Stance.LocalCoverProtectedUntil = now + 8.5f;
             }
 
-            SetBotPose(soldier.aiController, soldier, SoldierPose.Idle, true);
+            SetBotPose(soldier.aiController, soldier, SoldierPose.Idle, true, priority: SoldierStancePriority.MovementOverrideOrVault);
             AiCore.MoveBotTowardPosition(soldier.aiController, soldier, fbDest, 2.2f, 3.0f);
             TrySayTacticalVoice(soldier, sq, VoiceManager.VoiceClip.timeToRetreat, 0.05f);
             TacticalRetreatsCount++;

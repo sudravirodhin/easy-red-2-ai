@@ -335,7 +335,7 @@ namespace EasyRed2HumanAI
             out Vector3 glanceDir)
         {
             glanceDir = Vector3.zero;
-            if (!VisionConfig.EnableLocalContactCallouts.Value ||
+            if (!AiCore.IsHotEnabled(AiCore.HotFlag.EnableLocalContactCallouts) ||
                 observerPtr == IntPtr.Zero ||
                 string.IsNullOrEmpty(observerFaction))
             {
@@ -426,7 +426,7 @@ namespace EasyRed2HumanAI
             string fac = AiCore.GetCachedFaction(h, now);
             RecordAcousticEventInternal(ptr, pos, fac, now, 200.0f, false);
 
-            if (VisionConfig.EnableLocalContactCallouts.Value)
+            if (AiCore.IsHotEnabled(AiCore.HotFlag.EnableLocalContactCallouts))
             {
                 Vector3 aimDir = AiCore.GetCachedForward(h, AiCore.FastFrameCount);
                 if (AiCore.IsLocalPlayerSoldier(s) &&
@@ -1191,7 +1191,7 @@ namespace EasyRed2HumanAI
 
             _nextCleanupTime = now + 15f;
 
-            if (VisionConfig.DebugLogging.Value && TotalSightChecks > 0)
+            if (AiCore.IsHotEnabled(AiCore.HotFlag.DebugLogging) && TotalSightChecks > 0)
             {
                 AiCore.LogDebug(
                     "SightStats",
@@ -1211,7 +1211,7 @@ namespace EasyRed2HumanAI
                 __state = true;
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value || __instance == null)
+                    if (!AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) || __instance == null)
                         return true;
 
                     if (SurrenderPolicy.ShouldBlockAiCombatAfterBattleEnd(
@@ -1224,7 +1224,7 @@ namespace EasyRed2HumanAI
                         return false;
                     }
 
-                    if (!VisionConfig.EnableWallShootingPrevention.Value)
+                    if (!AiCore.IsHotEnabled(AiCore.HotFlag.EnableWallShootingPrevention))
                         return true;
 
                     AiCore.SoldierFastHandles h = AiCore.GetOrCreateSoldierHandles(__instance);
@@ -1254,9 +1254,9 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
-                    if (BehaviorTelemetry.IsEnabled && __instance != null && (!VisionConfig.EnableMod.Value || __state))
+                    if (BehaviorTelemetry.IsEnabled && __instance != null && (!AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) || __state))
                         BehaviorTelemetry.RecordSoldierShot(__instance);
-                    if (!__state || !VisionConfig.EnableMod.Value || __instance == null) return;
+                    if (!__state || !AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) || __instance == null) return;
                     RecordSoldierFired(__instance);
                     float nowFire = AiCore.FastTime;
                     AiCore.SoldierFastHandles fireH = AiCore.GetOrCreateSoldierHandles(__instance);
@@ -1278,7 +1278,7 @@ namespace EasyRed2HumanAI
                 try
                 {
                     if (!__result ||
-                        !VisionConfig.EnableMod.Value ||
+                        !AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) ||
                         !AiCore.IsUnityAlive(__instance) ||
                         AiCore.IsSoldierInVehicleOrTransition(__instance) ||
                         AiCore.HasSurrendedFast(__instance))
@@ -1325,7 +1325,7 @@ namespace EasyRed2HumanAI
 
             private static float NativeCamoDistanceDetour(IntPtr selfPtr, byte aware, IntPtr methodInfo)
             {
-                if (!VisionConfig.EnableMod.Value || selfPtr == IntPtr.Zero)
+                if (!AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) || selfPtr == IntPtr.Zero)
                     return _origCamoDistance != null ? _origCamoDistance(selfPtr, aware, methodInfo) : 0f;
 
                 try
@@ -1346,11 +1346,11 @@ namespace EasyRed2HumanAI
             {
                 float now = AiCore.FastTime;
                 float camoMultiplier = AiCore.GetCachedCamoMultiplier(h, now);
-                float night01 = (VisionConfig.EnableRealisticNightDarkness != null && VisionConfig.EnableRealisticNightDarkness.Value)
+                float night01 = AiCore.IsHotEnabled(AiCore.HotFlag.EnableRealisticNightDarkness)
                     ? AiCore.NightDarkness01
                     : 0f;
                 float rawSinceShot = h.Vision.LastFiredTime > 0f ? (now - h.Vision.LastFiredTime) : 999f;
-                bool isExposedStaticGunner = AiCore.IsExposedStaticEmplacementGunner(h, now);
+                bool isExposedStaticGunner = AiCore.ShouldIgnoreVehiclesForTargetLos(h, now);
                 float sinceShot = ((AiCore.UsingBipodFast(s) || isExposedStaticGunner) && rawSinceShot <= 2.6f)
                     ? rawSinceShot * (1.85f / 2.6f)
                     : rawSinceShot;
@@ -1359,7 +1359,7 @@ namespace EasyRed2HumanAI
                 return VisionAcousticsPolicy.ComputeEffectiveSoldierSightRange(
                     isExposedStaticGunner ? InfantryPose.Standing : AiCore.ToInfantryPose(s.m_pose),
                     aware,
-                    VisionConfig.PreserveStanceStealthInCombat.Value,
+                    AiCore.IsHotEnabled(AiCore.HotFlag.PreserveStanceStealthInCombat),
                     VisionConfig.StandingSightRange.Value,
                     VisionConfig.CrouchingSightRange.Value,
                     VisionConfig.ProneSightRange.Value,
@@ -1377,7 +1377,7 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value || !AiCore.IsUnityAlive(__instance))
+                    if (!AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) || !AiCore.IsUnityAlive(__instance))
                         return true;
 
                     AiCore.SoldierFastHandles h = AiCore.GetOrCreateSoldierHandles(__instance);
@@ -1481,7 +1481,7 @@ namespace EasyRed2HumanAI
                 _currentObserverOpticMultiplier = 1.0f; _currentObserverFacingFlashWithin35Deg = false;
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value || selfPtr == IntPtr.Zero || targetPtr == IntPtr.Zero)
+                    if (!AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) || selfPtr == IntPtr.Zero || targetPtr == IntPtr.Zero)
                         return _origCanSee != null ? _origCanSee(selfPtr, targetPtr, methodInfo) : (byte)0;
 
                     bool passThrough = EvaluateCanSeePrefix(selfPtr, targetPtr, out bool forcedResult, out bool runVanillaLinecast, out CanSeePatchState staticRescue);
@@ -1500,7 +1500,7 @@ namespace EasyRed2HumanAI
                             res = 1;
                     }
 
-                    if (res == 0 && VisionConfig.EnableMod.Value)
+                    if (res == 0 && AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod))
                         BlockedByRange++;
                     return res;
                 }
@@ -1522,7 +1522,7 @@ namespace EasyRed2HumanAI
                 long totalStart = HitchProfiler.Begin();
                 __state = new CanSeePatchState { TotalStart = totalStart };
                 _currentObserverOpticMultiplier = 1.0f; _currentObserverFacingFlashWithin35Deg = false;
-                if (!VisionConfig.EnableMod.Value || ReferenceEquals(__instance, null) || ReferenceEquals(__0, null))
+                if (!AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) || ReferenceEquals(__instance, null) || ReferenceEquals(__0, null))
                 {
                     HitchProfiler.RecordCanSeeLinecastPassThrough();
                     return true;
@@ -1547,7 +1547,7 @@ namespace EasyRed2HumanAI
 
             public static void Postfix(ref bool __result, CanSeePatchState __state)
             {
-                if (!__result && VisionConfig.EnableMod.Value)
+                if (!__result && AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod))
                 {
                     if (__state.CanRescue && TryRescueExposedStaticGunnerCanSee(in __state))
                         __result = true;
@@ -1616,7 +1616,7 @@ namespace EasyRed2HumanAI
                     if (!AiCore.IsUnityAlive(obsH.Tr))
                         return true;
 
-                    float night01 = (VisionConfig.EnableRealisticNightDarkness != null && VisionConfig.EnableRealisticNightDarkness.Value)
+                    float night01 = AiCore.IsHotEnabled(AiCore.HotFlag.EnableRealisticNightDarkness)
                         ? AiCore.NightDarkness01
                         : 0f;
                     bool targetMuzzleFlare = night01 > 0.05f &&
@@ -1626,8 +1626,7 @@ namespace EasyRed2HumanAI
                     Soldier observer = obsH.Ref;
                     if (AiCore.HasAnyDisguisedHuman &&
                         !AiCore.SuppressDisguiseInCanSeeProbe &&
-                        VisionConfig.EnableEnemyUniformDisguise != null &&
-                        VisionConfig.EnableEnemyUniformDisguise.Value &&
+                        AiCore.IsHotEnabled(AiCore.HotFlag.EnableEnemyUniformDisguise) &&
                         !ReferenceEquals(targetSoldier, null) &&
                         AiCore.ShouldEnemyIgnoreDisguisedTarget(observer, obsH, targetSoldier, now))
                     {
@@ -1700,12 +1699,12 @@ namespace EasyRed2HumanAI
                     bool isActiveUnderFireAttacker = now < obsH.Vision.UnderFireUntil &&
                                                      obsH.Vision.UnderFireAttackerPtr != IntPtr.Zero &&
                                                      targetPtr == obsH.Vision.UnderFireAttackerPtr;
-                    bool overwatchEnabled = VisionConfig.EnableThreatSectorConcentration.Value;
+                    bool overwatchEnabled = AiCore.IsHotEnabled(AiCore.HotFlag.EnableThreatSectorConcentration);
                     bool overwatchEvaluated = false;
                     bool isStationaryOverwatch = false;
                     bool hasActiveThreatSector = false;
 
-                    if (VisionConfig.EnforceHumanFOVWhenAlerted.Value)
+                    if (AiCore.IsHotEnabled(AiCore.HotFlag.EnforceHumanFOVWhenAlerted))
                     {
                         float closeOmni = VisionConfig.CloseOmnidirectionalRange.Value;
                         if (night01 > 0.05f && !targetMuzzleFlare)
@@ -1799,7 +1798,7 @@ namespace EasyRed2HumanAI
 
                     _currentObserverFacingFlashWithin35Deg = angle <= 35.0f;
 
-                    float opticZoom = VisionConfig.EnableScopeVisionScaling.Value
+                    float opticZoom = AiCore.IsHotEnabled(AiCore.HotFlag.EnableScopeVisionScaling)
                         ? AiCore.GetCachedOpticZoom(obsH, now)
                         : 1.0f;
 
@@ -1941,7 +1940,7 @@ namespace EasyRed2HumanAI
                 _currentObserverOpticMultiplier = 1.0f; _currentObserverFacingFlashWithin35Deg = false;
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value || selfPtr == IntPtr.Zero || targetPtr == IntPtr.Zero)
+                    if (!AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) || selfPtr == IntPtr.Zero || targetPtr == IntPtr.Zero)
                         return _origCanSee != null ? _origCanSee(selfPtr, targetPtr, methodInfo) : (byte)0;
 
                     if (!EvaluateTurretCanSeePrefix(selfPtr, targetPtr, out bool forcedResult))
@@ -1966,7 +1965,7 @@ namespace EasyRed2HumanAI
             {
                 __state = HitchProfiler.Begin();
                 _currentObserverOpticMultiplier = 1.0f; _currentObserverFacingFlashWithin35Deg = false;
-                if (!VisionConfig.EnableMod.Value || ReferenceEquals(__instance, null) || ReferenceEquals(__0, null))
+                if (!AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) || ReferenceEquals(__instance, null) || ReferenceEquals(__0, null))
                     return true;
 
                 IntPtr selfPtr = __instance.Pointer;
@@ -2029,7 +2028,7 @@ namespace EasyRed2HumanAI
 
                     TotalSightChecks++;
 
-                    float night01 = (VisionConfig.EnableRealisticNightDarkness != null && VisionConfig.EnableRealisticNightDarkness.Value)
+                    float night01 = AiCore.IsHotEnabled(AiCore.HotFlag.EnableRealisticNightDarkness)
                         ? AiCore.NightDarkness01
                         : 0f;
                     bool targetMuzzleFlare = night01 > 0.05f &&
@@ -2108,7 +2107,7 @@ namespace EasyRed2HumanAI
                                                obsVehH.UnderFireAttackerPtr != IntPtr.Zero &&
                                                obsVehH.UnderFireAttackerPtr == targetPtr;
 
-                    if (VisionConfig.EnforceHumanFOVWhenAlerted.Value &&
+                    if (AiCore.IsHotEnabled(AiCore.HotFlag.EnforceHumanFOVWhenAlerted) &&
                         !isAlreadyTrackingThis &&
                         !AllowCommanderIntercomFovBypass &&
                         !isUnderFireAttacker)
@@ -2242,7 +2241,7 @@ namespace EasyRed2HumanAI
 
                     float pendingOpticMult = 1.0f;
                     bool didScopeBoost = false;
-                    if (VisionConfig.EnableScopeVisionScaling.Value)
+                    if (AiCore.IsHotEnabled(AiCore.HotFlag.EnableScopeVisionScaling))
                     {
                         if (traits.IsCommanderTurret && angle <= 26.0f)
                         {
@@ -2344,7 +2343,7 @@ namespace EasyRed2HumanAI
                 IntPtr resPtr = _origGetBestAirEnemy != null ? _origGetBestAirEnemy(selfPtr, methodInfo) : IntPtr.Zero;
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value || selfPtr == IntPtr.Zero || !AiCore.IsUnityNativePtrAlive(selfPtr))
+                    if (!AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) || selfPtr == IntPtr.Zero || !AiCore.IsUnityNativePtrAlive(selfPtr))
                         return resPtr;
 
                     AIPlane plane = Il2CppInterop.Runtime.Runtime.Il2CppObjectPool.Get<AIPlane>(selfPtr);
@@ -2370,7 +2369,7 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value || ReferenceEquals(__instance, null) || !AiCore.IsUnityAlive(__instance))
+                    if (!AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) || ReferenceEquals(__instance, null) || !AiCore.IsUnityAlive(__instance))
                         return;
 
                     IntPtr resPtr = (!ReferenceEquals(__result, null) && __result != null) ? __result.Pointer : IntPtr.Zero;
@@ -2393,7 +2392,7 @@ namespace EasyRed2HumanAI
                 if (ReferenceEquals(__instance, null) || !AiCore.IsUnityAlive(__instance))
                     return;
 
-                float night01 = (VisionConfig.EnableRealisticNightDarkness != null && VisionConfig.EnableRealisticNightDarkness.Value)
+                float night01 = AiCore.IsHotEnabled(AiCore.HotFlag.EnableRealisticNightDarkness)
                     ? AiCore.NightDarkness01
                     : 0f;
 
@@ -2452,7 +2451,7 @@ namespace EasyRed2HumanAI
                     {
                         if (!isWheeledOrTank)
                         {
-                            if (VisionConfig.LimitAircraftInfantrySpotting.Value || night01 >= 0.30f)
+                            if (AiCore.IsHotEnabled(AiCore.HotFlag.LimitAircraftInfantrySpotting) || night01 >= 0.30f)
                             {
                                 Soldier targetSoldier = targetSolH != null ? targetSolH.Ref : (resOrNull ??= AiCore.GetCachedSpottableByPtr(resPtr))?.TryCast<Soldier>();
                                 if (!ReferenceEquals(targetSoldier, null) && AiCore.IsUnityAlive(targetSoldier))
@@ -2483,7 +2482,7 @@ namespace EasyRed2HumanAI
                                                 : AiCore.Lerp(baseHorizDist, 45.0f, night01);
                                         }
 
-                                        bool concealedProne = VisionConfig.LimitAircraftInfantrySpotting.Value &&
+                                        bool concealedProne = AiCore.IsHotEnabled(AiCore.HotFlag.LimitAircraftInfantrySpotting) &&
                                                               targetSoldier.m_pose == SoldierPose.Prone &&
                                                               !recentlyFired &&
                                                               !squadEngaged;
@@ -2546,9 +2545,8 @@ namespace EasyRed2HumanAI
                 try
                 {
                     if (!AiCore.HasAnyDisguisedHuman ||
-                        VisionConfig.EnableEnemyUniformDisguise == null ||
-                        !VisionConfig.EnableEnemyUniformDisguise.Value ||
-                        !VisionConfig.EnableMod.Value ||
+                        !AiCore.IsHotEnabled(AiCore.HotFlag.EnableEnemyUniformDisguise) ||
+                        !AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) ||
                         ReferenceEquals(__instance, null) ||
                         __instance.Pointer == IntPtr.Zero ||
                         !__instance.IsAlive ||
