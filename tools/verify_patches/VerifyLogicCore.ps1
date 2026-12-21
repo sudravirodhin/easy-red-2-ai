@@ -1889,6 +1889,18 @@ internal static class VerifyLogicCoreProgram
             Math.Abs(twistNeg - 8.6f) < 0.01f &&
             Math.Abs(CoverAndStancePolicy.ClampTorsoTwistStep(5f, 6f, 0.02f, 140f) - 6f) < 0.001f);
 
+        Assert("211. CoverAndStancePolicy ShouldBlockRapidPoseReversal blocks symmetric Idle<->Crouch flips < 2.10s while allowing heavy-fire ducks >= 0.85s (sup>=60) and emergencies",
+            CoverAndStancePolicy.ShouldBlockRapidPoseReversal(InfantryPose.Crouch, InfantryPose.Standing, InfantryPose.Standing, 0.40f, false, 0f, false) &&
+            CoverAndStancePolicy.ShouldBlockRapidPoseReversal(InfantryPose.Crouch, InfantryPose.Standing, InfantryPose.Standing, 1.95f, false, 15f, true) &&
+            CoverAndStancePolicy.ShouldBlockRapidPoseReversal(InfantryPose.Standing, InfantryPose.Crouch, InfantryPose.Crouch, 1.85f, false, 45f, false) &&
+            CoverAndStancePolicy.ShouldBlockRapidPoseReversal(InfantryPose.Standing, InfantryPose.Crouch, InfantryPose.Crouch, 0.70f, false, 65f, false) &&
+            CoverAndStancePolicy.ShouldBlockRapidPoseReversal(InfantryPose.Standing, InfantryPose.Crouch, InfantryPose.Crouch, 0.90f, false, 65f, true) &&
+            !CoverAndStancePolicy.ShouldBlockRapidPoseReversal(InfantryPose.Standing, InfantryPose.Crouch, InfantryPose.Crouch, 0.90f, false, 65f, false) &&
+            !CoverAndStancePolicy.ShouldBlockRapidPoseReversal(InfantryPose.Crouch, InfantryPose.Standing, InfantryPose.Standing, 2.12f, false, 0f, false) &&
+            !CoverAndStancePolicy.ShouldBlockRapidPoseReversal(InfantryPose.Standing, InfantryPose.Crouch, InfantryPose.Crouch, 0.10f, true, 0f, false) &&
+            !CoverAndStancePolicy.ShouldBlockRapidPoseReversal(InfantryPose.Prone, InfantryPose.Standing, InfantryPose.Standing, 0.10f, false, 0f, true) &&
+            !CoverAndStancePolicy.ShouldBlockRapidPoseReversal(InfantryPose.Crouch, InfantryPose.Standing, InfantryPose.Crouch, 0.10f, false, 0f, false));
+
         Console.WriteLine($"VerifyLogicCore: {_passed} passed, {_failed} failed");
         return _failed == 0 ? 0 : 1;
     }

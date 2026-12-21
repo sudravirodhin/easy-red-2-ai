@@ -724,7 +724,8 @@ namespace EasyRed2HumanAI
                                 h.Stance.PostDuckCrouchFloorUntil,
                                 h.Stance.NextPeekAllowedTime,
                                 suppression,
-                                ctx.MaxPeekSupp);
+                                ctx.MaxPeekSupp) &&
+                                now >= h.Stance.PoseLockUntil;
                             bool ffBlockedNow = now < h.Combat.FFBlockedUntil;
                             bool blockedUnderFire = CoverAndStancePolicy.ShouldDropBlockedStandingPoseUnderFire(
                                 ffBlockedNow,
@@ -742,7 +743,7 @@ namespace EasyRed2HumanAI
                             {
                                 if (__instance.actualPose != SoldierPose.Idle || soldier.m_pose != SoldierPose.Idle)
                                 {
-                                    SetBotPose(__instance, soldier, SoldierPose.Idle, priority: SoldierStancePriority.OutOfCombatStand);
+                                    SetBotPose(__instance, soldier, SoldierPose.Idle, true, priority: SoldierStancePriority.TacticalCoverOrCombat, allowCoverPeekStand: true);
                                     if (soldier.m_pose == SoldierPose.Idle)
                                     {
                                         h.Stance.NoProneUntil = now + 10.0f;

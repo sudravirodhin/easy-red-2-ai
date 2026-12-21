@@ -1835,6 +1835,42 @@ namespace EasyRed2HumanAI.Logic
         }
 
         /// <summary>
+        /// Unified rapid Idle&lt;-&gt;Crouch reversal guard applied symmetrically to both forceImmediate
+        /// and standard SetBotPose calls inside SoldierStanceArbiter. Enforces a 2.10s dwell floor before
+        /// bouncing back to <paramref name="lastTrackedPose"/>, while still allowing immediate emergency/prone
+        /// transitions and fast stationary ducks under heavy fire (&gt;= 60 suppression after 0.85s).
+        /// </summary>
+        public static bool ShouldBlockRapidPoseReversal(
+            InfantryPose curPose,
+            InfantryPose desiredPose,
+            InfantryPose lastTrackedPose,
+            float secondsSinceLastTransition,
+            bool isEmergencyBypass,
+            float suppression,
+            bool wantsToMove,
+            float minDwellSeconds = 2.10f)
+        {
+            if (isEmergencyBypass)
+                return false;
+
+            if (curPose == InfantryPose.Prone || desiredPose == InfantryPose.Prone || curPose == desiredPose)
+                return false;
+
+            if (desiredPose != lastTrackedPose || secondsSinceLastTransition < 0f)
+                return false;
+
+            if (curPose == InfantryPose.Standing &&
+                desiredPose == InfantryPose.Crouch &&
+                !wantsToMove &&
+                suppression >= 60.0f)
+            {
+                return secondsSinceLastTransition < 0.85f;
+            }
+
+            return secondsSinceLastTransition < minDwellSeconds;
+        }
+
+        /// <summary>
         /// Non-omniscient gate determining whether an ally witnessed a fatal/downing casualty close enough
         /// to attribute priority against the killer (symmetric for AI and human killers).
         /// </summary>

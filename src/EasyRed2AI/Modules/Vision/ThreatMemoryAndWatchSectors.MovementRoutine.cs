@@ -365,7 +365,7 @@ namespace EasyRed2HumanAI
                         if (!bracedAtEsc)
                         {
                             if (soldier.m_pose != SoldierPose.Idle)
-                                SetBotPose(__instance, soldier, SoldierPose.Idle, true, priority: SoldierStancePriority.OutOfCombatStand);
+                                SetBotPose(__instance, soldier, SoldierPose.Idle, true, priority: SoldierStancePriority.EmergencyReflex);
 
                             float escDist = AiCore.Sqrt(escDistSq);
                             Vector3 steerDir = __instance.dir;
@@ -405,7 +405,7 @@ namespace EasyRed2HumanAI
                             ? SoldierPose.Prone
                             : SoldierPose.Crouch;
                         if (soldier.m_pose != bracePose)
-                            SetBotPose(__instance, soldier, bracePose, true, priority: SoldierStancePriority.TacticalCoverOrCombat);
+                            SetBotPose(__instance, soldier, bracePose, true, priority: SoldierStancePriority.EmergencyReflex);
                         __state.PieHandled = true;
                         h.Vision.LastMovementRoutineCatchUpMode = 0;
                         soldier.StopMove(soldier.m_pose, __0);

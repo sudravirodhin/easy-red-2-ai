@@ -35,7 +35,8 @@ namespace EasyRed2HumanAI
             bool forceImmediate = false,
             SoldierStancePriority priority = SoldierStancePriority.TacticalCoverOrCombat,
             float leaseSec = 0f,
-            float poseLerpTime = 0.2f)
+            float poseLerpTime = 0.2f,
+            bool allowCoverPeekStand = false)
         {
             if (!AiCore.IsUnityAlive(soldier) || AiCore.IsSoldierInVehicleOrTransition(soldier))
                 return;
@@ -228,7 +229,15 @@ namespace EasyRed2HumanAI
                     sh.Stance.PostDuckCrouchFloorUntil)
                 : 0f;
 
-            bool blockCombativeStandOverride = pose == SoldierPose.Idle &&
+            bool canBypassCombatCrouchForCoverPeek = allowCoverPeekStand &&
+                                                     pose == SoldierPose.Idle &&
+                                                     curPose >= SoldierPose.Crouch &&
+                                                     sh != null &&
+                                                     now >= sh.Stance.PoseLockUntil &&
+                                                     now >= sh.Stance.PostDuckCrouchFloorUntil;
+
+            bool blockCombativeStandOverride = !canBypassCombatCrouchForCoverPeek &&
+                                               pose == SoldierPose.Idle &&
                                                curPose >= SoldierPose.Crouch &&
                                                !(curPose == SoldierPose.Prone && wantsToMove) &&
                                                hasEnemyFire &&
@@ -237,32 +246,42 @@ namespace EasyRed2HumanAI
                                                sh != null &&
                                                now < crouchStandLockUntil;
 
-            bool inCombatCrouchLock = sh != null && now < sh.Stance.CombatCrouchLockUntil;
-            bool inCrouchStandLock = sh != null && curPose == SoldierPose.Crouch && pose == SoldierPose.Idle && now < crouchStandLockUntil;
-            bool isEmergencyImmediateBypass = sh != null &&
-                                              ((sh.MoveOverride.Kind == AiCore.BotMoveOverrideKind.GrenadeReflex && now < sh.MoveOverride.ExpireTime) ||
-                                               sh.Combat.CachedInPointBlankMelee ||
-                                               (hasAi && ai.knifeCharge) ||
-                                               curPose == SoldierPose.Prone ||
-                                               (isBleeding && !wantsToMove && pose >= SoldierPose.Crouch));
-            bool blockRapidImmediateFlip = sh != null &&
-                                           sh.Stance.LastPoseTransitionTime > 0f &&
-                                           CoverAndStancePolicy.ShouldBlockRapidImmediatePoseReversal(
-                                               forceImmediate,
-                                               AiCore.ToInfantryPose(curPose),
-                                               AiCore.ToInfantryPose(pose),
-                                               AiCore.ToInfantryPose(sh.Stance.LastTrackedPose),
-                                               now - sh.Stance.LastPoseTransitionTime,
-                                               isEmergencyImmediateBypass);
+            float curSupp = AiCore.GetSuppressionFast(soldier);
+            bool inCombatCrouchLock = !canBypassCombatCrouchForCoverPeek && sh != null && now < sh.Stance.CombatCrouchLockUntil;
+            bool inCrouchStandLock = !canBypassCombatCrouchForCoverPeek && sh != null && curPose == SoldierPose.Crouch && pose == SoldierPose.Idle && now < crouchStandLockUntil;
+            bool isEmergencyImmediateBypass = priority >= SoldierStancePriority.EmergencyReflex ||
+                                              (sh != null &&
+                                               ((sh.MoveOverride.Kind == AiCore.BotMoveOverrideKind.GrenadeReflex &&
+                                                 now < sh.MoveOverride.ExpireTime &&
+                                                 priority >= SoldierStancePriority.MovementOverrideOrVault) ||
+                                                sh.Combat.CachedInPointBlankMelee ||
+                                                (hasAi && ai.knifeCharge) ||
+                                                curPose == SoldierPose.Prone ||
+                                                (isBleeding && !wantsToMove && pose >= SoldierPose.Crouch)));
+            bool blockRapidPoseFlip = sh != null &&
+                                      sh.Stance.LastPoseTransitionTime > 0f &&
+                                      CoverAndStancePolicy.ShouldBlockRapidPoseReversal(
+                                          AiCore.ToInfantryPose(curPose),
+                                          AiCore.ToInfantryPose(pose),
+                                          AiCore.ToInfantryPose(sh.Stance.LastTrackedPose),
+                                          now - sh.Stance.LastPoseTransitionTime,
+                                          isEmergencyImmediateBypass,
+                                          curSupp,
+                                          wantsToMove);
+            if (blockRapidPoseFlip)
+            {
+                if (hasAi)
+                    ai.actualPose = curPose;
+                return;
+            }
             bool isUrgentTransition = !blockCombativeStandOverride &&
-                                      !blockRapidImmediateFlip &&
                                       CoverAndStancePolicy.ShouldBypassPoseLockForTransition(
                                           forceImmediate,
                                           isBleeding,
                                           AiCore.ToInfantryPose(curPose),
                                           AiCore.ToInfantryPose(pose),
                                           wantsToMove,
-                                          AiCore.GetSuppressionFast(soldier),
+                                          curSupp,
                                           inCombatCrouchLock);
 
             if (!isUrgentTransition && sh != null)

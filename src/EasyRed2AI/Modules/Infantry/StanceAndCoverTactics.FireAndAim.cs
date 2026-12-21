@@ -1114,25 +1114,31 @@ namespace EasyRed2HumanAI
                                         if (crouchClear)
                                         {
                                             SetBotPose(__instance, soldier, SoldierPose.Crouch, true, priority: SoldierStancePriority.TacticalCoverOrCombat);
-                                            h.Stance.NoProneUntil = now + 10.0f;
-                                            h.Stance.CombatStanceHoldUntil = now + 6.0f;
-                                            h.Stance.PeekRestoreTime = now + 5.0f;
-                                            h.Stance.NextStanceDropAllowed = now + 5.0f;
-                                            AutoPeeksTriggered++;
+                                            if (soldier.m_pose == SoldierPose.Crouch)
+                                            {
+                                                h.Stance.NoProneUntil = now + 10.0f;
+                                                h.Stance.CombatStanceHoldUntil = now + 6.0f;
+                                                h.Stance.PeekRestoreTime = now + 5.0f;
+                                                h.Stance.NextStanceDropAllowed = now + 5.0f;
+                                                AutoPeeksTriggered++;
+                                            }
                                         }
                                         else if (standClear)
                                         {
-                                            SetBotPose(__instance, soldier, SoldierPose.Idle, true, priority: SoldierStancePriority.TacticalCoverOrCombat);
-                                            h.Stance.NoProneUntil = now + 10.0f;
-                                            h.Stance.CombatStanceHoldUntil = now + 6.0f;
-                                            h.Stance.PeekRestoreTime = now + peekDur;
-                                            h.Stance.NextStanceDropAllowed = now + peekDur;
-                                            if (ctx.IsGunner && AiCore.IsUnityAlive(ctx.Bipod))
+                                            SetBotPose(__instance, soldier, SoldierPose.Idle, true, priority: SoldierStancePriority.TacticalCoverOrCombat, allowCoverPeekStand: true);
+                                            if (soldier.m_pose == SoldierPose.Idle)
                                             {
-                                                h.Stance.BipodStandUntil = now + 4.5f;
-                                                soldier.StartCoroutine(soldier.RetryBipodDeployAfterStanding());
+                                                h.Stance.NoProneUntil = now + 10.0f;
+                                                h.Stance.CombatStanceHoldUntil = now + 6.0f;
+                                                h.Stance.PeekRestoreTime = now + peekDur;
+                                                h.Stance.NextStanceDropAllowed = now + peekDur;
+                                                if (ctx.IsGunner && AiCore.IsUnityAlive(ctx.Bipod))
+                                                {
+                                                    h.Stance.BipodStandUntil = now + 4.5f;
+                                                    soldier.StartCoroutine(soldier.RetryBipodDeployAfterStanding());
+                                                }
+                                                AutoPeeksTriggered++;
                                             }
-                                            AutoPeeksTriggered++;
                                         }
                                         else if (canSidestep)
                                         {
@@ -1143,17 +1149,20 @@ namespace EasyRed2HumanAI
                                     {
                                         if (standClear)
                                         {
-                                            SetBotPose(__instance, soldier, SoldierPose.Idle, true, priority: SoldierStancePriority.TacticalCoverOrCombat);
-                                            h.Stance.NoProneUntil = now + 10.0f;
-                                            h.Stance.CombatStanceHoldUntil = now + 6.0f;
-                                            h.Stance.PeekRestoreTime = now + peekDur;
-                                            h.Stance.NextStanceDropAllowed = now + peekDur;
-                                            if (ctx.IsGunner && AiCore.IsUnityAlive(ctx.Bipod))
+                                            SetBotPose(__instance, soldier, SoldierPose.Idle, true, priority: SoldierStancePriority.TacticalCoverOrCombat, allowCoverPeekStand: true);
+                                            if (soldier.m_pose == SoldierPose.Idle)
                                             {
-                                                h.Stance.BipodStandUntil = now + 4.5f;
-                                                soldier.StartCoroutine(soldier.RetryBipodDeployAfterStanding());
+                                                h.Stance.NoProneUntil = now + 10.0f;
+                                                h.Stance.CombatStanceHoldUntil = now + 6.0f;
+                                                h.Stance.PeekRestoreTime = now + peekDur;
+                                                h.Stance.NextStanceDropAllowed = now + peekDur;
+                                                if (ctx.IsGunner && AiCore.IsUnityAlive(ctx.Bipod))
+                                                {
+                                                    h.Stance.BipodStandUntil = now + 4.5f;
+                                                    soldier.StartCoroutine(soldier.RetryBipodDeployAfterStanding());
+                                                }
+                                                AutoPeeksTriggered++;
                                             }
-                                            AutoPeeksTriggered++;
                                         }
                                         else if (canSidestep)
                                         {
