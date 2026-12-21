@@ -23,8 +23,48 @@ namespace EasyRed2HumanAI
         // before SequentialUpdate.Prefix ever sees now < alertEndTime.
         // =====================================================================
         [HarmonyPatch(typeof(Soldier), nameof(Soldier.SetAlertedFor))]
+        [NativeDetourTarget(typeof(Soldier), nameof(Soldier.SetAlertedFor), typeof(float))]
         public static class Soldier_SetAlertedFor_Patch
         {
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+            private delegate void NativeSetAlertedForDelegate(IntPtr selfPtr, float time, IntPtr methodInfo);
+
+            private static INativeDetour _nativeDetour;
+            private static NativeSetAlertedForDelegate _nativeDetourDelegate;
+            private static NativeSetAlertedForDelegate _origSetAlertedFor;
+
+            internal static bool InstallNativeDetour()
+            {
+                return NativeDetourHelper.TryInstall<Soldier, NativeSetAlertedForDelegate>(
+                    "NativeMethodInfoPtr_SetAlertedFor_Public_Void_Single_0",
+                    "SetAlertedFor",
+                    "System.Void",
+                    NativeSetAlertedForDetour,
+                    ref _nativeDetour,
+                    ref _nativeDetourDelegate,
+                    ref _origSetAlertedFor,
+                    "System.Single");
+            }
+
+            private static void NativeSetAlertedForDetour(IntPtr selfPtr, float time, IntPtr methodInfo)
+            {
+                _origSetAlertedFor?.Invoke(selfPtr, time, methodInfo);
+                if (_activeSequentialUpdateSoldierPtr == IntPtr.Zero ||
+                    selfPtr != _activeSequentialUpdateSoldierPtr ||
+                    !AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) ||
+                    !AiCore.IsHotEnabled(AiCore.HotFlag.EnableDynamicHumanReactionTime))
+                {
+                    return;
+                }
+
+                if (AiCore.TryGetSoldierHandlesByPtr(selfPtr, out AiCore.SoldierFastHandles h) && AiCore.IsUnityAlive(h.Ref))
+                {
+                    float unlockedStart = AiCore.FastTime - 2.55f;
+                    if (h.Ref.alertStartTime > unlockedStart)
+                        h.Ref.alertStartTime = unlockedStart;
+                }
+            }
+
             public static void Postfix(Soldier __instance)
             {
                 if (_activeSequentialUpdateSoldierPtr == IntPtr.Zero ||

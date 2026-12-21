@@ -297,24 +297,48 @@ namespace EasyRed2HumanAI.Logic
 
             if (playerCount > 1)
             {
+                if (dt < 0.0115f)
+                    return LogicMath.Min(115f, aliveCount * 1.10f);
                 if (dt < 0.0185f)
-                    return LogicMath.Min(120f, aliveCount * 1.15f);
+                    return LogicMath.Min(85f, aliveCount * 0.78f);
                 if (dt < 0.024f && (baselineDt <= 0.004f || dt <= baselineDt * 1.15f))
-                    return LogicMath.Min(75f, aliveCount * 0.70f);
+                    return LogicMath.Min(60f, aliveCount * 0.56f);
                 if (targetFrameRate > 0 && targetFrameRate <= 45 &&
                     baselineDt > 0.020f && dt <= 0.0365f && dt <= baselineDt * 1.12f)
                     return LogicMath.Min(50f, aliveCount * 0.50f);
                 return 0f;
             }
 
-            if (dt < 0.0175f)
-                return LogicMath.Min(145f, aliveCount * 1.35f);
+            if (dt < 0.0115f)
+                return LogicMath.Min(135f, aliveCount * 1.25f);
+            if (dt < 0.0185f)
+                return LogicMath.Min(95f, aliveCount * 0.85f);
             if (dt < 0.024f && (baselineDt <= 0.004f || dt <= baselineDt * 1.15f))
-                return LogicMath.Min(90f, aliveCount * 0.85f);
+                return LogicMath.Min(68f, aliveCount * 0.62f);
             if (targetFrameRate > 0 && targetFrameRate <= 45 &&
                 baselineDt > 0.020f && dt <= 0.0365f && dt <= baselineDt * 1.12f)
-                return LogicMath.Min(60f, aliveCount * 0.60f);
+                return LogicMath.Min(55f, aliveCount * 0.55f);
             return 0f;
+        }
+
+        /// <summary>
+        /// Detects a single-core CPU-bound system running below ~80 FPS where each extra SequentialUpdate
+        /// tick measurably eats frame budget (unlike a fast CPU idle-capped at 60 FPS VSync where per-tick
+        /// cost remains ~0.08-0.14ms), and pauses extra background ticks to prevent a frame-rate spiral.
+        /// Urgent close-range CQB wakes remain separately budgeted.
+        /// </summary>
+        public static bool ShouldPauseBackgroundExtraSeqTicks(
+            float dt,
+            float rollingTickMs,
+            int targetFrameRate)
+        {
+            if (targetFrameRate > 0 && targetFrameRate <= 45)
+                return rollingTickMs >= 0.45f;
+            if (dt > 0.0145f && rollingTickMs >= 0.22f)
+                return true;
+            if (dt > 0.0125f && rollingTickMs >= 0.30f)
+                return true;
+            return false;
         }
 
         private static string StripJsonComments(string raw)

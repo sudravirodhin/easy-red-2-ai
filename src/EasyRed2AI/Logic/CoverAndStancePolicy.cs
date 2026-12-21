@@ -1936,6 +1936,18 @@ namespace EasyRed2HumanAI.Logic
             float candidate = now + (leaseSec > 0.05f ? leaseSec : 0.05f);
             return candidate > currentExpire ? candidate : currentExpire;
         }
+
+        /// <summary>
+        /// Computes adaptive muzzle wall-check cadence in RotateAndFireToward. Keeps CQB (&lt;= 14m) snappy
+        /// while spacing mid/long-range wall checks and easing raycast pressure on &lt; 71 FPS main threads.
+        /// </summary>
+        public static float ComputeWallCheckInterval(float distMeters, float frameDt)
+        {
+            bool busyFrame = frameDt > 0.014f;
+            if (distMeters <= 14.0f)
+                return busyFrame ? 0.20f : 0.16f;
+            return busyFrame ? 0.26f : 0.22f;
+        }
     }
 
     public enum CloseAmbushSuppressionResponse : byte

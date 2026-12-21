@@ -3298,7 +3298,9 @@ namespace EasyRed2HumanAI
         {
             float now = FastTime;
             int frame = FastFrameCount;
-            float effMaxAge = IsFrameSpike(0.025f) ? Max(maxAge, 0.55f) : maxAge;
+            float effMaxAge = IsFrameSpike(0.025f)
+                ? Max(maxAge, 0.55f)
+                : (FastUnscaledDeltaTime > 0.0143f ? Max(maxAge, 0.45f) : maxAge);
             if (now >= _lastWorldSnapshotTime && _lastWorldSnapshotTime > 0f)
             {
                 float age = now - _lastWorldSnapshotTime;

@@ -258,7 +258,6 @@ namespace EasyRed2HumanAI
             try { VisionPatches.EnsureModUiHostAlive(); } catch (Exception ex) { Log.LogWarning($"MpTransitionBannerBehaviour init skipped: {ex.Message}"); }
 
             // Bundle 2-5: Infantry Combat, Cover, Macro & Vehicles, Veterancy & Personalities, UI & QoL
-            SafePatch(typeof(VeteranAndTacticsPatches.Soldier_SetAlertedFor_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.SoldierAI_SequentialUpdate_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.SoldierAI_TryStopBleeding_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Soldier_UseBandages_Patch));
@@ -267,7 +266,6 @@ namespace EasyRed2HumanAI
             SafePatch(typeof(VeteranAndTacticsPatches.SoldierAI_GetSpacingFromSquad_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.LandingCraft_GetOffVehicle_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.SoldierAI_CalculateMoveOrderDestination_Patch));
-            SafePatch(typeof(VeteranAndTacticsPatches.SoldierAI_RotateAndFireToward_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.SoldierAI_MoveDirectlyToward_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.SoldierAI_MoveDirectlyTowardNonPhysical_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.SoldierAI_MakeSureAiIsNotClippedInsideCollider_Patch));
@@ -540,6 +538,8 @@ namespace EasyRed2HumanAI
             if (!_earlyPatchedRoTurretHooks)
                 InstallSmartDetourOrPatch(allowNativeDetours, typeof(VisionPatches.TurretAI_CanSee_Patch), VisionPatches.TurretAI_CanSee_Patch.InstallNativeDetour);
             InstallSmartDetourOrPatch(allowNativeDetours, typeof(VisionPatches.AIPlane_GetBestAircraftVisibleEnemy_Patch), VisionPatches.AIPlane_GetBestAircraftVisibleEnemy_Patch.InstallNativeDetour);
+            InstallSmartDetourOrPatch(allowNativeDetours, typeof(VeteranAndTacticsPatches.Soldier_SetAlertedFor_Patch), VeteranAndTacticsPatches.Soldier_SetAlertedFor_Patch.InstallNativeDetour);
+            InstallSmartDetourOrPatch(allowNativeDetours, typeof(VeteranAndTacticsPatches.SoldierAI_RotateAndFireToward_Patch), VeteranAndTacticsPatches.SoldierAI_RotateAndFireToward_Patch.InstallNativeDetour);
             InstallSmartDetourOrPatch(allowNativeDetours, typeof(VeteranAndTacticsPatches.SoldierAI_IsMoveTime_Patch), VeteranAndTacticsPatches.SoldierAI_IsMoveTime_Patch.InstallNativeDetour);
             InstallSmartDetourOrPatch(allowNativeDetours, typeof(VeteranAndTacticsPatches.SoldierAI_UpdateMoveDirection_Patch), VeteranAndTacticsPatches.SoldierAI_UpdateMoveDirection_Patch.InstallNativeDetour);
             InstallSmartDetourOrPatch(allowNativeDetours, typeof(VeteranAndTacticsPatches.SoldierAI_MovementRoutine_Patch), VeteranAndTacticsPatches.SoldierAI_MovementRoutine_Patch.InstallNativeDetour);
@@ -743,6 +743,9 @@ namespace EasyRed2HumanAI
             });
             PrepareMethodsByName(typeof(VeteranAndTacticsPatches.SoldierAI_RotateAndFireToward_Patch), new[]
             {
+                "NativeRotateAndFireDetour",
+                "EvaluateRotateAndFirePrefix",
+                "EvaluateRotateAndFirePostfix",
                 "Prefix"
             });
             PrepareMethodsByName(typeof(VeteranAndTacticsPatches.AIVehicle_MovableVehicleRoutine_Patch), new[]

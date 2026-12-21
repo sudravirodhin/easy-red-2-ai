@@ -2841,6 +2841,7 @@ namespace EasyRed2HumanAI
         private static float _nextAliveCreaturesListRefreshTime;
         private static float _extraSeqTickCredit;
         private static int _cachedTargetFrameRate = -1;
+        private static float _rollingSeqTickMs;
 
         internal static void ClearAliveCreaturesCache()
         {
@@ -2848,6 +2849,7 @@ namespace EasyRed2HumanAI
             _nextAliveCreaturesListRefreshTime = 0f;
             _extraSeqTickCredit = 0f;
             _cachedTargetFrameRate = -1;
+            _rollingSeqTickMs = 0f;
             _localPlayerCacheFrame = -1;
             _cachedLocalPlayerState = default;
         }
@@ -2871,7 +2873,7 @@ namespace EasyRed2HumanAI
                 if (_isRunningExtraTicks)
                     return;
 
-                if (!VisionConfig.EnableMod.Value || !ModCompat.IsEnabled(VisionConfig.EnableAdaptiveAiTickScaling, CompatYieldFlags.AdaptiveAiTickScaling) || FastTimeScale <= 0.01f)
+                if (!AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) || !AiCore.IsHotEnabled(AiCore.HotFlag.AdaptiveAiTickScaling) || FastTimeScale <= 0.01f)
                     return;
 
                 // Prioritize multiplayer ping & frame-time stability: never add extra ticks on busy frames
@@ -2914,13 +2916,23 @@ namespace EasyRed2HumanAI
                         ? MinInt(count - 1, 2)
                         : (players > 1 ? MinInt(count - 1, 3) : MinInt(count - 1, 4));
 
-                    float vanillaHz = dt > 0.001f ? (1.0f / dt) : 1000f;
-                    if (desiredTotalHz > vanillaHz)
-                        _extraSeqTickCredit = Min(1.0f, _extraSeqTickCredit + (desiredTotalHz - vanillaHz) * dt);
+                    bool pauseBgExtraTicks = CommandAndHqPolicy.ShouldPauseBackgroundExtraSeqTicks(dt, _rollingSeqTickMs, _cachedTargetFrameRate);
+                    int targetBgFootTicks;
+                    if (pauseBgExtraTicks)
+                    {
+                        _extraSeqTickCredit = 0f;
+                        targetBgFootTicks = 1;
+                    }
                     else
-                        _extraSeqTickCredit = Max(0f, _extraSeqTickCredit - 0.25f * dt);
+                    {
+                        float vanillaHz = dt > 0.001f ? (1.0f / dt) : 1000f;
+                        if (desiredTotalHz > vanillaHz)
+                            _extraSeqTickCredit = Min(1.0f, _extraSeqTickCredit + (desiredTotalHz - vanillaHz) * dt);
+                        else
+                            _extraSeqTickCredit = Max(0f, _extraSeqTickCredit - 0.25f * dt);
 
-                    int targetBgFootTicks = _extraSeqTickCredit >= 1.0f ? 2 : 1;
+                        targetBgFootTicks = _extraSeqTickCredit >= 1.0f ? 2 : 1;
+                    }
                     if (!hasUrgentWake && targetBgFootTicks <= 1)
                         return;
 
@@ -2951,7 +2963,8 @@ namespace EasyRed2HumanAI
                     _isRunningExtraTicks = true;
                     int scanned = 0;
                     long startStamp = Stopwatch.GetTimestamp();
-                    long budgetTicks = (long)(Stopwatch.Frequency * 0.00045); // Strict 0.45ms ceiling for extra AI ticks
+                    double budgetSec = dt > 0.014f ? 0.00025 : 0.00045;
+                    long budgetTicks = (long)(Stopwatch.Frequency * budgetSec); // Tighter 0.25ms cap on <71 FPS frames, 0.45ms otherwise
 
                     float nowWake = FastTime;
                     if (hasUrgentWake)
@@ -2984,10 +2997,13 @@ namespace EasyRed2HumanAI
                             _urgentUnderFireWakeQueue[wi] = _urgentUnderFireWakeQueue[lastIdxWake];
                             _urgentUnderFireWakeQueue[lastIdxWake] = null;
 
+                            long tickStart = Stopwatch.GetTimestamp();
                             uh.Ref.SequentialUpdate();
                             SoldierAI uAi = uh.Ai;
                             if (!ReferenceEquals(uAi, null) && FastEnabled(uAi))
                                 uAi.SequentialUpdate();
+                            float tickMs = (float)((Stopwatch.GetTimestamp() - tickStart) * 1000.0 / Stopwatch.Frequency);
+                            _rollingSeqTickMs = _rollingSeqTickMs <= 0f ? tickMs : (_rollingSeqTickMs * 0.88f + tickMs * 0.12f);
 
                             activeFootSoldiersTicked++;
                             TotalAdaptiveAiExtraTicks++;
@@ -3034,6 +3050,7 @@ namespace EasyRed2HumanAI
                         Creature.sequentialUpdateIndex = idx + 1;
                         scanned++;
 
+                        long tickStart = Stopwatch.GetTimestamp();
                         s.SequentialUpdate();
 
                         SoldierAI ai = sHandles.Ai;
@@ -3041,6 +3058,8 @@ namespace EasyRed2HumanAI
                         {
                             ai.SequentialUpdate();
                         }
+                        float tickMs = (float)((Stopwatch.GetTimestamp() - tickStart) * 1000.0 / Stopwatch.Frequency);
+                        _rollingSeqTickMs = _rollingSeqTickMs <= 0f ? tickMs : (_rollingSeqTickMs * 0.88f + tickMs * 0.12f);
 
                         if (IsAliveFast(sHandles) && !IsOnVehicleFast(s))
                         {

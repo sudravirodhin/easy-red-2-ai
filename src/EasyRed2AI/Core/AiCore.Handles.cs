@@ -75,6 +75,8 @@ namespace EasyRed2HumanAI
             public IntPtr AiPtr;
             public int DiagId;
             public string CachedFullName = string.Empty;
+            public float NextSquadNameOccCheckTime;
+            public bool CachedSquadNameOccluded;
             public Soldier Ref;
             public SoldierAI Ai;
             public Transform Tr;

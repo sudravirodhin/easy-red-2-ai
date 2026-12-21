@@ -167,9 +167,56 @@ namespace EasyRed2HumanAI
         // PATCH 5: SoldierAI.RotateAndFireToward
         // =====================================================================
         [HarmonyPatch(typeof(SoldierAI), nameof(SoldierAI.RotateAndFireToward))]
+        [NativeDetourTarget(typeof(SoldierAI), nameof(SoldierAI.RotateAndFireToward), typeof(Vector3), typeof(float))]
         [CompatDomain(CompatYieldFlags.AutoPeekOverCover)]
         public static class SoldierAI_RotateAndFireToward_Patch
         {
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+            private delegate void NativeRotateAndFireDelegate(IntPtr selfPtr, in Vector3 pos, float deltaTime, IntPtr methodInfo);
+
+            private static INativeDetour _nativeDetour;
+            private static NativeRotateAndFireDelegate _nativeDetourDelegate;
+            private static NativeRotateAndFireDelegate _origRotateAndFire;
+
+            internal static bool InstallNativeDetour()
+            {
+                return NativeDetourHelper.TryInstall<SoldierAI, NativeRotateAndFireDelegate>(
+                    "NativeMethodInfoPtr_RotateAndFireToward_Private_Void_Vector3_Single_0",
+                    "RotateAndFireToward",
+                    "System.Void",
+                    NativeRotateAndFireDetour,
+                    ref _nativeDetour,
+                    ref _nativeDetourDelegate,
+                    ref _origRotateAndFire,
+                    "UnityEngine.Vector3", "System.Single");
+            }
+
+            private static void NativeRotateAndFireDetour(IntPtr selfPtr, in Vector3 pos, float deltaTime, IntPtr methodInfo)
+            {
+                if (!AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) || selfPtr == IntPtr.Zero)
+                {
+                    _origRotateAndFire?.Invoke(selfPtr, in pos, deltaTime, methodInfo);
+                    return;
+                }
+
+                AiCore.SoldierFastHandles h = AiCore.GetOrCreateSoldierHandlesByAiPtr(selfPtr);
+                if (h == null || ReferenceEquals(h.Ai, null) || !AiCore.IsLocallyOwnedBot(h) || !AiCore.IsUnityAlive(h.Tr))
+                {
+                    _origRotateAndFire?.Invoke(selfPtr, in pos, deltaTime, methodInfo);
+                    return;
+                }
+
+                Vector3 targetPos = pos;
+                float effDt = deltaTime;
+                long preModStart = HitchProfiler.BeginModScope();
+                bool runOrig = EvaluateRotateAndFirePrefix(h.Ai, h, ref targetPos, ref effDt, out RotateAndFirePatchState state);
+                HitchProfiler.EndModScope(HitchBucket.RotateAndFire, preModStart);
+                if (runOrig)
+                    _origRotateAndFire?.Invoke(selfPtr, in targetPos, effDt, methodInfo);
+                long postModStart = HitchProfiler.BeginModScope();
+                EvaluateRotateAndFirePostfix(h.Ai, ref state);
+                HitchProfiler.EndModScope(HitchBucket.RotateAndFire, postModStart);
+            }
             private static void TryRefreshLiveAimingEnemy(
                 SoldierAI ai,
                 Soldier soldier,
@@ -302,16 +349,35 @@ namespace EasyRed2HumanAI
 
             public static bool Prefix(SoldierAI __instance, ref Vector3 __0, ref float __1, out RotateAndFirePatchState __state)
             {
-                __state = new RotateAndFirePatchState { ProfStamp = HitchProfiler.Begin() };
+                __state = default;
+                if (!AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) || ReferenceEquals(__instance, null))
+                    return true;
+
+                AiCore.SoldierFastHandles h = AiCore.GetOrCreateSoldierHandlesByAi(__instance);
+                if (!AiCore.IsLocallyOwnedBot(h) || !AiCore.IsUnityAlive(h.Tr))
+                    return true;
+
+                long preModStart = HitchProfiler.BeginModScope();
                 try
                 {
-                    if (!AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) || ReferenceEquals(__instance, null))
-                        return true;
+                    return EvaluateRotateAndFirePrefix(__instance, h, ref __0, ref __1, out __state);
+                }
+                finally
+                {
+                    HitchProfiler.EndModScope(HitchBucket.RotateAndFire, preModStart);
+                }
+            }
 
-                    AiCore.SoldierFastHandles h = AiCore.GetOrCreateSoldierHandlesByAi(__instance);
-                    if (!AiCore.IsLocallyOwnedBot(h) || !AiCore.IsUnityAlive(h.Tr))
-                        return true;
-
+            private static bool EvaluateRotateAndFirePrefix(
+                SoldierAI __instance,
+                AiCore.SoldierFastHandles h,
+                ref Vector3 __0,
+                ref float __1,
+                out RotateAndFirePatchState __state)
+            {
+                __state = default;
+                try
+                {
                     __state.Handles = h;
                     __state.PrevShotFiresEnd = __instance.shotFiresEnd;
                     Soldier soldier = h.Ref;
@@ -997,7 +1063,7 @@ namespace EasyRed2HumanAI
                         float angleToTarget = AiCore.HorizontalAngleToDirection(soldier, AiCore.VecSub(in rawTargetPos, in myPos));
                         if (angleToTarget <= 35f)
                         {
-                            h.Stance.NextWallCheckTime = now + 0.15f;
+                            h.Stance.NextWallCheckTime = now + CoverAndStancePolicy.ComputeWallCheckInterval(dist, AiCore.FastUnscaledDeltaTime);
                             bool targetIsVehicle = VisionAcousticsPolicy.ShouldTreatInfantryTargetAsVehicleMountedForLos(
                                 ctx.VisIsWheeledOrTank,
                                 ctx.CurVisPtr != IntPtr.Zero &&
@@ -1381,6 +1447,21 @@ namespace EasyRed2HumanAI
 
             public static void Postfix(SoldierAI __instance, RotateAndFirePatchState __state)
             {
+                if (__state.Handles == null)
+                    return;
+                long postModStart = HitchProfiler.BeginModScope();
+                try
+                {
+                    EvaluateRotateAndFirePostfix(__instance, ref __state);
+                }
+                finally
+                {
+                    HitchProfiler.EndModScope(HitchBucket.RotateAndFire, postModStart);
+                }
+            }
+
+            private static void EvaluateRotateAndFirePostfix(SoldierAI __instance, ref RotateAndFirePatchState __state)
+            {
                 try
                 {
                     AiCore.SoldierFastHandles h = __state.Handles;
@@ -1437,10 +1518,6 @@ namespace EasyRed2HumanAI
                     }
                 }
                 catch { }
-                finally
-                {
-                    HitchProfiler.End(HitchBucket.RotateAndFire, __state.ProfStamp);
-                }
             }
         }
 

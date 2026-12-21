@@ -349,8 +349,8 @@ if ($thmRaw -notmatch 'TryGetNearestAudibleEnemyVehicle\(' -or
     throw "Regression: ThreatMemoryAndWatchSectors.cs must wire vehicle/gunfire hearing into watch orientation and apply rain masking to near-miss cracks!"
 }
 if ($stRaw -notmatch 'Soldier_SetAlertedFor_Patch' -or
-    $pluginRaw -notmatch 'SafePatch\(typeof\(VeteranAndTacticsPatches\.Soldier_SetAlertedFor_Patch\)\)') {
-    throw "Regression: StanceAndCoverTactics.cs must define Soldier_SetAlertedFor_Patch and Plugin.cs must register it via SafePatch!"
+    $pluginRaw -notmatch 'InstallSmartDetourOrPatch\(allowNativeDetours, typeof\(VeteranAndTacticsPatches\.Soldier_SetAlertedFor_Patch\)') {
+    throw "Regression: StanceAndCoverTactics.cs must define Soldier_SetAlertedFor_Patch and Plugin.cs must register it via InstallSmartDetourOrPatch!"
 }
 if ($stRaw -notmatch 'TryRefreshLiveAimingEnemy[\s\S]*?aimingEnemy\s*=\s*true' -or
     $stRaw -notmatch 'SoldierAI_RotateAndFireToward_Patch[\s\S]*?EvaluateInfantrySightReactionDelay\(') {
@@ -4232,9 +4232,9 @@ $mcRulesPart
                     // ===== v1.1.9-beta3 30 FPS Scheduler & Relative Hitch Threshold (11AL) =====
                     Assert(MathF.Abs(CommandAndHqPolicy.ComputeDesiredSeqUpdateHz(70, 1, 0.005f, 0.005f, 0) - 0f) < 0.001f &&
                            MathF.Abs(CommandAndHqPolicy.ComputeDesiredSeqUpdateHz(140, 4, 0.005f, 0.005f, 0) - 0f) < 0.001f &&
-                           MathF.Abs(CommandAndHqPolicy.ComputeDesiredSeqUpdateHz(140, 1, 0.005f, 0.005f, 0) - 145f) < 0.001f &&
-                           MathF.Abs(CommandAndHqPolicy.ComputeDesiredSeqUpdateHz(100, 1, 0.0166f, 0.0166f, 60) - 135f) < 0.001f &&
-                           MathF.Abs(CommandAndHqPolicy.ComputeDesiredSeqUpdateHz(140, 1, 0.0333f, 0.0333f, 30) - 60f) < 0.001f &&
+                           MathF.Abs(CommandAndHqPolicy.ComputeDesiredSeqUpdateHz(140, 1, 0.005f, 0.005f, 0) - 135f) < 0.001f &&
+                           MathF.Abs(CommandAndHqPolicy.ComputeDesiredSeqUpdateHz(100, 1, 0.0166f, 0.0166f, 60) - 85f) < 0.001f &&
+                           MathF.Abs(CommandAndHqPolicy.ComputeDesiredSeqUpdateHz(140, 1, 0.0333f, 0.0333f, 30) - 55f) < 0.001f &&
                            MathF.Abs(CommandAndHqPolicy.ComputeDesiredSeqUpdateHz(140, 1, 0.0420f, 0.0333f, 30) - 0f) < 0.001f &&
                            MathF.Abs(CommandAndHqPolicy.ComputeDesiredSeqUpdateHz(140, 1, 0.0333f, 0.0333f, 0) - 0f) < 0.001f &&
                            MathF.Abs(CommandAndHqPolicy.ComputeDesiredSeqUpdateHz(140, 2, 0.0333f, 0.0333f, 30) - 50f) < 0.001f,

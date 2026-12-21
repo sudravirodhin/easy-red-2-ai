@@ -146,6 +146,7 @@ namespace EasyRed2HumanAI
             (int)HitchBucket.ConquestQM,
             (int)HitchBucket.DictCleanup,
             (int)HitchBucket.CanSeeMod,
+            (int)HitchBucket.RotateAndFire,
             (int)HitchBucket.UpdateMoveDir,
             (int)HitchBucket.CoverAvail,
             (int)HitchBucket.BallisticsExpl,

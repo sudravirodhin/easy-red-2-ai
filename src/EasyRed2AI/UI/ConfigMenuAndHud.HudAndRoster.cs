@@ -29,7 +29,7 @@ namespace EasyRed2HumanAI
             int candCount = 0;
             try
             {
-                if (!VisionConfig.EnableMod.Value || !VisionConfig.EnableInWorldSquadMemberNames.Value)
+                if (!AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) || !VisionConfig.EnableInWorldSquadMemberNames.Value)
                     return;
 
                 Event ev = Event.current;
@@ -115,7 +115,21 @@ namespace EasyRed2HumanAI
                     if (distAlpha <= 0.05f)
                         continue;
 
-                    if (Marker3DGUI.IsOccluded(s, 2, uiPos))
+                    bool occluded;
+                    if (sh != null)
+                    {
+                        if (now >= sh.NextSquadNameOccCheckTime || now < sh.NextSquadNameOccCheckTime - 2.0f)
+                        {
+                            sh.CachedSquadNameOccluded = Marker3DGUI.IsOccluded(s, 2, uiPos);
+                            sh.NextSquadNameOccCheckTime = now + 0.15f;
+                        }
+                        occluded = sh.CachedSquadNameOccluded;
+                    }
+                    else
+                    {
+                        occluded = Marker3DGUI.IsOccluded(s, 2, uiPos);
+                    }
+                    if (occluded)
                         continue;
 
                     string dispName = sh != null ? sh.CachedFullName : null;

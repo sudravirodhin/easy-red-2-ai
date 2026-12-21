@@ -1901,6 +1901,25 @@ internal static class VerifyLogicCoreProgram
             !CoverAndStancePolicy.ShouldBlockRapidPoseReversal(InfantryPose.Prone, InfantryPose.Standing, InfantryPose.Standing, 0.10f, false, 0f, true) &&
             !CoverAndStancePolicy.ShouldBlockRapidPoseReversal(InfantryPose.Crouch, InfantryPose.Standing, InfantryPose.Crouch, 0.10f, false, 0f, false));
 
+        Assert("212. CommandAndHqPolicy softened ComputeDesiredSeqUpdateHz & ShouldPauseBackgroundExtraSeqTicks throttle slow single-core CPUs cleanly",
+            CommandAndHqPolicy.ComputeDesiredSeqUpdateHz(120, 1, 0.010f, 0.010f, 0) == 135f &&
+            CommandAndHqPolicy.ComputeDesiredSeqUpdateHz(120, 1, 0.016f, 0.016f, 0) == 95f &&
+            CommandAndHqPolicy.ComputeDesiredSeqUpdateHz(120, 1, 0.021f, 0.020f, 0) == 68f &&
+            CommandAndHqPolicy.ComputeDesiredSeqUpdateHz(120, 2, 0.016f, 0.016f, 0) == 85f &&
+            CommandAndHqPolicy.ComputeDesiredSeqUpdateHz(120, 2, 0.021f, 0.020f, 0) == 60f &&
+            CommandAndHqPolicy.ShouldPauseBackgroundExtraSeqTicks(0.016f, 0.25f, 0) &&
+            !CommandAndHqPolicy.ShouldPauseBackgroundExtraSeqTicks(0.016f, 0.12f, 0) &&
+            CommandAndHqPolicy.ShouldPauseBackgroundExtraSeqTicks(0.013f, 0.32f, 0) &&
+            !CommandAndHqPolicy.ShouldPauseBackgroundExtraSeqTicks(0.013f, 0.25f, 0) &&
+            !CommandAndHqPolicy.ShouldPauseBackgroundExtraSeqTicks(0.033f, 0.30f, 30) &&
+            CommandAndHqPolicy.ShouldPauseBackgroundExtraSeqTicks(0.033f, 0.50f, 30));
+
+        Assert("213. CoverAndStancePolicy ComputeWallCheckInterval scales cleanly by range and frame time",
+            Math.Abs(CoverAndStancePolicy.ComputeWallCheckInterval(8f, 0.008f) - 0.16f) < 0.001f &&
+            Math.Abs(CoverAndStancePolicy.ComputeWallCheckInterval(8f, 0.016f) - 0.20f) < 0.001f &&
+            Math.Abs(CoverAndStancePolicy.ComputeWallCheckInterval(25f, 0.008f) - 0.22f) < 0.001f &&
+            Math.Abs(CoverAndStancePolicy.ComputeWallCheckInterval(25f, 0.016f) - 0.26f) < 0.001f);
+
         Console.WriteLine($"VerifyLogicCore: {_passed} passed, {_failed} failed");
         return _failed == 0 ? 0 : 1;
     }

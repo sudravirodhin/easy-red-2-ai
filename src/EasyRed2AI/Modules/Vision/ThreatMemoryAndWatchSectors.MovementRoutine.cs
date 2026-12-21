@@ -92,7 +92,7 @@ namespace EasyRed2HumanAI
                 _inMovementRoutine = true;
                 try
                 {
-                    if (!VisionConfig.EnableMod.Value || selfPtr == IntPtr.Zero)
+                    if (!AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) || selfPtr == IntPtr.Zero)
                     {
                         _origMovementRoutine?.Invoke(selfPtr, deltaTime, methodInfo);
                         return;
