@@ -172,6 +172,7 @@ namespace EasyRed2HumanAI
         private static bool _bmModEnabled = true;
         private static bool _bmBattleEnded;
         private static bool _bmWasFocused = true;
+        private static bool _allowUnfocusedBenchSummary;
 
         // Per-frame event breadcrumbs (zero allocations)
         private static int _canSeeLinecastPassThroughs;
@@ -336,8 +337,24 @@ namespace EasyRed2HumanAI
             _hudLine2 = statusLine2;
         }
 
+        private static void RefreshUnfocusedBenchSummaryFlag()
+        {
+            try
+            {
+                _allowUnfocusedBenchSummary = string.Equals(
+                    Environment.GetEnvironmentVariable("ER2_BENCH_ALLOW_UNFOCUSED_SUMMARY"),
+                    "1",
+                    StringComparison.Ordinal);
+            }
+            catch
+            {
+                _allowUnfocusedBenchSummary = false;
+            }
+        }
+
         public static void RefreshConfigState()
         {
+            RefreshUnfocusedBenchSummaryFlag();
             bool wantFlight = VisionConfig.EnableHitchFlightRecorder != null && VisionConfig.EnableHitchFlightRecorder.Value;
             bool wantOverlay = VisionConfig.EnablePerformanceOverlay != null && VisionConfig.EnablePerformanceOverlay.Value;
             bool wantAny = wantFlight || wantOverlay || _bugReportCaptureActive;
@@ -715,6 +732,7 @@ namespace EasyRed2HumanAI
             _suppressedBurstHitches = 0;
             _ignoreBenchUntilUnscaledTime = 0f;
             _bmWasFocused = AiCore.IsGameWindowFocused;
+            RefreshUnfocusedBenchSummaryFlag();
             ResetSummaryWindowState(0f);
             if (_perfOverlayActive)
             {
@@ -1011,7 +1029,8 @@ namespace EasyRed2HumanAI
 
             if (inGameplay && pastToggleSettle)
             {
-                if (_bmWasFocused)
+                bool sampleSummaryWindow = _bmWasFocused || _allowUnfocusedBenchSummary;
+                if (sampleSummaryWindow)
                 {
                     _winFrames++;
                     _winSumDtMs += dtMs;
@@ -1038,7 +1057,7 @@ namespace EasyRed2HumanAI
                         _winNetGcCount += Math.Max(1, netG0Delta);
                 }
 
-                if (_bmWasFocused && _bmStartMemValid)
+                if (sampleSummaryWindow && _bmStartMemValid)
                 {
                     if (_bmStartIl2CppGc0 == _frameStartIl2CppGc0 && _bmStartIl2CppUsed > _frameStartIl2CppUsed)
                         _winIl2CppPreBytes += (_bmStartIl2CppUsed - _frameStartIl2CppUsed);

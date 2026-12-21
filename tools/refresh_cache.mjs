@@ -77,6 +77,11 @@ function collectDuplicateMethods() {
   const skipNames = new Set([
     'Prefix', 'Postfix', 'Transpiler', 'Finalizer', 'TargetMethod', 'Prepare',
     'Cleanup', 'InstallNativeDetour', 'Main', 'Reset', 'Clear', 'Init',
+    // Intentional pure-Logic vs AiCore forwarders & math shims
+    'Clamp01', 'ClampInt', 'InverseLerp', 'MinInt', 'MaxInt',
+    'IsVehicleHullDoomed', 'ShouldAllowDefenderRetakeOnSecuredConquerArea',
+    'IsDefenderAnchoredInFortifiedPosition', 'IsLateWarPacificAttritionBattle',
+    'GetVanillaPvpEntries',
   ]);
   const map = new Map();
 
@@ -135,6 +140,9 @@ const CANONICAL_AICORE = new Set([
   'AreSameSideFactions', 'AreEnemyFactions', 'IsNeutralFaction', 'TryConsumeBotRpcBudget',
   'SetBotMoveOverride', 'MoveBotTowardPosition', 'GetCachedFaction', 'GetDeterministicHash',
   'GetBattleTheaterSnapshot', 'EnsureWorldSnapshot', 'RaycastEnvironment', 'ShouldAllowDefenderRetakeOnSecuredConquerArea',
+  'LinecastEnvironment', 'IsExposedStaticEmplacementGunner', 'IsHitOnVehicleRoot',
+  'GetTacticalIntensityModifiersForFaction', 'IsDefenderAnchoredInFortifiedPosition',
+  'GetCachedSoldierSyncher', 'IsOwnSyncherFast', 'IsNativeDetourSafeToInstall', 'IsHotEnabled',
   'GetColliderEnvMetaFromHit', 'IsPointInsideSmoke', 'ReserveCoverNode', 'LogDebug',
   'ReportPatchException', 'TryResolveSpottableByPtr', 'GetRawVisibleTargetPtr',
 ]);
@@ -201,7 +209,7 @@ function buildSharedHelpersMd() {
   for (const f of logicFiles) {
     const rel = path.relative(repoRoot, f).replace(/\\/g, '/');
     const hits = extractCSharpStaticMethods(f).filter((h) => !LOGIC_MATH_FORWARDERS.has(h.name));
-    const line = formatCompactLine(rel, hits, 5);
+    const line = formatCompactLine(rel, hits, 4);
     if (line) out.push(line);
   }
 
@@ -216,7 +224,7 @@ function buildSharedHelpersMd() {
     }
   }
 
-  const MAX_BYTES = 8000;
+  const MAX_BYTES = 7200;
   let text = out.join('\n') + '\n';
   if (Buffer.byteLength(text, 'utf8') > MAX_BYTES) {
     const trimmed = [];
@@ -224,7 +232,7 @@ function buildSharedHelpersMd() {
     for (const l of out) {
       const b = Buffer.byteLength(l + '\n', 'utf8');
       if (bytes + b > MAX_BYTES - 60) {
-        trimmed.push('- *(truncated to fit 7.6 KB budget)*');
+        trimmed.push('- *(truncated to fit 7.2 KB budget)*');
         break;
       }
       trimmed.push(l);
