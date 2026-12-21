@@ -5,6 +5,25 @@ For pre-compiled downloads, see **[GitHub Releases](https://github.com/sudraviro
 
 ---
 
+## `v1.3.1` — Auto-Compat for Unit Animation Overhaul (#208) & Cinematic Bleedout Lights-Out Patch (#163)
+
+> **TL;DR:** Compatibility hotfix adding automatic support for Unit Animation Overhaul (automatically yields Battle Hardened auto-peek while its CoverAim setting is on) and whitelisting the Cinematic Bleedout Lights-Out compatibility patch with automatic Ctrl+F8 hotkey protection (thanks to vros and xitsmex311).
+> - Added automatic compatibility with Unit Animation Overhaul v1.18.0: Battle Hardened yields its own auto-peek whenever Unit Animation Overhaul's CoverAim setting is enabled and automatically takes peeking back if you turn CoverAim off (thanks to vros)
+> - Whitelisted the optional Cinematic Bleedout - Lights-Out compatibility patch alongside Cinematic Bleedout v1.2, automatically shifting Battle Hardened's F8 toggle to Ctrl+F8 so its F8 checkbox does not clash (thanks to xitsmex311)
+
+### 1. Auto-Compat Updates (`Plugin.cs`, `Core/ModCompat.cs`, `docs/mod-compatibility-matrix.md`, `tools/verify_patches/VerifyPhysicsAndAcoustics.ps1`)
+* **Unit Animation Overhaul (`#208`, `1.18.0`, `er2.unitdynamics`):** Added `SoftDependency("er2.unitdynamics")`, registered as `GameplayCompanion` yielding `CompatYieldFlags.AutoPeekOverCover`, and added `ModCompat.TryReadExternalConfigBool(...)` so auto-peek yields only when `[Animation] Enabled = true` and `CoverAim = true` (default when `er2.unitdynamics.cfg` is absent). All `22/22` Win64 `NativeDetours` remain active.
+* **Cinematic Bleedout – Lights-Out Compat Patch (`#163`, `0.1.0`, `er2.community.cinematicbleedout.lightsoutcompat`):** Added `SoftDependency`, registered as `CleanCompanion` (`CompatYieldFlags.None`) with shared `KeyCode.F8` (auto-protects BH `F8 -> Ctrl+F8`). Confirmed `Easyredcinematic` v1.2 zip contains only `ER2_CinematicBleedout.dll` (already `CleanCompanion`, `0` yields).
+* **Tests:** Added GUID + name-prefix AutoCompat assertions for both plugins in `tools/verify_patches/VerifyPhysicsAndAcoustics.ps1`.
+
+### Verification (`v1.3.1`)
+* **Automated (`.\build.ps1 -Test`):** `70` C# files (`16` pure `Logic` files, `147` `FeatureDescriptor` bindings), `252` HarmonyPatch signatures, `22` Win64 `INativeDetour` hooks, `47` `[CompatDomain]` patches (`0` stable/beta mismatches); **`216/216` Logic Core**, **`103/103` Emergent**, **`1,116/1,116` Physics/Acoustics**, **`756` battles (`0` losses)**, Path Audit `CRITICAL:0 HIGH:0 MEDIUM:0 INFO:0`.
+* **Live *Stalingrad* Compat Smokes (`1920x1080`, `Seed 1337`, `PatchErrs:0`, `0` errors):**
+  * **Unit Animation Overhaul v1.18.0 (`90s`, `20261221-161517`):** `307.0 FPS` steady (`P99 160 FPS / 6.3ms`), `0.23 ms/f` Mod CPU, `IL2CPP 17.4 KB/f`, `Net6 2.43 KB/f`, `22/22` `NativeDetours` (`0` fallbacks/fails), `1` flag yielded (`AutoPeekOverCover`).
+  * **Cinematic Bleedout v1.2 + Lights-Out Compat (`60s`, `20261221-162159`):** `247.7 FPS` steady (`P99 155 FPS / 6.5ms`), `0.29 ms/f` Mod CPU, `IL2CPP 28.9 KB/f`, `Net6 2.33 KB/f`, `22/22` `NativeDetours` (`0` fallbacks/fails), `0` yields, `F8 -> Ctrl+F8` auto-protection verified.
+
+---
+
 ## `v1.3.0` — Quick Setup F6 Menu, Architecture & Performance Pass, and Cover-Peek / Stance Polish
 
 > **TL;DR:** Adds a cleaner default Quick Setup view in `F6` (with one-click toggle to all 5 advanced tabs and a 2-click reset button), trims main-thread CPU overhead and allocations across large and mid-range single-core setups, fixes `Uninstall-BepInEx-Mod.bat` flashing closed on `Program Files (x86)` installs, and fixes rapid crouch-stand flipping while unblocking cover peeks behind low walls.

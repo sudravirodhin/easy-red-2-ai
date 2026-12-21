@@ -1,4 +1,4 @@
-# Easy Red 2: Battle Hardened — Technical Reference & Benchmarks (`v1.3.0`)
+# Easy Red 2: Battle Hardened — Technical Reference & Benchmarks (`v1.3.1`)
 
 This document holds the engine internals, architecture diagrams, Photon (`PUN2`) network matrix, `ModCompat` plugin-ID reference, automated verification suites, and live `1920x1080` benchmark tables moved out of the player-facing [README](../README.md).
 
