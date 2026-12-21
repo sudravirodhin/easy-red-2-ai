@@ -5,6 +5,38 @@ For pre-compiled downloads, see **[GitHub Releases](https://github.com/sudraviro
 
 ---
 
+## `v1.3.0` — Quick Setup F6 Menu, Architecture & Performance Pass, and Cover-Peek / Stance Polish
+
+> **TL;DR:** Adds a cleaner default Quick Setup view in `F6` (with one-click toggle to all 5 advanced tabs and a 2-click reset button), trims main-thread CPU overhead and allocations across large battles, and fixes rapid crouch-stand flipping while unblocking cover peeks behind low walls.
+> - Pressing F6 now opens a Quick Setup screen with the main everyday dials and UI scale, plus a saved toggle to switch to the full 5-tab Advanced menu for all 147 options and a 2-click Reset All Defaults button so you do not wipe settings by accident
+> - Cut down rapid standing-and-crouching flip-flopping under fire and fixed a lockout where crouched bots with an enemy in sight could get stuck behind cover instead of standing to peek over a blocking wall
+> - Cleaned up hot-loop performance and idle overlay overhead across 100+ bot battles, plus split the largest source files into smaller modules to keep future updates safer
+
+### 1. Consolidation, Performance & P1–P3 Splits (`Core/BattleContracts.cs`, `Core/AiCore.HotFlags.cs`, `Core/AiCore.WorldQuery.cs`, `Modules/Infantry/StanceAndCoverTactics.*.cs`, `Modules/Goap/SoldierGoapExecution.*.cs`, `Modules/Vision/ThreatMemoryAndWatchSectors.*.cs`, `UI/ConfigMenuAndHud.*.cs`)
+* **Single-authority stance arbitration & LOS helpers:** Added `SoldierStancePriority`, `SoldierStanceLease`, and `SoldierStanceArbiter` (pure `EvaluateStanceLeaseDecision` / `ComputeMergedStanceLeaseExpire` in `Logic/CoverAndStancePolicy.cs`), migrated all stray `.SetPose(` calls into `SetBotPose` (`101` explicit priority call sites), and centralized `IsEligibleInfantryCombatTarget` / `ShouldIgnoreVehiclesForTargetLos` in `Core/AiCore.WorldQuery.cs`.
+* **Hot-flag bitmask & UI/allocation diet:** Added `AiCore.HotFlags` (`HotFlag` bits `0..27` mapped 1:1 with `CompatYieldFlags` plus `34` hot config booleans, `133` hot-path substitutions), added idle non-Repaint `OnGUI` bypass in `BattleManager_OnGUI_Patch.Postfix`, split `MapPickerMenu.cs` `MpTransitionBannerBehaviour` onto an on-demand `StandaloneOnGuiHost` (`useGUILayout = false`), eliminated all `5` hot `GetComponentInParent<T>()` calls (`0` hot hits remaining), and fixed all `6` UI `IsPlayer()` leaks (`0` UI hits in `--review-map`).
+* **P1–P3 modular splits (`61 -> 70` C# files):** Split `StanceAndCoverTactics.SequentialUpdate`, `SoldierGoapExecution`, `ThreatMemoryAndWatchSectors`, and `ConfigMenuAndHud` into cohesive partial siblings without changing gameplay semantics.
+
+### 2. Default `F6` Quick Setup View & Two-Click Reset (`Core/VisionConfig.cs`, `Core/FeatureDescriptor.cs`, `Logic/DeathScreenAndHotkeyPolicy.cs`, `UI/ConfigMenuAndHud.cs`)
+* **Persisted `F6ShowAdvancedTabs` (`146 -> 147` `FeatureDescriptor` bindings):** Defaults to `false` (Quick Setup mode bar + 2-column 14-item curated layout + inline UI Scale stepper + hotkey footer), reusing `DrawToggleFeatureRow` / `DrawCustomFeatureRow` for full `ModCompat` yield and `VanillaPvp` parity.
+* **Safe two-click reset:** Added `FeatureDescriptor.BoundEntry` / `ResetToDefault()`, `FeatureRegistry.ResetAllToDefaults()`, and pure `DeathScreenAndHotkeyPolicy.EvaluateTwoClickConfirm(...)` (`5s` confirmation window, automatic timeout cancel).
+
+### 3. Stance Reversal Guard & Wall-Clear Cover-Peek Fix (`Logic/CoverAndStancePolicy.cs`, `Modules/Infantry/StanceAndCoverTactics.cs`, `Modules/Infantry/StanceAndCoverTactics.FireAndAim.cs`, `Modules/Infantry/StanceAndCoverTactics.SequentialUpdate.CoverAndSentry.cs`, `Modules/Vision/ThreatMemoryAndWatchSectors.MovementRoutine.cs`)
+* **Unified rapid reversal guard (`ShouldBlockRapidPoseReversal`):** Kept `ShouldBlockRapidImmediatePoseReversal` intact (`#195`) and added symmetric `2.10s` `Idle <-> Crouch` reversal dwell across both `forceImmediate` and standard `SetBotPose` calls (retaining emergency/prone bypasses and `>= 60` suppression ducks after `0.85s`). Upgraded both `GrenadeReflex` pose calls in `MovementRoutine` to `EmergencyReflex` and prevented lower-priority callers from overriding active grenade evasions on the same frame.
+* **Cover-peek lockout fix & honest peek counting:** Added `allowCoverPeekStand` on `SetBotPose` so wall-blocked peeks clear `CombatCrouchLockUntil` once `PoseLockUntil` and `PostDuckCrouchFloorUntil` elapse, and guarded `PeekRestoreTime` / `AutoPeeksTriggered++` behind actual `soldier.m_pose` transitions.
+
+### Verification (`v1.3.0`)
+* **Automated (`.\build.ps1 -Test`):** `70` C# files (`16` pure `Logic` files, `147` `FeatureDescriptor` bindings), `252` HarmonyPatch signatures, `20` Win64 `INativeDetour` hooks, `394` TypeRefs, `2,197` MemberRefs, and `38` cross-branch enums verified across `stable_interop` & `beta_interop` (`0` mismatches); **`213/213` Pure Logic Core Contract tests** (incl. `#211`); **`103/103` Emergent H.A.R.M. tests**; **`1,110` Physics/Geometry/Vision/Armor/Compat assertions (`0` failures)**; **`756` deterministic battles** (`6,108,618` plans, `0` across all `8` zero-tolerance loss counters); Path Auditor `CRITICAL:0 HIGH:0 MEDIUM:0 INFO:0`.
+* **Live `1920x1080` Final Matrix (`600s`/map, `Standard`, Seed `1337`, `540,686` frames, `PatchErrs:0`, `0` exceptions):**
+  * *Anzio: Shores East of Nettuno* (`101,086f`): `172.9 FPS` steady (`214.4` raw, P99 `92 FPS / 10.9ms`), `0.32 ms/f` Mod CPU (was `0.35`), `IL2CPP 28.4 KB/f` (was `35.2`), `Flip/min 4.2` (was `19.6`, `-78.6%`), `F/P 0.16`, `rapid_stance_flip/min 0.70` (was `2.60`), Path Audit `C:0 H:0 M:0 I:1`.
+  * *Stalingrad: Main Residential* (`150,058f`): `256.9 FPS` steady (`282.9` raw, P99 `153 FPS / 6.6ms`), `0.24 ms/f` Mod CPU (was `0.26`), `IL2CPP 12.7 KB/f` (was `16.5`), `Flip/min 3.7` (was `24.0`, `-84.6%`), `F/P 0.21`, `rapid_stance_flip/min 0.70` (was `3.60`), Path Audit `C:0 H:0 M:0 I:1`.
+  * *Iwo Jima: Suribachi Fortress* (`109,482f`, `Sol/Veh 106/98`): `187.3 FPS` steady (`197.5` raw, P99 `110 FPS / 9.1ms`), `0.33 ms/f` Mod CPU, `IL2CPP 15.3 KB/f`, `Flip/min 1.9` (was `11.0`, `-82.7%`), `F/P 0.07`, `rapid_stance_flip/min 0.30` (was `1.60`), Path Audit `C:0 H:0 M:1 I:1` (`WallBlk/Peeks 23.0x` on honest succeeded-peek counts inside bunker/cave embrasures).
+  * *Tunisia South: Sidi-Bou-Zid* (`180,060f`): `308.0 FPS` steady (`323.9` raw, P99 `176 FPS / 5.7ms`), `0.23 ms/f` Mod CPU (was `0.26`), `IL2CPP 4.4 KB/f` (was `5.8`), `Flip/min 3.0` (was `17.4`, `-82.8%`), `F/P 0.20`, `rapid_stance_flip/min 0.40` (was `3.00`), Path Audit `C:0 H:0 M:0 I:1`.
+* **Private Co-op Smoke (`180s` *Anzio*, `29,266f`):** `177.4 FPS` steady (`204.4` raw, P99 `101 FPS / 9.9ms`), `0.31 ms/f` Mod CPU, `BotRPC: 219/0`, `NetFlush: 34 (Sup: 44)`, `PatchErrs:0`, `0` exceptions, Path Audit `C:0 H:0 M:0 I:1`.
+* **`UiBannerQA` (*Kwajalein*, `95s`, `21,201f`):** `235.7 FPS` steady (`241.4` raw), `0.32 ms/f` Mod CPU, `PatchErrs:0`, visually verified `v1.3.0` header, Quick Setup, `Confirm Reset? (4s)`, Advanced Tab 1 & Tab 5, Toast, `BUG REC` pill, and `BugReportDumper` (`.txt 4,526 B`, `.zip 46,019 B`).
+
+---
+
 ## `v1.2.11` — Hotfix: Grenade Realism & Indoor Safety, Mounted MG Targeting & CQB Turn Clamps
 
 > **TL;DR:** Quick hotfix (automated-tested only, not human playtested yet) removing blind wall-tracking on enemy grenades, widening frag throw scatter and indoor ceiling safety, fixing AI ignoring gunners on mounted MGs, clamping CQB torso snap-twists, and letting silent crouch-sneakers approach behind bots in rooms.
