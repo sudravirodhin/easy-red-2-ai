@@ -210,6 +210,7 @@ namespace EasyRed2HumanAI
             new ModRule("ER2_RemoveStains", "Remove Stains", CompatModTier.CleanCompanion, CompatYieldFlags.None),
             new ModRule("ER2_RealisticEffects", "Realistic Effects", CompatModTier.CleanCompanion, CompatYieldFlags.None),
             new ModRule("er2.community.cinematicbleedout", "Cinematic Bleedout", CompatModTier.CleanCompanion, CompatYieldFlags.None),
+            new ModRule("er2.community.cinematicbleedout.lightsoutcompat", "Cinematic+LightsOut Compat", CompatModTier.CleanCompanion, CompatYieldFlags.None, "F8 (Compat Checkbox)", "Cinematic Bleedout - Lights-out", new[] { KeyCode.F8 }),
             new ModRule("ER2_BetterScopes", "Better Scopes", CompatModTier.CleanCompanion, CompatYieldFlags.None),
             new ModRule("er2.turrettraversespeeds", "Turret Traverse", CompatModTier.CleanCompanion, CompatYieldFlags.None, "F6/F8 (diagnostics)", sharedHotkeys: new[] { KeyCode.F6, KeyCode.F8 }),
             new ModRule("com.stixsworldhd.easyred2.ungodlygfx", "UngodlyGFX", CompatModTier.CleanCompanion, CompatYieldFlags.None, "F8 (Master Toggle)", sharedHotkeys: new[] { KeyCode.F8 }),

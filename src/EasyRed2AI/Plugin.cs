@@ -32,6 +32,7 @@ namespace EasyRed2HumanAI
     [BepInDependency("ER2_RemoveStains", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("ER2_RealisticEffects", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("er2.community.cinematicbleedout", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("er2.community.cinematicbleedout.lightsoutcompat", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("ER2_BetterScopes", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("er2.turrettraversespeeds", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("com.stixsworldhd.easyred2.ungodlygfx", BepInDependency.DependencyFlags.SoftDependency)]

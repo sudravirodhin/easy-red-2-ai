@@ -52,7 +52,8 @@ All plugins below are binary-verified `BepInEx 6 IL2CPP` plugins with clean Harm
 
 ### Gore, Wounds, Ragdolls & Visual FX
 * **BloodWorks v2.0** (`#59`, `ER2_Gore`) + **Live Bridge** for smoke/water decal occlusion & body settle pooling
-* **BloodWorks Legacy Suite**: `ER2_ImpactFX`, `ER2_FleshWounds`, `ER2_DeathAnimations`, `ER2_ReactiveRagdoll`, `ER2_RemoveStains`, `ER2_RealisticEffects`, `er2.community.cinematicbleedout`
+* **BloodWorks Legacy Suite**: `ER2_ImpactFX`, `ER2_FleshWounds`, `ER2_DeathAnimations`, `ER2_ReactiveRagdoll`, `ER2_RemoveStains`, `ER2_RealisticEffects`
+* **Cinematic Warfare FX (`Cinematic Bleedout` v1.2)** (`#163`, `0.1.8`, `er2.community.cinematicbleedout`) + optional **Cinematic Bleedout – Lights-Out Compat Patch** (`#163`, `0.1.0`, `er2.community.cinematicbleedout.lightsoutcompat`, `F8` checkbox auto-shifts BH `F8` to `Ctrl+F8`, `22/22 NativeDetours`)
 * **Gore Enhanced** (`#128`, `1.4.1`, `er2.gore`)
 * **Lights-Out Death Effect** (`#40`, `1.6.4`, `er2.deathscreen.effect`, `F8` toggle) + **Live Bridge** preserving blackout state
 * **Realistic Limb Injuries & Dismemberment** (`#81`, `2.13.101`, `er2.limbtweaks`)

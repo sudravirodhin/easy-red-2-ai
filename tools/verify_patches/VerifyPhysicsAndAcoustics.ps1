@@ -4565,6 +4565,15 @@ $mcRulesPart
                            (ModCompatHarness.GetRuleYieldFlags(udGuidIdx) & CompatYieldFlags.NativeDetours) == 0,
                         $"Unit Animation Overhaul AutoCompat mismatch: gIdx={udGuidIdx}, nIdx={udNameIdx}");
 
+                    int cblGuidIdx = ModCompatHarness.MatchKnownModRuleIndex("er2.community.cinematicbleedout.lightsoutcompat", "Unrelated");
+                    int cblNameIdx = ModCompatHarness.MatchKnownModRuleIndex("unknown.cbl", "Cinematic Bleedout - Lights-out Compatibility 0.1.0");
+                    KeyCode[] cblKeys = ModCompatHarness.GetRuleSharedHotkeys(cblGuidIdx);
+                    Assert(cblGuidIdx >= 0 && cblGuidIdx == cblNameIdx &&
+                           ModCompatHarness.GetRuleTier(cblGuidIdx) == CompatModTier.CleanCompanion &&
+                           ModCompatHarness.GetRuleYieldFlags(cblGuidIdx) == CompatYieldFlags.None &&
+                           cblKeys != null && Array.IndexOf(cblKeys, KeyCode.F8) >= 0,
+                        $"Cinematic Bleedout Lights-Out Compat mismatch: gIdx={cblGuidIdx}, nIdx={cblNameIdx}");
+
                     string voiceObsFac = "UnitedStates_allies";
                     var voiceRing = new (IntPtr Ptr, Vector3 Pos, string Fac, float Time, bool Urgent)[]
                     {
