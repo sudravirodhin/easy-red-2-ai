@@ -23,6 +23,7 @@ namespace EasyRed2HumanAI
     [BepInDependency("AdvancedCombatMovement", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("com.stixsworldhd.easyred2.ungodlyai", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("drax.ER2_GunplayOverhaul", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("ER2_TankAIOverhaul", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("ER2_ImpactFX", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("ER2_FleshWounds", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("ER2_Gore", BepInDependency.DependencyFlags.SoftDependency)]

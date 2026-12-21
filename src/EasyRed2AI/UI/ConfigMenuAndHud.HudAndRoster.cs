@@ -29,7 +29,7 @@ namespace EasyRed2HumanAI
             int candCount = 0;
             try
             {
-                if (!AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) || !VisionConfig.EnableInWorldSquadMemberNames.Value)
+                if (!AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) || !AiCore.IsHotEnabled(AiCore.HotFlag.EnableInWorldSquadMemberNames))
                     return;
 
                 Event ev = Event.current;

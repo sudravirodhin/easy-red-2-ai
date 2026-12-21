@@ -120,6 +120,18 @@ namespace EasyRed2HumanAI
                 CompatYieldFlags.FlamethrowerTankRupture,
                 null,
                 "ER2 Explosive Flamethrower Tank"),
+            new ModRule(
+                "ER2_TankAIOverhaul",
+                "Tank AI Overhaul",
+                CompatModTier.GameplayCompanion,
+                CompatYieldFlags.SmartTankCrewRepair |
+                CompatYieldFlags.CombinedArmsPrioritySupport |
+                CompatYieldFlags.SmartVehicleAmmoSelection |
+                CompatYieldFlags.VehicleRoadAndClearPathing |
+                CompatYieldFlags.UrgentVehicleCruiseSpeed |
+                CompatYieldFlags.SmartApcDismount,
+                null,
+                "Tank AI Overhaul"),
 
             // Heavy Overhauls (yield overlapping AI/vehicle subsystems; Smart NativeDetours fallback per-method)
             new ModRule(
@@ -754,8 +766,11 @@ namespace EasyRed2HumanAI
             else if (ActiveYieldedHookCount > 0)
             {
                 string prefix = HasHeavyOverhaul ? "Overhaul Stack" : "Auto-Compat Active";
+                int totalDetours = NativeDetoursInstalled + SmartDetourFallbacks + SkippedYieldedHotHooks;
+                if (totalDetours < 22)
+                    totalDetours = 22;
                 string detourNote = NativeDetoursInstalled > 0
-                    ? $" ({NativeDetoursInstalled}/20 NativeDetours)"
+                    ? $" ({NativeDetoursInstalled}/{totalDetours} NativeDetours)"
                     : " (100% Harmony)";
                 string ovNote = _sessionOverrideMask != CompatYieldFlags.None ? $" | {CountBits(_sessionOverrideMask)} override" : "";
                 BannerText = $"{prefix}: {modsSb} | {ActiveYieldedHookCount} yielded{detourNote}{ovNote}";

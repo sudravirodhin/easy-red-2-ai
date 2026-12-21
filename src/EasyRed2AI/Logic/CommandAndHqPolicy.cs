@@ -341,6 +341,31 @@ namespace EasyRed2HumanAI.Logic
             return false;
         }
 
+        /// <summary>
+        /// Updates the EWMA per-tick cost for extra SequentialUpdate passes while clamping single-frame
+        /// GC/spawn outlier spikes so a fast 60 FPS VSync CPU does not falsely trip the slow-CPU pause.
+        /// </summary>
+        public static float UpdateRollingSeqTickMs(float prevMs, float sampleMs)
+        {
+            float clamped = sampleMs < 0f ? 0f : (sampleMs > 1.0f ? 1.0f : sampleMs);
+            return prevMs <= 0f ? clamped : (prevMs * 0.88f + clamped * 0.12f);
+        }
+
+        /// <summary>
+        /// Gently decays the rolling SequentialUpdate tick EWMA while background extra ticks are paused
+        /// so a transient spike cannot permanently latch extra AI ticks OFF until scene reload.
+        /// </summary>
+        public static float DecayRollingSeqTickMsWhilePaused(float rollingMs, float dt)
+        {
+            if (rollingMs <= 0f)
+                return 0f;
+            if (dt <= 0f)
+                return rollingMs;
+            float clampedDt = dt > 0.10f ? 0.10f : dt;
+            float decayed = rollingMs - (0.04f * clampedDt);
+            return decayed > 0f ? decayed : 0f;
+        }
+
         private static string StripJsonComments(string raw)
         {
             if (string.IsNullOrEmpty(raw))

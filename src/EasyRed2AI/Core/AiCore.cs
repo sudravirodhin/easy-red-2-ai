@@ -2921,6 +2921,7 @@ namespace EasyRed2HumanAI
                     if (pauseBgExtraTicks)
                     {
                         _extraSeqTickCredit = 0f;
+                        _rollingSeqTickMs = CommandAndHqPolicy.DecayRollingSeqTickMsWhilePaused(_rollingSeqTickMs, dt);
                         targetBgFootTicks = 1;
                     }
                     else
@@ -3003,7 +3004,7 @@ namespace EasyRed2HumanAI
                             if (!ReferenceEquals(uAi, null) && FastEnabled(uAi))
                                 uAi.SequentialUpdate();
                             float tickMs = (float)((Stopwatch.GetTimestamp() - tickStart) * 1000.0 / Stopwatch.Frequency);
-                            _rollingSeqTickMs = _rollingSeqTickMs <= 0f ? tickMs : (_rollingSeqTickMs * 0.88f + tickMs * 0.12f);
+                            _rollingSeqTickMs = CommandAndHqPolicy.UpdateRollingSeqTickMs(_rollingSeqTickMs, tickMs);
 
                             activeFootSoldiersTicked++;
                             TotalAdaptiveAiExtraTicks++;
@@ -3059,7 +3060,7 @@ namespace EasyRed2HumanAI
                             ai.SequentialUpdate();
                         }
                         float tickMs = (float)((Stopwatch.GetTimestamp() - tickStart) * 1000.0 / Stopwatch.Frequency);
-                        _rollingSeqTickMs = _rollingSeqTickMs <= 0f ? tickMs : (_rollingSeqTickMs * 0.88f + tickMs * 0.12f);
+                        _rollingSeqTickMs = CommandAndHqPolicy.UpdateRollingSeqTickMs(_rollingSeqTickMs, tickMs);
 
                         if (IsAliveFast(sHandles) && !IsOnVehicleFast(s))
                         {

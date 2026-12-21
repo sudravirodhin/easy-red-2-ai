@@ -3593,6 +3593,7 @@ namespace EasyRed2HumanAI
 
         [HarmonyPatch(typeof(VehicleTank), nameof(VehicleTank.FixedUpdate))]
         [NativeDetourTarget(typeof(VehicleTank), nameof(VehicleTank.FixedUpdate))]
+        [CompatDomain(CompatYieldFlags.VehicleRoadAndClearPathing)]
         public static class VehicleTank_FixedUpdate_Patch
         {
             [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -3622,6 +3623,7 @@ namespace EasyRed2HumanAI
                     _origFixedUpdate?.Invoke(selfPtr, methodInfo);
                     if (!VisionConfig.EnableMod.Value ||
                         !VisionConfig.EnableTankRockUnstickAssist.Value ||
+                        ModCompat.IsYielded(CompatYieldFlags.VehicleRoadAndClearPathing) ||
                         selfPtr == IntPtr.Zero ||
                         !AiCore.IsUnityNativePtrAlive(selfPtr))
                     {
@@ -3657,6 +3659,7 @@ namespace EasyRed2HumanAI
                 {
                     if (!VisionConfig.EnableMod.Value ||
                         !VisionConfig.EnableTankRockUnstickAssist.Value ||
+                        ModCompat.IsYielded(CompatYieldFlags.VehicleRoadAndClearPathing) ||
                         !AiCore.IsUnityAlive(__instance))
                     {
                         return;

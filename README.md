@@ -134,7 +134,7 @@ Download **[`Launch-BattleHardened.bat`](Launch-BattleHardened.bat)** and run it
 
 **Automatic Multi-Mod Compatibility (Zero Manual Config Edits):**
 * **Clean Companions:** *BloodWorks v2.0.0*, *Gore Enhanced*, *Lights-Out Death Effect*, *SSM v2.0.0*, *Post Scriptum Sound Mod*, *Gunplay Overhaul*, *Better Scopes*, *HDRI Lighting*, *Asset Streaming Overhaul*, *Modern UI Overhaul*, *Cochonnes Dynamic ER2*, *ER2 Mod Manager*, plus **100+ additional verified BepInEx 6 QoL, audio, weapon, HUD, and weather plugins**.
-* **Gameplay Companions & Live Bridges (Full `NativeDetours` Kept ON):** *AI Rescue System* (`v0.2` & `v2.0` live rescue/medic cooperation bridge), *Cochonnes Immersive HUD* (projects HQ Command Net onto its Topographic Map), *Advanced Weapon Handling*, *Magfix*, *Easy Red Gate*, *Artillery Cooldown* (keeps BH danger-close safety), *Stix's UngodlyBallistics*, *AI Grenade Avoidance*, and *ER2 Explosive Flamethrower Tank*.
+* **Gameplay Companions & Live Bridges (Full `NativeDetours` Kept ON):** *AI Rescue System* (`v0.2` & `v2.0` live rescue/medic cooperation bridge), *Cochonnes Immersive HUD* (projects HQ Command Net onto its Topographic Map), *Advanced Weapon Handling*, *Magfix*, *Easy Red Gate*, *Artillery Cooldown* (keeps BH danger-close safety), *Stix's UngodlyBallistics*, *AI Grenade Avoidance*, *ER2 Tank AI Overhaul* (yields overlapping tank/crew/APC hooks), and *ER2 Explosive Flamethrower Tank*.
 * **Major Overhauls (*ACM*, *ER2 Realism Overhaul*, *sfg1145 Realism Overhaul*, *ER-V 2.0 / ER2 Battle HUD*, *UngodlyAI*, *Cochonnes Enhanced AI / Vehicle Realism*):** Automatically yields overlapping hooks at startup without changing your config file (`BepInEx 6.0.0-be.791+` recommended for *ER-V*). Any yielded feature is marked `[YIELDED]` in `F6`, and you can flip manual overrides live whenever you want.
 
 See the complete **[Tested Mod Compatibility Matrix (`130+` Mods)](docs/mod-compatibility-matrix.md)** (and [`docs/technical-reference.md`](docs/technical-reference.md) for Co-op sync details).
@@ -162,7 +162,7 @@ See the complete **[Tested Mod Compatibility Matrix (`130+` Mods)](docs/mod-comp
 <summary><b>Common Questions from Steam, Nexus &amp; Discord</b></summary>
 
 1. **Why is this on Nexus Mods / GitHub instead of Steam Workshop?**  
-   Easy Red 2's Steam Workshop only hosts maps, missions, campaigns, and SDK assets. Because *Battle Hardened* is a code plugin (`BepInEx 6 IL2CPP`) that upgrades AI, vision, sound, and Co-op QoL across **every vanilla campaign, DLC, and Workshop map automatically**, it lives on Nexus Mods and GitHub.
+   Easy Red 2's Steam Workshop only hosts maps, missions, campaigns, assets, and Lua scripts, not BepInEx 6 IL2CPP code plugins. We don't put up non-working Workshop placeholders just to redirect people; *Battle Hardened* lives on Nexus Mods and GitHub and applies to every vanilla campaign, DLC, and Workshop map automatically.
 2. **Does it work on the Steam Beta branch?**  
    Yes. The same universal DLL works on both **Steam `public` (`Iwo Jima`, `buildid 27471949`)** and **Steam `publicbeta`**, with a startup check that flags if a future Beta hotfix changes game internals.
 3. **Should I download `Plugin-Only.zip`, `with-BepInEx.zip`, or `Launch-BattleHardened.bat`?**  

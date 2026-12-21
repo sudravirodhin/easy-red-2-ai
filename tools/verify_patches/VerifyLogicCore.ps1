@@ -1920,6 +1920,24 @@ internal static class VerifyLogicCoreProgram
             Math.Abs(CoverAndStancePolicy.ComputeWallCheckInterval(25f, 0.008f) - 0.22f) < 0.001f &&
             Math.Abs(CoverAndStancePolicy.ComputeWallCheckInterval(25f, 0.016f) - 0.26f) < 0.001f);
 
+        {
+            float afterSpike = CommandAndHqPolicy.UpdateRollingSeqTickMs(0.10f, 5.0f);
+            float afterSlow = CommandAndHqPolicy.UpdateRollingSeqTickMs(0.35f, 0.35f);
+            float decayed = 0.35f;
+            for (int i = 0; i < 240; i++)
+                decayed = CommandAndHqPolicy.DecayRollingSeqTickMsWhilePaused(decayed, 0.0167f);
+            float floorDecayed = CommandAndHqPolicy.DecayRollingSeqTickMsWhilePaused(0.001f, 0.10f);
+            Assert("214. CommandAndHqPolicy UpdateRollingSeqTickMs clamps outlier spikes and DecayRollingSeqTickMsWhilePaused prevents permanent latch",
+                afterSpike < 0.22f &&
+                Math.Abs(afterSpike - 0.208f) < 0.001f &&
+                Math.Abs(afterSlow - 0.35f) < 0.001f &&
+                CommandAndHqPolicy.UpdateRollingSeqTickMs(0f, 5.0f) == 1.0f &&
+                CommandAndHqPolicy.UpdateRollingSeqTickMs(0.20f, -1.0f) < 0.20f &&
+                decayed < 0.22f &&
+                decayed >= 0f &&
+                floorDecayed == 0f);
+        }
+
         Console.WriteLine($"VerifyLogicCore: {_passed} passed, {_failed} failed");
         return _failed == 0 ? 0 : 1;
     }

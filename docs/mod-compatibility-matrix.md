@@ -9,7 +9,7 @@ Battle Hardened automatically inspects loaded BepInEx 6 IL2CPP plugins at startu
 ## 1. How Auto-Compat & Hotkey Coexistence Work
 
 * **Zero Config Mutation:** Detected yields are runtime-only and marked `[YIELDED: <Mod>]` inside the **`F6`** 5-tab config menu. You can still manually toggle individual overrides live in `F6`.
-* **Smart Win64 NativeDetours Preserved:** Across our Nexus binary audit (`87` newly audited plugins + previous ecosystem stack), **zero** clean companion mods conflict with Battle Hardened's 20 hot native detours, and `ER2 Vehicle Realism` overlaps **only 1** (`TurretAI.AutoPilot`)—auto-chaining that method via HarmonyX while leaving `19/20` (`20/20` without TankRealism) native detours active.
+* **Smart Win64 NativeDetours Preserved:** Across our Nexus binary audit (`87` newly audited plugins + previous ecosystem stack), **zero** clean companion mods conflict with Battle Hardened's 22 hot native detours, and `ER2 Vehicle Realism` overlaps **only 1** (`TurretAI.AutoPilot`)—auto-chaining that method via HarmonyX while leaving `21/22` (`22/22` without TankRealism) native detours active.
 * **Shared Hotkey Guard:** When a loaded mod binds **`F8`**, **`F9`**, or **`F10`**, Battle Hardened's corresponding debug hotkey automatically shifts to **`Ctrl+F8` / `Ctrl+F9` / `Ctrl+F10`** and notes shared **`F5` / `F6` / `F7` / `M`** bindings in `LogOutput.log` and the `F6` banner. All BH hotkeys can also be rebound live in `F6`.
 
 ---
@@ -39,12 +39,13 @@ Battle Hardened automatically inspects loaded BepInEx 6 IL2CPP plugins at startu
 | **UngodlyBallistics** | `#56` | `3.0.0` | `com.stixsworldhd.easyred2.ungodlyballistics` | Yields `RealisticVehicleArmor`. | `F7` |
 | **Artillery Cooldown** | `#133` | `1.x` | `easyred2.artillerycooldown` | Yields `AiArtilleryFactionCooldown` while keeping BH danger-close safety. | — |
 | **AI Grenade Avoidance** | `#102` | `1.7.6` | `er2.grenade_avoidance` | Yields `LiveGrenadeReflexes`. | — |
-| **ER2 Vehicle Realism** *(Cochonnes)* | `#72` | `1.9.26` | `cochonnes.er2.vehiclerealism` | Yields `RealisticVehicleArmor`, `SmartTankCrewRepair`, `PlaneAudioSmoothing`. Smart NativeDetours auto-chains `TurretAI.AutoPilot` via HarmonyX while keeping `19/20` Win64 `NativeDetours` active (`20/20` if TankRealism is disabled). | — |
-| **ER2 Explosive Flamethrower Tank** | — | `1.0.0` | `com.er2mods.FlamethrowerExplode` | Yields `FlamethrowerTankRupture` cleanly while keeping `20/20` Win64 `NativeDetours` active so both mods coexist without double-detonation. | — |
+| **ER2 Vehicle Realism** *(Cochonnes)* | `#72` | `1.9.26` | `cochonnes.er2.vehiclerealism` | Yields `RealisticVehicleArmor`, `SmartTankCrewRepair`, `PlaneAudioSmoothing`. Smart NativeDetours auto-chains `TurretAI.AutoPilot` via HarmonyX while keeping `21/22` Win64 `NativeDetours` active (`22/22` if TankRealism is disabled). | — |
+| **ER2 — Tank AI Overhaul** *(Draxemir)* | `#202` | `1.1.0` | `ER2_TankAIOverhaul` | Yields `SmartTankCrewRepair`, `CombinedArmsPrioritySupport`, `SmartVehicleAmmoSelection`, `VehicleRoadAndClearPathing` (incl. tank rock-unstick assist), `UrgentVehicleCruiseSpeed`, `SmartApcDismount`. Smart NativeDetours auto-chains 3 shared targets (`TurretAI.AutoPilot`, `AIVehicle.MovableVehicleRoutine`, `VehicleTank.FixedUpdate`) via HarmonyX, skips 2 A* hot hooks cleanly, and keeps `17/22` Win64 `NativeDetours` active (`0` `DetourFails`, `0` `PatchErrs`). *Note: `ER2_TankAIOverhaul.dll` v1.1.0 itself allocates ~`98.5–165.1 KB/f` IL2CPP / ~`12.7–23.0 KB/f` .NET 6 in tank-heavy battles (verified even with BH `F8 OFF`), which can cause periodic ~10–15s .NET Gen1 GC hitches on mid-range CPUs.* | — |
+| **ER2 Explosive Flamethrower Tank** | — | `1.0.0` | `com.er2mods.FlamethrowerExplode` | Yields `FlamethrowerTankRupture` cleanly while keeping `22/22` Win64 `NativeDetours` active so both mods coexist without double-detonation. | — |
 
 ---
 
-## 4. Clean Companions (`0` Yields, Full `20/20 NativeDetours`)
+## 4. Clean Companions (`0` Yields, Full `22/22 NativeDetours`)
 
 All plugins below are binary-verified `BepInEx 6 IL2CPP` plugins with clean HarmonyX chaining (`CompatYieldFlags.None`):
 

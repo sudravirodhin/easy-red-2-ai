@@ -4542,6 +4542,21 @@ $mcRulesPart
                            (ModCompatHarness.GetRuleYieldFlags(ftGuidIdx) & CompatYieldFlags.NativeDetours) == 0,
                         $"FlamethrowerExplode AutoCompat mismatch: gIdx={ftGuidIdx}, nIdx={ftNameIdx}");
 
+                    int tankAiGuidIdx = ModCompatHarness.MatchKnownModRuleIndex("ER2_TankAIOverhaul", "Unrelated");
+                    int tankAiNameIdx = ModCompatHarness.MatchKnownModRuleIndex("unknown.tankai", "Tank AI Overhaul 1.0.0");
+                    CompatYieldFlags expectedTankAiFlags =
+                        CompatYieldFlags.SmartTankCrewRepair |
+                        CompatYieldFlags.CombinedArmsPrioritySupport |
+                        CompatYieldFlags.SmartVehicleAmmoSelection |
+                        CompatYieldFlags.VehicleRoadAndClearPathing |
+                        CompatYieldFlags.UrgentVehicleCruiseSpeed |
+                        CompatYieldFlags.SmartApcDismount;
+                    Assert(tankAiGuidIdx >= 0 && tankAiGuidIdx == tankAiNameIdx &&
+                           ModCompatHarness.GetRuleTier(tankAiGuidIdx) == CompatModTier.GameplayCompanion &&
+                           ModCompatHarness.GetRuleYieldFlags(tankAiGuidIdx) == expectedTankAiFlags &&
+                           (ModCompatHarness.GetRuleYieldFlags(tankAiGuidIdx) & CompatYieldFlags.NativeDetours) == 0,
+                        $"ER2_TankAIOverhaul AutoCompat mismatch: gIdx={tankAiGuidIdx}, nIdx={tankAiNameIdx}");
+
                     string voiceObsFac = "UnitedStates_allies";
                     var voiceRing = new (IntPtr Ptr, Vector3 Pos, string Fac, float Time, bool Urgent)[]
                     {
