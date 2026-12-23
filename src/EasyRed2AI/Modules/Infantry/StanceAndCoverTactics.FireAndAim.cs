@@ -2014,6 +2014,55 @@ namespace EasyRed2HumanAI
                         }
                     }
 
+                    if (VisionConfig.EnableEmergentDecisionEngine != null &&
+                        VisionConfig.EnableEmergentDecisionEngine.Value &&
+                        querySoldierPtr != IntPtr.Zero &&
+                        !isVehCov &&
+                        AiCore.TryGetSoldierHandles(querySoldierPtr, out AiCore.SoldierFastHandles qH) &&
+                        qH != null &&
+                        AiCore.IsUnityAlive(qH.Tr))
+                    {
+                        if (!resolvedFactionChecked)
+                        {
+                            resolvedFactionChecked = true;
+                            if (!AiCore.IsIl2CppStringNullOrEmptyFast(factionStrPtr))
+                                AiCore.TryGetIl2CppStringCached(factionStrPtr, out resolvedFaction);
+                        }
+                        if (!string.IsNullOrEmpty(resolvedFaction))
+                        {
+                            if (!hasCovMeta)
+                            {
+                                cachedMeta = GetOrCacheStaticCoverMeta(cov, covPtr, cacheIfStatic: true);
+                                hasCovMeta = true;
+                            }
+                            bool qHasRadio = !ReferenceEquals(qH.CachedSquad, null) &&
+                                             qH.CachedSquad.Pointer != IntPtr.Zero &&
+                                             _squadBlackboards.TryGetValue(qH.CachedSquad.Pointer, out SquadBlackboard qKzBb) &&
+                                             qKzBb.IsConnectedToRadioNet;
+                            if (EmergentRuntimeBridge.IsPointInKnownKillzone(
+                                    resolvedFaction,
+                                    cachedMeta.Pos,
+                                    AiCore.FastGetPosition(qH.Tr),
+                                    qHasRadio,
+                                    nowAvail,
+                                    out bool kzHasSh,
+                                    out Vector3 kzShPos,
+                                    out _) &&
+                                CommandAndHqPolicy.IsCoverExposedToKillzone(
+                                    cachedMeta.Pos.x,
+                                    cachedMeta.Pos.z,
+                                    cachedMeta.FwdFlat.x,
+                                    cachedMeta.FwdFlat.z,
+                                    cachedMeta.LookWideness,
+                                    kzHasSh,
+                                    kzShPos.x,
+                                    kzShPos.z))
+                            {
+                                return false;
+                            }
+                        }
+                    }
+
                     if (!wallSideEnabled)
                         return true;
 

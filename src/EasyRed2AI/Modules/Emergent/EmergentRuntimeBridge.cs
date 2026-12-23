@@ -152,6 +152,8 @@ namespace EasyRed2HumanAI
 
         private static readonly EmergentEngine.DangerStampRing _side0Stamps = new EmergentEngine.DangerStampRing();
         private static readonly EmergentEngine.DangerStampRing _side1Stamps = new EmergentEngine.DangerStampRing();
+        private static readonly CommandAndHqPolicy.KillzoneClusterRing _side0Killzones = new CommandAndHqPolicy.KillzoneClusterRing();
+        private static readonly CommandAndHqPolicy.KillzoneClusterRing _side1Killzones = new CommandAndHqPolicy.KillzoneClusterRing();
         private static readonly EmergentEngine.IntentBoard _side0Intents = new EmergentEngine.IntentBoard();
         private static readonly EmergentEngine.IntentBoard _side1Intents = new EmergentEngine.IntentBoard();
         private static readonly Dictionary<IntPtr, SquadHeartbeatState> _squadHeartbeats = new Dictionary<IntPtr, SquadHeartbeatState>(64);
@@ -204,6 +206,8 @@ namespace EasyRed2HumanAI
         {
             _side0Stamps.Clear();
             _side1Stamps.Clear();
+            _side0Killzones.Clear();
+            _side1Killzones.Clear();
             _side0Intents.Clear();
             _side1Intents.Clear();
             _squadHeartbeats.Clear();
@@ -281,7 +285,81 @@ namespace EasyRed2HumanAI
         }
 
         private static EmergentEngine.DangerStampRing GetRing(int sideIdx) => sideIdx == 0 ? _side0Stamps : _side1Stamps;
+        private static CommandAndHqPolicy.KillzoneClusterRing GetKillzones(int sideIdx) => sideIdx == 0 ? _side0Killzones : _side1Killzones;
         private static EmergentEngine.IntentBoard GetIntents(int sideIdx) => sideIdx == 0 ? _side0Intents : _side1Intents;
+
+        internal static bool TryFindBlockingApproachKillzone(
+            string faction,
+            Vector3 leaderPos,
+            Vector3 objectivePos,
+            bool hasRadio,
+            float now,
+            out CommandAndHqPolicy.KillzoneCluster kz)
+        {
+            if (VisionConfig.EnableEmergentDecisionEngine == null || !VisionConfig.EnableEmergentDecisionEngine.Value)
+            {
+                kz = default;
+                return false;
+            }
+
+            if (!GetKillzones(ResolveSideIndex(faction)).TryFindBlockingApproachKillzone(
+                    leaderPos.x, leaderPos.y, leaderPos.z,
+                    objectivePos.x, objectivePos.z,
+                    hasRadio,
+                    maxLookaheadMeters: 90.0f,
+                    now,
+                    out kz,
+                    out bool needsVisualLosCheck))
+            {
+                return false;
+            }
+
+            if (needsVisualLosCheck)
+            {
+                Vector3 eye = new Vector3(leaderPos.x, leaderPos.y + 1.5f, leaderPos.z);
+                Vector3 bodyPt = new Vector3(kz.CenterX, kz.CenterY + 0.6f, kz.CenterZ);
+                if (Physics.Linecast(eye, bodyPt, AiCore.GetSolidEnvironmentMask(), QueryTriggerInteraction.Ignore))
+                    return false;
+            }
+
+            return true;
+        }
+
+        internal static bool IsPointInKnownKillzone(
+            string faction,
+            Vector3 point,
+            Vector3 observerPos,
+            bool hasRadio,
+            float now,
+            out bool hasShooter,
+            out Vector3 shooterPos,
+            out int deathCount)
+        {
+            if (VisionConfig.EnableEmergentDecisionEngine == null || !VisionConfig.EnableEmergentDecisionEngine.Value)
+            {
+                hasShooter = false;
+                shooterPos = AiCore.VecZero;
+                deathCount = 0;
+                return false;
+            }
+
+            if (!GetKillzones(ResolveSideIndex(faction)).IsPointInsideActiveKillzone(
+                    point.x, point.y, point.z,
+                    observerPos.x, observerPos.y, observerPos.z,
+                    hasRadio,
+                    now,
+                    out hasShooter,
+                    out float sx,
+                    out float sz,
+                    out deathCount))
+            {
+                shooterPos = AiCore.VecZero;
+                return false;
+            }
+
+            shooterPos = hasShooter ? new Vector3(sx, point.y, sz) : AiCore.VecZero;
+            return true;
+        }
 
         internal static float EvaluateSpotProjectedHarm(
             string faction,
@@ -626,6 +704,14 @@ namespace EasyRed2HumanAI
                 severity: 0.78f,
                 radius: 12.0f,
                 decaySec: 20.0f,
+                now);
+            GetKillzones(victimSide).RecordCasualty(
+                vPos.x, vPos.y, vPos.z,
+                hasShooter ? shooterPos.x : 0f,
+                hasShooter ? shooterPos.y : 0f,
+                hasShooter ? shooterPos.z : 0f,
+                hasShooter,
+                reported,
                 now);
             _dangerStampsEmittedCount++;
 

@@ -4228,6 +4228,132 @@ namespace EasyRed2HumanAI
                 }
             }
 
+            // B3c. Approaching-Squad Killzone Memory & Open-Lane MG Avoidance:
+            //      When >= 3 friendly infantry deaths cluster inside 18m within the last 55s along an attacking
+            //      squad's approach corridor (radio-reported within 135m, or direct sight of the bodies <= 42m),
+            //      screen the lane once with smoke and swing the squad laterally away from the shooter.
+            if (VisionConfig.EnableEmergentDecisionEngine != null &&
+                VisionConfig.EnableEmergentDecisionEngine.Value &&
+                !issuedSquadCoverOrderThisTick)
+            {
+                FactionCommandProfile kzProf = GetFactionCommandProfile(leaderFac);
+                bool kzGyokusai = IsTrueCoordinatedGyokusaiOrBanzaiCondition(in kzProf, sq, in board);
+                if (CommandAndHqPolicy.EvaluateKillzoneAvoidanceEligibility(
+                        isDefending: board.IsDefendingObjective,
+                        isRetreating: IsSquadActivelyRetreating(sqPtr, now),
+                        isHumanSquad: AiCore.HasAnyHumanPlayerInSquad(sq),
+                        isGarrisoned: _garrisonAssignedObjectiveBySquad.ContainsKey(sqPtr),
+                        isInVehicle: AiCore.IsSoldierInVehicleOrTransition(leader),
+                        isOnBridge: AiCore.IsOnBridgeOrNarrowCrossing(leaderPos),
+                        isGyokusai: kzGyokusai,
+                        hasActiveTask: hasSqCurTask && board.HasActiveObjectiveTask,
+                        distToObjMeters: distToObj,
+                        hasActiveFlankCorridor: board.HasPersistentFlankCorridor,
+                        inShellEscape: AiCore.VecSqrMag(in board.ShellEscapeTarget) > 0.1f && board.ShellEscapeUntil > now,
+                        now: now,
+                        nextAvoidTime: board.NextKillzoneAvoidTime) &&
+                    EmergentRuntimeBridge.TryFindBlockingApproachKillzone(
+                        leaderFac,
+                        leaderPos,
+                        board.ObjectivePosition,
+                        board.IsConnectedToRadioNet,
+                        now,
+                        out CommandAndHqPolicy.KillzoneCluster kz))
+                {
+                    Vector3 kzCenter = new Vector3(kz.CenterX, kz.CenterY, kz.CenterZ);
+                    if (now >= board.NextKillzoneSmokeTime && now >= board.SmokeActiveUntil)
+                    {
+                        float kzDist = Vector3.Distance(leaderPos, kzCenter);
+                        if (kzDist >= 14.0f && kzDist <= 70.0f)
+                        {
+                            Vector3 smokeTarget = kz.HasShooter
+                                ? new Vector3(kz.ShooterX, kz.ShooterY, kz.ShooterZ)
+                                : Vector3.Lerp(kzCenter, board.ObjectivePosition, 0.35f);
+                            var units = sq.units;
+                            int uCount = units != null ? units.Count : 0;
+                            for (int ui = -1; ui < uCount; ui++)
+                            {
+                                Soldier cand = (ui < 0) ? leader : units[ui];
+                                if (cand == null || !cand.IsAlive || AiCore.IsAnyHumanPlayerSoldier(cand) || cand.HasSurrended() ||
+                                    AiCore.IsSoldierInVehicleOrTransition(cand) || cand.inventory == null || cand.transform == null)
+                                {
+                                    continue;
+                                }
+                                if (cand.isInHandsAnimation || cand.isInBodyAnimation || now <= cand.throw_end_time + 4.0f)
+                                    continue;
+                                VirtualItem smoke = AiCore.FindNonLethalSmokeInInventory(cand.inventory);
+                                if (smoke == null)
+                                    continue;
+
+                                if (TryThrowTacticalSmokeToward(cand, smoke, smokeTarget, null, isDefensive: false, now, isEmergencyRescueOrRetreat: false))
+                                {
+                                    AiCore.SoldierFastHandles candH = AiCore.GetOrCreateSoldierHandles(cand);
+                                    if (candH != null)
+                                        candH.Goap.NextSmokeGrenadeTime = now + 32.0f;
+                                    board.SmokeActiveUntil = now + 22.0f;
+                                    board.LastSmokeTargetPos = smokeTarget;
+                                    board.NextKillzoneSmokeTime = now + 28.0f;
+                                    GoapSmokeScreensCount++;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+
+                    Vector3 toObj = AiCore.VecSub(in board.ObjectivePosition, in leaderPos);
+                    toObj.y = 0f;
+                    if (AiCore.VecSqrMag(in toObj) > 4.0f)
+                    {
+                        Vector3 axisDir = AiCore.VecNorm(in toObj);
+                        Vector3 perpRight = AiCore.Vec3(axisDir.z, 0f, -axisDir.x);
+                        int sideSign = CommandAndHqPolicy.ComputeKillzoneAvoidanceFlankSign(
+                            leaderPos.x, leaderPos.z,
+                            board.ObjectivePosition.x, board.ObjectivePosition.z,
+                            in kz,
+                            AiCore.GetDeterministicHash(sqPtr, 733));
+                        Vector3 midPt = Vector3.Lerp(leaderPos, board.ObjectivePosition, 0.5f);
+                        Vector3 probeAnchor = midPt + perpRight * (sideSign * 30.0f);
+                        bool flankClear = !DoesStraightLineCrossDeepWater(leaderPos, probeAnchor);
+                        if (!flankClear)
+                        {
+                            sideSign = -sideSign;
+                            probeAnchor = midPt + perpRight * (sideSign * 30.0f);
+                            flankClear = !DoesStraightLineCrossDeepWater(leaderPos, probeAnchor);
+                        }
+
+                        if (!flankClear)
+                        {
+                            board.NextKillzoneAvoidTime = now + 12.0f;
+                        }
+                        else if (!syncOnline || AiCore.TryConsumeBotRpcBudget(0.45f))
+                        {
+                            float latBias = Mathf.Clamp(kzProf.FlankLateralBias + 0.14f, 0.50f, 0.80f);
+                            float fwdBias = Mathf.Sqrt(Mathf.Max(0.1f, 1f - latBias * latBias));
+                            Vector3 flankDir = (axisDir * fwdBias + perpRight * (sideSign * latBias)).normalized;
+                            try
+                            {
+                                sq.AttackFromSide(flankDir, board.ObjectivePosition, 22.0f);
+                                sq.timed_order_end = Mathf.Max(sq.timed_order_end, now + 22.0f);
+                                issuedSquadCoverOrderThisTick = true;
+                            }
+                            catch { }
+
+                            RecordPersistentFlankCorridor(ref board, sqCurTask.Pointer, (sbyte)sideSign, leaderPos, board.ObjectivePosition, perpRight, now);
+                            board.NetDirective = SquadNetDirective.Hammer_WideFlankEnvelopment;
+                            board.NetDirectiveExpireTime = now + 24.0f;
+                            board.NetDirectiveTargetPos = board.ObjectivePosition;
+                            board.NextKillzoneAvoidTime = now + 26.0f;
+                            GoapPinAndFlankCount++;
+                            TrySayTacticalVoice(leader, sq, VoiceManager.VoiceClip.keepYourHeadDown, 0.14f);
+                            if (VisionConfig.DebugLogging.Value)
+                            {
+                                AiCore.LogDebug("KillzoneAvoid", $"{leaderFac} squad '{sq.squadName}' flanking around {kz.DeathCount}-death killzone (side={sideSign}, dist={distToObj:F0}m).", 4.0f);
+                            }
+                        }
+                    }
+                }
+            }
+
             // B4. Attacking Squad Stall Watchdog: if an attacking AI foot squad makes < 3.5m progress for >= 8.5s
             //     while > 32m from its objective and not pinned, release stale cover locks and either re-issue attack
             //     or contour around blocking cliffs/hillsides via a temporary lateral HoldArea waypoint!

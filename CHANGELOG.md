@@ -5,6 +5,27 @@ For pre-compiled downloads, see **[GitHub Releases](https://github.com/sudraviro
 
 ---
 
+## `v1.3.6` — Approaching-Squad Killzone Memory & Open-Lane MG Avoidance
+
+> **TL;DR:** Approaching attacking squads now recognize fresh casualty pileups in open-ground machine-gun lanes via radio warnings or sight of the bodies, swinging laterally around the beaten zone, throwing crossing smoke, and avoiding exposed cover inside it (thanks to lovlxshed).
+> - Added longer-lived killzone memory when three or more soldiers fall in the same open area so incoming attacking squads route around the fire lane instead of feeding straight over the same bodies (thanks to lovlxshed)
+> - Approaching squads with smoke grenades now screen open killzones before flanking around them, and infantry avoid picking exposed cover or open bounds inside active beaten zones while respecting radio and line-of-sight limits
+
+### 1. Killzone Cluster Ring & Non-Omniscient Awareness (`Logic/CommandAndHqPolicy.cs`, `Modules/Emergent/EmergentRuntimeBridge.cs`, `Modules/Goap/GoapDefinitionsAndPlanner.cs`)
+* **Fixed-size `KillzoneClusterRing` (`16` slots per side, zero allocations):** Promotes `>= 3` friendly infantry deaths inside `18m` horizontal / `6.5m` vertical into a `55s` active killzone cluster (candidate TTL `35s`, avoidance radius `20m`), blending cluster centroid and shooter bearing cleanly on repeated casualties and clearing on scene restart.
+* **Strict WWII sensory/radio honesty:** Radio-linked squads detect reported killzones within `135m`; cut-off squads without a radio only detect them visually within `42m` (requiring a single eye-level `Physics.Linecast` at `22–42m`, direct awareness `<= 22m`).
+
+### 2. Approaching-Squad Flank Steering, Crossing Smoke & Cover/Bound Filtering (`Modules/Goap/TeamNetAndSquadCommand.cs`, `Modules/Goap/SoldierGoapExecution.CombatAndCarry.cs`, `Modules/Infantry/StanceAndCoverTactics.FireAndAim.cs`, `tools/verify_patches/VerifyLogicCore.ps1`)
+* **Lateral flanking & crossing smoke (`ExecuteEmergentSquadLeaderOrders` section `B3c`):** Eligible attacking AI foot squads (excluding defenders, retreating squads, human squads, garrisons, vehicles, bridges, Gyokusai, active flank corridors, and shelling escapes) throw one non-lethal crossing smoke screen onto the lane (`14–70m`) via `TryThrowTacticalSmokeToward` and swing laterally away from the shooter bearing via `AttackFromSide` + `RecordPersistentFlankCorridor` (deep-water checked, Co-op RPC-budgeted).
+* **Beaten-zone cover & open-bound rejection:** `IsCoverExposedToKillzone` rejects open/flanked cover inside an active killzone in both `SoldierGoapExecution.CombatAndCarry.cs` and `CombatCover.IsCoverAvailable` (O(16), zero raycasts, preserving genuine directional frontal hard cover facing the MG shooter), while open-field diagonal bounds add `+0.85f` harm penalty inside beaten zones.
+* **Unit tests:** Added Pure Logic Core Assertions `231`–`235` (`232 -> 237` passed).
+
+### Verification (`v1.3.6`)
+* **Automated Dual-Branch (`.\build.ps1 -Test`):** `70` C# files (`16` pure `Logic` files, `149` `FeatureDescriptor` bindings), **`253` HarmonyPatch signatures**, **`23` Win64 `INativeDetour` targets (`shared=1`)**, **`390` imported TypeRefs & `2,180` MemberRefs** verified with **`0` mismatches on both `stable_interop` (`27471949`) and `beta_interop` (`27624712`)**; **`237/237` Logic Core**, **`103/103` Emergent**, **`1,190/1,190` Physics/Acoustics**, `756`-battle `BattleLossModel`, and Path Audit `CRITICAL:0 HIGH:0 MEDIUM:0 INFO:0`.
+* **Live 12/23 `publicbeta` (`27624712`) Traced Smoke (*Stalingrad* `8f8v084u`, `1920x1080`, `60s`, `Seed 1337`, `20261223-103840`):** `Started=True Complete=True`, `11,547` frames, **`268.5 FPS`** (`256.7 FPS` steady avg, `2` hitches `>28ms`), **`0.27 ms/f` Mod CPU** (`1.6%` of 60 FPS), `IL2CPP 19.4 KB/f`, `Net6 2.43 KB/f`, **`Patches: 230/230 OK`**, **`NativeDetours: 23` (`SmartFallbacks:0`, `DetourFails:0`, `ExtDetourSkips:0`)**, **`fastOffsets=16/16`**, `PatchErrs:0`, `0` BH exceptions, Pass 5 Path Audit (`01_8f8v084u_ON.jsonl`, `981` lines / `875` plans) **`CRITICAL:0 HIGH:0 MEDIUM:0 INFO:0`** (`0/3` preventable deaths).
+
+---
+
 ## `v1.3.5` — 12/23 Steam Beta (`27624712`) Dual-Branch Pathfinding Fix & Optional Trusted Companion Whitelist
 
 > **TL;DR:** Updates Battle Hardened to support the December 23 Steam publicbeta pathfinding changes alongside Steam Public from the same single DLL, and adds an optional config list for trusting personal or unlisted clean-companion plugins without disabling native AI optimizations.

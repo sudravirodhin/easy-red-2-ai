@@ -226,6 +226,16 @@ namespace EasyRed2HumanAI
                             if (AiCore.IsBlindSmokePathHighRisk(covH, myPos, covPos, now, false, false, 0f, out _))
                                 continue;
 
+                            bool advHasRadio = sq != null &&
+                                               sq.Pointer != IntPtr.Zero &&
+                                               _squadBlackboards.TryGetValue(sq.Pointer, out SquadBlackboard advKzBb) &&
+                                               advKzBb.IsConnectedToRadioNet;
+                            if (EmergentRuntimeBridge.IsPointInKnownKillzone(advFaction, covPos, myPos, advHasRadio, now, out bool advKzHasSh, out Vector3 advKzShPos, out _) &&
+                                CommandAndHqPolicy.IsCoverExposedToKillzone(covPos.x, covPos.z, advMeta.FwdFlat.x, advMeta.FwdFlat.z, advMeta.LookWideness, advKzHasSh, advKzShPos.x, advKzShPos.z))
+                            {
+                                continue;
+                            }
+
                             if (!cc.IsCoverAvailable(shelterDir, advFaction))
                                 continue;
 
@@ -456,6 +466,8 @@ namespace EasyRed2HumanAI
                         boundSqId,
                         boundHasRadio,
                         now);
+                    if (EmergentRuntimeBridge.IsPointInKnownKillzone(advFaction, openBoundPos, myPos, boundHasRadio, now, out _, out _, out _))
+                        spotHarm += 0.85f;
                     if (!hasBestUncrowded || spotHarm < bestUncrowdedHarm)
                     {
                         hasBestUncrowded = true;

@@ -2241,6 +2241,51 @@ internal static class VerifyLogicCoreProgram
             !NativeDetourPolicy.IsUserTrustedCompanionGuid(null, "com.example.localmod") &&
             !NativeDetourPolicy.IsUserTrustedCompanionGuid("com.example.localmod", ""));
 
+        {
+            var kzRing = new CommandAndHqPolicy.KillzoneClusterRing();
+            kzRing.RecordCasualty(50f, 0f, 0f, 90f, 0f, 25f, true, true, 10f);
+            kzRing.RecordCasualty(54f, 0f, 2f, 92f, 0f, 24f, true, true, 14f);
+            bool activeAt2 = kzRing.TryFindBlockingApproachKillzone(0f, 0f, 0f, 120f, 0f, true, 90f, 15f, out _, out _);
+            kzRing.RecordCasualty(52f, 0f, -3f, 91f, 0f, 26f, true, true, 18f);
+            bool activeAt3 = kzRing.TryFindBlockingApproachKillzone(0f, 0f, 0f, 120f, 0f, true, 90f, 25f, out var kzFound, out bool radioNeedsLos);
+
+            bool cutOffTooFar = kzRing.TryFindBlockingApproachKillzone(0f, 0f, 0f, 120f, 0f, false, 90f, 25f, out _, out _);
+            bool cutOffMidNeedsLos = kzRing.TryFindBlockingApproachKillzone(20f, 0f, 0f, 120f, 0f, false, 90f, 25f, out _, out bool midNeedsLos);
+            bool cutOffCloseNoLos = kzRing.TryFindBlockingApproachKillzone(36f, 0f, 0f, 120f, 0f, false, 90f, 25f, out _, out bool closeNeedsLos);
+            bool expiredAfter55 = kzRing.TryFindBlockingApproachKillzone(0f, 0f, 0f, 120f, 0f, true, 90f, 75f, out _, out _);
+
+            Assert("231. KillzoneClusterRing activates strictly at >= 3 deaths within 18m and expires after 55s",
+                !activeAt2 && activeAt3 && kzFound.DeathCount == 3 && !radioNeedsLos && !expiredAfter55);
+
+            Assert("232. KillzoneClusterRing enforces non-omniscient radio (<=135m) vs visual sight (22-42m LOS, <=22m direct)",
+                !cutOffTooFar && cutOffMidNeedsLos && midNeedsLos && cutOffCloseNoLos && !closeNeedsLos);
+
+            var kzRightShooter = new CommandAndHqPolicy.KillzoneCluster { CenterX = 52f, CenterZ = 0f, HasShooter = true, ShooterX = 90f, ShooterZ = -25f, DeathCount = 3, Active = true };
+            int signAwayRightShooter = CommandAndHqPolicy.ComputeKillzoneAvoidanceFlankSign(0f, 0f, 120f, 0f, in kzRightShooter, 0);
+            int signAwayLeftShooter = CommandAndHqPolicy.ComputeKillzoneAvoidanceFlankSign(0f, 0f, 120f, 0f, in kzFound, 0);
+            var kzHeadOn = new CommandAndHqPolicy.KillzoneCluster { CenterX = 52f, CenterZ = 0f, HasShooter = true, ShooterX = 100f, ShooterZ = 0f, DeathCount = 3, Active = true };
+            int signFallbackEven = CommandAndHqPolicy.ComputeKillzoneAvoidanceFlankSign(0f, 0f, 120f, 0f, in kzHeadOn, 2);
+            int signFallbackOdd = CommandAndHqPolicy.ComputeKillzoneAvoidanceFlankSign(0f, 0f, 120f, 0f, in kzHeadOn, 3);
+
+            Assert("233. ComputeKillzoneAvoidanceFlankSign steers away from angled MG shooter and tie-breaks head-on lanes deterministically",
+                signAwayRightShooter == -1 && signAwayLeftShooter == 1 && signFallbackEven == 1 && signFallbackOdd == -1);
+
+            Assert("234. IsCoverExposedToKillzone rejects open/flanked cover while preserving directional frontal cover facing the MG shooter",
+                CommandAndHqPolicy.IsCoverExposedToKillzone(50f, 0f, 1f, 0f, 180f, true, 100f, 0f) &&
+                CommandAndHqPolicy.IsCoverExposedToKillzone(50f, 0f, 0f, 1f, 90f, true, 100f, 0f) &&
+                CommandAndHqPolicy.IsCoverExposedToKillzone(50f, 0f, 1f, 0f, 90f, false, 0f, 0f) &&
+                !CommandAndHqPolicy.IsCoverExposedToKillzone(50f, 0f, 1f, 0f, 90f, true, 100f, 0f));
+
+            Assert("235. EvaluateKillzoneAvoidanceEligibility restricts avoidance strictly to eligible attacking AI foot squads",
+                CommandAndHqPolicy.EvaluateKillzoneAvoidanceEligibility(false, false, false, false, false, false, false, true, 60f, false, false, 30f, 20f) &&
+                !CommandAndHqPolicy.EvaluateKillzoneAvoidanceEligibility(true, false, false, false, false, false, false, true, 60f, false, false, 30f, 20f) &&
+                !CommandAndHqPolicy.EvaluateKillzoneAvoidanceEligibility(false, false, true, false, false, false, false, true, 60f, false, false, 30f, 20f) &&
+                !CommandAndHqPolicy.EvaluateKillzoneAvoidanceEligibility(false, false, false, false, false, true, false, true, 60f, false, false, 30f, 20f) &&
+                !CommandAndHqPolicy.EvaluateKillzoneAvoidanceEligibility(false, false, false, false, false, false, true, true, 60f, false, false, 30f, 20f) &&
+                !CommandAndHqPolicy.EvaluateKillzoneAvoidanceEligibility(false, false, false, false, false, false, false, true, 60f, true, false, 30f, 20f) &&
+                !CommandAndHqPolicy.EvaluateKillzoneAvoidanceEligibility(false, false, false, false, false, false, false, true, 60f, false, false, 15f, 20f));
+        }
+
         Console.WriteLine($"VerifyLogicCore: {_passed} passed, {_failed} failed");
         return _failed == 0 ? 0 : 1;
     }

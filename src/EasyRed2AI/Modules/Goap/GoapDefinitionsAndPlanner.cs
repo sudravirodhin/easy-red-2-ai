@@ -102,6 +102,8 @@ namespace EasyRed2HumanAI
             public float StallAnchorTime;
             public int ConsecutiveStallCount;
             public float NextRelayCohesionOrderTime;
+            public float NextKillzoneAvoidTime;
+            public float NextKillzoneSmokeTime;
             public float NextSquadUnstallTime;
             public float NextCoverSectorReorientTime;
             public bool IsAiCovertHoldFireActive;

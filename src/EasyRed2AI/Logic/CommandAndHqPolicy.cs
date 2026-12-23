@@ -2797,5 +2797,387 @@ namespace EasyRed2HumanAI.Logic
                     };
             }
         }
+
+        public struct KillzoneCluster
+        {
+            public float CenterX;
+            public float CenterY;
+            public float CenterZ;
+            public float ShooterX;
+            public float ShooterY;
+            public float ShooterZ;
+            public bool HasShooter;
+            public int DeathCount;
+            public float FirstDeathTime;
+            public float LastDeathTime;
+            public bool ReportedToNet;
+            public bool Active;
+        }
+
+        /// <summary>
+        /// Fixed-size zero-allocation per-side killzone cluster ring buffer promoting repeated
+        /// casualties inside a tight radius into longer-lived open-lane beaten zones for
+        /// radio-connected or visually sighted approaching squads.
+        /// </summary>
+        public sealed class KillzoneClusterRing
+        {
+            public const int Capacity = 16;
+            public const float MergeRadiusMeters = 18.0f;
+            public const float MaxVerticalDeltaMeters = 6.5f;
+            public const int MinDeathsToActivate = 3;
+            public const float CandidateTtlSeconds = 35.0f;
+            public const float ActiveTtlSeconds = 55.0f;
+            public const float AvoidanceRadiusMeters = 20.0f;
+            public const float RadioAwarenessMaxMeters = 135.0f;
+            public const float DirectVisualAwarenessMaxMeters = 42.0f;
+            public const float CloseProximityAwarenessMaxMeters = 22.0f;
+
+            private readonly KillzoneCluster[] _slots = new KillzoneCluster[Capacity];
+
+            public void Clear()
+            {
+                Array.Clear(_slots, 0, Capacity);
+            }
+
+            public void RecordCasualty(
+                float x,
+                float y,
+                float z,
+                float shooterX,
+                float shooterY,
+                float shooterZ,
+                bool hasShooter,
+                bool reportedToNet,
+                float now)
+            {
+                float mergeRadSq = MergeRadiusMeters * MergeRadiusMeters;
+                int freeIdx = -1;
+                int evictIdx = 0;
+                int evictScore = int.MaxValue;
+                float evictTime = float.MaxValue;
+
+                for (int i = 0; i < Capacity; i++)
+                {
+                    ref KillzoneCluster s = ref _slots[i];
+                    if (s.Active)
+                    {
+                        float ttl = s.DeathCount >= MinDeathsToActivate ? ActiveTtlSeconds : CandidateTtlSeconds;
+                        float age = now - s.LastDeathTime;
+                        if (age < 0f || age > ttl)
+                            s.Active = false;
+                    }
+
+                    if (!s.Active)
+                    {
+                        if (freeIdx < 0)
+                            freeIdx = i;
+                        continue;
+                    }
+
+                    float dx = x - s.CenterX;
+                    float dz = z - s.CenterZ;
+                    float dy = LogicMath.Abs(y - s.CenterY);
+                    if (dy <= MaxVerticalDeltaMeters && (dx * dx + dz * dz) <= mergeRadSq)
+                    {
+                        s.DeathCount++;
+                        int w = s.DeathCount < 6 ? s.DeathCount : 6;
+                        float invW = 1.0f / w;
+                        s.CenterX += (x - s.CenterX) * invW;
+                        s.CenterY += (y - s.CenterY) * invW;
+                        s.CenterZ += (z - s.CenterZ) * invW;
+                        s.LastDeathTime = now;
+                        s.ReportedToNet = s.ReportedToNet || reportedToNet;
+
+                        if (hasShooter)
+                        {
+                            if (s.HasShooter)
+                            {
+                                float sdx = shooterX - s.ShooterX;
+                                float sdz = shooterZ - s.ShooterZ;
+                                if ((sdx * sdx + sdz * sdz) <= 28.0f * 28.0f)
+                                {
+                                    s.ShooterX = (s.ShooterX + shooterX) * 0.5f;
+                                    s.ShooterY = (s.ShooterY + shooterY) * 0.5f;
+                                    s.ShooterZ = (s.ShooterZ + shooterZ) * 0.5f;
+                                }
+                                else
+                                {
+                                    s.ShooterX = shooterX;
+                                    s.ShooterY = shooterY;
+                                    s.ShooterZ = shooterZ;
+                                }
+                            }
+                            else
+                            {
+                                s.HasShooter = true;
+                                s.ShooterX = shooterX;
+                                s.ShooterY = shooterY;
+                                s.ShooterZ = shooterZ;
+                            }
+                        }
+                        return;
+                    }
+
+                    int prioScore = s.DeathCount >= MinDeathsToActivate ? (100 + s.DeathCount) : s.DeathCount;
+                    if (prioScore < evictScore || (prioScore == evictScore && s.LastDeathTime < evictTime))
+                    {
+                        evictScore = prioScore;
+                        evictTime = s.LastDeathTime;
+                        evictIdx = i;
+                    }
+                }
+
+                int targetIdx = freeIdx >= 0 ? freeIdx : evictIdx;
+                _slots[targetIdx] = new KillzoneCluster
+                {
+                    CenterX = x,
+                    CenterY = y,
+                    CenterZ = z,
+                    ShooterX = hasShooter ? shooterX : 0f,
+                    ShooterY = hasShooter ? shooterY : 0f,
+                    ShooterZ = hasShooter ? shooterZ : 0f,
+                    HasShooter = hasShooter,
+                    DeathCount = 1,
+                    FirstDeathTime = now,
+                    LastDeathTime = now,
+                    ReportedToNet = reportedToNet,
+                    Active = true
+                };
+            }
+
+            public bool TryFindBlockingApproachKillzone(
+                float startX,
+                float startY,
+                float startZ,
+                float destX,
+                float destZ,
+                bool hasRadio,
+                float maxLookaheadMeters,
+                float now,
+                out KillzoneCluster match,
+                out bool needsVisualLosCheck)
+            {
+                match = default;
+                needsVisualLosCheck = false;
+
+                float radioSq = RadioAwarenessMaxMeters * RadioAwarenessMaxMeters;
+                float visSq = DirectVisualAwarenessMaxMeters * DirectVisualAwarenessMaxMeters;
+                float closeSq = CloseProximityAwarenessMaxMeters * CloseProximityAwarenessMaxMeters;
+                float bestDistSq = float.MaxValue;
+                int bestDeaths = 0;
+                bool found = false;
+
+                for (int i = 0; i < Capacity; i++)
+                {
+                    ref KillzoneCluster s = ref _slots[i];
+                    if (!s.Active)
+                        continue;
+
+                    float age = now - s.LastDeathTime;
+                    if (age < 0f || age > ActiveTtlSeconds)
+                    {
+                        if (age > ActiveTtlSeconds)
+                            s.Active = false;
+                        continue;
+                    }
+                    if (s.DeathCount < MinDeathsToActivate)
+                        continue;
+
+                    float dx = s.CenterX - startX;
+                    float dz = s.CenterZ - startZ;
+                    float obsDistSq = dx * dx + dz * dz;
+                    bool knownByRadio = hasRadio && s.ReportedToNet && obsDistSq <= radioSq;
+                    bool knownByVisual = !knownByRadio && obsDistSq <= visSq;
+                    if (!knownByRadio && !knownByVisual)
+                        continue;
+
+                    if (!DoesAdvanceSegmentIntersectBarrage(
+                            startX, startY, startZ,
+                            destX, destZ,
+                            s.CenterX, s.CenterY, s.CenterZ,
+                            AvoidanceRadiusMeters,
+                            maxLookaheadMeters))
+                    {
+                        continue;
+                    }
+
+                    bool isBetter = !found ||
+                                    obsDistSq < bestDistSq - 36.0f ||
+                                    (LogicMath.Abs(obsDistSq - bestDistSq) <= 36.0f && s.DeathCount > bestDeaths);
+                    if (isBetter)
+                    {
+                        found = true;
+                        bestDistSq = obsDistSq;
+                        bestDeaths = s.DeathCount;
+                        match = s;
+                        needsVisualLosCheck = !knownByRadio && obsDistSq > closeSq;
+                    }
+                }
+
+                return found;
+            }
+
+            public bool IsPointInsideActiveKillzone(
+                float px,
+                float py,
+                float pz,
+                float obsX,
+                float obsY,
+                float obsZ,
+                bool hasRadio,
+                float now,
+                out bool hasShooter,
+                out float shooterX,
+                out float shooterZ,
+                out int deathCount)
+            {
+                hasShooter = false;
+                shooterX = 0f;
+                shooterZ = 0f;
+                deathCount = 0;
+
+                float radioSq = RadioAwarenessMaxMeters * RadioAwarenessMaxMeters;
+                float visSq = 38.0f * 38.0f;
+                float avoidSq = AvoidanceRadiusMeters * AvoidanceRadiusMeters;
+                bool found = false;
+
+                for (int i = 0; i < Capacity; i++)
+                {
+                    ref KillzoneCluster s = ref _slots[i];
+                    if (!s.Active)
+                        continue;
+
+                    float age = now - s.LastDeathTime;
+                    if (age < 0f || age > ActiveTtlSeconds)
+                    {
+                        if (age > ActiveTtlSeconds)
+                            s.Active = false;
+                        continue;
+                    }
+                    if (s.DeathCount < MinDeathsToActivate)
+                        continue;
+
+                    if (LogicMath.Abs(py - s.CenterY) > MaxVerticalDeltaMeters)
+                        continue;
+
+                    float pdx = px - s.CenterX;
+                    float pdz = pz - s.CenterZ;
+                    if ((pdx * pdx + pdz * pdz) > avoidSq)
+                        continue;
+
+                    float odx = s.CenterX - obsX;
+                    float odz = s.CenterZ - obsZ;
+                    float obsDistSq = odx * odx + odz * odz;
+                    bool knownByRadio = hasRadio && s.ReportedToNet && obsDistSq <= radioSq;
+                    bool knownByVisual = !knownByRadio && obsDistSq <= visSq;
+                    if (!knownByRadio && !knownByVisual)
+                        continue;
+
+                    if (!found || s.DeathCount > deathCount)
+                    {
+                        found = true;
+                        deathCount = s.DeathCount;
+                        hasShooter = s.HasShooter;
+                        shooterX = s.ShooterX;
+                        shooterZ = s.ShooterZ;
+                    }
+                }
+
+                return found;
+            }
+        }
+
+        public static bool EvaluateKillzoneAvoidanceEligibility(
+            bool isDefending,
+            bool isRetreating,
+            bool isHumanSquad,
+            bool isGarrisoned,
+            bool isInVehicle,
+            bool isOnBridge,
+            bool isGyokusai,
+            bool hasActiveTask,
+            float distToObjMeters,
+            bool hasActiveFlankCorridor,
+            bool inShellEscape,
+            float now,
+            float nextAvoidTime)
+        {
+            if (isDefending || isRetreating || isHumanSquad || isGarrisoned || isInVehicle || isOnBridge || isGyokusai)
+                return false;
+            if (!hasActiveTask || distToObjMeters <= 24.0f)
+                return false;
+            if (hasActiveFlankCorridor || inShellEscape)
+                return false;
+            return now >= nextAvoidTime;
+        }
+
+        public static int ComputeKillzoneAvoidanceFlankSign(
+            float startX,
+            float startZ,
+            float destX,
+            float destZ,
+            in KillzoneCluster kz,
+            int squadHash)
+        {
+            float ax = destX - startX;
+            float az = destZ - startZ;
+            float aLenSq = ax * ax + az * az;
+            if (aLenSq > 0.25f)
+            {
+                float invLen = 1.0f / LogicMath.Sqrt(aLenSq);
+                ax *= invLen;
+                az *= invLen;
+                float rx = az;
+                float rz = -ax;
+
+                if (kz.HasShooter)
+                {
+                    float sx = kz.ShooterX - kz.CenterX;
+                    float sz = kz.ShooterZ - kz.CenterZ;
+                    float sLenSq = sx * sx + sz * sz;
+                    if (sLenSq > 4.0f)
+                    {
+                        float sInv = 1.0f / LogicMath.Sqrt(sLenSq);
+                        float dot = (sx * sInv) * rx + (sz * sInv) * rz;
+                        if (dot >= 0.18f) return -1;
+                        if (dot <= -0.18f) return 1;
+                    }
+                }
+
+                float cx = kz.CenterX - startX;
+                float cz = kz.CenterZ - startZ;
+                float latOffset = cx * rx + cz * rz;
+                if (latOffset >= 3.0f) return -1;
+                if (latOffset <= -3.0f) return 1;
+            }
+
+            return (squadHash & 1) == 0 ? 1 : -1;
+        }
+
+        public static bool IsCoverExposedToKillzone(
+            float coverX,
+            float coverZ,
+            float coverFwdX,
+            float coverFwdZ,
+            float coverLookWidenessDeg,
+            bool hasShooter,
+            float shooterX,
+            float shooterZ)
+        {
+            if (!hasShooter || coverLookWidenessDeg >= 175.0f)
+                return true;
+
+            float fLenSq = coverFwdX * coverFwdX + coverFwdZ * coverFwdZ;
+            float tx = shooterX - coverX;
+            float tz = shooterZ - coverZ;
+            float tLenSq = tx * tx + tz * tz;
+            if (fLenSq < 0.001f || tLenSq < 0.25f)
+                return true;
+
+            float fInv = 1.0f / LogicMath.Sqrt(fLenSq);
+            float tInv = 1.0f / LogicMath.Sqrt(tLenSq);
+            float dot = (coverFwdX * fInv) * (tx * tInv) + (coverFwdZ * fInv) * (tz * tInv);
+            return dot < 0.55f;
+        }
     }
 }
