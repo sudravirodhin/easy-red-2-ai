@@ -1,6 +1,6 @@
-# Battle Hardened — Mod Compatibility Matrix (`130+` Tested Plugins)
+# Battle Hardened — Mod Compatibility Matrix (`170` Tested Plugins)
 
-Battle Hardened automatically inspects loaded BepInEx 6 IL2CPP plugins at startup (after `Chainloader.Finished`), detects `130+` known mods without editing their or your `.cfg` files, yields any genuinely contested subsystems cleanly, bridges live tactical state where helpful, and leaves uncontested tactical/AI features + Win64 `NativeDetours` running at full speed.
+Battle Hardened automatically inspects loaded BepInEx 6 IL2CPP plugins at startup (after `Chainloader.Finished`), detects `170` known plugins without editing their or your `.cfg` files, yields any genuinely contested subsystems cleanly, bridges live tactical state where helpful, and leaves uncontested tactical/AI features + Win64 `NativeDetours` running at full speed.
 
 > **Safety Net for New Mods:** Any unlisted plugin defaults conservatively to `UnknownThirdParty`, keeping managed HarmonyX hooks active while stepping back on native detours so it never crashes your stack. Drop a Nexus link or `BepInEx\LogOutput.log` in Discord or [GitHub Issues](https://github.com/sudravirodhin/easy-red-2-ai/issues) and we'll binary-audit it into the verified list.
 

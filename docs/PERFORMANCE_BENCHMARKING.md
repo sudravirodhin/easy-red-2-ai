@@ -10,7 +10,7 @@ Why **VSync OFF**? If your monitor caps at `60 FPS`, a 140-bot battle sitting at
 
 1. **Uncap FPS**: Turn **VSync OFF** (and remove any `60 FPS` frame cap) in *Easy Red 2* video settings.
 2. **Load a Heavy Reference Mission**: Launch a dense infantry + armor battle (`120–145` active bots — e.g., an amphibious beach assault or urbanized town map) and settle into Free Camera / Spectator (`F`) or steady gameplay at the front.
-3. **Enable Live Telemetry (`F6`)**: Press **`F6` -> `5. Optimizations & QoL` -> `Performance & Diagnostics (Default OFF)`** and enable:
+3. **Enable Live Telemetry (`F6`)**: Press **`F6`** -> switch to **Advanced: All 5 Tabs** (if on Quick Setup) -> **`5. Optimizations & QoL` -> `Performance & Diagnostics (Default OFF)`** and enable:
    * **`Live Performance & Mod CPU Overlay (F8 A/B)`** (displays the compact top-right performance pill)
    * **`Hitch Flight Recorder (LogOutput + 15s Benchmarks)`** (writes `15s` `[HitchSummary 15s]` baselines and any `>28ms` `[HitchAutopsy]` breakdown to `BepInEx\LogOutput.log`)
 4. **Record `Battle Hardened (F8 ON)` (`60–90s`)**: Let 4–6 rolling `[HitchSummary 15s]` windows log while the battle rages. Take your screenshot (`PrintScreen` / Steam `F12`) while **`[BATTLE HARDENED]`** is green in the top-right pill.
@@ -44,12 +44,12 @@ Why **VSync OFF**? If your monitor caps at `60 FPS`, a 140-bot battle sitting at
 
 * **Zero Overhead When All 5 Diagnostics Are `OFF`**: `Live Performance & Mod CPU Overlay`, `Hitch Flight Recorder`, `Per-Bot Action Trace`, `Emergent Signal Debug Telemetry`, and `Diagnostic Debug Logs` all ship **`OFF` (`false`) by default** — `HitchProfiler` timing calls check a static `bool Enabled` fast-path and return immediately (`1` branch), while debug logs gate formatting behind `CanEmitDebugLog(...)`.
 * **Built-In Anti-Stutter & Win64 Native Detour Caps**:
-  * **`20` Win64 Native `INativeDetour` Hot-Path Hooks**: Replaces managed IL2CPP wrapper boxing across `Creature.CanSee`, `TurretAI.CanSee`, `SoldierAI.MovementRoutine`, `SoldierAI.RotateAndFireToward`, `CombatCover.IsCoverAvailable`, `VehicleTank.FixedUpdate`, and more (`0.26–0.38ms/f` Mod CPU in `v1.2.x` uncapped `1920x1080` benchmarks — down from `0.41–0.56ms/f` in `v1.0` — with automatic Harmony fallbacks on non-Windows).
+  * **`23` Win64 Native `INativeDetour` Hot-Path Hooks**: Replaces managed IL2CPP wrapper boxing across `Creature.CanSee`, `TurretAI.CanSee`, `Soldier.CamoDistance`, `SoldierAI.MovementRoutine`, `SoldierAI.RotateAndFireToward`, `Soldier.SetAlertedFor`, `CombatCover.IsCoverAvailable`, `VehicleTank.FixedUpdate`, and more (`0.17–0.41ms/f` Mod CPU across `v1.3.x` uncapped `1920x1080` runs — down from `0.41–0.56ms/f` in `v1.0` — with automatic Harmony fallbacks on non-Windows), alongside the `v1.3.0` single-core 55–85 FPS extra-tick throttle and idle non-Repaint `OnGUI` bypass.
   * **H.A.R.M. 3-Tier Emergent Decision Core**: Zero-allocation bit-packed stimulus/world structs and fixed-size `DangerStamp` / acoustic ring buffers (`1` heap-free evaluation pass).
   * **Cover Exposure Cache**: Spatial cover wall-side probes are octant-cached by `IntPtr` + capped at `<= 16` uncached raycasts per frame.
   * **Progressive Vault Slope Backoff**: Steep `TerrainCollider` slopes back off exponentially (`0.85s -> 1.50s -> 2.35s`) so squads walking up hills never spam obstacle probes every tick.
   * **Co-op & Frame-Time Governors**: Automatic `< 40 FPS` (`> 25ms`) brain-tick backoff, Co-op Host Ping Governor (scales extra ticks down in `4+` player lobbies), `1`-per-frame RPC pacing, and `45 FPS` unfocused Host cap.
-* **Zero Long-Session Leak Audit (`VerifyPatches.cs`)**: Every build statically checks that all **`67`** static `Dictionary<IntPtr, ...>` caches and **`32`** `HashSet<IntPtr>` sets (`189` guarded static collections) have explicit `Clear()` / `Remove()` / `PruneDict()` cleanup on scene change, plus `0` IL2CPP reflection/GC footguns.
+* **Zero Long-Session Leak Audit (`VerifyPatches.cs`)**: Every build statically checks that all **`68`** static `Dictionary<IntPtr, ...>` caches and **`34`** `HashSet<IntPtr>` sets (`195` guarded static collections) have explicit `Clear()` / `Remove()` / `PruneDict()` cleanup on scene change, plus `0` IL2CPP reflection/GC footguns.
 
 ---
 
