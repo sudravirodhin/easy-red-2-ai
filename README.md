@@ -37,6 +37,8 @@ There are no aimbots, no 360-degree vision, and no HP bloat. Both teams deal wit
 
 **Community Feature:** [Easy Red 2 - The Only Mods You Need PT.2 [Nexus Mods] — CyberShotgun](https://www.youtube.com/watch?v=_okx6XlawC4)
 
+**Community Gameplay:** [Suribachi Fortress - Easy Red 2 w/mods (Iwo Jima) — Tomofdahook17](https://www.youtube.com/watch?v=4HCUNgHW-y4)
+
 | Live `F8` Performance & Mod CPU Proof | Ground H.A.R.M. Inspector (Hard Cover + Smoke) |
 | :---: | :---: |
 | ![Live F8 Perf Proof](docs/images/perf-ab-proof.jpg) | ![Ground H.A.R.M. Inspector](docs/images/ground-harm-inspector.jpg) |
