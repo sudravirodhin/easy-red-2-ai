@@ -194,6 +194,15 @@ namespace EasyRed2HumanAI
                         heldBayonetGun.GetCurrentAmmoCount() <= 0 &&
                         soldier.IsOutOfAmmosFor(heldBayonetGun);
                     bool hasStowableBayonetNow = HasStowableMountedBayonet(heldBayonetGun);
+                    if (AiCore.IsUnityAlive(heldBayonetGun) &&
+                        h.Combat.BayonetMountedByModGunPtr == heldBayonetGun.Pointer &&
+                        !HasMountedBayonet(heldBayonetGun))
+                    {
+                        h.Combat.BayonetMountedByModGunPtr = IntPtr.Zero;
+                    }
+                    bool bayonetMountedByMod =
+                        AiCore.IsUnityAlive(heldBayonetGun) &&
+                        h.Combat.BayonetMountedByModGunPtr == heldBayonetGun.Pointer;
                     Squad bayonetSq = AiCore.GetCachedSquad(h, now);
                     bool isChargingForBayonet =
                         AiCore.IsChargingFast(h, now) ||
@@ -211,7 +220,8 @@ namespace EasyRed2HumanAI
                         inMeleeForBayonet,
                         hasStowableBayonetNow,
                         now,
-                        h.Combat.BayonetHoldUntil);
+                        h.Combat.BayonetHoldUntil,
+                        bayonetMountedByMod);
 
                     if (bayAction == SituationalBayonetAction.Mount)
                     {

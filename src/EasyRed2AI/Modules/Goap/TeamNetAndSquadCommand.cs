@@ -4617,7 +4617,9 @@ namespace EasyRed2HumanAI
 
                     try
                     {
+                        RecordPreChargeUnmountedBayonets(sq);
                         sq.Charge(chargeTarget, 15.0f);
+                        MarkModMountedBayonetsAfterCharge(sq, now);
                         if (sq.timed_order_end < now + 14.0f)
                             sq.timed_order_end = now + 14.0f;
                     }

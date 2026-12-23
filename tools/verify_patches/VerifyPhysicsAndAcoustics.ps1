@@ -3803,8 +3803,10 @@ $mcRulesPart
                            CombatAndSupportPolicy.EvaluateSituationalBayonetState(false, false, 0f, false, false, false, true, 105f, 114f) == SituationalBayonetAction.None &&
                            CombatAndSupportPolicy.EvaluateSituationalBayonetState(false, true, 20f, false, false, false, true, 120f, 114f) == SituationalBayonetAction.None &&
                            CombatAndSupportPolicy.EvaluateSituationalBayonetState(false, true, 30f, false, false, false, true, 120f, 114f) == SituationalBayonetAction.Stow &&
-                           CombatAndSupportPolicy.EvaluateSituationalBayonetState(false, false, 0f, false, false, false, true, 120f, 114f) == SituationalBayonetAction.Stow,
-                        "11AJ-C EvaluateSituationalBayonetState mount/hold/stow state machine failed!");
+                           CombatAndSupportPolicy.EvaluateSituationalBayonetState(false, false, 0f, false, false, false, true, 120f, 114f) == SituationalBayonetAction.Stow &&
+                           CombatAndSupportPolicy.EvaluateSituationalBayonetState(false, true, 30f, false, false, false, true, 120f, 114f, mountedByMod: false) == SituationalBayonetAction.None &&
+                           CombatAndSupportPolicy.EvaluateSituationalBayonetState(false, false, 0f, false, false, false, true, 120f, 114f, mountedByMod: false) == SituationalBayonetAction.None,
+                        "11AJ-C EvaluateSituationalBayonetState mount/hold/stow/preserve-premounted state machine failed!");
 
                     // D: Scaled IMGUI rotation under GUI.matrix = S(uiScale) + BeginClip (1080p / 1440p / 4K off-map drift fix)
                     float[] rotScales = new float[] { 1.0f, 1.3333334f, 2.0f };

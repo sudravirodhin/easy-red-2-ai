@@ -233,6 +233,21 @@ namespace EasyRed2HumanAI
                     if (h.Vision.LastMovementRoutineRenderFrame == frameCount && frameCount > 0)
                     {
                         __state.SkipPostfix = true;
+                        float catchUpNow = AiCore.FastTime;
+                        bool catchUpCanMove =
+                            Logic.GrenadeAvoidancePolicy.CanIssueMovementRoutineTranslation(
+                                AiCore.HasPathFast(__instance),
+                                AiCore.IsMovingFast(h, __instance, catchUpNow)) &&
+                            !AiCore.IsInBodyAnimationFast(soldier, catchUpNow) &&
+                            !AiCore.IsCarriedFast(soldier) &&
+                            !AiCore.IsSoldierInVehicleOrTransition(soldier) &&
+                            !AiCore.HasSurrendedFast(soldier);
+                        if (!catchUpCanMove && h.Vision.LastMovementRoutineCatchUpMode != 0)
+                        {
+                            h.Vision.LastMovementRoutineCatchUpMode = 0;
+                            return true;
+                        }
+
                         switch (h.Vision.LastMovementRoutineCatchUpMode)
                         {
                             case 1:
@@ -302,13 +317,16 @@ namespace EasyRed2HumanAI
 
                     Vector3 myPos = AiCore.IsUnityAlive(h.Tr) ? AiCore.GetCachedPosition(h, frameCount) : AiCore.VecZero;
                     bool hasActiveEscapeMove = HasActiveEscapeOrMoveIntent(__instance, soldier, h, now);
+                    bool hasValidPath = AiCore.HasPathFast(__instance);
+                    bool isMovingNow = AiCore.IsMovingFast(h, __instance, now);
+                    bool canTranslateNow = Logic.GrenadeAvoidancePolicy.CanIssueMovementRoutineTranslation(hasValidPath, isMovingNow);
 
                     if (__instance.actualPose == SoldierPose.Prone && hasActiveEscapeMove)
                     {
                         __instance.actualPose = SoldierPose.Crouch;
                     }
 
-                    if (!AiCore.IsMovingFast(h, __instance, now) && !hasActiveEscapeMove)
+                    if (!isMovingNow && !hasActiveEscapeMove)
                     {
                         // Native MovementRoutine (0x18055D4BD) skips RotateAndFireToward even when stationary if moveLookingTarget is false!
                         if (AiCore.HasEnemyAndCanFireAtHimFast(__instance))
@@ -367,16 +385,25 @@ namespace EasyRed2HumanAI
                             if (soldier.m_pose != SoldierPose.Idle)
                                 SetBotPose(__instance, soldier, SoldierPose.Idle, true, priority: SoldierStancePriority.EmergencyReflex);
 
-                            float escDist = AiCore.Sqrt(escDistSq);
-                            Vector3 steerDir = __instance.dir;
-                            steerDir.y = 0f;
-                            if (h.Combat.GrenadeEscapeDirectLine ||
-                                !AiCore.HasPathFast(__instance) ||
-                                AiCore.HasPathRequestFast(__instance) ||
-                                AiCore.VecSqrMag(in steerDir) < 0.01f)
+                            if (!canTranslateNow)
                             {
-                                steerDir = AiCore.VecScale(in toEsc, 1f / escDist);
-                                __instance.dir = steerDir;
+                                if (escDistSq > 0.0025f)
+                                {
+                                    Vector3 pivotDir = AiCore.VecScale(in toEsc, 1f / AiCore.Sqrt(escDistSq));
+                                    AiCore.RotateSoldierClamped(soldier, pivotDir, __0, 540f);
+                                }
+                                __state.PieHandled = true;
+                                h.Vision.LastMovementRoutineCatchUpMode = 0;
+                                soldier.StopMove(soldier.m_pose, __0);
+                                return false;
+                            }
+
+                            float escDist = AiCore.Sqrt(escDistSq);
+                            Vector3 horizSteerDir = __instance.dir;
+                            horizSteerDir.y = 0f;
+                            if (AiCore.VecSqrMag(in horizSteerDir) < 0.01f)
+                            {
+                                horizSteerDir = AiCore.VecScale(in toEsc, 1f / escDist);
                             }
 
                             float turnDeg = 0f;
@@ -384,12 +411,12 @@ namespace EasyRed2HumanAI
                             {
                                 Vector3 fwd = AiCore.GetCachedForward(h, frameCount);
                                 fwd.y = 0f;
-                                if (AiCore.VecSqrMag(in fwd) > 0.01f && AiCore.VecSqrMag(in steerDir) > 0.01f)
-                                    turnDeg = AiCore.VecAngle(in fwd, in steerDir);
+                                if (AiCore.VecSqrMag(in fwd) > 0.01f && AiCore.VecSqrMag(in horizSteerDir) > 0.01f)
+                                    turnDeg = AiCore.VecAngle(in fwd, in horizSteerDir);
                             }
 
                             if (turnDeg > 55.0f)
-                                AiCore.RotateSoldierClamped(soldier, steerDir, __0, 540f);
+                                AiCore.RotateSoldierClamped(soldier, horizSteerDir, __0, 540f);
 
                             bool shouldSprint = Logic.GrenadeAvoidancePolicy.ShouldSprintDuringGrenadeEscape(turnDeg, escDist);
                             __state.PieHandled = true;
@@ -506,6 +533,9 @@ namespace EasyRed2HumanAI
                             SetBotPose(__instance, soldier, SoldierPose.Idle, false, priority: SoldierStancePriority.OutOfCombatStand);
                         }
                     }
+
+                    if (!canTranslateNow)
+                        return true;
 
                     if (__instance.moveDirectlyToward_end > now)
                     {
@@ -730,7 +760,7 @@ namespace EasyRed2HumanAI
                         !AiCore.IsCarryingBodyFast(soldier) &&
                         (AiCore.HasEnemyAndCanFireAtHimFast(__instance) ||
                          AiCore.GetRawVisibleTargetPtr(__instance) != IntPtr.Zero ||
-                         (nodesCount >= 0 && nodesCount < 2)))
+                         (nodesCount == 1)))
                     {
                         __state.PieHandled = true;
                         soldier.SetGunTriggerPressed(false);

@@ -55,6 +55,7 @@ namespace EasyRed2HumanAI
                 AiCore.SoldierFastHandles bayH = AiCore.GetOrCreateSoldierHandles(soldier);
                 float now = Time.time;
                 if (bayH == null ||
+                    bayH.Combat.BayonetMountedByModGunPtr != heldGun.Pointer ||
                     AiCore.IsSoldierNonCombatantOrSurrendered(soldier, bayH) ||
                     now < bayH.Combat.NextBayonetCheckTime)
                 {
@@ -83,6 +84,7 @@ namespace EasyRed2HumanAI
                         }
 
                         bayH.Combat.LastBayonetCheckedGunPtr = IntPtr.Zero;
+                        bayH.Combat.BayonetMountedByModGunPtr = IntPtr.Zero;
                         bayH.Combat.BayonetHoldUntil = 0f;
                     }
                     return;
@@ -123,6 +125,7 @@ namespace EasyRed2HumanAI
                     }
 
                     bayH.Combat.LastBayonetCheckedGunPtr = IntPtr.Zero;
+                    bayH.Combat.BayonetMountedByModGunPtr = IntPtr.Zero;
                     bayH.Combat.BayonetHoldUntil = 0f;
                     AiCore.LogDebug("Bayonet", $"{AiCore.GetCachedFaction(soldier)} stowed detachable bayonet '{attId}' on '{heldGun.name}'.");
                 }
@@ -193,6 +196,7 @@ namespace EasyRed2HumanAI
                             heldGun.integratedBayonet.SetMounted(true);
                         }
 
+                        bayH.Combat.BayonetMountedByModGunPtr = heldGun.Pointer;
                         AiCore.LogDebug("Bayonet", $"{AiCore.GetCachedFaction(soldier)} unfolded integrated bayonet on '{heldGun.name}'.");
                     }
 
@@ -252,6 +256,7 @@ namespace EasyRed2HumanAI
                                 syncher.OnEquipmentChanged();
                         }
 
+                        bayH.Combat.BayonetMountedByModGunPtr = heldGun.Pointer;
                         AiCore.LogDebug("Bayonet", $"{AiCore.GetCachedFaction(soldier)} fixed detachable bayonet '{attId}' on '{heldGun.name}'.");
                         bayH.Combat.LastBayonetCheckedGunPtr = heldGun.Pointer;
                         return;
@@ -265,6 +270,69 @@ namespace EasyRed2HumanAI
             catch (Exception ex)
             {
                 AiCore.ReportPatchException("TryEnsureBayonetMounted", ex);
+            }
+        }
+
+        private static readonly List<IntPtr> _preChargeUnmountedSoldiers = new List<IntPtr>(16);
+
+        internal static void RecordPreChargeUnmountedBayonets(Squad sq)
+        {
+            _preChargeUnmountedSoldiers.Clear();
+            if (sq == null || sq.units == null)
+                return;
+
+            try
+            {
+                var units = sq.units;
+                int count = units.Count;
+                for (int i = 0; i < count; i++)
+                {
+                    Soldier u = units[i];
+                    if (!AiCore.IsUnityAlive(u) || !AiCore.IsLocallyOwnedBot(u))
+                        continue;
+
+                    GenericGun gun = u.GetHeldGun(0);
+                    if (AiCore.IsUnityAlive(gun) && !HasMountedBayonet(gun))
+                        _preChargeUnmountedSoldiers.Add(u.Pointer);
+                }
+            }
+            catch { }
+        }
+
+        internal static void MarkModMountedBayonetsAfterCharge(Squad sq, float now)
+        {
+            if (sq == null || sq.units == null || _preChargeUnmountedSoldiers.Count == 0)
+            {
+                _preChargeUnmountedSoldiers.Clear();
+                return;
+            }
+
+            try
+            {
+                var units = sq.units;
+                int count = units.Count;
+                for (int i = 0; i < count; i++)
+                {
+                    Soldier u = units[i];
+                    if (!AiCore.IsUnityAlive(u) || !_preChargeUnmountedSoldiers.Contains(u.Pointer))
+                        continue;
+
+                    GenericGun gun = u.GetHeldGun(0);
+                    if (!AiCore.IsUnityAlive(gun) || !HasMountedBayonet(gun))
+                        continue;
+
+                    AiCore.SoldierFastHandles h = AiCore.GetOrCreateSoldierHandles(u);
+                    if (h != null)
+                    {
+                        h.Combat.BayonetMountedByModGunPtr = gun.Pointer;
+                        h.Combat.BayonetHoldUntil = Mathf.Max(h.Combat.BayonetHoldUntil, now + 14.0f);
+                    }
+                }
+            }
+            catch { }
+            finally
+            {
+                _preChargeUnmountedSoldiers.Clear();
             }
         }
 
@@ -3877,10 +3945,16 @@ namespace EasyRed2HumanAI
             return AiCore.IsAliveFast(activator) && !AiCore.IsInjuredFast(activator);
         }
 
+        private static void ClearPreChargeUnmountedSoldiers()
+        {
+            _preChargeUnmountedSoldiers.Clear();
+        }
+
         internal static void RegisterCloseCombatSceneResets()
         {
             BattleStateRegistry.RegisterSceneReset("LiveGrenades", ClearActiveLiveGrenades);
             BattleStateRegistry.RegisterSceneReset("SurrenderPolicyFlags", ResetSurrenderPolicyFlags);
+            BattleStateRegistry.RegisterSceneReset("PreChargeBayonets", ClearPreChargeUnmountedSoldiers);
         }
 
         [HarmonyPatch(typeof(ItemGrenade), nameof(ItemGrenade.ActivateGrenade))]
@@ -4948,6 +5022,38 @@ namespace EasyRed2HumanAI
                 h.Combat.RotateFireFrame.Frame = -1;
         }
 
+        private static void TryStartValidatedGrenadeMicroStep(SoldierAI ai, Vector3 myPos, Vector3 targetEsc)
+        {
+            float dx = targetEsc.x - myPos.x;
+            float dz = targetEsc.z - myPos.z;
+            float horizSq = dx * dx + dz * dz;
+            if (horizSq <= 0.04f)
+                return;
+
+            Vector3 stepCand;
+            if (horizSq <= 2.4f * 2.4f)
+            {
+                stepCand = targetEsc;
+            }
+            else
+            {
+                float invLen = 1f / Mathf.Sqrt(horizSq);
+                stepCand = new Vector3(myPos.x + dx * invLen * 2.4f, myPos.y, myPos.z + dz * invLen * 2.4f);
+            }
+
+            if (AiCore.TryValidateAndSnapDirectMicroStep(
+                    myPos,
+                    stepCand,
+                    out Vector3 microEsc,
+                    out _,
+                    maxFlatDist: 2.6f,
+                    maxStepDeltaY: 0.75f,
+                    maxStepDownDeltaY: 1.25f))
+            {
+                ai.MoveDirectlyToward(microEsc, 0.35f);
+            }
+        }
+
         internal static bool TryHandleLiveGrenadeReflex(
             SoldierAI ai,
             Soldier soldier,
@@ -5304,7 +5410,8 @@ namespace EasyRed2HumanAI
                                 ai.moveDirectlyToward_end = 0f;
                             float minDeltaSq = (!ai.HasPath && !ai.HasPathRequest) ? -1f : 0.25f;
                             AiCore.SetBotMoveDestinationAndRefreshPath(ai, lockedEsc, minDeltaSq);
-                            ai.dir = AiCore.HorizontalDirectionOrFallback(myPos, lockedEsc, AiCore.HorizontalDirectionOrFallback(g.Pos, myPos, myFwd));
+                            if (h.Combat.GrenadeEscapeDirectLine && !AiCore.HasPathFast(ai))
+                                TryStartValidatedGrenadeMicroStep(ai, myPos, lockedEsc);
                         }
                     }
                     return true;
@@ -5398,12 +5505,8 @@ namespace EasyRed2HumanAI
                     ai.moveDirectlyToward_end = 0f;
                 float minDeltaSq = (!ai.HasPath && !ai.HasPathRequest) ? -1f : 0.25f;
                 AiCore.SetBotMoveDestinationAndRefreshPath(ai, escPos, minDeltaSq);
-                ai.dir = AiCore.HorizontalDirectionOrFallback(myPos, escPos, awayDir);
-                if ((escPos - myPos).sqrMagnitude <= 3.2f * 3.2f &&
-                    AiCore.TryValidateAndSnapDirectMicroStep(myPos, escPos, out Vector3 microEsc, out _, 3.2f, 0.75f))
-                {
-                    ai.MoveDirectlyToward(microEsc, 0.40f);
-                }
+                if (directLine && !AiCore.HasPathFast(ai))
+                    TryStartValidatedGrenadeMicroStep(ai, myPos, escPos);
             }
 
             return true;

@@ -397,6 +397,7 @@ namespace EasyRed2HumanAI
             public float PlayerFireLaneHoldStartedAt;
             public float PlayerFireLaneHoldCooldownUntil;
             public IntPtr LastBayonetCheckedGunPtr;
+            public IntPtr BayonetMountedByModGunPtr;
             public int LastMeleeEvalFrame;
             public bool CachedInPointBlankMelee;
             public Soldier CachedMeleeEnemy;

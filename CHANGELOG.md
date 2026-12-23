@@ -5,6 +5,30 @@ For pre-compiled downloads, see **[GitHub Releases](https://github.com/sudraviro
 
 ---
 
+## `v1.3.3` — Grounding & Floor-Clip Fix (Low-FPS / Grenades) & Pre-Mounted Bayonet Preservation
+
+> **TL;DR:** Fixes bots clipping through floors, floating on slopes or upper stories, and dying to fall damage during low-FPS frames or grenade scrambles, and stops bots from taking off bayonets that started pre-mounted from vanilla loadouts or custom Mission Editor setups.
+> - Fixed bots clipping through floors, floating on high ground or upper floors, and dying from fall damage when reacting to grenades or running on lower-FPS machines (thanks to ZoneBandit69 and Alysson2314)
+> - Fixed bots unequipping bayonets that spawned pre-mounted from vanilla loadouts (like Soviet Mosin 91/30 rifles) or custom Mission/Squad Editor setups; bots now only stow bayonets that Battle Hardened itself mounted for a charge or close-quarters fight (thanks to BerenOneHand)
+
+### 1. Grounding & Floor-Clipping Fixes (`Logic/GrenadeAvoidancePolicy.cs`, `Modules/Vision/ThreatMemoryAndWatchSectors.MovementRoutine.cs`, `Modules/Infantry/CloseCombatAndSupport.cs`)
+* **Catch-up & pathless translation guard:** Added pure helper `CanIssueMovementRoutineTranslation(hasValidPath, isMovingNow)` and gated the low-FPS multi-`FixedUpdate` catch-up branch (`LastMovementRoutineRenderFrame == frameCount`) plus non-grenade `MoveOptimized` / `MoveFPSOptimized` calls behind valid active paths and movement state (clearing `LastMovementRoutineCatchUpMode = 0` to fall through cleanly to vanilla otherwise). Tightened single-node path fallback from `(nodesCount >= 0 && nodesCount < 2)` to `(nodesCount == 1)`.
+* **Preserve vanilla 3D slope direction during grenade evasion:** Removed flat `y = 0` overwrites of `ai.dir` in `ThreatMemoryAndWatchSectors.MovementRoutine.cs` and `TryHandleLiveGrenadeReflex`. When pathless or stationary during `GrenadeReflex`, bots pivot in place with `StopMove`; when moving on a valid path, turn angles are computed against a local horizontal vector while keeping vanilla's 3D `dir`.
+* **Validated grenade micro-steps:** Added `TryStartValidatedGrenadeMicroStep` in `CloseCombatAndSupport.cs`, running after `moveDirectlyToward_end = 0f` and path refresh when a direct line lacks a path yet (`<= 2.4m` clamped step validated via `TryValidateAndSnapDirectMicroStep` with `maxFlatDist: 2.6f`, `maxStepDeltaY: 0.75f`, `maxStepDownDeltaY: 1.25f`).
+
+### 2. Pre-Mounted Bayonet Preservation (`Core/AiCore.Handles.cs`, `Logic/CombatAndSupportPolicy.cs`, `Modules/Infantry/CloseCombatAndSupport.cs`, `Modules/Infantry/StanceAndCoverTactics.SequentialUpdate.CoverAndSentry.cs`, `Modules/Goap/TeamNetAndSquadCommand.cs`)
+* **Track mod-mounted bayonets per weapon:** Added `BayonetMountedByModGunPtr` on `SoldierCombatState` and `bool mountedByMod = true` on `EvaluateSituationalBayonetState`, returning `Stow` only when `isMountedNow && mountedByMod && calmEnoughToStow`.
+* **Respect vanilla & Mission Editor loadouts:** `TryStowBayonetWhenCalm` now exits unless `BayonetMountedByModGunPtr == heldGun.Pointer` and clears the pointer on stow or external unmount. `TryEnsureBayonetMounted` records ownership only when unfolding or installing a bayonet from inventory, and `RecordPreChargeUnmountedBayonets` / `MarkModMountedBayonetsAfterCharge` wrap `sq.Charge(chargeTarget, 15.0f)` so bayonets mounted specifically by a mod-issued charge are tracked without touching pre-mounted rifles.
+
+### Verification (`v1.3.3`)
+* **Automated (`.\build.ps1 -Test`):** `70` C# files (`16` pure `Logic` files, `148` `FeatureDescriptor` bindings), `253` HarmonyPatch signatures, `23` Win64 `INativeDetour` hooks, `394` TypeRefs, `2,195` MemberRefs, `47` `[CompatDomain]` patches (`0` stable/beta mismatches); **`231/231` Logic Core** (incl. Assertions `73` & `229`), **`103/103` Emergent**, **`1,134/1,134` Physics/Acoustics** (incl. Suite `11AJ-C`), Path Audit `CRITICAL:0 HIGH:0 MEDIUM:0 INFO:0`.
+* **Live QA Matrix (`1920x1080`, `Seed 1337`, `PatchErrs:0`, `0` BH exceptions, `NativeDetours: 23/23`):**
+  * **Stalingrad Mission 1 SP Traced (`8f8v084u`, `180s`, `20261222-232949`):** `271.5 FPS` (`0.27 ms/f`), `Patches: 230/230 OK`, `grenade_evade=25` / `grenade_kick=2`, `0` fall deaths, `0` spawn-time or `Mosin Nagant 9130 1942` `mosin_bayonet` stows (eliminating `v1.3.2`'s `0.82s` stow; situational `bayonet_svt`, `bayonet_ger`, and post-charge `Mosin Nagant Sniper` stows verified), Path Audit `C:0 H:0 M:0 I:1`.
+  * **Stalingrad Mission 1 Low-FPS Stress (`8f8v084u`, `TargetFps 25`, `120s`, `20261222-233332`):** `31.1 FPS` (`0.60 ms/f`), `Patches: 230/230 OK`, `grenade_evade=2` / `grenade_kick=1`, `0` fall deaths, `0` `mosin_bayonet` stows, grounded infantry visually verified in screenshots, Path Audit `C:0 H:0 M:0 I:0`.
+  * **Anzio Multi-Story Co-op Host Smoke (`3kmpq470`, `150s`, `20261222-233632`):** `223.9 FPS` (`0.36 ms/f`), `Patches: 230/230 OK`, `NetSync[Flush:27,Sup:37,BotRPC:184/0]`, `grenade_evade=10`, `0` fall deaths, Path Audit `C:0 H:0 M:0 I:1`.
+
+---
+
 ## `v1.3.2` — Cover, Stance & Muzzle Polish, Sniper Sight Fix, Revived Crew Return & FieldKit V2 Compat
 
 > **TL;DR:** Fixes cover-leaving bounces, brief prone-stand worming, overly aggressive wall muzzle blocks, and snipers missing targets at range, while adding revived crew walk-backs to active vehicles, an optional toggle for bailed tank crews to scavenge and fight, defender tank support placement clamping, transport-to-foot squad merging, restored enemy spotted callouts, and FieldKit V2 auto-compatibility.

@@ -534,11 +534,13 @@ internal static class VerifyLogicCoreProgram
             CoverAndStancePolicy.EvaluateProneSafetyVsWin(false, false, true, true, 65f, 70f, 0.7f, 0.7f, true, true, false, false, 0.7f, 0.3f, 0.2f, 0.3f, false, false) &&
             !CoverAndStancePolicy.EvaluateProneSafetyVsWin(false, false, true, true, 9f, 70f, 0.7f, 0.7f, true, true, false, false, 0.7f, 0.3f, 0.2f, 0.3f, false, false));
 
-        Assert("73. CombatAndSupportPolicy EvaluateSituationalBayonetState mounts for CQB/charge & stows when calm",
+        Assert("73. CombatAndSupportPolicy EvaluateSituationalBayonetState mounts for CQB/charge, stows mod-mounted when calm & preserves pre-mounted",
             CombatAndSupportPolicy.EvaluateSituationalBayonetState(true, true, 30f, false, false, false, false, 10f, 0f) == SituationalBayonetAction.Mount &&
             CombatAndSupportPolicy.EvaluateSituationalBayonetState(false, true, 10f, false, false, false, false, 10f, 0f) == SituationalBayonetAction.Mount &&
             CombatAndSupportPolicy.EvaluateSituationalBayonetState(false, true, 35f, false, false, false, true, 20f, 15f) == SituationalBayonetAction.Stow &&
-            CombatAndSupportPolicy.EvaluateSituationalBayonetState(false, true, 35f, false, false, false, true, 12f, 15f) == SituationalBayonetAction.None);
+            CombatAndSupportPolicy.EvaluateSituationalBayonetState(false, true, 35f, false, false, false, true, 12f, 15f) == SituationalBayonetAction.None &&
+            CombatAndSupportPolicy.EvaluateSituationalBayonetState(false, true, 35f, false, false, false, true, 20f, 15f, mountedByMod: false) == SituationalBayonetAction.None &&
+            CombatAndSupportPolicy.EvaluateSituationalBayonetState(false, false, 0f, false, false, false, true, 20f, 15f, mountedByMod: false) == SituationalBayonetAction.None);
 
         Assert("74. CombatAndSupportPolicy EvaluateKneeMortarFollowUpSafety enforces self and friendly danger zones",
             CombatAndSupportPolicy.EvaluateKneeMortarFollowUpSafety(20f, 40f) == KneeMortarFireSafety.TooCloseSelf &&
@@ -2222,6 +2224,12 @@ internal static class VerifyLogicCoreProgram
                 !defNoInf && !defPistolPassive && defArmed && defBrawler &&
                 optInNoInf && !optInAir && !optInRetreat);
         }
+
+        Assert("229. GrenadeAvoidancePolicy.CanIssueMovementRoutineTranslation requires both valid 3D path and active moving state",
+            GrenadeAvoidancePolicy.CanIssueMovementRoutineTranslation(hasValidPath: true, isMovingNow: true) &&
+            !GrenadeAvoidancePolicy.CanIssueMovementRoutineTranslation(hasValidPath: false, isMovingNow: true) &&
+            !GrenadeAvoidancePolicy.CanIssueMovementRoutineTranslation(hasValidPath: true, isMovingNow: false) &&
+            !GrenadeAvoidancePolicy.CanIssueMovementRoutineTranslation(hasValidPath: false, isMovingNow: false));
 
         Console.WriteLine($"VerifyLogicCore: {_passed} passed, {_failed} failed");
         return _failed == 0 ? 0 : 1;

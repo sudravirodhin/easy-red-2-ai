@@ -378,5 +378,13 @@ namespace EasyRed2HumanAI.Logic
             float maxVert = currentlyBracing ? EscapeBraceExitVertMeters : EscapeBraceEnterVertMeters;
             return horizDistSq <= maxHoriz * maxHoriz && absVerticalDelta <= maxVert;
         }
+
+        /// <summary>
+        /// Returns true only when an AI soldier has both an active 3D path (navmesh or floor-snapped direct micro-step)
+        /// and active movement permission. Grounded ER2 AI run with CharacterController disabled (Transform.Translate),
+        /// so translating without a valid 3D path marches bots horizontally through walls/floors or off high ground.
+        /// </summary>
+        public static bool CanIssueMovementRoutineTranslation(bool hasValidPath, bool isMovingNow)
+            => hasValidPath && isMovingNow;
     }
 }

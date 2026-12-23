@@ -82,9 +82,11 @@ namespace EasyRed2HumanAI.Logic
             bool inMelee,
             bool isMountedNow,
             float now,
-            float holdUntil)
+            float holdUntil,
+            bool mountedByMod = true)
         {
-            // Fix bayonets on active charge orders, CQB/melee threats, or dry-gun self-defense; stow once calm.
+            // Fix bayonets on active charge orders, CQB/melee threats, or dry-gun self-defense; stow once calm
+            // only if Battle Hardened itself mounted the bayonet (preserving editor/vanilla pre-mounted bayonets).
             bool shouldFixNow =
                 isCharging ||
                 inMelee ||
@@ -95,7 +97,7 @@ namespace EasyRed2HumanAI.Logic
             if (shouldFixNow)
                 return SituationalBayonetAction.Mount;
 
-            if (!isMountedNow)
+            if (!isMountedNow || !mountedByMod)
                 return SituationalBayonetAction.None;
 
             bool calmEnoughToStow =
