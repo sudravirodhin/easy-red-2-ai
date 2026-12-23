@@ -35,6 +35,8 @@ There are no aimbots, no 360-degree vision, and no HP bloat. Both teams deal wit
 
 **Community Test Showcase:** [Human-Like CQB & MOUT AI Mod, Finally! — Test Run by Animal Xavier: Black Box](https://www.youtube.com/watch?v=C3fh-knFEB0)
 
+**Community Full Stream:** [Iwo Jima is FINALLY Here! | Easy Red 2 No HUD Realistic Gameplay | Battle Hardened Mod — Animal Xavier](https://www.youtube.com/watch?v=XsNMPN4lvPs)
+
 **Community Feature:** [Easy Red 2 - The Only Mods You Need PT.2 [Nexus Mods] — CyberShotgun](https://www.youtube.com/watch?v=_okx6XlawC4)
 
 **Community Gameplay:** [Suribachi Fortress - Easy Red 2 w/mods (Iwo Jima) — Tomofdahook17](https://www.youtube.com/watch?v=4HCUNgHW-y4)
