@@ -120,7 +120,7 @@ namespace EasyRed2HumanAI
     {
         public const string PluginGuid = "com.antigravity.easyred2.humanai";
         public const string PluginName = "Easy Red 2 - Battle Hardened";
-        public const string PluginVersion = "1.3.3";
+        public const string PluginVersion = "1.3.4";
         public const string DisplayVersion = PluginVersion;
 
         internal static Plugin Instance;
@@ -248,7 +248,7 @@ namespace EasyRed2HumanAI
             _legacyBepInEx6 = IsLegacyBepInEx6Runtime();
             if (_legacyBepInEx6)
             {
-                Log.LogWarning("[Compat] Legacy BepInEx 6 runtime detected (missing BepInEx.IInputSystem; <= be.755). Skipping ref-Spottable HarmonyX patches (Soldier.GetBestVisibleEnemy & SoldierAI.MortarTarget) and disabling Win64 NativeDetours (100% HarmonyX mode) to prevent Il2CppInterop trampoline crashes — upgrade to BepInEx 6.0.0-be.791+ recommended.");
+                Log.LogWarning("[Compat] Legacy BepInEx 6 runtime detected (missing BepInEx.IInputSystem; <= be.755). Skipping ref-Spottable (Soldier.GetBestVisibleEnemy, SoldierAI.MortarTarget & AIPlane.GetBestAircraftVisibleEnemy) and Il2CppSystem.Nullable<T> (DamageFeedback.OnSoldierHit & KneeMortar.Fire) HarmonyX patches and disabling Win64 NativeDetours (100% HarmonyX mode) to prevent Il2CppInterop trampoline crashes — upgrade to BepInEx 6.0.0-be.791+ recommended.");
             }
 
             // Bundle 1: Vision, Camo, Threat Sectors & Adaptive AI Brain Tick Scheduler
@@ -294,7 +294,8 @@ namespace EasyRed2HumanAI
             if (!_legacyBepInEx6)
                 SafePatch(typeof(VeteranAndTacticsPatches.SoldierAI_MortarTarget_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.KneeMortar_Use_Patch));
-            SafePatch(typeof(VeteranAndTacticsPatches.KneeMortar_Fire_Patch));
+            if (!_legacyBepInEx6)
+                SafePatch(typeof(VeteranAndTacticsPatches.KneeMortar_Fire_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Explosion_CreateExplosion_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Bullet_BulletDamage_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.DeathPanel_ShowDeath_Patch));
@@ -398,7 +399,8 @@ namespace EasyRed2HumanAI
             SafePatch(typeof(VeteranAndTacticsPatches.BattleLoader_OnPlayerPropertiesUpdate_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.BattleLoader_RequestOwnershipAndSpawnOn_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.PlayerController_OnSquadTaskUpdated_Patch));
-            SafePatch(typeof(VeteranAndTacticsPatches.DamageFeedback_OnSoldierHit_Patch));
+            if (!_legacyBepInEx6)
+                SafePatch(typeof(VeteranAndTacticsPatches.DamageFeedback_OnSoldierHit_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.DamageFeedback_OnVehicleHit_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Soldier_Kill_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Soldier_SetBleeding_Patch));
@@ -546,7 +548,8 @@ namespace EasyRed2HumanAI
             InstallSmartDetourOrPatch(allowNativeDetours, typeof(VisionPatches.Creature_CanSee_Patch), VisionPatches.Creature_CanSee_Patch.InstallNativeDetour);
             if (!_earlyPatchedRoTurretHooks)
                 InstallSmartDetourOrPatch(allowNativeDetours, typeof(VisionPatches.TurretAI_CanSee_Patch), VisionPatches.TurretAI_CanSee_Patch.InstallNativeDetour);
-            InstallSmartDetourOrPatch(allowNativeDetours, typeof(VisionPatches.AIPlane_GetBestAircraftVisibleEnemy_Patch), VisionPatches.AIPlane_GetBestAircraftVisibleEnemy_Patch.InstallNativeDetour);
+            if (!_legacyBepInEx6)
+                InstallSmartDetourOrPatch(allowNativeDetours, typeof(VisionPatches.AIPlane_GetBestAircraftVisibleEnemy_Patch), VisionPatches.AIPlane_GetBestAircraftVisibleEnemy_Patch.InstallNativeDetour);
             InstallSmartDetourOrPatch(allowNativeDetours, typeof(VeteranAndTacticsPatches.Soldier_SetAlertedFor_Patch), VeteranAndTacticsPatches.Soldier_SetAlertedFor_Patch.InstallNativeDetour);
             InstallSmartDetourOrPatch(allowNativeDetours, typeof(VeteranAndTacticsPatches.SoldierAI_RotateAndFireToward_Patch), VeteranAndTacticsPatches.SoldierAI_RotateAndFireToward_Patch.InstallNativeDetour);
             InstallSmartDetourOrPatch(allowNativeDetours, typeof(VeteranAndTacticsPatches.SoldierAI_IsMoveTime_Patch), VeteranAndTacticsPatches.SoldierAI_IsMoveTime_Patch.InstallNativeDetour);

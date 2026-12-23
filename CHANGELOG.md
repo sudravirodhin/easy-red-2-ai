@@ -5,6 +5,28 @@ For pre-compiled downloads, see **[GitHub Releases](https://github.com/sudraviro
 
 ---
 
+## `v1.3.4` — ER-V 2.5.36 Full Auto-Compat & Legacy BepInEx (`be.755`) Crash Fix
+
+> **TL;DR:** Expands automatic compatibility to all 29 ER-V 2.5.36 plugins and guards older BepInEx loaders (like ER-V's bundled loader) against crashes during air target checks, bullet hit feedback, and knee mortar fire so deployment and battles run cleanly alongside ER-V 2.5.
+> - Fixed crashes on the older BepInEx loader bundled with ER-V 2.5 during air target checks, bullet hit feedback, and knee mortar fire so deployment and battles run cleanly alongside ER-V 2.5 (thanks to Hanagawa46)
+> - Added full automatic compatibility coverage for all 29 ER-V 2.5.36 plugins (Operations, Armory, BF1 Death, Quick Heal, Tank Sight Wheel, Typography, and companion modules) so Battle Hardened recognizes and chains cleanly with the full ER-V 2.5 suite without manual config edits
+
+### 1. Legacy BepInEx (`<= be.755`) Trampoline Safety (`Plugin.cs`, `tools/verify_patches/VerifyPhysicsAndAcoustics.ps1`)
+* **Guarded remaining `ref Spottable` & `Il2CppSystem.Nullable<T>` HarmonyX hooks on `<= be.755`:** Added `if (!_legacyBepInEx6)` guards around `AIPlane_GetBestAircraftVisibleEnemy_Patch` (`ref Spottable __result`), `KneeMortar_Fire_Patch` (`Nullable<Vector3>`), and `DamageFeedback_OnSoldierHit_Patch` (`Nullable<Vector3>`), matching `Il2CppInterop.HarmonySupport 1.5.1.0` limitations on `be.755` (while `be.791+` runs all `253` patches and `Il2CppInterop 1.5.3.0` natively). Note: ER-V `2.5`'s `ERV.CoreCLRBridge.dll` also disables .NET 6.0.7 tiered JIT (`DOTNET_TieredCompilation=0`), which resolves the `coreclr.dll` `0x3cb49` AV observed on `be.755` without `ERV.CoreCLRBridge.dll`.
+* **Static Regression Fences:** Added two automated fences in `VerifyPhysicsAndAcoustics.ps1` ensuring every patch returning `ref Spottable __result` and every `[HarmonyPatch]` targeting an IL2CPP method with `Nullable<T>` parameters/return stays guarded by `if (!_legacyBepInEx6)` in `Plugin.cs`.
+
+### 2. Full ER-V `2.5.36` Auto-Compat (`Core/ModCompat.cs`, `docs/mod-compatibility-matrix.md`)
+* **All `29` ER-V `2.5.36` plugins registered (`0` `UnknownThirdParty`):** Upgraded `erv.company.gun-audio`, `erv.map.colorgrading`, and `erv.underground.workshop.media` to exact GUIDs and registered all `24` newly shipped ER-V `2.5` plugins (`erv.bf1.death`, `erv.campaign.gallery`, `erv.public.armory`, `erv.shanghai.briefing`, `erv.iwo.operations`, `erv.company.tiers`, `erv.field.motion`, `erv.front.hud`, `erv.landing`, `erv.laststand`, `erv.local.quickheal`, `erv.local.riflecup`, `erv.map.underground`, `erv.menu.continuity`, `erv.typography`, `erv.operations.invite`, `erv.private-room-search`, `erv.private.warehouse-collapse`, `erv.sandbox.entry`, `erv.tank.sight.wheel`, `erv.training.ui`, `erv.transport.return`, `erv.underground.localmedia`, `erv.vehicle.damage.fx`) as `CleanCompanion` (`CompatYieldFlags.None`), keeping `local.er2.battlehud` as `HeavyOverhaul` (`6` yields + `F8->Ctrl+F8`, `F10->Ctrl+F10`).
+* **AutoCompat test coverage:** Added GUID + `NamePrefix` assertions for all `29` ER-V `2.5.36` rules in `VerifyPhysicsAndAcoustics.ps1`.
+
+### Verification (`v1.3.4`)
+* **Live ER-V `2.5.36` Active-Hooks QA (`347` ER-V deferred hooks active, `1920x1080`, *Stalingrad* `8f8v084u`, `45s`, `Seed 1337`, `PatchErrs:0`, `0` BH exceptions, `29/29` ER-V plugins matched / `0` `UnknownThirdParty`):**
+  * **`BepInEx 6.0.0-be.755` (`DOTNET_TieredCompilation=0`, matching `ERV.CoreCLRBridge.dll`, `20261223-001715`):** `Started=True Complete=True`, `193.7 FPS`, `0.22 ms/f` Mod CPU, `Patches: 246/246 OK`, `NativeDetours: 0 [Legacy BepInEx]`, `UA deployment opened.`, BFV-style `DEPLOYMENT` screen verified visually.
+  * **`BepInEx 6.0.0-be.791` (`20261223-001928`):** `Started=True Complete=True`, `192.2 FPS`, `0.19 ms/f` Mod CPU, `Patches: 251/251 OK`, `NativeDetours: 0 (auto-yielded [ER-V Battle HUD])`, `UA deployment opened.`, BFV-style `DEPLOYMENT` screen verified visually.
+  * *(Note: `RespawnButton.Press` is intentionally gated by ER-V's own `DeploymentNativeButtonInputPatch` in both modded and pure ER-V runs; `be.791+` remains recommended.)*
+
+---
+
 ## `v1.3.3` — Grounding & Floor-Clip Fix (Low-FPS / Grenades) & Pre-Mounted Bayonet Preservation
 
 > **TL;DR:** Fixes bots clipping through floors, floating on slopes or upper stories, and dying to fall damage during low-FPS frames or grenade scrambles, and stops bots from taking off bayonets that started pre-mounted from vanilla loadouts or custom Mission Editor setups.

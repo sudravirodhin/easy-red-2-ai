@@ -23,7 +23,7 @@ Battle Hardened automatically inspects loaded BepInEx 6 IL2CPP plugins at startu
 | **Realism Overhaul** *(sfg1145)* | `#123` (`1.33.217`) | `er2realismfixesnoverhaul` | `NativeDetours`, `RealisticVehicleArmor`, `SmartTankCrewRepair`, `CombinedArmsPrioritySupport`, `SmartVehicleAmmoSelection`, `VehicleRoadAndClearPathing`, `UrgentVehicleCruiseSpeed`, `ProactiveEmplacementStaffing` (BH loads first & pre-patches `TurretAI.CanSee` / `TurretAI.AutoPilot` via HarmonyX so RO `HotNativeHooks` cleanly retains Harmony chaining; universal raw-detour prologue guard also skips double-detouring via `ExtDetourSkips` regardless of DLL load order) | `F7` (Dogtag Archive) |
 | **UngodlyAI** *(StixsworldHD)* | `#20` | `com.stixsworldhd.easyred2.ungodlyai` | `NativeDetours`, `AdaptiveAiTickScaling`, `MacroObjectiveDirector`, `AntiStacking`, `TacticalRetreatsAndRegroup`, `CombinedArmsPrioritySupport` | `F6` (Feature Menu) |
 | **ER2 Enhanced AI** *(Cochonnes)* | `#72` (`0.3.7`) | `cochonnes.er2.enhancedai` | `NativeDetours`, `LiveGrenadeReflexes`, `SmartTankCrewRepair`, `CombinedArmsPrioritySupport` | — |
-| **ER-V Battle HUD** | `#116` (`local`) | `local.er2.battlehud` | `NativeDetours`, `RealisticVehicleArmor`, `SmartTankCrewRepair`, `TacticalReloadAndBipodCancel`, `QuickTapSpot`, `PlaneAudioSmoothing` | `F7` / `F8` / `F10` |
+| **ER-V 2.5 Battle HUD** (`2.5.36`) | Workshop `3841336941` / `#116` | `local.er2.battlehud` | `NativeDetours`, `RealisticVehicleArmor`, `SmartTankCrewRepair`, `TacticalReloadAndBipodCancel`, `QuickTapSpot`, `PlaneAudioSmoothing` *(all `29` ER-V `2.5.36` plugins verified live on `BepInEx 6.0.0-be.755` with `DOTNET_TieredCompilation=0` / `ERV.CoreCLRBridge.dll` and on `be.791`; `be.791+` recommended)* | `F7` / `F8` / `F10` |
 
 ---
 
@@ -140,7 +140,11 @@ All plugins below are binary-verified `BepInEx 6 IL2CPP` plugins with clean Harm
 * **Killstreak Announcer** (`com.stixsworldhd.easyred2.killstreakannouncer`)
 * **Stalingrad Loudspeakers** (`#190`, `1.0.0`, `ER2_stalingradloudspeakers`)
 * **Faction & Voice Changer** (`#44`, `1.0`, `er2.voiceChanger`, `F8`)
-* **Additive Voice Mixer** (`#188`, `1.3.0`, `com.er2mods.AdditiveVoices`) & **ER-V Gun Audio** / **ER-V Color Grading**
+* **Additive Voice Mixer** (`#188`, `1.3.0`, `com.er2mods.AdditiveVoices`)
+
+### ER-V 2.5.36 Companion Suite (28 Clean Companions, Workshop `3841336941`)
+Verified live alongside `local.er2.battlehud` (`347` deferred hooks active, `0` `[UnknownThirdParty]`) on both `BepInEx 6.0.0-be.755` (with `DOTNET_TieredCompilation=0`, matching ER-V's `ERV.CoreCLRBridge.dll`) and `be.791` (`be.791+` recommended so `Il2CppInterop 1.5.3.0` keeps all `ref Spottable` and `Nullable<T>` hooks active without tiered-JIT issues):
+* `erv.bf1.death` (*BF1 Death* `1.5.3`), `erv.campaign.gallery` (`1.2.0`), `erv.company.gun-audio` (`1.8.0`), `erv.public.armory` (`2.5.35`), `erv.shanghai.briefing` (`1.12.0`), `erv.iwo.operations` (`1.10.3`), `erv.company.tiers` (`1.0.2`), `erv.field.motion` (`0.6.0`), `erv.front.hud` (`2.5.19`), `erv.landing` (`2.5.20`), `erv.laststand` (`1.0.0`), `erv.local.quickheal` (`1.0.0`), `erv.local.riflecup` (`0.1.8`), `erv.map.colorgrading` (`1.2.0`), `erv.map.underground` (`1.0.0`), `erv.menu.continuity` (`1.0.3`), `erv.typography` (`1.0.2`), `erv.operations.invite` (`1.0.1`), `erv.private-room-search` (`2.0.77`), `erv.private.warehouse-collapse` (`1.0.2`), `erv.sandbox.entry` (`2.5.16`), `erv.tank.sight.wheel` (`1.0.0`), `erv.training.ui` (`1.1.0`), `erv.transport.return` (`1.0.0`), `erv.underground.localmedia` (`1.0.0`), `erv.underground.workshop.media` (`1.0.0`), `erv.vehicle.damage.fx` (`1.1.0`), `local.erv.decaldrop` (`1.0.0`).
 
 ### Sandbox, Loaders, Campaigns & QoL
 * **ER2 Mod Manager** (`#85` `com.er2.modmanager` / `#167` `er2.modmanager`)

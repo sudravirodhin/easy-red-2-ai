@@ -4648,6 +4648,51 @@ $mcRulesPart
                         }
                     }
 
+                    // ER-V 2.5.36 full suite (local.er2.battlehud + 28 CleanCompanion plugins)
+                    Assert(ModCompatHarness.GetRuleTier(ervHudGuidIdx) == CompatModTier.HeavyOverhaul &&
+                           (ModCompatHarness.GetRuleYieldFlags(ervHudGuidIdx) & CompatYieldFlags.NativeDetours) != 0,
+                        $"ER-V Battle HUD HeavyOverhaul mismatch: idx={ervHudGuidIdx}");
+                    var erv25Cases = new (string Guid, string SampleName)[]
+                    {
+                        ("erv.company.gun-audio", "ER V Company Gun Audio 1.8.0"),
+                        ("erv.map.colorgrading", "ER V Map Color Grading 1.2.0"),
+                        ("local.erv.decaldrop", "ER V Decal Drag Import 1.0.0"),
+                        ("erv.bf1.death", "ER V BF1 Death 1.5.3"),
+                        ("erv.campaign.gallery", "ER V Campaign Gallery 1.2.0"),
+                        ("erv.public.armory", "ER V Armory 2.5.35"),
+                        ("erv.shanghai.briefing", "ER V campaign briefings 1.12.0"),
+                        ("erv.iwo.operations", "ER V | Eighteen operations 1.10.3"),
+                        ("erv.company.tiers", "ER V | Company finish rows 1.0.2"),
+                        ("erv.field.motion", "ER V Field Motion 0.6.0"),
+                        ("erv.front.hud", "ER V Front HUD 2.5.19"),
+                        ("erv.landing", "ER V Beach Landings 2.5.20"),
+                        ("erv.laststand", "ER V Last Squad Music 1.0.0"),
+                        ("erv.local.quickheal", "ER V | Field dressing 1.0.0"),
+                        ("erv.local.riflecup", "ER V | Rifle cup - local 0.1.8"),
+                        ("erv.map.underground", "ER V Operation Underground 1.0.0"),
+                        ("erv.menu.continuity", "ER V Menu Music Continuity 1.0.3"),
+                        ("erv.typography", "ER V Typography 1.0.2"),
+                        ("erv.operations.invite", "ER V | Operations 2.5 1.0.1"),
+                        ("erv.private-room-search", "ER V Private Room Search 2.0.77"),
+                        ("erv.private.warehouse-collapse", "ER V Panzerstorm warehouse 1.0.2"),
+                        ("erv.sandbox.entry", "ER V Sandbox Entry 2.5.16"),
+                        ("erv.tank.sight.wheel", "ER V \u00B7 \u624B\u52A8\u70AE\u955C 1.0.0"),
+                        ("erv.training.ui", "ER V Training and Chinese UI 1.1.0"),
+                        ("erv.transport.return", "ER V | Landing return 1.0.0"),
+                        ("erv.underground.localmedia", "Operation Underground installed media 1.0.0"),
+                        ("erv.underground.workshop.media", "Operation Underground Workshop Media 1.0.0"),
+                        ("erv.vehicle.damage.fx", "ER V Vehicle Damage FX 1.1.0")
+                    };
+                    foreach (var ev in erv25Cases)
+                    {
+                        int egIdx = ModCompatHarness.MatchKnownModRuleIndex(ev.Guid, "Unrelated");
+                        int enIdx = ModCompatHarness.MatchKnownModRuleIndex("unknown.erv", ev.SampleName);
+                        Assert(egIdx >= 0 && egIdx == enIdx &&
+                               ModCompatHarness.GetRuleTier(egIdx) == CompatModTier.CleanCompanion &&
+                               ModCompatHarness.GetRuleYieldFlags(egIdx) == CompatYieldFlags.None,
+                            $"ER-V 2.5.36 CleanCompanion mismatch for '{ev.Guid}': gIdx={egIdx}, nIdx={enIdx}");
+                    }
+
                     string voiceObsFac = "UnitedStates_allies";
                     var voiceRing = new (IntPtr Ptr, Vector3 Pos, string Fac, float Time, bool Urgent)[]
                     {
@@ -4723,6 +4768,85 @@ try {
 
     & dotnet exec --runtimeconfig $cscRuntimeConfig $tmpDll
     if ($LASTEXITCODE -ne 0) { throw "VerifyPhysicsAndAcoustics_Gen failed!" }
+
+    # Regression Fence (v1.3.4): Every patch returning ref Spottable __result must be guarded by if (!_legacyBepInEx6) in Plugin.cs
+    $pluginSrc = Get-Content -Raw (Join-Path $workspace "src\EasyRed2AI\Plugin.cs")
+    $srcFiles = Get-ChildItem (Join-Path $workspace "src\EasyRed2AI") -Recurse -Filter "*.cs"
+    $refSpotClasses = New-Object System.Collections.Generic.List[string]
+    foreach ($sf in $srcFiles) {
+        $lines = Get-Content $sf.FullName
+        for ($li = 0; $li -lt $lines.Length; $li++) {
+            if ($lines[$li] -match 'public static (?:bool|void)\s+(?:Prefix|Postfix|Finalizer)\s*\(') {
+                $sig = $lines[$li]
+                $lj = $li
+                while ($sig -notmatch '\)' -and ($lj + 1) -lt $lines.Length) {
+                    $lj++
+                    $sig += " " + $lines[$lj].Trim()
+                }
+                if ($sig -match '\bref\s+Spottable\s+__result\b') {
+                    $cls = $null
+                    for ($lk = $li; $lk -ge [Math]::Max(0, $li - 60); $lk--) {
+                        if ($lines[$lk] -match 'public static class\s+(\w+_Patch)\b') {
+                            $cls = $Matches[1]; break
+                        }
+                    }
+                    if (-not $cls) { throw "RegressionFence: Could not find enclosing *_Patch class for ref Spottable __result at $($sf.Name):$($li+1)" }
+                    if (-not $refSpotClasses.Contains($cls)) { $refSpotClasses.Add($cls) }
+                }
+            }
+        }
+    }
+    if ($refSpotClasses.Count -lt 3) { throw "RegressionFence: Expected >= 3 ref Spottable __result patch classes, found $($refSpotClasses.Count)" }
+    foreach ($cls in $refSpotClasses) {
+        if ($pluginSrc -notmatch "if\s*\(!_legacyBepInEx6\)\s*(?:\{\s*)?(?:SafePatch|InstallSmartDetourOrPatch)\([^;\r\n]*\b$([regex]::Escape($cls))\b") {
+            throw "RegressionFence: ref Spottable __result patch '$cls' is NOT guarded by if (!_legacyBepInEx6) in Plugin.cs!"
+        }
+    }
+    Write-Host "  -> Verified legacy be.755 ref-Spottable Regression Fence ($($refSpotClasses.Count) patch classes guarded: $($refSpotClasses -join ', '))" -ForegroundColor Green
+
+    # Regression Fence (v1.3.4): Every HarmonyPatch targeting a native IL2CPP method with Nullable<T> params/return must be guarded by if (!_legacyBepInEx6) in Plugin.cs
+    $cecilDll = Join-Path $workspace "tools\gen_interop\Mono.Cecil.dll"
+    $bhDll = Join-Path $workspace "build\EasyRed2HumanAI.dll"
+    $gameAsmDll = Join-Path $workspace "tools\bepinex\stable_interop\Assembly-CSharp.dll"
+    if ((Test-Path $cecilDll) -and (Test-Path $bhDll) -and (Test-Path $gameAsmDll)) {
+        [System.Reflection.Assembly]::LoadFrom($cecilDll) | Out-Null
+        $bhAsm = [Mono.Cecil.AssemblyDefinition]::ReadAssembly($bhDll)
+        $gameAsm = [Mono.Cecil.AssemblyDefinition]::ReadAssembly($gameAsmDll)
+        $nullablePatchClasses = New-Object System.Collections.Generic.List[string]
+        try {
+            $allGameTypes = @($gameAsm.MainModule.GetTypes())
+            foreach ($bt in $bhAsm.MainModule.GetTypes()) {
+                foreach ($ca in $bt.CustomAttributes) {
+                    if ($ca.AttributeType.Name -eq 'HarmonyPatch' -and $ca.ConstructorArguments.Count -ge 2 -and $ca.ConstructorArguments[0].Value -is [Mono.Cecil.TypeReference]) {
+                        $tn = $ca.ConstructorArguments[0].Value.FullName
+                        $mn = [string]$ca.ConstructorArguments[1].Value
+                        $gt = $allGameTypes | Where-Object { $_.FullName -eq $tn } | Select-Object -First 1
+                        if ($gt) {
+                            foreach ($gm in ($gt.Methods | Where-Object { $_.Name -eq $mn })) {
+                                $hasNull = ($gm.ReturnType.FullName -like '*Nullable*') -or (@($gm.Parameters | Where-Object { $_.ParameterType.FullName -like '*Nullable*' }).Count -gt 0)
+                                if ($hasNull -and -not $nullablePatchClasses.Contains($bt.Name)) {
+                                    $nullablePatchClasses.Add($bt.Name)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        finally {
+            $bhAsm.Dispose()
+            $gameAsm.Dispose()
+        }
+        if ($nullablePatchClasses.Count -lt 2) { throw "RegressionFence: Expected >= 2 Nullable<T> HarmonyPatch classes, found $($nullablePatchClasses.Count)" }
+        foreach ($cls in $nullablePatchClasses) {
+            if ($pluginSrc -notmatch "if\s*\(!_legacyBepInEx6\)\s*(?:\{\s*)?(?:SafePatch|InstallSmartDetourOrPatch)\([^;\r\n]*\b$([regex]::Escape($cls))\b") {
+                throw "RegressionFence: Nullable<T> HarmonyPatch '$cls' is NOT guarded by if (!_legacyBepInEx6) in Plugin.cs!"
+            }
+        }
+        Write-Host "  -> Verified legacy be.755 Nullable<T> Regression Fence ($($nullablePatchClasses.Count) patch classes guarded: $($nullablePatchClasses -join ', '))" -ForegroundColor Green
+    } else {
+        throw "RegressionFence: Missing Mono.Cecil.dll / EasyRed2HumanAI.dll / stable_interop Assembly-CSharp.dll for Nullable<T> check."
+    }
 }
 finally {
     Remove-Item $tmpCs, $tmpDll -Force -ErrorAction SilentlyContinue
