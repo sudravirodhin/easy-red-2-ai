@@ -656,6 +656,14 @@ namespace EasyRed2HumanAI
                                     _acmDetected = true;
                             }
                         }
+                        else if (NativeDetourPolicy.IsUserTrustedCompanionGuid(
+                                     VisionConfig.CompatTrustedCompanionGuids != null ? VisionConfig.CompatTrustedCompanionGuids.Value : null,
+                                     guid))
+                        {
+                            string pluginName = !string.IsNullOrWhiteSpace(rawPluginName) ? rawPluginName : guid;
+                            string shortTrusted = TrimUnknownName(pluginName);
+                            _detectedMods.Add(new DetectedModInfo(guid, shortTrusted, ver, CompatModTier.CleanCompanion, CompatYieldFlags.None, null));
+                        }
                         else
                         {
                             HasUnknownThirdPartyMod = true;

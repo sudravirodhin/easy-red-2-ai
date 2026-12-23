@@ -30,6 +30,7 @@ namespace EasyRed2HumanAI
         public static ConfigEntry<bool> EnableNativeDetours;
         public static ConfigEntry<bool> EnableAutoModCompatibility;
         public static ConfigEntry<string> CompatYieldOverrides;
+        public static ConfigEntry<string> CompatTrustedCompanionGuids;
         public static ConfigEntry<float> UiScaleMultiplier;
         public static ConfigEntry<KeyCode> MapPickerHotkey;
         public static ConfigEntry<KeyCode> ConfigMenuHotkey;

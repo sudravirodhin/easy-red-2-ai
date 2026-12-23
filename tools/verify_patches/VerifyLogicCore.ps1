@@ -2231,6 +2231,16 @@ internal static class VerifyLogicCoreProgram
             !GrenadeAvoidancePolicy.CanIssueMovementRoutineTranslation(hasValidPath: true, isMovingNow: false) &&
             !GrenadeAvoidancePolicy.CanIssueMovementRoutineTranslation(hasValidPath: false, isMovingNow: false));
 
+        Assert("230. NativeDetourPolicy.IsUserTrustedCompanionGuid matches exact trimmed GUIDs across separators without partial false positives",
+            NativeDetourPolicy.IsUserTrustedCompanionGuid("com.example.localmod", "com.example.localmod") &&
+            NativeDetourPolicy.IsUserTrustedCompanionGuid(" org.local.audio , COM.EXAMPLE.LOCALMOD ; net.test.fx ", "com.example.localmod") &&
+            NativeDetourPolicy.IsUserTrustedCompanionGuid("org.local.audio\ncom.example.localmod", "ORG.LOCAL.AUDIO") &&
+            !NativeDetourPolicy.IsUserTrustedCompanionGuid("com.example.localmod.extra", "com.example.localmod") &&
+            !NativeDetourPolicy.IsUserTrustedCompanionGuid("com.example.localmod", "com.example") &&
+            !NativeDetourPolicy.IsUserTrustedCompanionGuid("", "com.example.localmod") &&
+            !NativeDetourPolicy.IsUserTrustedCompanionGuid(null, "com.example.localmod") &&
+            !NativeDetourPolicy.IsUserTrustedCompanionGuid("com.example.localmod", ""));
+
         Console.WriteLine($"VerifyLogicCore: {_passed} passed, {_failed} failed");
         return _failed == 0 ? 0 : 1;
     }

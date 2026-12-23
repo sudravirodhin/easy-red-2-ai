@@ -132,5 +132,33 @@ namespace EasyRed2HumanAI.Logic
             return name.IndexOf("realismoverhaul", StringComparison.OrdinalIgnoreCase) >= 0 ||
                    name.IndexOf("er2realismfixesnoverhaul", StringComparison.OrdinalIgnoreCase) >= 0;
         }
+
+        public static bool IsUserTrustedCompanionGuid(string trustedGuidsCsv, string pluginGuid)
+        {
+            if (string.IsNullOrWhiteSpace(trustedGuidsCsv) || string.IsNullOrWhiteSpace(pluginGuid))
+                return false;
+
+            string target = pluginGuid.Trim();
+            int len = trustedGuidsCsv.Length;
+            int start = 0;
+            for (int i = 0; i <= len; i++)
+            {
+                if (i < len && trustedGuidsCsv[i] != ',' && trustedGuidsCsv[i] != ';' && trustedGuidsCsv[i] != '\n' && trustedGuidsCsv[i] != '\r')
+                    continue;
+
+                int segStart = start;
+                int segEnd = i;
+                while (segStart < segEnd && char.IsWhiteSpace(trustedGuidsCsv[segStart])) segStart++;
+                while (segEnd > segStart && char.IsWhiteSpace(trustedGuidsCsv[segEnd - 1])) segEnd--;
+                int segLen = segEnd - segStart;
+                if (segLen == target.Length &&
+                    string.Compare(trustedGuidsCsv, segStart, target, 0, segLen, StringComparison.OrdinalIgnoreCase) == 0)
+                {
+                    return true;
+                }
+                start = i + 1;
+            }
+            return false;
+        }
     }
 }
