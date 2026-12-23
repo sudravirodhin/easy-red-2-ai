@@ -270,6 +270,9 @@ namespace EasyRed2HumanAI
             {
                 Vector3 advPos = bestAdvanceCover.GetCoverPosition();
                 float advDistSq = (advPos - myPos).sqrMagnitude;
+                float noProneDur = CoverAndStancePolicy.ComputeCoverDashNoProneSeconds(Mathf.Sqrt(advDistSq), true);
+                if (noProneDur > 0f)
+                    covH.Stance.NoProneUntil = AiCore.Max(covH.Stance.NoProneUntil, now + noProneDur);
                 if (soldier.m_pose == SoldierPose.Prone && advDistSq > 1.8f * 1.8f)
                     SetBotPose(ai, soldier, SoldierPose.Crouch, true, priority: SoldierStancePriority.TacticalCoverOrCombat);
                 ApplyDesiredMovingPose(ai, soldier, advDistSq, soldier.GetSuppressionValue());

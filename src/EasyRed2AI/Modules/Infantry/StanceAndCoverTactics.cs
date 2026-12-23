@@ -2691,7 +2691,7 @@ namespace EasyRed2HumanAI
 
         private static bool HasClearLineOfFireFromProne(Soldier soldier, Vector3 targetPos, float dist, bool targetIsVehicle = false)
         {
-            return HasClearLineOfFireAtHeight(soldier, targetPos, dist, 0.22f, 0.32f, 15.0f, targetIsVehicle);
+            return HasClearLineOfFireAtHeight(soldier, targetPos, dist, 0.30f, 0.42f, 12.0f, targetIsVehicle);
         }
 
         private static bool HasClearLineOfFireFromCrouch(Soldier soldier, Vector3 targetPos, float dist, bool targetIsVehicle = false)
@@ -3419,6 +3419,8 @@ namespace EasyRed2HumanAI
 
             if (soldier.UsingBipod())
             {
+                bipH.Stance.ConsecutiveProneBipodFails = 0;
+                bipH.Stance.BipodProneHoldUntil = 0f;
                 ai.actualPose = soldier.m_pose;
                 if (ai.IsMoving() || soldier.IsCharging())
                 {
@@ -3468,14 +3470,20 @@ namespace EasyRed2HumanAI
             if (!canEngageOrMountOverWall || effDist <= 5.0f)
                 return;
 
-            bipH.Stance.NextBipodDeployCheckTime = now + 1.25f;
-
             float maxDeployAngle = isOnBridge ? 36f : 28f;
             if (soldier.isInBodyAnimation || AiCore.HorizontalAngleToDirection(soldier, AiCore.VecSub(in targetPos, in myPos)) > maxDeployAngle)
+            {
+                bipH.Stance.NextBipodDeployCheckTime = now + 0.40f;
                 return;
+            }
 
             if (!soldier.CanStartBipodDeploy())
+            {
+                bipH.Stance.NextBipodDeployCheckTime = now + 0.45f;
                 return;
+            }
+
+            bipH.Stance.NextBipodDeployCheckTime = now + 1.25f;
 
             if (soldier.m_pose != SoldierPose.Prone)
             {
@@ -3592,7 +3600,7 @@ namespace EasyRed2HumanAI
                                     !soldier.IsOnCover() &&
                                     !soldier.IsTowardWall();
 
-            if (dist > 8.5f && canTryProneBipod &&
+            if (dist > 11.5f && canTryProneBipod &&
                 HasClearLineOfFireFromProne(soldier, targetPos, dist, bipTargetIsVeh))
             {
                 if (soldier.m_pose == SoldierPose.Prone)
@@ -3600,16 +3608,36 @@ namespace EasyRed2HumanAI
                     soldier.BipodCheck(true);
                     if (soldier.UsingBipod())
                     {
+                        bipH.Stance.ConsecutiveProneBipodFails = 0;
+                        bipH.Stance.BipodProneHoldUntil = 0f;
                         BipodsDeployed++;
                     }
                     else
                     {
-                        bipH.Stance.NoProneUntil = now + 12.0f;
+                        CoverAndStancePolicy.EvaluateProneBipodRetryCooldown(
+                            soldier.CanStartBipodDeploy(),
+                            bipH.Stance.ConsecutiveProneBipodFails,
+                            out float checkDelaySec,
+                            out float noProneCooldownSec,
+                            out byte nextFailCount);
+                        bipH.Stance.NextBipodDeployCheckTime = now + checkDelaySec;
+                        bipH.Stance.ConsecutiveProneBipodFails = nextFailCount;
+                        if (noProneCooldownSec > 0f)
+                        {
+                            bipH.Stance.NoProneUntil = now + noProneCooldownSec;
+                            bipH.Stance.BipodProneHoldUntil = 0f;
+                        }
+                        else
+                        {
+                            bipH.Stance.BipodProneHoldUntil = now + 1.8f;
+                        }
                     }
                 }
                 else
                 {
                     SetBotPose(ai, soldier, SoldierPose.Prone, priority: SoldierStancePriority.TacticalCoverOrCombat);
+                    bipH.Stance.BipodProneHoldUntil = now + 2.4f;
+                    bipH.Stance.NextBipodDeployCheckTime = now + 0.55f;
                 }
             }
         }

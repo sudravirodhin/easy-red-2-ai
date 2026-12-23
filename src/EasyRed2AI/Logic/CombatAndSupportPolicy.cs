@@ -144,6 +144,50 @@ namespace EasyRed2HumanAI.Logic
             return GrenadeReevalDecision.RetryThrowNow;
         }
 
+        public static void ResolveLethalThrowSafetyThresholds(
+            bool targetIsVehicle,
+            bool isDedicatedAtOrDemo,
+            bool isImpactFuse,
+            bool isPhosphorus,
+            float explosionRadius,
+            out float minSelfDistMeters,
+            out float aiFriendlySafeRadius,
+            out float playerFriendlySafeRadius)
+        {
+            if (targetIsVehicle && isDedicatedAtOrDemo && !isPhosphorus)
+            {
+                if (!isImpactFuse)
+                {
+                    minSelfDistMeters = 2.5f;
+                    aiFriendlySafeRadius = 6.0f;
+                    playerFriendlySafeRadius = 9.0f;
+                    return;
+                }
+
+                minSelfDistMeters = 8.5f;
+                aiFriendlySafeRadius = LogicMath.Max(8.5f, explosionRadius + 2.5f);
+                playerFriendlySafeRadius = LogicMath.Max(aiFriendlySafeRadius + 3.0f, 13.0f);
+                return;
+            }
+
+            minSelfDistMeters = 8.5f;
+            if (isPhosphorus)
+            {
+                aiFriendlySafeRadius = LogicMath.Max(14.0f, explosionRadius + 5.0f);
+            }
+            else if (isDedicatedAtOrDemo)
+            {
+                aiFriendlySafeRadius = LogicMath.Max(16.0f, explosionRadius + 3.5f);
+            }
+            else
+            {
+                aiFriendlySafeRadius = explosionRadius > 0.1f
+                    ? LogicMath.Max(11.5f, explosionRadius + 3.5f)
+                    : 11.5f;
+            }
+            playerFriendlySafeRadius = LogicMath.Max(aiFriendlySafeRadius + 3.0f, 15.0f);
+        }
+
         public static float ScoreGrenadeEscapeCandidate(
             bool segmentClear,
             bool shieldedFromBlast,

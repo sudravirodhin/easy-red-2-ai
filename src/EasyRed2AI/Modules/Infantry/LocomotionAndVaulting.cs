@@ -1337,6 +1337,9 @@ namespace EasyRed2HumanAI
                     Vector3 moveDest = __instance.MoveDestination;
                     bool onBridgeSpan = false;
                     bool hasWater = AiCore.TryGetActiveWaterLevel(out float scatterWaterY);
+                    bool botUnderCeiling = AiCore.HasLowCeilingOverhead(myPos, 8.5f);
+                    bool destUnderCeiling = botUnderCeiling || AiCore.HasLowCeilingOverhead(moveDest, 8.5f);
+                    bool enclosedScatterCancelled = false;
 
                     if (bridgeEnabled && AiCore.VecDistSq(in __result, in moveDest) > 1.0f)
                     {
@@ -1373,6 +1376,29 @@ namespace EasyRed2HumanAI
                         }
                     }
 
+                    // Cancel vanilla sideways squad scatter inside tunnels/bunkers/rooms when it pushes
+                    // the destination vertically onto a roof/hill (>2.5m) or through a solid wall.
+                    if (!onBridgeSpan && destUnderCeiling && AiCore.VecDistSq(in __result, in moveDest) > 1.0f)
+                    {
+                        bool verticalJump = AiCore.Abs(__result.y - moveDest.y) > 2.5f;
+                        bool scatterBlockedByWall = false;
+                        if (!verticalJump)
+                        {
+                            int envMaskScatter = AiCore.GetSolidEnvironmentMask();
+                            Vector3 destLift = AiCore.Vec3(moveDest.x, moveDest.y + 0.90f, moveDest.z);
+                            Vector3 resLift = AiCore.Vec3(__result.x, __result.y + 0.90f, __result.z);
+                            scatterBlockedByWall =
+                                Physics.Linecast(destLift, resLift, envMaskScatter, QueryTriggerInteraction.Ignore) ||
+                                Physics.Linecast(resLift, destLift, envMaskScatter, QueryTriggerInteraction.Ignore);
+                        }
+
+                        if (CoverAndStancePolicy.ShouldCancelEnclosedSpacingScatter(destUnderCeiling, moveDest.y, __result.y, scatterBlockedByWall))
+                        {
+                            __result = moveDest;
+                            enclosedScatterCancelled = true;
+                        }
+                    }
+
                     // Keep squad-follower formation slots away from known armed mines
                     if (!onBridgeSpan &&
                         AiCore.TryGetNearbyKnownMine(__result, 4.5f, false, out Vector3 minePos) &&
@@ -1382,17 +1408,9 @@ namespace EasyRed2HumanAI
                         float awaySq = AiCore.VecSqrMag(in away);
                         Vector3 awayDir = awaySq > 0.04f ? AiCore.VecScale(in away, 1f / MathF.Sqrt(awaySq)) : AiCore.VecRight;
                         Vector3 mineAvoid = AiCore.VecAddScaled(in minePos, in awayDir, 5.0f);
-                        if (Physics.Raycast(
-                                AiCore.Vec3(mineAvoid.x, mineAvoid.y + 6.0f, mineAvoid.z),
-                                AiCore.VecDown,
-                                out RaycastHit avoidGround,
-                                14.0f,
-                                AiCore.GetSolidEnvironmentMask(),
-                                QueryTriggerInteraction.Ignore) &&
-                            avoidGround.m_Normal.y >= 0.58f &&
-                            (!AiCore.TryGetActiveWaterLevel(out float avoidWaterY) || avoidGround.m_Point.y > avoidWaterY - 0.15f))
+                        if (AiCore.TrySnapWalkableGroundProbe(myPos, mineAvoid, 6.0f, 14.0f, 0.58f, 2.2f, hasWater, scatterWaterY, out Vector3 snappedMineAvoid))
                         {
-                            __result = avoidGround.m_Point;
+                            __result = snappedMineAvoid;
                         }
                         else
                         {
@@ -1457,7 +1475,10 @@ namespace EasyRed2HumanAI
                             soldier.isBleeding ||
                             AiCore.IsCarryingBodyFast(soldier) ||
                             __instance.knifeCharge ||
-                            AiCore.HasLowCeilingOverhead(__result, 5.5f);
+                            botUnderCeiling ||
+                            destUnderCeiling ||
+                            enclosedScatterCancelled ||
+                            AiCore.HasLowCeilingOverhead(__result, 8.5f);
 
                         if (!skipLaneShift)
                         {
@@ -1578,7 +1599,7 @@ namespace EasyRed2HumanAI
                                         if (gHit.m_Normal.y < 0.60f ||
                                             AiCore.Abs(hitPt.y - anchor.y) > 2.6f ||
                                             (hasWater && hitPt.y <= scatterWaterY - 0.30f) ||
-                                            AiCore.HasLowCeilingOverhead(hitPt, 5.5f) ||
+                                            AiCore.HasLowCeilingOverhead(hitPt, 8.5f) ||
                                             AiCore.IsOnBridgeOrNarrowCrossing(hitPt) ||
                                             AiCore.TryGetNearbyKnownMine(hitPt, 4.2f, false, out _))
                                         {

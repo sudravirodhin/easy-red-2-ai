@@ -1808,9 +1808,32 @@ internal static class VerifyPatches
         int driverLeakCount = 0;
         int coopPlayerLeakCount = 0;
         int vehicleHealthLeakCount = 0;
+        int regressionGuardLeakCount = 0;
         int staticCollectionCount = 0;
         string[] bannedLogicTokens = { "UnityEngine", "Il2Cpp", "HarmonyLib", "BepInEx", "Photon" };
         string[] bannedCoopPlayerMethods = { ".IsPlayer", ".PlayerIsDriving", ".PlayerIsInside" };
+        string[] bannedProtectedFields = { ".hiddenValue", ".fakeValue", ".cryptoKey" };
+        var isOpenForJoinersAllowlist = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "src/EasyRed2AI/Core/AiCore.WorldQuery.cs",
+            "src/EasyRed2AI/Logic/VehicleCrewSeatPolicy.cs",
+            "src/EasyRed2AI/Modules/MacroAndVehicles/TurretAmmoAndBailout.cs",
+            "src/EasyRed2AI/Modules/Goap/SoldierGoapExecution.ScavengeAndCrew.cs",
+            "src/EasyRed2AI/UI/ConfigMenuAndHud.HudAndRoster.cs"
+        };
+        var protectedFieldAllowlist = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "src/EasyRed2AI/Core/AiCore.WorldQuery.cs",
+            "src/EasyRed2AI/UI/MapPickerMenu.cs"
+        };
+        var radioNotifyAllowlist = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "src/EasyRed2AI/Core/AiCore.TheaterAndOverrides.cs",
+            "src/EasyRed2AI/UI/ConfigMenuAndHud.HudAndRoster.cs",
+            "src/EasyRed2AI/Modules/Goap/TeamNetAndSquadCommand.cs",
+            "src/EasyRed2AI/Modules/Goap/SoldierGoapExecution.ScavengeAndCrew.cs",
+            "src/EasyRed2AI/Modules/MacroAndVehicles/MacroObjectiveDirector.cs"
+        };
         string[] bannedMojibakeSeqs = { "\u00e2\u20ac", "\u00c3\u00a2", "\u00c2\u00a0", "\u00c5\u00ab", "\u00c5\u008d", "\u00c2\u00b0", "\u00c2\u00b1", "\u00c3\u2014" };
         var fileCodeNoStrings = new List<(string RelPath, string FullCode)>(files.Length);
         var fileCodeLines = new List<(string RelPath, string[] Lines)>(files.Length);
@@ -1824,6 +1847,7 @@ internal static class VerifyPatches
             bool inVerbatimString = false;
             var fullCodeSb = new System.Text.StringBuilder(lines.Length * 40);
             var strippedLines = new string[lines.Length];
+            string currentClassName = string.Empty;
 
             bool isLogicFile = relPath.StartsWith("src/EasyRed2AI/Logic/", StringComparison.OrdinalIgnoreCase);
             bool isAiCoreFile = relPath.StartsWith("src/EasyRed2AI/Core/AiCore.", StringComparison.OrdinalIgnoreCase) &&
@@ -1850,18 +1874,15 @@ internal static class VerifyPatches
                     }
                 }
 
-                if (isLogicFile)
+                string codeWithStr = StripCSharpCommentsPreservingStrings(lines[li], ref inBlockCommentForLogic);
+                if (isLogicFile && !string.IsNullOrWhiteSpace(codeWithStr))
                 {
-                    string logicCode = StripCSharpCommentsPreservingStrings(lines[li], ref inBlockCommentForLogic);
-                    if (!string.IsNullOrWhiteSpace(logicCode))
+                    foreach (string banned in bannedLogicTokens)
                     {
-                        foreach (string banned in bannedLogicTokens)
+                        if (codeWithStr.Contains(banned, StringComparison.Ordinal))
                         {
-                            if (logicCode.Contains(banned, StringComparison.Ordinal))
-                            {
-                                Console.Error.WriteLine($"  [LOGIC CORE ERROR] {relPath}:{li + 1} references engine/modding token '{banned}'; Logic/ must remain pure C#.");
-                                errors++;
-                            }
+                            Console.Error.WriteLine($"  [LOGIC CORE ERROR] {relPath}:{li + 1} references engine/modding token '{banned}'; Logic/ must remain pure C#.");
+                            errors++;
                         }
                     }
                 }
@@ -1869,6 +1890,182 @@ internal static class VerifyPatches
                 string codeNoStr = StripCSharpCommentsAndStrings(lines[li], ref inBlockComment, ref inVerbatimString);
                 strippedLines[li] = codeNoStr;
                 fullCodeSb.Append(codeNoStr).Append('\n');
+
+                // Track enclosing class declaration name for scoped contract allowlists
+                if (!string.IsNullOrWhiteSpace(codeNoStr))
+                {
+                    int clIdx = 0;
+                    while ((clIdx = codeNoStr.IndexOf("class", clIdx, StringComparison.Ordinal)) >= 0)
+                    {
+                        bool leftOk = clIdx == 0 || !IsIdentChar(codeNoStr[clIdx - 1]);
+                        int after = clIdx + "class".Length;
+                        if (leftOk && after < codeNoStr.Length && char.IsWhiteSpace(codeNoStr[after]))
+                        {
+                            int p = after;
+                            while (p < codeNoStr.Length && char.IsWhiteSpace(codeNoStr[p])) p++;
+                            if (p < codeNoStr.Length && IsIdentChar(codeNoStr[p]) && !(codeNoStr[p] >= '0' && codeNoStr[p] <= '9'))
+                            {
+                                int nameStart = p;
+                                while (p < codeNoStr.Length && IsIdentChar(codeNoStr[p])) p++;
+                                currentClassName = codeNoStr.Substring(nameStart, p - nameStart);
+                            }
+                        }
+                        clIdx = after;
+                    }
+                }
+
+                // 2e. High-signal zero-noise regression-guard contracts
+                if (!string.IsNullOrWhiteSpace(codeWithStr))
+                {
+                    bool allowRefreshAnim =
+                        relPath.Equals("src/EasyRed2AI/Modules/Infantry/CloseCombatAndSupport.cs", StringComparison.OrdinalIgnoreCase) &&
+                        string.Equals(currentClassName, "Soldier_RefreshAnimatorState_Patch", StringComparison.Ordinal);
+                    if (!allowRefreshAnim)
+                    {
+                        int faIdx = 0;
+                        while ((faIdx = codeWithStr.IndexOf("ForceAnimatorState", faIdx, StringComparison.Ordinal)) >= 0)
+                        {
+                            bool leftOk = faIdx == 0 || !IsIdentChar(codeWithStr[faIdx - 1]);
+                            int after = faIdx + "ForceAnimatorState".Length;
+                            if (leftOk && (after >= codeWithStr.Length || !IsIdentChar(codeWithStr[after])))
+                            {
+                                int p = after;
+                                while (p < codeWithStr.Length && char.IsWhiteSpace(codeWithStr[p])) p++;
+                                if (p < codeWithStr.Length && codeWithStr[p] == '(')
+                                {
+                                    p++;
+                                    while (p < codeWithStr.Length && char.IsWhiteSpace(codeWithStr[p])) p++;
+                                    if (p + "\"Injured\"".Length <= codeWithStr.Length &&
+                                        string.CompareOrdinal(codeWithStr, p, "\"Injured\"", 0, "\"Injured\"".Length) == 0)
+                                    {
+                                        Console.Error.WriteLine($"  [ANIM CONTRACT ERROR] {relPath}:{li + 1} calls 'ForceAnimatorState(\"Injured\", ...)' (corrupts incapacitated/revive animator state).");
+                                        regressionGuardLeakCount++;
+                                        errors++;
+                                        break;
+                                    }
+                                }
+                            }
+                            faIdx = after;
+                        }
+                    }
+                }
+
+                if (!string.IsNullOrWhiteSpace(codeNoStr))
+                {
+                    int rwIdx = 0;
+                    while ((rwIdx = codeNoStr.IndexOf("RadioRequestWaiting", rwIdx, StringComparison.Ordinal)) >= 0)
+                    {
+                        bool leftOk = rwIdx == 0 || !IsIdentChar(codeNoStr[rwIdx - 1]);
+                        int after = rwIdx + "RadioRequestWaiting".Length;
+                        if (leftOk && (after >= codeNoStr.Length || !IsIdentChar(codeNoStr[after])))
+                        {
+                            Console.Error.WriteLine($"  [ARTY CONTRACT ERROR] {relPath}:{li + 1} calls unconfirmed 'RadioRequestWaiting()' (fires before artillery confirmation); use RadioRequestActiveAndConfirmed() + live battery verification.");
+                            regressionGuardLeakCount++;
+                            errors++;
+                            break;
+                        }
+                        rwIdx = after;
+                    }
+
+                    int fcIdx = 0;
+                    while ((fcIdx = codeNoStr.IndexOf("ForceControllerEnabled", fcIdx, StringComparison.Ordinal)) >= 0)
+                    {
+                        bool leftOk = fcIdx == 0 || !IsIdentChar(codeNoStr[fcIdx - 1]);
+                        int after = fcIdx + "ForceControllerEnabled".Length;
+                        if (leftOk && (after >= codeNoStr.Length || !IsIdentChar(codeNoStr[after])))
+                        {
+                            Console.Error.WriteLine($"  [PHYSICS CONTRACT ERROR] {relPath}:{li + 1} calls 'ForceControllerEnabled()' (breaks >45 deg slope CharacterController handling on grounded AI).");
+                            regressionGuardLeakCount++;
+                            errors++;
+                            break;
+                        }
+                        fcIdx = after;
+                    }
+
+                    int apIdx = 0;
+                    while ((apIdx = codeNoStr.IndexOf("AudioListener.pause", apIdx, StringComparison.Ordinal)) >= 0)
+                    {
+                        bool leftOk = apIdx == 0 || !IsIdentChar(codeNoStr[apIdx - 1]);
+                        int after = apIdx + "AudioListener.pause".Length;
+                        if (leftOk && (after >= codeNoStr.Length || !IsIdentChar(codeNoStr[after])))
+                        {
+                            int p = after;
+                            while (p < codeNoStr.Length && char.IsWhiteSpace(codeNoStr[p])) p++;
+                            if (p < codeNoStr.Length && codeNoStr[p] == '=' && (p + 1 >= codeNoStr.Length || codeNoStr[p + 1] != '='))
+                            {
+                                p++;
+                                while (p < codeNoStr.Length && char.IsWhiteSpace(codeNoStr[p])) p++;
+                                if (p + 4 <= codeNoStr.Length &&
+                                    string.CompareOrdinal(codeNoStr, p, "true", 0, 4) == 0 &&
+                                    (p + 4 >= codeNoStr.Length || !IsIdentChar(codeNoStr[p + 4])))
+                                {
+                                    Console.Error.WriteLine($"  [AUDIO CONTRACT ERROR] {relPath}:{li + 1} sets 'AudioListener.pause = true' (causes FMOD 'Ran out of virtual channels' spam); mute via AudioListener.volume = 0f.");
+                                    regressionGuardLeakCount++;
+                                    errors++;
+                                    break;
+                                }
+                            }
+                        }
+                        apIdx = after;
+                    }
+
+                    if (!protectedFieldAllowlist.Contains(relPath))
+                    {
+                        for (int pi = 0; pi < bannedProtectedFields.Length; pi++)
+                        {
+                            string tok = bannedProtectedFields[pi];
+                            int pfIdx = 0;
+                            while ((pfIdx = codeNoStr.IndexOf(tok, pfIdx, StringComparison.Ordinal)) >= 0)
+                            {
+                                int after = pfIdx + tok.Length;
+                                if (after >= codeNoStr.Length || !IsIdentChar(codeNoStr[after]))
+                                {
+                                    Console.Error.WriteLine($"  [PROTECTED FIELD CONTRACT ERROR] {relPath}:{li + 1} accesses Protected* internal field '{tok}' directly; use vanilla Protected* wrapper APIs.");
+                                    regressionGuardLeakCount++;
+                                    errors++;
+                                    break;
+                                }
+                                pfIdx = after;
+                            }
+                        }
+                    }
+
+                    if (!isOpenForJoinersAllowlist.Contains(relPath))
+                    {
+                        int ojIdx = 0;
+                        while ((ojIdx = codeNoStr.IndexOf("isOpenForJoiners", ojIdx, StringComparison.Ordinal)) >= 0)
+                        {
+                            bool leftOk = ojIdx == 0 || !IsIdentChar(codeNoStr[ojIdx - 1]);
+                            int after = ojIdx + "isOpenForJoiners".Length;
+                            if (leftOk && (after >= codeNoStr.Length || !IsIdentChar(codeNoStr[after])))
+                            {
+                                Console.Error.WriteLine($"  [CREW CONTRACT ERROR] {relPath}:{li + 1} reads 'isOpenForJoiners' outside allowlisted squad/crew modules; use AiCore.IsTrueVehicleCrewSquad.");
+                                regressionGuardLeakCount++;
+                                errors++;
+                                break;
+                            }
+                            ojIdx = after;
+                        }
+                    }
+
+                    if (!radioNotifyAllowlist.Contains(relPath))
+                    {
+                        int rnIdx = 0;
+                        while ((rnIdx = codeNoStr.IndexOf("ShowPlayerOrderOrRadioNotification", rnIdx, StringComparison.Ordinal)) >= 0)
+                        {
+                            bool leftOk = rnIdx == 0 || !IsIdentChar(codeNoStr[rnIdx - 1]);
+                            int after = rnIdx + "ShowPlayerOrderOrRadioNotification".Length;
+                            if (leftOk && (after >= codeNoStr.Length || !IsIdentChar(codeNoStr[after])))
+                            {
+                                Console.Error.WriteLine($"  [RADIO UX CONTRACT ERROR] {relPath}:{li + 1} calls 'ShowPlayerOrderOrRadioNotification' outside allowlisted radio-gated/local UX modules; use AiCore.TryShowLocalPlayerRadioHint or gate with radio link.");
+                                regressionGuardLeakCount++;
+                                errors++;
+                                break;
+                            }
+                            rnIdx = after;
+                        }
+                    }
+                }
 
                 if (checkDriverContract && !string.IsNullOrWhiteSpace(codeNoStr))
                 {
@@ -1974,6 +2171,41 @@ internal static class VerifyPatches
 
             fileCodeNoStrings.Add((relPath, fullCodeSb.ToString()));
             fileCodeLines.Add((relPath, strippedLines));
+        }
+
+        // 2f. Exact IL MemberReference regression bans against Assembly-CSharp
+        using (FileStream banFs = File.OpenRead(modDll))
+        using (var banPe = new PEReader(banFs))
+        {
+            MetadataReader banMr = banPe.GetMetadataReader();
+            foreach (MemberReferenceHandle mrh in banMr.MemberReferences)
+            {
+                MemberReference mem = banMr.GetMemberReference(mrh);
+                if (mem.Parent.Kind != HandleKind.TypeReference)
+                    continue;
+                string parentFullName = ResolveTypeReferenceFullName(banMr, (TypeReferenceHandle)mem.Parent, out string parentAsmName);
+                if (!string.Equals(parentAsmName, "Assembly-CSharp", StringComparison.Ordinal))
+                    continue;
+                string memberName = banMr.GetString(mem.Name);
+                if (parentFullName == "Squad" && memberName == "get_IsVehicleCrew")
+                {
+                    Console.Error.WriteLine("  [CREW CONTRACT ERROR] EasyRed2HumanAI.dll references vanilla 'Squad.get_IsVehicleCrew()' (compiles to '!isOpenForJoiners', broken on Co-op/transport infantry); use AiCore.IsTrueVehicleCrewSquad.");
+                    regressionGuardLeakCount++;
+                    errors++;
+                }
+                else if (parentFullName == "Squad" && memberName == "RadioRequestWaiting")
+                {
+                    Console.Error.WriteLine("  [ARTY CONTRACT ERROR] EasyRed2HumanAI.dll references unconfirmed 'Squad.RadioRequestWaiting()'; use RadioRequestActiveAndConfirmed() + live battery verification.");
+                    regressionGuardLeakCount++;
+                    errors++;
+                }
+                else if (parentFullName == "Soldier" && memberName == "ForceControllerEnabled")
+                {
+                    Console.Error.WriteLine("  [PHYSICS CONTRACT ERROR] EasyRed2HumanAI.dll references 'Soldier.ForceControllerEnabled()' (breaks >45 deg slope CharacterController handling on grounded AI).");
+                    regressionGuardLeakCount++;
+                    errors++;
+                }
+            }
         }
 
         // 3. CoopProtocol single-registry & uniqueness + anti-hardcode scan
@@ -2559,7 +2791,7 @@ internal static class VerifyPatches
         if (errors > 0)
             return errors;
 
-        Console.WriteLine($"  -> Verified architectural contracts: {logicFileCount} pure Logic file(s), {driverLeakCount} raw .isDriver leaks, {coopPlayerLeakCount} raw player leaks, {vehicleHealthLeakCount} raw vehicle health leaks, {staticCollectionCount} guarded static collections, {coopCodeCount} unique CoopProtocol event code(s), {compatDomainCount} [CompatDomain] patch(es), {checkedEnumCount} cross-branch enum(s), {featureDescriptorCount} FeatureDescriptor binding(s)");
+        Console.WriteLine($"  -> Verified architectural contracts: {logicFileCount} pure Logic file(s), {driverLeakCount} raw .isDriver leaks, {coopPlayerLeakCount} raw player leaks, {vehicleHealthLeakCount} raw vehicle health leaks, {regressionGuardLeakCount} regression-guard leaks, {staticCollectionCount} guarded static collections, {coopCodeCount} unique CoopProtocol event code(s), {compatDomainCount} [CompatDomain] patch(es), {checkedEnumCount} cross-branch enum(s), {featureDescriptorCount} FeatureDescriptor binding(s)");
         return 0;
     }
 

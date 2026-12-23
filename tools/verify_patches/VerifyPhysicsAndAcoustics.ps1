@@ -293,11 +293,16 @@ foreach ($ecoGuid in @(
     'ER2_Survivability', 'ER2_CheatMenu', 'er2.gore', 'er2.limbtweaks',
     'er2.combattweaks', 'er2.deaththroes', 'er2.ragdolldown', 'com.er2.modernuioverhaul',
     'alkern.reinforcement', 'easyred2.aitankignore', 'er2.streaming.overhaul',
-    'com.easyred2.hdri', 'ER2_Spawner', 'local.ssm.asyncoptimizer', 'er2.grenade_avoidance')) {
+    'com.easyred2.hdri', 'ER2_Spawner', 'local.ssm.asyncoptimizer', 'er2.grenade_avoidance',
+    'er2.historicalir', 'er2.personalmodpack.qol', 'er2.reduxcombatfeed',
+    'er2.reduxminimap', 'er2.reduxconfigurator')) {
     if ($modCompatRaw -notmatch [regex]::Escape($ecoGuid) -or
         $pluginRaw -notmatch [regex]::Escape($ecoGuid)) {
         throw "Regression: Both ModCompat.cs and Plugin.cs SoftDependency must declare rule/dependency for ecosystem plugin '$ecoGuid'!"
     }
+}
+if ($modCompatRaw -notmatch 'TryReadExternalConfigKeyCode\(\s*"er2\.reduxconfigurator\.cfg"\s*,\s*"Window"\s*,\s*"Hotkey"') {
+    throw "Regression: ModCompat.cs must read er2.reduxconfigurator.cfg [Window] Hotkey dynamically!"
 }
 if ($modCompatRaw -notmatch 'IsImmersiveHudMapOpen\(' -or $modCompatRaw -notmatch 'TryGetImmersiveHudFullMap\(') {
     throw "Regression: ModCompat.cs must expose IsImmersiveHudMapOpen and TryGetImmersiveHudFullMap bridges!"
@@ -389,8 +394,10 @@ if ($wqRaw -notmatch 'EvaluateParabolicArcPoint\(' -or
     $wqRaw -notmatch 'phosporusGrenade') {
     throw "Regression: AiCore.WorldQuery.cs must define EvaluateParabolicArcPoint, IsThrowableArcClearOfObstacles, and WP-excluding FindNonLethalSmokeInInventory!"
 }
+$combatPolicyRaw = Get-Content (Join-Path $workspace "src\EasyRed2AI\Logic\CombatAndSupportPolicy.cs") -Raw
 if ($vetRaw -notmatch 'Soldier_Throw_Patch[\s\S]*?IsNonLethalSmokeItem\(' -or
-    $vetRaw -notmatch 'Soldier_Throw_Patch[\s\S]*?phosporusGrenade[\s\S]*?14\.0f' -or
+    $vetRaw -notmatch 'Soldier_Throw_Patch[\s\S]*?phosporusGrenade[\s\S]*?ResolveLethalThrowSafetyThresholds\(' -or
+    $combatPolicyRaw -notmatch 'ResolveLethalThrowSafetyThresholds[\s\S]*?isPhosphorus[\s\S]*?14\.0f' -or
     $vetRaw -notmatch 'Soldier_Throw_Patch[\s\S]*?IsSafeToThrowGrenadeAt\(' -or
     $thmRaw -notmatch 'IsSafeToThrowGrenadeAt[\s\S]*?IsThrowableArcClearOfObstacles\(' -or
     $thmRaw -notmatch 'IsSafeToThrowGrenadeAt[\s\S]*?15\.0f') {
@@ -481,6 +488,31 @@ if ($modCompatRaw -notmatch 'private\s+const\s+int\s+BitCount\s*=\s*28;' -or
     $visRaw -notmatch 'RecordSoldierVoiceCue\(' -or
     $visRaw -notmatch 'Array\.Clear\(_voiceCueRing') {
     throw "Regression: BitCount=28, Squad_GiveRadioRequest_Patch Priority.High/AiArtilleryFactionCooldown yield, PlaneAudioSmoothing yield guard, or enemy voice cue ring wiring is missing!"
+}
+if ($tnRaw -notmatch '\[CompatDomain\(CompatYieldFlags\.CombinedArmsPrioritySupport\)\][\s\S]{0,120}Squad_GiveRadioRequest_Patch' -or
+    $tnRaw -notmatch 'Squad_GiveRadioRequest_Patch[\s\S]{0,220}Prefix\([^)]*ref\s+Vector3\s+__0' -or
+    $tnRaw -notmatch 'Squad_GiveRadioRequest_Patch[\s\S]*?RadioRequest\.tankSupport[\s\S]*?VisionConfig\.EnableArmorObjectiveStandoff[\s\S]*?CompatYieldFlags\.CombinedArmsPrioritySupport[\s\S]*?CommandAndHqPolicy\.EvaluateDefenderTankSupportPlacement\(') {
+    throw "Regression: Squad_GiveRadioRequest_Patch must declare CombinedArmsPrioritySupport CompatDomain, accept ref Vector3 __0, and gate RadioRequest.tankSupport via EvaluateDefenderTankSupportPlacement!"
+}
+$coverSentryRaw = Get-Content (Join-Path $workspace "src\EasyRed2AI\Modules\Infantry\StanceAndCoverTactics.SequentialUpdate.CoverAndSentry.cs") -Raw
+if ($emRaw -notmatch 'case EmergentEngine\.EmergentActionId\.HoldAndFight:[\s\S]{0,420}plan\.LockUnitCoverChange\s*=\s*true;' -or
+    $caRaw -notmatch 'ShouldReleaseDefenderCoverLockToContest\([\s\S]{0,1200}NoLocalCoverUntil' -or
+    $muzzleBlockMatch.Value -notmatch 'CoverAndStancePolicy\.ComputeMuzzleSpineObstructionCheckDist\(' -or
+    $goapExecRaw -notmatch 'PinnedProneUntil' -or
+    $coverSentryRaw -notmatch 'PinnedProneUntil') {
+    throw "Regression: v1.3.2 HoldAndFight cover lock, UnitCanChangeCover NoLocalCoverUntil cooldown, ComputeMuzzleSpineObstructionCheckDist wiring, or PinnedProneUntil guard is missing!"
+}
+$scavCrewRaw = Get-Content (Join-Path $workspace "src\EasyRed2AI\Modules\Goap\SoldierGoapExecution.ScavengeAndCrew.cs") -Raw
+$closeSupRaw = Get-Content (Join-Path $workspace "src\EasyRed2AI\Modules\Infantry\CloseCombatAndSupport.cs") -Raw
+$pluginRaw = Get-Content (Join-Path $workspace "src\EasyRed2AI\Plugin.cs") -Raw
+$featRaw = Get-Content (Join-Path $workspace "src\EasyRed2AI\Core\FeatureDescriptor.cs") -Raw
+if ($visRaw -notmatch 'class Soldier_CamoDistance_Patch' -or
+    $pluginRaw -notmatch 'Soldier_CamoDistance_Patch\.InstallNativeDetour' -or
+    $scavCrewRaw -notmatch 'VehicleCrewSeatPolicy\.ShouldRevivedCrewReturnToVehicle\(' -or
+    $closeSupRaw -notmatch 'TryDirectRevivedCrewBackToVehicle\(' -or
+    $featRaw -notmatch '"BailedCrewScavengeAndFight",\s*false,' -or
+    $scavCrewRaw -notmatch 'VehicleCrewSeatPolicy\.ShouldGroundedTankCrewStayAndFight\(') {
+    throw "Regression: v1.3.2 Soldier_CamoDistance_Patch, revived crew vehicle return, or optional BailedCrewScavengeAndFight guard is missing!"
 }
 $activeHealFnMatch = [regex]::Match($tnRaw, 'internal static bool IsActivelyHealingTeammate[\s\S]*?\r?\n        \}')
 if (-not $activeHealFnMatch.Success -or
@@ -1133,6 +1165,14 @@ namespace EasyRed2HumanAI
         public static int GetSolidEnvironmentMask() => 1;
         public static int GetMovementObstacleMask() => 3;
         public static bool IsTerrainCollider(Collider col) => col != null && col.IsTerrain;
+        public static bool HasLowCeilingOverhead(Vector3 feetPos, float maxHeight = 2.6f) =>
+            Physics.Raycast(
+                new Vector3(feetPos.x, feetPos.y + 0.65f, feetPos.z),
+                new Vector3(0f, 1f, 0f),
+                out _,
+                maxHeight,
+                GetSolidEnvironmentMask(),
+                QueryTriggerInteraction.Ignore);
         private static ColliderEnvMeta GetColliderEnvMeta(Collider col) =>
             col == null ? default : new ColliderEnvMeta
             {
@@ -4573,6 +4613,38 @@ $mcRulesPart
                            ModCompatHarness.GetRuleYieldFlags(cblGuidIdx) == CompatYieldFlags.None &&
                            cblKeys != null && Array.IndexOf(cblKeys, KeyCode.F8) >= 0,
                         $"Cinematic Bleedout Lights-Out Compat mismatch: gIdx={cblGuidIdx}, nIdx={cblNameIdx}");
+
+                    // Easy Red 2 Field Kit & Redux Modpack (#187)
+                    var fieldKitCases = new (string Guid, string SampleName, KeyCode[] ExpectedHotkeys)[]
+                    {
+                        ("er2.historicalir", "ER2 Historical IR 0.5.0", new[] { KeyCode.F7, KeyCode.F8 }),
+                        ("er2.personalmodpack.qol", "Easy Red 2 Personal Modpack QoL 0.1.20", null),
+                        ("er2.reduxcombatfeed", "ER2 Redux CombatFeed 0.2.2", null),
+                        ("er2.reduxminimap", "ER2 Redux Minimap 0.1.20", null),
+                        ("er2.reduxconfigurator", "Redux Mod Configurator 0.3.0", new[] { (KeyCode)292 })
+                    };
+                    foreach (var fk in fieldKitCases)
+                    {
+                        int fgIdx = ModCompatHarness.MatchKnownModRuleIndex(fk.Guid, "Unrelated");
+                        int fnIdx = ModCompatHarness.MatchKnownModRuleIndex("unknown.fk", fk.SampleName);
+                        KeyCode[] fKeys = ModCompatHarness.GetRuleSharedHotkeys(fgIdx);
+                        Assert(fgIdx >= 0 && fgIdx == fnIdx &&
+                               ModCompatHarness.GetRuleTier(fgIdx) == CompatModTier.CleanCompanion &&
+                               ModCompatHarness.GetRuleYieldFlags(fgIdx) == CompatYieldFlags.None,
+                            $"FieldKit CleanCompanion mismatch for '{fk.Guid}': gIdx={fgIdx}, nIdx={fnIdx}");
+                        if (fk.ExpectedHotkeys == null)
+                        {
+                            Assert(fKeys == null || fKeys.Length == 0,
+                                $"Expected no default shared hotkeys on '{fk.Guid}'!");
+                        }
+                        else
+                        {
+                            Assert(fKeys != null && fKeys.Length == fk.ExpectedHotkeys.Length,
+                                $"Unexpected shared hotkey count on '{fk.Guid}'!");
+                            foreach (KeyCode ek in fk.ExpectedHotkeys)
+                                Assert(Array.IndexOf(fKeys, ek) >= 0, $"Missing expected shared hotkey {ek} on '{fk.Guid}'!");
+                        }
+                    }
 
                     string voiceObsFac = "UnitedStates_allies";
                     var voiceRing = new (IntPtr Ptr, Vector3 Pos, string Fac, float Time, bool Urgent)[]

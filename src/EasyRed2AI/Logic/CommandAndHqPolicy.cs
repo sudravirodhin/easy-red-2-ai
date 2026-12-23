@@ -1236,6 +1236,72 @@ namespace EasyRed2HumanAI.Logic
             return true;
         }
 
+        public enum DefenderTankSupportDecision : byte
+        {
+            AllowUnchanged = 0,
+            ClampToDefensiveLine = 1,
+            RejectTooFar = 2
+        }
+
+        /// <summary>
+        /// Prevents asymmetric defender AI squad leaders from dropping RadioRequest.tankSupport
+        /// deep inside invader lines (which vanilla AnswerRadioRequest turns into MissionTaskClearArea
+        /// for friendly armor). Medium-range threats (&lt;= maxThreatDistMeters) are pulled back onto
+        /// the defended perimeter so tanks still mobilize safely; distant threats (&gt; maxThreatDistMeters)
+        /// are rejected so artillery handles distant scouts instead.
+        /// </summary>
+        public static DefenderTankSupportDecision EvaluateDefenderTankSupportPlacement(
+            bool isHumanSquad,
+            bool isAsymmetricDefender,
+            bool hasObjectiveTask,
+            bool isDefendingHeldObjective,
+            float anchorX,
+            float anchorZ,
+            float anchorRadius,
+            float reqX,
+            float reqZ,
+            out float outX,
+            out float outZ,
+            float allowMarginMeters = 20.0f,
+            float clampMarginMeters = 10.0f,
+            float maxThreatDistMeters = 150.0f)
+        {
+            outX = reqX;
+            outZ = reqZ;
+
+            if (isHumanSquad || !isAsymmetricDefender)
+                return DefenderTankSupportDecision.AllowUnchanged;
+
+            // Exempt defender counterattacks retaking a lost/enemy-held objective.
+            if (hasObjectiveTask && !isDefendingHeldObjective)
+                return DefenderTankSupportDecision.AllowUnchanged;
+
+            float effRadius = LogicMath.Clamp(anchorRadius, 14.0f, 45.0f);
+            float allowDist = effRadius + LogicMath.Max(0f, allowMarginMeters);
+            float clampDist = effRadius + LogicMath.Max(0f, clampMarginMeters);
+            if (clampDist > allowDist)
+                clampDist = allowDist;
+            float maxDist = LogicMath.Max(allowDist, maxThreatDistMeters);
+
+            float dx = reqX - anchorX;
+            float dz = reqZ - anchorZ;
+            float distSq = dx * dx + dz * dz;
+            if (distSq <= allowDist * allowDist)
+                return DefenderTankSupportDecision.AllowUnchanged;
+
+            if (distSq > maxDist * maxDist)
+                return DefenderTankSupportDecision.RejectTooFar;
+
+            float dist = LogicMath.Sqrt(distSq);
+            if (dist <= 1e-4f)
+                return DefenderTankSupportDecision.AllowUnchanged;
+
+            float scale = clampDist / dist;
+            outX = anchorX + dx * scale;
+            outZ = anchorZ + dz * scale;
+            return DefenderTankSupportDecision.ClampToDefensiveLine;
+        }
+
         public static bool ShouldRetainFriendlyBarrageZone(
             float now,
             float radioRequestEnd,
@@ -1243,6 +1309,35 @@ namespace EasyRed2HumanAI.Logic
             float graceTailSec = 8.0f)
         {
             return isActiveOrWaiting || (radioRequestEnd > 0f && now < radioRequestEnd + graceTailSec);
+        }
+
+        public static bool ShouldRetainFriendlyBarrageGraceTail(
+            float now,
+            bool wasConfirmed,
+            bool hadLiveBattery,
+            float graceExpiresAt)
+        {
+            return wasConfirmed && hadLiveBattery && graceExpiresAt > 0f && now < graceExpiresAt;
+        }
+
+        public static bool ShouldWarnPlayerOfFriendlyArtillery(
+            bool warningsEnabled,
+            bool isConfirmed,
+            bool hasLiveBattery,
+            bool isWithinHorizontalRadius,
+            float verticalDeltaMeters,
+            bool radioNetEnabled,
+            bool playerHasRadioOrRelayLink,
+            bool isOwnSquadStrike,
+            float maxVerticalDeltaMeters = 35.0f)
+        {
+            if (!warningsEnabled || !isConfirmed || !hasLiveBattery || !isWithinHorizontalRadius)
+                return false;
+            if (LogicMath.Abs(verticalDeltaMeters) > maxVerticalDeltaMeters)
+                return false;
+            if (radioNetEnabled && !playerHasRadioOrRelayLink && !isOwnSquadStrike)
+                return false;
+            return true;
         }
 
         public static bool DoesAdvanceSegmentIntersectBarrage(

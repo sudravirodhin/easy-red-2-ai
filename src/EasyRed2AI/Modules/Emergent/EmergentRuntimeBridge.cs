@@ -795,7 +795,7 @@ namespace EasyRed2HumanAI
             if (h.MoveOverride.Kind == AiCore.BotMoveOverrideKind.VehicleEvade && now >= h.MoveOverride.ExpireTime)
                 AiCore.ClearBotMoveOverride(h, AiCore.BotMoveOverrideKind.VehicleEvade);
 
-            bool canUnstickMove = canMoveAutonomously && !soldier.IsSquadLeader() && !AiCore.IsOnVehicleFast(soldier);
+            bool canUnstickMove = canMoveAutonomously && !AiCore.IsOnVehicleFast(soldier) && !AiCore.IsAnyHumanPlayerSoldier(h);
             if (canUnstickMove &&
                 !inPointBlankMelee &&
                 VeteranAndTacticsPatches.EmergentTryUnstick(ai, soldier, h.Ptr, ref board, myPos, suppression, isOnBridge, dist, now))
@@ -2785,12 +2785,13 @@ namespace EasyRed2HumanAI
                     }
                     else if (effHasObjTask &&
                              ai.IsMoving() &&
-                             streetHazardActive &&
+                             (streetHazardActive || board.HasActiveThreat || ai.HasEnemyAndCanFireAtHim) &&
                              !soldier.IsOnCover() &&
                              !effInsideObjZone &&
                              now >= h.Stance.NextLocalCoverSeekTime &&
                              AiCore.ResolveTargetDestination(h) != AiCore.CachedDestKind.CombatCover)
                     {
+                        float interceptCooldown = streetHazardActive ? 2.5f : 3.0f;
                         SquadTask curTask = (!ReferenceEquals(sq, null) && sq.Pointer != IntPtr.Zero) ? sq.currentTask : null;
                         bool hasCurTask = !ReferenceEquals(curTask, null) && curTask.Pointer != IntPtr.Zero;
                         Vector3 objTarget = effObjPos;
@@ -2822,11 +2823,11 @@ namespace EasyRed2HumanAI
                             float prevSeek = h.Stance.NextLocalCoverSeekTime;
                             VeteranAndTacticsPatches.EmergentRunBound(ai, soldier, sq, myPos, objTarget, dir, now, ref plan, shelterDir);
                             if (h.Stance.NextLocalCoverSeekTime <= prevSeek)
-                                h.Stance.NextLocalCoverSeekTime = now + 2.5f;
+                                h.Stance.NextLocalCoverSeekTime = now + interceptCooldown;
                         }
                         else
                         {
-                            h.Stance.NextLocalCoverSeekTime = now + 2.5f;
+                            h.Stance.NextLocalCoverSeekTime = now + interceptCooldown;
                         }
                     }
                     else if (!effHasObjTask)
@@ -2837,6 +2838,12 @@ namespace EasyRed2HumanAI
 
                 case EmergentEngine.EmergentActionId.HoldAndFight:
                 default:
+                    if (soldier.IsOnCover() &&
+                        AiCore.ResolveTargetDestination(h) == AiCore.CachedDestKind.CombatCover &&
+                        AiCore.IsCombatCoverIntact(h.CachedCover))
+                    {
+                        plan.LockUnitCoverChange = true;
+                    }
                     if (AiCore.TryResolveVisibleTargetFast(ai, out IntPtr hfVisPtr, out _, out AiCore.VehicleFastHandles hfVehH, out _))
                     {
                         if (hfVehH != null &&

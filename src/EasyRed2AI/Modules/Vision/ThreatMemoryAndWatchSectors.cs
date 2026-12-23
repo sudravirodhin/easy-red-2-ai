@@ -660,7 +660,14 @@ namespace EasyRed2HumanAI
             return dot > 0f && (dot * dot) > (0.45f * 0.45f * fwdSq * toSq);
         }
 
-        internal static bool IsSafeToThrowGrenadeAt(Soldier thrower, Vector3 targetPos, float dist, float friendlySafeRadius = 11.5f)
+        internal static bool IsSafeToThrowGrenadeAt(
+            Soldier thrower,
+            Vector3 targetPos,
+            float dist,
+            float friendlySafeRadius = 11.5f,
+            float minSelfDist = 8.5f,
+            float playerSafeRadiusOverride = -1f,
+            bool ignoreVehicles = false)
         {
             if (thrower == null || thrower.transform == null)
                 return false;
@@ -671,8 +678,8 @@ namespace EasyRed2HumanAI
                 dist = Vector3.Distance(myPos, targetPos);
             }
 
-            // Never throw lethal grenades at point-blank targets (< 8.5m) where blast radius endangers thrower and squadmates
-            if (dist < 8.5f)
+            // Enforce minimum self-distance (8.5m standard/impact-fuse; 2.5m for timed/sticky AT demo charges vs vehicles)
+            if (dist < minSelfDist)
             {
                 VeteranAndTacticsPatches.FriendlyFirePrevented++;
                 return false;
@@ -693,7 +700,7 @@ namespace EasyRed2HumanAI
             else if (curPose == SoldierPose.Crouch && thrower.GetSuppressionValue() >= 65.0f)
                 releaseHeight = 1.15f;
 
-            if (!AiCore.IsThrowableArcClearOfObstacles(myPos, targetPos, thrower.transform.root, isLethal: true, out _, releaseHeight))
+            if (!AiCore.IsThrowableArcClearOfObstacles(myPos, targetPos, thrower.transform.root, isLethal: true, out _, releaseHeight, ignoreVehicles: ignoreVehicles))
             {
                 VeteranAndTacticsPatches.WallsBlocked++;
                 return false;
@@ -703,8 +710,12 @@ namespace EasyRed2HumanAI
             //    are within the blast radius, close-crowd release zone, or throw trajectory corridor.
             string myFaction = thrower.faction;
             IntPtr throwerPtr = thrower.Pointer;
-            float aiSafeRadius = Mathf.Max(friendlySafeRadius, 11.5f);
-            float playerSafeRadius = Mathf.Max(aiSafeRadius + 3.0f, 15.0f);
+            float aiSafeRadius = minSelfDist < 8.0f
+                ? Mathf.Max(friendlySafeRadius, 5.5f)
+                : Mathf.Max(friendlySafeRadius, 11.5f);
+            float playerSafeRadius = playerSafeRadiusOverride > 0.1f
+                ? playerSafeRadiusOverride
+                : Mathf.Max(aiSafeRadius + 3.0f, 15.0f);
             float moveCheckRadius = playerSafeRadius + 3.5f;
             float moveCheckRadiusSq = moveCheckRadius * moveCheckRadius;
 

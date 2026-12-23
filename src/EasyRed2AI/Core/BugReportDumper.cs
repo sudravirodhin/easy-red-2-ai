@@ -519,7 +519,7 @@ namespace EasyRed2HumanAI
                 $"HvtSw:{VeteranAndTacticsPatches.InfantryHvtSwitchesCount} WkSw:{VeteranAndTacticsPatches.WitnessedKillerSwitchesCount} FtRupt:{VeteranAndTacticsPatches.FlamethrowerTankRupturesCount} UrgWake:{AiCore.TotalUrgentCqbWakes}(Sw:{AiCore.TotalCqbTargetSwitchWakes}) " +
                 $"CqbNoTgt:{AiCore.TotalCqbNoTargetPairs}/{AiCore.TotalCqbClosePairs} Handles:{AiCore.ActiveSoldierHandlesCount}/{AiCore.ActiveVehicleHandlesCount} " +
                 $"BotRPC:{AiCore.BotRpcBudgetGrantedCount}/{AiCore.BotRpcBudgetThrottledCount} PatchErrs:{AiCore.TotalCaughtPatchExceptions} " +
-                $"Anoms[Z:{AiCore.AnomalyZombieCount} V:{AiCore.AnomalyVehicleStuckCount} P:{AiCore.AnomalyPrisonerCount} M:{AiCore.AnomalyMeleeCount}]");
+                $"Anoms[Z:{AiCore.AnomalyZombieCount} V:{AiCore.AnomalyVehicleStuckCount} P:{AiCore.AnomalyPrisonerCount} M:{AiCore.AnomalyMeleeCount} C:{AiCore.AnomalyCrewRoleCount} A:{AiCore.AnomalyArtyZoneCount}]");
 
             return sb.ToString();
         }

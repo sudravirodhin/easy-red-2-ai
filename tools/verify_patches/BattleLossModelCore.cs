@@ -207,6 +207,14 @@ namespace EasyRed2HumanAI
         public static int GetSolidEnvironmentMask() => 1;
         public static int GetMovementObstacleMask() => 3;
         public static bool IsTerrainCollider(Collider col) => col != null && col.IsTerrain;
+        public static bool HasLowCeilingOverhead(Vector3 feetPos, float maxHeight = 2.6f) =>
+            Physics.Raycast(
+                new Vector3(feetPos.x, feetPos.y + 0.65f, feetPos.z),
+                new Vector3(0f, 1f, 0f),
+                out _,
+                maxHeight,
+                GetSolidEnvironmentMask(),
+                QueryTriggerInteraction.Ignore);
         public static bool IsVehicleCollider(Collider col) => col != null && col.IsVehicle;
         public static bool TryGetActiveWaterLevel(out float wl) { wl = t_waterLevel; return t_hasWater; }
         public static bool IsUnityAlive(object o) => o != null;

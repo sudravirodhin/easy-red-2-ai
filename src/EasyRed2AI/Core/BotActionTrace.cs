@@ -638,6 +638,8 @@ namespace EasyRed2HumanAI
                 Name = h.CachedFullName,
                 Role = VeteranAndTacticsPatches.GetPersonalityShortLabel(personality),
                 Net = (sq != null && !string.IsNullOrEmpty(sq.squadName)) ? sq.squadName : string.Empty,
+                Act0 = (sq != null && !string.IsNullOrEmpty(sq.squadCode)) ? sq.squadCode : string.Empty,
+                ExtraIntB = (sq != null && AiCore.IsTrueVehicleCrewSquad(sq)) ? 1 : 0,
                 Goal = AiCore.GetSoldierClassLabel(soldier),
                 ExtraIntA = vetTier,
                 HNow = w.WSurvive,
@@ -993,7 +995,11 @@ namespace EasyRed2HumanAI
                 AppendInt(sb, r.SquadId);
                 sb.Append(",\"sqName\":\"");
                 AppendEscaped(sb, r.Net);
-                sb.Append("\",\"fac\":\"");
+                sb.Append("\",\"sqCode\":\"");
+                AppendEscaped(sb, r.Act0);
+                sb.Append("\",\"crewSq\":");
+                AppendInt(sb, r.ExtraIntB);
+                sb.Append(",\"fac\":\"");
                 AppendEscaped(sb, r.Faction);
                 sb.Append("\",\"role\":\"");
                 AppendEscaped(sb, r.Role);

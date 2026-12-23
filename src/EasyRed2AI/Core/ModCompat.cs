@@ -25,6 +25,9 @@ namespace EasyRed2HumanAI
         private const string DeathScreenEffectGuid = "er2.deathscreen.effect";
         private const string ImmersiveHudGuid = "cochonnes.er2.immersivehud";
         private const string UnitDynamicsGuid = "er2.unitdynamics";
+        private const string AcmGuid = "AdvancedCombatMovement";
+        private const string ReduxModConfiguratorGuid = "er2.reduxconfigurator";
+        private static bool _acmDetected;
 
         private readonly struct ModRule
         {
@@ -173,7 +176,7 @@ namespace EasyRed2HumanAI
                 hotkeyNote: null,
                 namePrefix: "Easy Red 2 Realism Overhaul"),
             new ModRule(
-                "AdvancedCombatMovement",
+                AcmGuid,
                 "ACM",
                 CompatModTier.HeavyOverhaul,
                 CompatYieldFlags.FriendlyVehicleRightOfWay |
@@ -185,6 +188,7 @@ namespace EasyRed2HumanAI
                 CompatYieldFlags.UrgentVehicleCruiseSpeed |
                 CompatYieldFlags.SmartApcDismount |
                 CompatYieldFlags.CombinedArmsPrioritySupport |
+                CompatYieldFlags.SmartVehicleAmmoSelection |
                 CompatYieldFlags.MacroObjectiveDirector,
                 "F9 (Restart Mission)",
                 sharedHotkeys: new[] { KeyCode.F9 }),
@@ -370,7 +374,14 @@ namespace EasyRed2HumanAI
             new ModRule("se.headtracker.er2", "HeadTrackER2", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "HeadTrackER2"),
             new ModRule("er2.kamikazedrone", "FPV Kamikaze Drone", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "Easy Red 2 Kamikaze Drone"),
             new ModRule("er2.speedboost", "Speed Boost", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "Easy Red 2 Speed Boost"),
-            new ModRule("com.juan.er2clothesanywhere", "Clothes Anywhere", CompatModTier.CleanCompanion, CompatYieldFlags.None, "F6 (Clothes Selector)", "ER2 Clothes Anywhere", new[] { KeyCode.F6 })
+            new ModRule("com.juan.er2clothesanywhere", "Clothes Anywhere", CompatModTier.CleanCompanion, CompatYieldFlags.None, "F6 (Clothes Selector)", "ER2 Clothes Anywhere", new[] { KeyCode.F6 }),
+
+            // Easy Red 2 Field Kit & Redux Modpack (Nexus #187)
+            new ModRule("er2.historicalir", "Historical IR", CompatModTier.CleanCompanion, CompatYieldFlags.None, "F7/F8 (ZG1229 IR probe)", "ER2 Historical IR", new[] { KeyCode.F7, KeyCode.F8 }),
+            new ModRule("er2.personalmodpack.qol", "FieldKit QoL", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "Easy Red 2 Personal Modpack QoL"),
+            new ModRule("er2.reduxcombatfeed", "Redux CombatFeed", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Redux CombatFeed"),
+            new ModRule("er2.reduxminimap", "Redux Minimap", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Redux Minimap"),
+            new ModRule(ReduxModConfiguratorGuid, "Redux Configurator", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "Redux Mod Configurator", new[] { (KeyCode)292 /* F11 */ })
         };
 
         /// <summary>
@@ -506,6 +517,7 @@ namespace EasyRed2HumanAI
             _nativeDetoursYieldedAtStartup = false;
             HasHeavyOverhaul = false;
             HasUnknownThirdPartyMod = false;
+            _acmDetected = false;
             LegacyBepInExBlockedNativeDetours = isLegacyBepInEx6;
             DetectedOtherModCount = 0;
             DetectedYieldedHookCount = 0;
@@ -576,6 +588,19 @@ namespace EasyRed2HumanAI
                                     effectiveHotkeyNote = dsToggle == KeyCode.F8 ? "F8 (Master Toggle)" : $"{dsToggle} (Toggle)";
                                 }
                             }
+                            if (string.Equals(rule.Guid, ReduxModConfiguratorGuid, StringComparison.OrdinalIgnoreCase) &&
+                                TryReadExternalConfigKeyCode("er2.reduxconfigurator.cfg", "Window", "Hotkey", out KeyCode rcHotkey))
+                            {
+                                // Redux.ModConfigurator.Plugin.Load resets KeyCode.None back to F11 (292).
+                                KeyCode resolvedRcKey = rcHotkey == KeyCode.None ? (KeyCode)292 : rcHotkey;
+                                effectiveSharedHotkeys = new[] { resolvedRcKey };
+                                effectiveHotkeyNote = (resolvedRcKey == KeyCode.F5 || resolvedRcKey == KeyCode.F6 ||
+                                                       resolvedRcKey == KeyCode.F7 || resolvedRcKey == KeyCode.F8 ||
+                                                       resolvedRcKey == KeyCode.F9 || resolvedRcKey == KeyCode.F10 ||
+                                                       resolvedRcKey == KeyCode.M)
+                                    ? $"{resolvedRcKey} (Configurator)"
+                                    : null;
+                            }
                             if (string.Equals(rule.Guid, UnitDynamicsGuid, StringComparison.OrdinalIgnoreCase))
                             {
                                 bool animEnabled = !TryReadExternalConfigBool("er2.unitdynamics.cfg", "Animation", "Enabled", out bool parsedAnimEn) || parsedAnimEn;
@@ -603,6 +628,8 @@ namespace EasyRed2HumanAI
                                     _impactFxPluginInfo = pInfo;
                                 else if (string.Equals(rule.Guid, "ER2_Gore", StringComparison.OrdinalIgnoreCase))
                                     _gorePluginInfo = pInfo;
+                                else if (string.Equals(rule.Guid, AcmGuid, StringComparison.OrdinalIgnoreCase))
+                                    _acmDetected = true;
                             }
                         }
                         else
@@ -783,8 +810,8 @@ namespace EasyRed2HumanAI
             {
                 string prefix = HasHeavyOverhaul ? "Overhaul Stack" : "Auto-Compat Active";
                 int totalDetours = NativeDetoursInstalled + SmartDetourFallbacks + SkippedYieldedHotHooks;
-                if (totalDetours < 22)
-                    totalDetours = 22;
+                if (totalDetours < 23)
+                    totalDetours = 23;
                 string detourNote = NativeDetoursInstalled > 0
                     ? $" ({NativeDetoursInstalled}/{totalDetours} NativeDetours)"
                     : " (100% Harmony)";
@@ -1792,6 +1819,12 @@ namespace EasyRed2HumanAI
         public static bool IsYielded(CompatYieldFlags flag)
         {
             return (_activeYieldMask & flag) != 0u;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool IsAcmActive()
+        {
+            return IsAutoCompatEnabled && _acmDetected;
         }
 
         /// <summary>

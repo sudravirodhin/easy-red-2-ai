@@ -1170,27 +1170,34 @@ internal static class VerifyLogicCoreProgram
         {
             var clusters = new VoiceEngagementCluster[16];
             bool firstContact = VisionAcousticsPolicy.EvaluateAndRecordSpottingCallout(clusters, 10.0f, 0f, 0f, VoiceCalloutClass.SpotInfantry, false);
-            bool sameClusterRepeat = VisionAcousticsPolicy.EvaluateAndRecordSpottingCallout(clusters, 15.0f, 35f, 0f, VoiceCalloutClass.SpotInfantry, false);
-            bool newFlankContact = VisionAcousticsPolicy.EvaluateAndRecordSpottingCallout(clusters, 16.0f, 75f, 0f, VoiceCalloutClass.SpotInfantry, false);
-            Assert("138. VisionAcousticsPolicy engagement cluster fires SpotInfantry once per 50m cluster across squads and allows new flanks >50m",
+            bool sameClusterRepeat = VisionAcousticsPolicy.EvaluateAndRecordSpottingCallout(clusters, 15.0f, 30f, 0f, VoiceCalloutClass.SpotInfantry, false);
+            bool newFlankContact = VisionAcousticsPolicy.EvaluateAndRecordSpottingCallout(clusters, 16.0f, 65f, 0f, VoiceCalloutClass.SpotInfantry, false);
+            Assert("138. VisionAcousticsPolicy engagement cluster fires SpotInfantry once per 45m cluster across squads and allows new flanks >45m",
                 firstContact && !sameClusterRepeat && newFlankContact);
 
-            VisionAcousticsPolicy.TouchEngagementClusterCombat(clusters, 25.0f, 5f, 0f);
-            bool stillInActiveFight = VisionAcousticsPolicy.EvaluateAndRecordSpottingCallout(clusters, 38.0f, 10f, 0f, VoiceCalloutClass.SpotInfantry, false);
-            bool rearmedAfterLull = VisionAcousticsPolicy.EvaluateAndRecordSpottingCallout(clusters, 62.0f, 10f, 0f, VoiceCalloutClass.SpotInfantry, false);
-            Assert("139. VisionAcousticsPolicy combat touches extend the 22s engagement lull window and re-arm after >22s silence",
-                !stillInActiveFight && rearmedAfterLull);
+            VisionAcousticsPolicy.TouchEngagementClusterCombat(clusters, 20.0f, 5f, 0f);
+            bool stillCoolingDown = VisionAcousticsPolicy.EvaluateAndRecordSpottingCallout(clusters, 23.0f, 10f, 0f, VoiceCalloutClass.SpotInfantry, false);
+            VisionAcousticsPolicy.TouchEngagementClusterCombat(clusters, 24.0f, 5f, 0f);
+            bool rearmedDuringCombat = VisionAcousticsPolicy.EvaluateAndRecordSpottingCallout(clusters, 26.0f, 10f, 0f, VoiceCalloutClass.SpotInfantry, false);
+            Assert("139. VisionAcousticsPolicy combat touches no longer permanently silence SpotInfantry; re-arms after >=15s cooldown",
+                !stillCoolingDown && rearmedDuringCombat);
         }
 
         {
             var clusters2 = new VoiceEngagementCluster[16];
-            bool emergentBlocksLateContact = VisionAcousticsPolicy.EvaluateAndRecordSpottingCallout(clusters2, 10.0f, 0f, 0f, VoiceCalloutClass.SpotInfantry, true);
+            bool firstUnderEmergent = VisionAcousticsPolicy.EvaluateAndRecordSpottingCallout(clusters2, 10.0f, 0f, 0f, VoiceCalloutClass.SpotInfantry, true);
+            bool repeatUnderEmergent = VisionAcousticsPolicy.EvaluateAndRecordSpottingCallout(clusters2, 24.0f, 10f, 0f, VoiceCalloutClass.SpotInfantry, true);
+            bool rearmedUnderEmergent = VisionAcousticsPolicy.EvaluateAndRecordSpottingCallout(clusters2, 29.0f, 10f, 0f, VoiceCalloutClass.SpotInfantry, true);
             bool firstArmorEscalation = VisionAcousticsPolicy.EvaluateAndRecordSpottingCallout(clusters2, 12.0f, 12f, 0f, VoiceCalloutClass.SpotArmor, true);
-            bool repeatArmorSuppressed = VisionAcousticsPolicy.EvaluateAndRecordSpottingCallout(clusters2, 16.0f, 20f, 0f, VoiceCalloutClass.SpotArmor, true);
+            bool repeatArmorSuppressed = VisionAcousticsPolicy.EvaluateAndRecordSpottingCallout(clusters2, 28.0f, 20f, 0f, VoiceCalloutClass.SpotArmor, true);
+            bool rearmedArmor = VisionAcousticsPolicy.EvaluateAndRecordSpottingCallout(clusters2, 33.0f, 18f, 0f, VoiceCalloutClass.SpotArmor, true);
             bool firstArtyEscalation = VisionAcousticsPolicy.EvaluateAndRecordSpottingCallout(clusters2, 18.0f, 15f, 0f, VoiceCalloutClass.SpotArtillery, true);
-            bool repeatArtySuppressed = VisionAcousticsPolicy.EvaluateAndRecordSpottingCallout(clusters2, 20.0f, 18f, 0f, VoiceCalloutClass.SpotArtillery, true);
-            Assert("140. VisionAcousticsPolicy active Emergent combat blocks late SpotInfantry while SpotArmor and SpotArtillery each escalate once",
-                !emergentBlocksLateContact && firstArmorEscalation && !repeatArmorSuppressed && firstArtyEscalation && !repeatArtySuppressed);
+            bool repeatArtySuppressed = VisionAcousticsPolicy.EvaluateAndRecordSpottingCallout(clusters2, 35.0f, 18f, 0f, VoiceCalloutClass.SpotArtillery, true);
+            bool rearmedArty = VisionAcousticsPolicy.EvaluateAndRecordSpottingCallout(clusters2, 39.0f, 15f, 0f, VoiceCalloutClass.SpotArtillery, true);
+            Assert("140. VisionAcousticsPolicy active Emergent combat allows SpotInfantry (18s cd) and SpotArmor/SpotArtillery (20s cd) independently",
+                firstUnderEmergent && !repeatUnderEmergent && rearmedUnderEmergent &&
+                firstArmorEscalation && !repeatArmorSuppressed && rearmedArmor &&
+                firstArtyEscalation && !repeatArtySuppressed && rearmedArty);
 
             bool bark1 = VisionAcousticsPolicy.TryConsumeSpatialNonUrgentBark(clusters2, 30.0f, 0f, 0f);
             bool bark2TooClose = VisionAcousticsPolicy.TryConsumeSpatialNonUrgentBark(clusters2, 31.5f, 20f, 0f);
@@ -1936,6 +1943,284 @@ internal static class VerifyLogicCoreProgram
                 decayed < 0.22f &&
                 decayed >= 0f &&
                 floorDecayed == 0f);
+        }
+
+        {
+            int marineHint = VehicleCrewSeatPolicy.ClassifySquadCodeCrewHint("marine_fireteam");
+            int infHint = VehicleCrewSeatPolicy.ClassifySquadCodeCrewHint("infantry_section");
+            int engHint = VehicleCrewSeatPolicy.ClassifySquadCodeCrewHint("engineer_fireteam");
+            int engTypoHint = VehicleCrewSeatPolicy.ClassifySquadCodeCrewHint("enineer_fireteam");
+            int tankHint = VehicleCrewSeatPolicy.ClassifySquadCodeCrewHint("tank_crew");
+            int tankMkrHint = VehicleCrewSeatPolicy.ClassifySquadCodeCrewHint("mkr_tank");
+            int pilotHint = VehicleCrewSeatPolicy.ClassifySquadCodeCrewHint("pilot_crew");
+            int planeMkrHint = VehicleCrewSeatPolicy.ClassifySquadCodeCrewHint("mkr_plane");
+            int defaultMkrHint = VehicleCrewSeatPolicy.ClassifySquadCodeCrewHint("mkr_infantry");
+
+            Assert("215. VehicleCrewSeatPolicy classifies squadCode hints and prevents infantry/Co-op/engineer crew regressions while preserving tank & bomber crews",
+                marineHint == -1 &&
+                infHint == -1 &&
+                engHint == -1 &&
+                engTypoHint == -1 &&
+                tankHint == 1 &&
+                tankMkrHint == 1 &&
+                pilotHint == 2 &&
+                planeMkrHint == 2 &&
+                defaultMkrHint == 0 &&
+                VehicleCrewSeatPolicy.EvaluateSquadVehicleCrewClassification(marineHint, false, false, 4, false, false, false, true, true, false, true) == SquadCrewClassification.Infantry &&
+                VehicleCrewSeatPolicy.EvaluateSquadVehicleCrewClassification(infHint, false, false, 4, false, false, false, true, true, false, false) == SquadCrewClassification.Infantry &&
+                VehicleCrewSeatPolicy.EvaluateSquadVehicleCrewClassification(engHint, false, false, 3, false, false, false, true, true, false, true) == SquadCrewClassification.Infantry &&
+                VehicleCrewSeatPolicy.EvaluateSquadVehicleCrewClassification(engTypoHint, false, false, 3, false, false, false, true, true, false, true) == SquadCrewClassification.Infantry &&
+                VehicleCrewSeatPolicy.EvaluateSquadVehicleCrewClassification(defaultMkrHint, false, false, 8, false, false, false, false, true, false, true) == SquadCrewClassification.Infantry &&
+                VehicleCrewSeatPolicy.EvaluateSquadVehicleCrewClassification(defaultMkrHint, false, false, 4, true, false, false, true, true, false, true) == SquadCrewClassification.Infantry &&
+                VehicleCrewSeatPolicy.EvaluateSquadVehicleCrewClassification(defaultMkrHint, false, false, 4, false, false, false, false, false, false, true) == SquadCrewClassification.Infantry &&
+                VehicleCrewSeatPolicy.EvaluateSquadVehicleCrewClassification(defaultMkrHint, false, false, 4, false, false, false, false, false, false, false) == SquadCrewClassification.PendingUndetermined &&
+                VehicleCrewSeatPolicy.EvaluateSquadVehicleCrewClassification(tankHint, false, false, 4, false, false, false, false, false, false, true) == SquadCrewClassification.GroundVehicleCrew &&
+                VehicleCrewSeatPolicy.EvaluateSquadVehicleCrewClassification(tankMkrHint, false, false, 3, false, false, false, false, false, false, true) == SquadCrewClassification.GroundVehicleCrew &&
+                VehicleCrewSeatPolicy.EvaluateSquadVehicleCrewClassification(defaultMkrHint, false, false, 4, false, false, false, true, false, false, false) == SquadCrewClassification.GroundVehicleCrew &&
+                VehicleCrewSeatPolicy.EvaluateSquadVehicleCrewClassification(defaultMkrHint, false, false, 3, false, false, false, false, true, false, true) == SquadCrewClassification.GroundVehicleCrew &&
+                VehicleCrewSeatPolicy.EvaluateSquadVehicleCrewClassification(pilotHint, false, false, 2, false, false, false, false, false, false, true) == SquadCrewClassification.AirCrew &&
+                VehicleCrewSeatPolicy.EvaluateSquadVehicleCrewClassification(planeMkrHint, false, false, 1, false, false, false, false, false, false, true) == SquadCrewClassification.AirCrew &&
+                VehicleCrewSeatPolicy.EvaluateSquadVehicleCrewClassification(defaultMkrHint, false, false, 8, false, false, true, false, false, false, true) == SquadCrewClassification.AirCrew &&
+                VehicleCrewSeatPolicy.EvaluateSquadVehicleCrewClassification(defaultMkrHint, false, false, 8, false, true, true, false, false, false, true) == SquadCrewClassification.Infantry);
+        }
+
+        Assert("216. CommandAndHqPolicy friendly artillery grace tail & warning enforce confirmation, live battery, altitude, and radio link",
+            !CommandAndHqPolicy.ShouldRetainFriendlyBarrageGraceTail(10f, false, true, 18f) &&
+            !CommandAndHqPolicy.ShouldRetainFriendlyBarrageGraceTail(10f, true, false, 18f) &&
+            CommandAndHqPolicy.ShouldRetainFriendlyBarrageGraceTail(17.9f, true, true, 18f) &&
+            !CommandAndHqPolicy.ShouldRetainFriendlyBarrageGraceTail(18.0f, true, true, 18f) &&
+            !CommandAndHqPolicy.ShouldWarnPlayerOfFriendlyArtillery(true, false, true, true, 0f, true, true, true) &&
+            !CommandAndHqPolicy.ShouldWarnPlayerOfFriendlyArtillery(true, true, false, true, 0f, true, true, true) &&
+            !CommandAndHqPolicy.ShouldWarnPlayerOfFriendlyArtillery(true, true, true, true, 0f, true, false, false) &&
+            CommandAndHqPolicy.ShouldWarnPlayerOfFriendlyArtillery(true, true, true, true, 0f, true, true, false) &&
+            CommandAndHqPolicy.ShouldWarnPlayerOfFriendlyArtillery(true, true, true, true, 0f, true, false, true) &&
+            CommandAndHqPolicy.ShouldWarnPlayerOfFriendlyArtillery(true, true, true, true, 0f, false, false, false) &&
+            !CommandAndHqPolicy.ShouldWarnPlayerOfFriendlyArtillery(true, true, true, true, 80f, false, true, true) &&
+            !CommandAndHqPolicy.ShouldWarnPlayerOfFriendlyArtillery(true, true, true, false, 0f, false, true, true) &&
+            !CommandAndHqPolicy.ShouldWarnPlayerOfFriendlyArtillery(false, true, true, true, 0f, false, true, true));
+
+        {
+            long ck2 = CoverAndStancePolicy.ComputeCeilingCacheKey(10, 5, -12, 2.0f);
+            long ck3 = CoverAndStancePolicy.ComputeCeilingCacheKey(10, 5, -12, 3.0f);
+            long ck55 = CoverAndStancePolicy.ComputeCeilingCacheKey(10, 5, -12, 5.5f);
+            long ck85 = CoverAndStancePolicy.ComputeCeilingCacheKey(10, 5, -12, 8.5f);
+            long ck55b = CoverAndStancePolicy.ComputeCeilingCacheKey(10, 5, -12, 5.5f);
+            Assert("217. CoverAndStancePolicy tunnel helpers bucket ceiling heights, guard scatter/cliffs, and relax tunnel surrender",
+                ck2 != ck3 && ck2 != ck55 && ck2 != ck85 && ck3 != ck55 && ck3 != ck85 && ck55 != ck85 && ck55 == ck55b &&
+                !CoverAndStancePolicy.ShouldCancelEnclosedSpacingScatter(false, 25f, 40f, true) &&
+                !CoverAndStancePolicy.ShouldCancelEnclosedSpacingScatter(true, 25f, 26.5f, false) &&
+                CoverAndStancePolicy.ShouldCancelEnclosedSpacingScatter(true, 25f, 28.0f, false) &&
+                CoverAndStancePolicy.ShouldCancelEnclosedSpacingScatter(true, 25f, 25.5f, true) &&
+                CoverAndStancePolicy.ShouldSuppressUpperFloorCliffEscape(true, false) &&
+                !CoverAndStancePolicy.ShouldSuppressUpperFloorCliffEscape(false, false) &&
+                !CoverAndStancePolicy.ShouldSuppressUpperFloorCliffEscape(true, true) &&
+                CoverAndStancePolicy.ShouldTriggerStuckTrappedSurrender(45f, 4, 30f * 30f, false, true) &&
+                !CoverAndStancePolicy.ShouldTriggerStuckTrappedSurrender(45f, 4, 30f * 30f, true, false) &&
+                !CoverAndStancePolicy.ShouldTriggerStuckTrappedSurrender(89f, 6, 30f * 30f, true, false) &&
+                !CoverAndStancePolicy.ShouldTriggerStuckTrappedSurrender(95f, 6, 30f * 30f, true, true) &&
+                CoverAndStancePolicy.ShouldTriggerStuckTrappedSurrender(90f, 6, 30f * 30f, true, false) &&
+                !CoverAndStancePolicy.ShouldTriggerStuckTrappedSurrender(120f, 8, 20f * 20f, true, false));
+        }
+
+        Assert("218. VehicleCrewSeatPolicy.IsCrewPersonalityClassMismatch distinguishes vehicle/air commanders from infantry SLs & merged crewmen",
+            !VehicleCrewSeatPolicy.IsCrewPersonalityClassMismatch(true, "Squad Leader", "tank_crew", true, true) &&
+            !VehicleCrewSeatPolicy.IsCrewPersonalityClassMismatch(true, "Squad Leader", "pilot_crew", true, true) &&
+            !VehicleCrewSeatPolicy.IsCrewPersonalityClassMismatch(true, "Squad Leader", "", true, true) &&
+            !VehicleCrewSeatPolicy.IsCrewPersonalityClassMismatch(true, "Squad Leader", "mkr_infantry", true, true) &&
+            VehicleCrewSeatPolicy.IsCrewPersonalityClassMismatch(true, "Squad Leader", "rifle_fireteam", true, false) &&
+            VehicleCrewSeatPolicy.IsCrewPersonalityClassMismatch(true, "Squad Leader", "", true, false) &&
+            VehicleCrewSeatPolicy.IsCrewPersonalityClassMismatch(true, "Squad Leader", "", false, false) &&
+            VehicleCrewSeatPolicy.IsCrewPersonalityClassMismatch(true, "Crewman", "MG_fireteam", true, false) &&
+            !VehicleCrewSeatPolicy.IsCrewPersonalityClassMismatch(true, "Crewman", "tank_crew", true, true) &&
+            VehicleCrewSeatPolicy.IsCrewPersonalityClassMismatch(true, "Rifleman", "", true, true) &&
+            VehicleCrewSeatPolicy.IsCrewPersonalityClassMismatch(true, "Medic", "", true, true) &&
+            VehicleCrewSeatPolicy.IsCrewPersonalityClassMismatch(true, "Machine Gunner", "", true, true) &&
+            VehicleCrewSeatPolicy.IsCrewPersonalityClassMismatch(true, "Flamethrower", "", true, true) &&
+            !VehicleCrewSeatPolicy.IsCrewPersonalityClassMismatch(false, "Squad Leader", "rifle_fireteam", true, false) &&
+            !VehicleCrewSeatPolicy.IsCrewPersonalityClassMismatch(false, "Rifleman", "MG_fireteam", true, false));
+
+        Assert("219. CoverAndStancePolicy.ComputeFootUnstickDelaySeconds applies 3.5s leader patience, 1.8s regular, and 0s hull",
+            MathF.Abs(CoverAndStancePolicy.ComputeFootUnstickDelaySeconds(false, false) - 1.8f) < 1e-4f &&
+            MathF.Abs(CoverAndStancePolicy.ComputeFootUnstickDelaySeconds(true, false) - 3.5f) < 1e-4f &&
+            MathF.Abs(CoverAndStancePolicy.ComputeFootUnstickDelaySeconds(true, true)) < 1e-4f &&
+            MathF.Abs(CoverAndStancePolicy.ComputeFootUnstickDelaySeconds(false, true)) < 1e-4f);
+
+        {
+            float highSpread = VisionAcousticsPolicy.ClampVoicePitchSpread(0.80f);
+            float negSpread = VisionAcousticsPolicy.ClampVoicePitchSpread(-0.10f);
+            var hiPersona = VisionAcousticsPolicy.ComputeVoicePersonaProfile(0xFFFFFFFFu, 1928, 0.50f);
+            var loPersona = VisionAcousticsPolicy.ComputeVoicePersonaProfile(0u, 1895, 0.50f);
+            VisionAcousticsPolicy.ComputeEffectiveVoiceCalloutParams(in hiPersona, 0.50f, 1.0f, true, 90f, false, false, false,
+                out float hiPitch, out _, out _, out _, out _);
+            VisionAcousticsPolicy.ComputeEffectiveVoiceCalloutParams(in loPersona, 0.50f, -1.0f, false, 0f, false, false, false,
+                out float loPitch, out _, out _, out _, out _);
+            Assert("220. VisionAcousticsPolicy allows manual VoicePitchSpread up to 0.50 clamped cleanly inside [0.45, 1.55]",
+                MathF.Abs(highSpread - 0.50f) < 1e-4f &&
+                MathF.Abs(negSpread) < 1e-4f &&
+                hiPitch <= 1.55f && hiPitch >= 1.25f &&
+                loPitch >= 0.45f && loPitch <= 0.75f);
+        }
+
+        {
+            CombatAndSupportPolicy.ResolveLethalThrowSafetyThresholds(true, true, false, false, 6.5f,
+                out float atTimedSelf, out float atTimedAi, out float atTimedPl);
+            CombatAndSupportPolicy.ResolveLethalThrowSafetyThresholds(true, true, true, false, 5.0f,
+                out float atImpSelf, out float atImpAi, out float atImpPl);
+            CombatAndSupportPolicy.ResolveLethalThrowSafetyThresholds(false, false, false, false, 4.5f,
+                out float fragSelf, out float fragAi, out float fragPl);
+            CombatAndSupportPolicy.ResolveLethalThrowSafetyThresholds(false, true, false, false, 7.0f,
+                out float demoSelf, out float demoAi, out float demoPl);
+            Assert("221. CombatAndSupportPolicy.ResolveLethalThrowSafetyThresholds unblocks close timed/sticky AT vs vehicles while guarding impact AT & frags",
+                MathF.Abs(atTimedSelf - 2.5f) < 1e-4f && MathF.Abs(atTimedAi - 6.0f) < 1e-4f && MathF.Abs(atTimedPl - 9.0f) < 1e-4f &&
+                MathF.Abs(atImpSelf - 8.5f) < 1e-4f && atImpAi >= 8.5f && atImpPl >= 13.0f &&
+                MathF.Abs(fragSelf - 8.5f) < 1e-4f && fragAi >= 11.5f && fragPl >= 15.0f &&
+                MathF.Abs(demoSelf - 8.5f) < 1e-4f && demoAi >= 16.0f && demoPl >= 19.0f);
+        }
+
+        {
+            CoverAndStancePolicy.EvaluateProneBipodRetryCooldown(false, 1, out float busyCd, out float busyNoProne, out byte busyFails);
+            CoverAndStancePolicy.EvaluateProneBipodRetryCooldown(true, 0, out float fail1Cd, out float fail1NoProne, out byte fail1Fails);
+            CoverAndStancePolicy.EvaluateProneBipodRetryCooldown(true, 1, out float fail2Cd, out float fail2NoProne, out byte fail2Fails);
+            Assert("222. CoverAndStancePolicy aligns gunner open-ground prone (>=12m) and avoids 12s NoProneUntil ban on transient bipod states",
+                CoverAndStancePolicy.ShouldOpenGroundGunnerUseProne(true, false, 12.0f) &&
+                !CoverAndStancePolicy.ShouldOpenGroundGunnerUseProne(true, false, 11.9f) &&
+                !CoverAndStancePolicy.ShouldOpenGroundGunnerUseProne(true, true, 40.0f) &&
+                !CoverAndStancePolicy.ShouldOpenGroundGunnerUseProne(false, false, 40.0f) &&
+                busyNoProne <= 0f && busyFails == 1 && busyCd < 1.0f &&
+                fail1NoProne <= 0f && fail1Fails == 1 && fail1Cd < 1.0f &&
+                MathF.Abs(fail2NoProne - 6.0f) < 1e-4f && fail2Fails == 0 && fail2Cd >= 1.5f);
+        }
+
+        Assert("223. VehicleCrewSeatPolicy.ShouldAllowCrossOriginInfantrySquadMerge supports foot<->transport & solo players while excluding fighting crews & open-open",
+            VehicleCrewSeatPolicy.ShouldAllowCrossOriginInfantrySquadMerge(false, false, true, false, 1, 5, true, false, true, false) &&
+            VehicleCrewSeatPolicy.ShouldAllowCrossOriginInfantrySquadMerge(false, false, false, true, 1, 5, false, false, true, false) &&
+            VehicleCrewSeatPolicy.ShouldAllowCrossOriginInfantrySquadMerge(false, false, false, false, 1, 6, false, false, true, false) &&
+            !VehicleCrewSeatPolicy.ShouldAllowCrossOriginInfantrySquadMerge(false, false, true, true, 1, 5, true, false, true, false) &&
+            !VehicleCrewSeatPolicy.ShouldAllowCrossOriginInfantrySquadMerge(true, false, false, true, 1, 5, false, false, true, false) &&
+            !VehicleCrewSeatPolicy.ShouldAllowCrossOriginInfantrySquadMerge(false, true, true, false, 1, 5, false, false, true, false) &&
+            !VehicleCrewSeatPolicy.ShouldAllowCrossOriginInfantrySquadMerge(false, false, true, false, 1, 5, true, false, true, true) &&
+            !VehicleCrewSeatPolicy.ShouldAllowCrossOriginInfantrySquadMerge(false, false, true, false, 1, 5, true, false, false, false) &&
+            !VehicleCrewSeatPolicy.ShouldAllowCrossOriginInfantrySquadMerge(false, false, true, false, 2, 5, true, false, true, false) &&
+            !VehicleCrewSeatPolicy.ShouldAllowCrossOriginInfantrySquadMerge(false, false, true, false, 1, 8, false, true, true, false) &&
+            VehicleCrewSeatPolicy.ShouldAllowCrossOriginInfantrySquadMerge(false, false, true, false, 1, 8, true, true, true, false) &&
+            !VehicleCrewSeatPolicy.ShouldAllowCrossOriginInfantrySquadMerge(false, false, true, false, 1, 10, true, false, true, false));
+
+        {
+            var dClose = CommandAndHqPolicy.EvaluateDefenderTankSupportPlacement(
+                false, true, true, true, 0f, 0f, 30f, 50f, 0f, out float cx1, out float cz1);
+            var dMed = CommandAndHqPolicy.EvaluateDefenderTankSupportPlacement(
+                false, true, true, true, 0f, 0f, 30f, 120f, 0f, out float cx2, out float cz2);
+            var dEdgeMax = CommandAndHqPolicy.EvaluateDefenderTankSupportPlacement(
+                false, true, true, true, 0f, 0f, 30f, 0f, 150f, out float cx3, out float cz3);
+            var dFar = CommandAndHqPolicy.EvaluateDefenderTankSupportPlacement(
+                false, true, true, true, 0f, 0f, 30f, 151f, 0f, out _, out _);
+            var dCounter = CommandAndHqPolicy.EvaluateDefenderTankSupportPlacement(
+                false, true, true, false, 0f, 0f, 30f, 220f, 0f, out float cx4, out float cz4);
+            var dNoTaskClamp = CommandAndHqPolicy.EvaluateDefenderTankSupportPlacement(
+                false, true, false, false, 0f, 0f, 25f, 100f, 0f, out float cx5, out float cz5);
+            var dNoTaskFar = CommandAndHqPolicy.EvaluateDefenderTankSupportPlacement(
+                false, true, false, false, 0f, 0f, 25f, 175f, 0f, out _, out _);
+            var dInvader = CommandAndHqPolicy.EvaluateDefenderTankSupportPlacement(
+                false, false, true, true, 0f, 0f, 30f, 220f, 0f, out _, out _);
+            var dHuman = CommandAndHqPolicy.EvaluateDefenderTankSupportPlacement(
+                true, true, true, true, 0f, 0f, 30f, 220f, 0f, out _, out _);
+
+            Assert("224. CommandAndHqPolicy.EvaluateDefenderTankSupportPlacement clamps medium defender calls, rejects >150m, and exempts counterattacks/invaders/humans",
+                dClose == CommandAndHqPolicy.DefenderTankSupportDecision.AllowUnchanged &&
+                MathF.Abs(cx1 - 50f) < 1e-4f && MathF.Abs(cz1) < 1e-4f &&
+                dMed == CommandAndHqPolicy.DefenderTankSupportDecision.ClampToDefensiveLine &&
+                MathF.Abs(cx2 - 40f) < 1e-4f && MathF.Abs(cz2) < 1e-4f &&
+                dEdgeMax == CommandAndHqPolicy.DefenderTankSupportDecision.ClampToDefensiveLine &&
+                MathF.Abs(cx3) < 1e-4f && MathF.Abs(cz3 - 40f) < 1e-4f &&
+                dFar == CommandAndHqPolicy.DefenderTankSupportDecision.RejectTooFar &&
+                dCounter == CommandAndHqPolicy.DefenderTankSupportDecision.AllowUnchanged &&
+                MathF.Abs(cx4 - 220f) < 1e-4f && MathF.Abs(cz4) < 1e-4f &&
+                dNoTaskClamp == CommandAndHqPolicy.DefenderTankSupportDecision.ClampToDefensiveLine &&
+                MathF.Abs(cx5 - 35f) < 1e-4f && MathF.Abs(cz5) < 1e-4f &&
+                dNoTaskFar == CommandAndHqPolicy.DefenderTankSupportDecision.RejectTooFar &&
+                dInvader == CommandAndHqPolicy.DefenderTankSupportDecision.AllowUnchanged &&
+                dHuman == CommandAndHqPolicy.DefenderTankSupportDecision.AllowUnchanged);
+        }
+
+        // 225. Pinned-prone dwell and short intact-cover dash no-prone guard
+        {
+            float pinLow = CoverAndStancePolicy.ComputePinnedProneHoldSeconds(41.9f, 20f);
+            float pinNearCov = CoverAndStancePolicy.ComputePinnedProneHoldSeconds(70f, 5.0f);
+            float pinMid = CoverAndStancePolicy.ComputePinnedProneHoldSeconds(42.0f, 12f);
+            float pinHigh = CoverAndStancePolicy.ComputePinnedProneHoldSeconds(120f, 12f);
+
+            bool holdYes = CoverAndStancePolicy.ShouldHoldPinnedProneSuppression(true, false, false, false, false, 30f, 12f, 10f, 13.5f);
+            bool holdLowSupp = CoverAndStancePolicy.ShouldHoldPinnedProneSuppression(true, false, false, false, false, 27.9f, 12f, 10f, 13.5f);
+            bool holdNearCov = CoverAndStancePolicy.ShouldHoldPinnedProneSuppression(true, false, false, false, false, 50f, 5.0f, 10f, 13.5f);
+            bool holdExpired = CoverAndStancePolicy.ShouldHoldPinnedProneSuppression(true, false, false, false, false, 50f, 12f, 14f, 13.5f);
+            bool holdInCov = CoverAndStancePolicy.ShouldHoldPinnedProneSuppression(true, true, false, false, false, 50f, 12f, 10f, 13.5f);
+            bool holdEmerg = CoverAndStancePolicy.ShouldHoldPinnedProneSuppression(true, false, false, false, true, 50f, 12f, 10f, 13.5f);
+
+            float dashNoCov = CoverAndStancePolicy.ComputeCoverDashNoProneSeconds(8f, false);
+            float dashShort = CoverAndStancePolicy.ComputeCoverDashNoProneSeconds(1.8f, true);
+            float dashFar = CoverAndStancePolicy.ComputeCoverDashNoProneSeconds(16.1f, true);
+            float dashMid = CoverAndStancePolicy.ComputeCoverDashNoProneSeconds(8.4f, true);
+            float dashClamped = CoverAndStancePolicy.ComputeCoverDashNoProneSeconds(16.0f, true);
+
+            Assert("225. CoverAndStancePolicy pinned-prone dwell & intact-cover dash no-prone guard",
+                pinLow == 0f &&
+                pinNearCov == 0f &&
+                MathF.Abs(pinMid - 3.5f) < 1e-4f &&
+                MathF.Abs(pinHigh - 5.5f) < 1e-4f &&
+                holdYes && !holdLowSupp && !holdNearCov && !holdExpired && !holdInCov && !holdEmerg &&
+                dashNoCov == 0f && dashShort == 0f && dashFar == 0f &&
+                MathF.Abs(dashMid - 2.6f) < 1e-4f &&
+                MathF.Abs(dashClamped - 3.4f) < 1e-4f);
+        }
+
+        // 226. Muzzle spine obstruction check distance bounds (prone / clear gun ray / stand-crouch)
+        {
+            float dProne = CoverAndStancePolicy.ComputeMuzzleSpineObstructionCheckDist(InfantryPose.Prone, 2.2f, 80f, false);
+            float dClearGun = CoverAndStancePolicy.ComputeMuzzleSpineObstructionCheckDist(InfantryPose.Crouch, 2.2f, 80f, true);
+            float dCrouchFar = CoverAndStancePolicy.ComputeMuzzleSpineObstructionCheckDist(InfantryPose.Crouch, 2.2f, 80f, false);
+            float dStandMid = CoverAndStancePolicy.ComputeMuzzleSpineObstructionCheckDist(InfantryPose.Standing, 2.2f, 12f, false);
+            float dTooClose = CoverAndStancePolicy.ComputeMuzzleSpineObstructionCheckDist(InfantryPose.Crouch, 2.2f, 0.55f, false);
+
+            Assert("226. CoverAndStancePolicy.ComputeMuzzleSpineObstructionCheckDist tightens prone/clear-gun rays and caps mid-range spine check at 7.5m",
+                MathF.Abs(dProne - 2.85f) < 1e-4f &&
+                MathF.Abs(dClearGun - 2.85f) < 1e-4f &&
+                MathF.Abs(dCrouchFar - 7.5f) < 1e-4f &&
+                MathF.Abs(dStandMid - 4.56f) < 1e-4f &&
+                dTooClose == 0f);
+        }
+
+        // 227. Revived knocked-out vehicle crew return policy (no teleport)
+        {
+            bool yes = VehicleCrewSeatPolicy.ShouldRevivedCrewReturnToVehicle(true, true, false, true, 32f, true, true, false, false, false);
+            bool deadVeh = VehicleCrewSeatPolicy.ShouldRevivedCrewReturnToVehicle(false, true, false, true, 12f, true, true, false, false, false);
+            bool transport = VehicleCrewSeatPolicy.ShouldRevivedCrewReturnToVehicle(true, false, false, true, 12f, true, true, false, false, false);
+            bool retreated = VehicleCrewSeatPolicy.ShouldRevivedCrewReturnToVehicle(true, true, true, true, 12f, true, true, false, false, false);
+            bool noSeat = VehicleCrewSeatPolicy.ShouldRevivedCrewReturnToVehicle(true, true, false, false, 12f, true, true, false, false, false);
+            bool tooFar = VehicleCrewSeatPolicy.ShouldRevivedCrewReturnToVehicle(true, true, false, true, 90f, true, true, false, false, false);
+            bool diffSq = VehicleCrewSeatPolicy.ShouldRevivedCrewReturnToVehicle(true, true, false, true, 12f, false, true, false, false, false);
+            bool enemyVeh = VehicleCrewSeatPolicy.ShouldRevivedCrewReturnToVehicle(true, true, false, true, 12f, true, false, false, false, false);
+            bool otherHuman = VehicleCrewSeatPolicy.ShouldRevivedCrewReturnToVehicle(true, true, false, true, 12f, true, true, true, false, false);
+            bool samePlayerSq = VehicleCrewSeatPolicy.ShouldRevivedCrewReturnToVehicle(true, true, false, true, 12f, true, true, true, true, false);
+            bool pilot = VehicleCrewSeatPolicy.ShouldRevivedCrewReturnToVehicle(true, true, false, true, 12f, true, true, false, false, true);
+
+            Assert("227. VehicleCrewSeatPolicy.ShouldRevivedCrewReturnToVehicle gates operable friendly combat vehicles within 85m",
+                yes && !deadVeh && !transport && !retreated && !noSeat && !tooFar &&
+                !diffSq && !enemyVeh && !otherHuman && samePlayerSq && !pilot);
+        }
+
+        // 228. Optional BailedCrewScavengeAndFight toggle (default OFF preserves retreat behavior)
+        {
+            bool defNoInf = VehicleCrewSeatPolicy.ShouldGroundedTankCrewStayAndFight(false, false, false, false, false, false);
+            bool defPistolPassive = VehicleCrewSeatPolicy.ShouldGroundedTankCrewStayAndFight(false, false, false, true, false, false);
+            bool defArmed = VehicleCrewSeatPolicy.ShouldGroundedTankCrewStayAndFight(false, false, false, true, true, false);
+            bool defBrawler = VehicleCrewSeatPolicy.ShouldGroundedTankCrewStayAndFight(false, false, false, true, false, true);
+            bool optInNoInf = VehicleCrewSeatPolicy.ShouldGroundedTankCrewStayAndFight(true, false, false, false, false, false);
+            bool optInAir = VehicleCrewSeatPolicy.ShouldGroundedTankCrewStayAndFight(true, true, false, true, true, true);
+            bool optInRetreat = VehicleCrewSeatPolicy.ShouldGroundedTankCrewStayAndFight(true, false, true, true, true, true);
+
+            Assert("228. VehicleCrewSeatPolicy.ShouldGroundedTankCrewStayAndFight preserves default retreat and honors opt-in scavenge/fight",
+                !defNoInf && !defPistolPassive && defArmed && defBrawler &&
+                optInNoInf && !optInAir && !optInRetreat);
         }
 
         Console.WriteLine($"VerifyLogicCore: {_passed} passed, {_failed} failed");

@@ -896,6 +896,8 @@ namespace EasyRed2HumanAI
         public static int AnomalySurrenderCount;
         public static int AnomalyRetreatStallCount;
         public static int AnomalyVehicleStuckCount;
+        public static int AnomalyCrewRoleCount;
+        public static int AnomalyArtyZoneCount;
         public static int CoverReservationsBlockedCount;
         public static int CoverStackSameNodePeak;
         public static int CoverStackClosePairsPeak;
@@ -915,6 +917,8 @@ namespace EasyRed2HumanAI
             AnomalySurrenderCount = 0;
             AnomalyRetreatStallCount = 0;
             AnomalyVehicleStuckCount = 0;
+            AnomalyCrewRoleCount = 0;
+            AnomalyArtyZoneCount = 0;
             CoverReservationsBlockedCount = 0;
             CoverStackSameNodePeak = 0;
             CoverStackClosePairsPeak = 0;
@@ -1003,7 +1007,7 @@ namespace EasyRed2HumanAI
 
             EnqueueAsyncLog(
                 false,
-                $"[MatchSummary] Dur:{dur:F0}s | MaxFrame:{RollingMaxFrameMs:F1}ms Hitches:{TotalHitchesOver28ms} | PatchErrs:{TotalCaughtPatchExceptions}{errSuffix} | CovResvBlk:{CoverReservationsBlockedCount} CovStk:{CoverStackSameNodePeak}/{CoverStackClosePairsPeak}({CoverStackCloseSamples}/{CoverStackAuditTicks}) | Stuck:{VeteranAndTacticsPatches.FootBotUnsticksCount}/{VeteranAndTacticsPatches.TankRockUnsticksCount} Vault:{VeteranAndTacticsPatches.WallsVaulted}(Rej:{VeteranAndTacticsPatches.SlopedVaultsRejectedCount}) | Anoms[Zombie:{AnomalyZombieCount} Pris:{AnomalyPrisonerCount} Melee:{AnomalyMeleeCount} Surr:{AnomalySurrenderCount} RetStall:{AnomalyRetreatStallCount} VehStuck:{AnomalyVehicleStuckCount}] | BotRPC:{BotRpcBudgetGrantedCount}/{BotRpcBudgetThrottledCount}{GetCoopRpcTelemetrySuffix()}");
+                $"[MatchSummary] Dur:{dur:F0}s | MaxFrame:{RollingMaxFrameMs:F1}ms Hitches:{TotalHitchesOver28ms} | PatchErrs:{TotalCaughtPatchExceptions}{errSuffix} | CovResvBlk:{CoverReservationsBlockedCount} CovStk:{CoverStackSameNodePeak}/{CoverStackClosePairsPeak}({CoverStackCloseSamples}/{CoverStackAuditTicks}) | Stuck:{VeteranAndTacticsPatches.FootBotUnsticksCount}/{VeteranAndTacticsPatches.TankRockUnsticksCount} Vault:{VeteranAndTacticsPatches.WallsVaulted}(Rej:{VeteranAndTacticsPatches.SlopedVaultsRejectedCount}) | Anoms[Zombie:{AnomalyZombieCount} Pris:{AnomalyPrisonerCount} Melee:{AnomalyMeleeCount} Surr:{AnomalySurrenderCount} RetStall:{AnomalyRetreatStallCount} VehStuck:{AnomalyVehicleStuckCount} CrewRole:{AnomalyCrewRoleCount} Arty:{AnomalyArtyZoneCount}] | BotRPC:{BotRpcBudgetGrantedCount}/{BotRpcBudgetThrottledCount}{GetCoopRpcTelemetrySuffix()}");
 
             EmergentRuntimeBridge.EmitTelemetrySummary("match_end");
         }

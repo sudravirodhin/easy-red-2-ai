@@ -1714,6 +1714,24 @@ namespace EasyRed2HumanAI
             return sum;
         }
 
+        private static readonly HashSet<string> CrewPersonalityRoles = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "Brawler Crew",
+            "Sniper Crew",
+            "Support Crew",
+            "Outrider",
+            "Escort",
+            "Flak Watch",
+            "Ace",
+            "Daredevil",
+            "Disciplined"
+        };
+
+        private static bool IsCrewPersonalityRole(string role)
+        {
+            return !string.IsNullOrWhiteSpace(role) && CrewPersonalityRoles.Contains(role.Trim());
+        }
+
         private static void RunPass5LiveTraceForensics(string tracePath, string diffTracePath)
         {
             Console.WriteLine();
@@ -1731,6 +1749,9 @@ namespace EasyRed2HumanAI
             int lastResetLine = 0;
             int matchCount = 1;
             var rxTime = new Regex("\"t\":([0-9]+(?:\\.[0-9]+)?),", RegexOptions.Compiled);
+            var rxProfile = new Regex(
+                "\"id\":(\\d+),\"name\":\"([^\"]*)\",\"sq\":\\d+,\"sqName\":\"([^\"]*)\"(?:,\"sqCode\":\"([^\"]*)\",\"crewSq\":([01]))?,.*\"role\":\"([^\"]*)\",\"cls\":\"([^\"]*)\",\"ev\":\"bot_profile\"",
+                RegexOptions.Compiled);
             var rxPlan = new Regex("\"id\":(\\d+),.*\"ev\":\"([^\"]+)\".*\"act0\":\"([^\"]*)\".*\"why\":\"([^\"]*)\"", RegexOptions.Compiled);
             var rxPos = new Regex("\"pos\":\\[([-0-9.]+),([-0-9.]+),([-0-9.]+)\\]", RegexOptions.Compiled);
 
@@ -1759,6 +1780,10 @@ namespace EasyRed2HumanAI
             var anomsByActWhy = new Dictionary<string, int>(StringComparer.Ordinal);
             var pingPongPairs = new Dictionary<string, int>(StringComparer.Ordinal);
             var vaultRejectReasons = new Dictionary<string, int>(StringComparer.Ordinal);
+            var crewMismatchIds = new HashSet<int>();
+            var crewMismatchSamples = new List<string>(5);
+            int crewRoleAnomCount = 0;
+            int phantomArtyAnomCount = 0;
             int latestPlans = 0;
             int liveVaultCount = 0;
             int liveVaultRejectCount = 0;
@@ -1781,6 +1806,32 @@ namespace EasyRed2HumanAI
                     if (dt < minT) minT = dt;
                     if (dt > maxT) maxT = dt;
 
+                    if (line.IndexOf("\"ev\":\"bot_profile\"", StringComparison.Ordinal) >= 0)
+                    {
+                        Match mProf = rxProfile.Match(line);
+                        if (mProf.Success)
+                        {
+                            int profId = int.Parse(mProf.Groups[1].Value, CultureInfo.InvariantCulture);
+                            string profName = mProf.Groups[2].Value;
+                            string profSq = mProf.Groups[3].Value;
+                            string profSqCode = mProf.Groups[4].Success ? mProf.Groups[4].Value : string.Empty;
+                            bool hasCrewSq = mProf.Groups[5].Success;
+                            bool profCrewSq = hasCrewSq && mProf.Groups[5].Value == "1";
+                            string profRole = mProf.Groups[6].Value;
+                            string profCls = mProf.Groups[7].Value;
+                            if (Logic.VehicleCrewSeatPolicy.IsCrewPersonalityClassMismatch(
+                                    IsCrewPersonalityRole(profRole), profCls, profSqCode, hasCrewSq, profCrewSq))
+                            {
+                                if (crewMismatchIds.Add(profId) && crewMismatchSamples.Count < 5)
+                                {
+                                    string sqCtx = !string.IsNullOrEmpty(profSqCode) ? $", sqCode={profSqCode}" : string.Empty;
+                                    crewMismatchSamples.Add($"{profName} ({profCls} -> {profRole}, sq={profSq}{sqCtx})");
+                                }
+                            }
+                        }
+                        continue;
+                    }
+
                     Match mp = rxPlan.Match(line);
                     if (!mp.Success) continue;
                     int id = int.Parse(mp.Groups[1].Value, CultureInfo.InvariantCulture);
@@ -1793,6 +1844,8 @@ namespace EasyRed2HumanAI
                         string k = $"{act0} | {why}";
                         anomsByActWhy[k] = anomsByActWhy.TryGetValue(k, out int ac) ? ac + 1 : 1;
                         if (why == "rapid_stance_flip") rapidStanceFlips++;
+                        else if (why == "crew_role_mismatch") crewRoleAnomCount++;
+                        else if (why == "phantom_arty_zone") phantomArtyAnomCount++;
                         continue;
                     }
                     if (ev == "vault")
@@ -1934,6 +1987,22 @@ namespace EasyRed2HumanAI
                 }
             }
 
+            if (crewMismatchIds.Count > 0)
+            {
+                AddFinding(AuditSeverity.HIGH, "Pass5", "LIVE_CREW_ROLE_MISMATCH",
+                    $"Live trace bot_profile had {crewMismatchIds.Count} infantry soldier(s) tagged with vehicle/air crew roles (e.g. {string.Join("; ", crewMismatchSamples)}).");
+            }
+            if (crewRoleAnomCount > 0)
+            {
+                AddFinding(AuditSeverity.HIGH, "Pass5", "LIVE_ANOMALY_CREW_ROLE",
+                    $"Live trace recorded {crewRoleAnomCount} crew_role_mismatch watchdog alert(s).");
+            }
+            if (phantomArtyAnomCount > 0)
+            {
+                AddFinding(AuditSeverity.HIGH, "Pass5", "LIVE_ANOMALY_PHANTOM_ARTY",
+                    $"Live trace recorded {phantomArtyAnomCount} phantom_arty_zone watchdog alert(s).");
+            }
+
             double windowSec = (minT < double.MaxValue && maxT > minT) ? (maxT - minT) : 0.0;
             if (windowSec >= 60.0 && rapidStanceFlips >= 80)
             {
@@ -1953,6 +2022,9 @@ namespace EasyRed2HumanAI
             {
                 string lastHb = null;
                 string lastHitch = null;
+                string lastMatchSummary = null;
+                int logCrewWatchdogCount = 0;
+                int logArtyWatchdogCount = 0;
                 using (var lfs = new FileStream(logPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
                 using (var lsr = new StreamReader(lfs, Encoding.UTF8))
                 {
@@ -1961,6 +2033,41 @@ namespace EasyRed2HumanAI
                     {
                         if (ll.IndexOf("[Diag:Heartbeat]", StringComparison.Ordinal) >= 0) lastHb = ll;
                         else if (ll.IndexOf("[HitchSummary 15s]", StringComparison.Ordinal) >= 0) lastHitch = ll;
+                        else if (ll.IndexOf("[MatchSummary]", StringComparison.Ordinal) >= 0) lastMatchSummary = ll;
+                        if (ll.IndexOf("[Watchdog:CrewRole]", StringComparison.Ordinal) >= 0) logCrewWatchdogCount++;
+                        if (ll.IndexOf("[Watchdog:ArtyZone]", StringComparison.Ordinal) >= 0) logArtyWatchdogCount++;
+                    }
+                }
+
+                if (logCrewWatchdogCount > 0)
+                {
+                    AddFinding(AuditSeverity.HIGH, "Pass5", "LIVE_LOG_CREW_ROLE_WATCHDOG",
+                        $"Live LogOutput.log emitted {logCrewWatchdogCount} [Watchdog:CrewRole] alert(s).");
+                }
+                if (logArtyWatchdogCount > 0)
+                {
+                    AddFinding(AuditSeverity.HIGH, "Pass5", "LIVE_LOG_ARTY_ZONE_WATCHDOG",
+                        $"Live LogOutput.log emitted {logArtyWatchdogCount} [Watchdog:ArtyZone] alert(s).");
+                }
+                if (!string.IsNullOrEmpty(lastMatchSummary))
+                {
+                    if (logCrewWatchdogCount == 0)
+                    {
+                        Match mcr = Regex.Match(lastMatchSummary, @"CrewRole:(\d+)");
+                        if (mcr.Success && int.TryParse(mcr.Groups[1].Value, out int crCount) && crCount > 0)
+                        {
+                            AddFinding(AuditSeverity.HIGH, "Pass5", "LIVE_LOG_CREW_ROLE_WATCHDOG",
+                                $"Live [MatchSummary] reported CrewRole:{crCount} watchdog alert(s).");
+                        }
+                    }
+                    if (logArtyWatchdogCount == 0)
+                    {
+                        Match mar = Regex.Match(lastMatchSummary, @"Arty:(\d+)");
+                        if (mar.Success && int.TryParse(mar.Groups[1].Value, out int arCount) && arCount > 0)
+                        {
+                            AddFinding(AuditSeverity.HIGH, "Pass5", "LIVE_LOG_ARTY_ZONE_WATCHDOG",
+                                $"Live [MatchSummary] reported Arty:{arCount} watchdog alert(s).");
+                        }
                     }
                 }
 

@@ -50,22 +50,109 @@ namespace EasyRed2HumanAI
         private static readonly HashSet<IntPtr> _confirmedVehicleCrewSquads = new HashSet<IntPtr>(64);
         private static readonly HashSet<IntPtr> _confirmedPlaneCrewSquads = new HashSet<IntPtr>(32);
         private static readonly HashSet<IntPtr> _confirmedInfantrySquads = new HashSet<IntPtr>(128);
+        private static readonly Dictionary<IntPtr, int> _confirmedCrewUnitCountByPtr = new Dictionary<IntPtr, int>(64);
+        private static readonly List<IntPtr> _pruneCrewCountScratch = new List<IntPtr>(32);
+
+        public static bool IsCoreInfantrySpecialist(Soldier u)
+        {
+            return u != null &&
+                   u.Pointer != IntPtr.Zero &&
+                   (u.IsMedic() ||
+                    u.hasSyringe ||
+                    u.hasMg ||
+                    u.isMarksMan ||
+                    u.IsRadioman() ||
+                    u.IsAmmoBoxCarrier() ||
+                    u.isAtUnit);
+        }
+
+        private static bool CanSquadBeMarkedAsVehicleCrew(Squad sq, bool isPlane)
+        {
+            if (ReferenceEquals(sq, null) || sq == null || sq.Pointer == IntPtr.Zero)
+                return false;
+
+            IntPtr ptr = sq.Pointer;
+            int codeHint = Logic.VehicleCrewSeatPolicy.ClassifySquadCodeCrewHint(sq.squadCode);
+            if (codeHint < 0 || sq.isChargeSquad)
+            {
+                _confirmedVehicleCrewSquads.Remove(ptr);
+                _confirmedPlaneCrewSquads.Remove(ptr);
+                _confirmedCrewUnitCountByPtr.Remove(ptr);
+                _confirmedInfantrySquads.Add(ptr);
+                return false;
+            }
+
+            try
+            {
+                var units = sq.units;
+                int uCount = units != null ? units.Count : 0;
+                if (!isPlane && uCount > 5 && codeHint != 2)
+                {
+                    _confirmedVehicleCrewSquads.Remove(ptr);
+                    _confirmedPlaneCrewSquads.Remove(ptr);
+                    _confirmedCrewUnitCountByPtr.Remove(ptr);
+                    _confirmedInfantrySquads.Add(ptr);
+                    return false;
+                }
+
+                for (int i = 0; i < uCount; i++)
+                {
+                    Soldier u = units[i];
+                    if (ReferenceEquals(u, null) || u == null || u.Pointer == IntPtr.Zero)
+                        continue;
+
+                    if (IsCoreInfantrySpecialist(u))
+                    {
+                        _confirmedVehicleCrewSquads.Remove(ptr);
+                        _confirmedPlaneCrewSquads.Remove(ptr);
+                        _confirmedCrewUnitCountByPtr.Remove(ptr);
+                        _confirmedInfantrySquads.Add(ptr);
+                        return false;
+                    }
+
+                    Vehicle veh = u.IsOnVehicle() ? u.GetCurrentVehicle() : u.VehicleToOperate();
+                    if (veh != null && veh.Pointer != IntPtr.Zero)
+                    {
+                        VehicleFastHandles vh = GetOrCreateVehicleHandles(veh);
+                        if (vh != null && !vh.IsParachute && !vh.IsStaticEmplacement && veh.IsTransportVehicle())
+                        {
+                            _confirmedVehicleCrewSquads.Remove(ptr);
+                            _confirmedPlaneCrewSquads.Remove(ptr);
+                            _confirmedCrewUnitCountByPtr.Remove(ptr);
+                            _confirmedInfantrySquads.Add(ptr);
+                            return false;
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            return true;
+        }
 
         public static void MarkConfirmedVehicleCrewSquad(Squad sq)
         {
-            if (sq == null || sq.Pointer == IntPtr.Zero)
+            if (!CanSquadBeMarkedAsVehicleCrew(sq, isPlane: false))
                 return;
-            _confirmedInfantrySquads.Remove(sq.Pointer);
-            _confirmedVehicleCrewSquads.Add(sq.Pointer);
+
+            IntPtr ptr = sq.Pointer;
+            int uCount = sq.units != null ? sq.units.Count : 0;
+            _confirmedInfantrySquads.Remove(ptr);
+            _confirmedVehicleCrewSquads.Add(ptr);
+            _confirmedCrewUnitCountByPtr[ptr] = uCount;
         }
 
         public static void MarkConfirmedPlaneCrewSquad(Squad sq)
         {
-            if (sq == null || sq.Pointer == IntPtr.Zero)
+            if (!CanSquadBeMarkedAsVehicleCrew(sq, isPlane: true))
                 return;
-            _confirmedInfantrySquads.Remove(sq.Pointer);
-            _confirmedVehicleCrewSquads.Add(sq.Pointer);
-            _confirmedPlaneCrewSquads.Add(sq.Pointer);
+
+            IntPtr ptr = sq.Pointer;
+            int uCount = sq.units != null ? sq.units.Count : 0;
+            _confirmedInfantrySquads.Remove(ptr);
+            _confirmedVehicleCrewSquads.Add(ptr);
+            _confirmedPlaneCrewSquads.Add(ptr);
+            _confirmedCrewUnitCountByPtr[ptr] = uCount;
         }
 
         public static bool IsConfirmedPlaneCrewSquad(Squad sq)
@@ -80,13 +167,26 @@ namespace EasyRed2HumanAI
             PruneSet(_confirmedVehicleCrewSquads, activeSquadPtrs);
             PruneSet(_confirmedPlaneCrewSquads, activeSquadPtrs);
             PruneSet(_confirmedInfantrySquads, activeSquadPtrs);
+            if (_confirmedCrewUnitCountByPtr.Count > 0)
+            {
+                _pruneCrewCountScratch.Clear();
+                foreach (IntPtr key in _confirmedCrewUnitCountByPtr.Keys)
+                {
+                    if (!activeSquadPtrs.Contains(key))
+                        _pruneCrewCountScratch.Add(key);
+                }
+                for (int i = 0; i < _pruneCrewCountScratch.Count; i++)
+                    _confirmedCrewUnitCountByPtr.Remove(_pruneCrewCountScratch[i]);
+                _pruneCrewCountScratch.Clear();
+            }
         }
 
         /// <summary>
         /// Native Squad.get_IsVehicleCrew (0x18080D0A0) literally compiles to `!this.isOpenForJoiners`,
-        /// which returns true for EVERY closed/scripted foot-infantry squad and Volga/beach landing-boat squad!
+        /// which returns true for EVERY closed/scripted foot-infantry squad, Volga/beach landing-boat squad,
+        /// and Co-op client squad created via SyncSoldier.SyncSquad (0x18069C930).
         /// This helper classifies genuine Tank, Aircraft (including 6-10 seat Heavy Bombers), and Combat-Vehicle crews
-        /// (and remembers them after bailout) without ever misclassifying closed infantry or paratrooper/troop-transport squads.
+        /// (and remembers them after bailout) while evicting false positives whenever infantry specialists or squad size resolve.
         /// </summary>
         public static bool IsTrueVehicleCrewSquad(Squad sq)
         {
@@ -94,100 +194,119 @@ namespace EasyRed2HumanAI
                 return false;
 
             IntPtr ptr = sq.Pointer;
-            if (_confirmedVehicleCrewSquads.Contains(ptr))
+            int uCount = 0;
+            int codeHint = 0;
+            bool isCharge = false;
+            try
+            {
+                var unitsInit = sq.units;
+                uCount = unitsInit != null ? unitsInit.Count : 0;
+                codeHint = Logic.VehicleCrewSeatPolicy.ClassifySquadCodeCrewHint(sq.squadCode);
+                isCharge = sq.isChargeSquad;
+            }
+            catch { return false; }
+
+            bool wasGroundCrew = _confirmedVehicleCrewSquads.Contains(ptr);
+            bool wasPlaneCrew = _confirmedPlaneCrewSquads.Contains(ptr);
+            if (wasGroundCrew &&
+                codeHint >= 0 &&
+                !isCharge &&
+                (wasPlaneCrew || uCount <= 5) &&
+                _confirmedCrewUnitCountByPtr.TryGetValue(ptr, out int validatedCnt) &&
+                validatedCnt == uCount)
+            {
                 return true;
+            }
 
-            if (sq.isOpenForJoiners)
-                return false;
-
-            if (_confirmedInfantrySquads.Contains(ptr))
+            if (_confirmedInfantrySquads.Contains(ptr) && codeHint <= 0)
                 return false;
 
             try
             {
                 var units = sq.units;
-                int uCount = units != null ? units.Count : 0;
-                if (uCount <= 0)
-                    return false;
+                uCount = units != null ? units.Count : 0;
+                bool hasCoreInfantrySpecialist = false;
+                bool anyOnTransportVehicle = false;
+                bool anyOnCombatAirVehicle = false;
+                bool anyOnCombatGroundVehicle = false;
 
-                if (sq.isChargeSquad)
-                {
-                    _confirmedInfantrySquads.Add(ptr);
-                    return false;
-                }
-
-                // 1. Inspect seated vehicles BEFORE checking uCount > 5 so 6-10 seat Heavy Bomber crews
-                //    are recognized as aircrew rather than misclassified as foot infantry, while checking
-                //    veh.IsTransportVehicle() FIRST so C-47 / Ju-52 paratroopers & LCVPs stay infantry!
-                bool hasInfantrySpecialist = false;
                 for (int i = 0; i < uCount; i++)
                 {
                     Soldier u = units[i];
                     if (ReferenceEquals(u, null) || u == null || u.Pointer == IntPtr.Zero)
                         continue;
 
+                    if (IsCoreInfantrySpecialist(u))
+                        hasCoreInfantrySpecialist = true;
+
                     Vehicle veh = u.IsOnVehicle() ? u.GetCurrentVehicle() : u.VehicleToOperate();
                     if (veh != null && veh.Pointer != IntPtr.Zero)
                     {
                         VehicleFastHandles vh = GetOrCreateVehicleHandles(veh);
-                        if (vh != null && !vh.IsParachute)
+                        if (vh != null && !vh.IsParachute && !vh.IsStaticEmplacement)
                         {
                             if (veh.IsTransportVehicle())
                             {
-                                _confirmedInfantrySquads.Add(ptr);
-                                return false;
+                                anyOnTransportVehicle = true;
                             }
-
-                            if (vh.IsPlane || vh.IsAir)
+                            else if (vh.IsPlane || vh.IsAir)
                             {
-                                MarkConfirmedPlaneCrewSquad(sq);
-                                return true;
+                                anyOnCombatAirVehicle = true;
                             }
-
-                            if (vh.IsTank)
+                            else if (vh.IsTank)
                             {
-                                _confirmedVehicleCrewSquads.Add(ptr);
-                                return true;
+                                anyOnCombatGroundVehicle = true;
                             }
-
-                            VehicleWithWheels wheeled = veh.TryCast<VehicleWithWheels>();
-                            if (wheeled != null)
+                            else
                             {
-                                if (wheeled.IsTransportVehicle())
+                                VehicleWithWheels wheeled = veh.TryCast<VehicleWithWheels>();
+                                if (wheeled != null)
                                 {
-                                    _confirmedInfantrySquads.Add(ptr);
-                                    return false;
-                                }
-                                if (wheeled.RetreatCrewOnDestroy())
-                                {
-                                    _confirmedVehicleCrewSquads.Add(ptr);
-                                    return true;
+                                    if (wheeled.IsTransportVehicle())
+                                        anyOnTransportVehicle = true;
+                                    else if (wheeled.RetreatCrewOnDestroy())
+                                        anyOnCombatGroundVehicle = true;
                                 }
                             }
                         }
                     }
-
-                    if (u.IsMedic() || u.hasSyringe || u.hasMg || u.isMarksMan || u.IsRadioman() || u.IsAmmoBoxCarrier() || u.isAtUnit)
-                    {
-                        hasInfantrySpecialist = true;
-                    }
                 }
 
-                if (uCount > 5 || hasInfantrySpecialist)
+                Logic.SquadCrewClassification cls = Logic.VehicleCrewSeatPolicy.EvaluateSquadVehicleCrewClassification(
+                    squadCodeHint: codeHint,
+                    isOpenForJoiners: sq.isOpenForJoiners,
+                    isChargeSquad: isCharge,
+                    unitCount: uCount,
+                    hasCoreInfantrySpecialist: hasCoreInfantrySpecialist,
+                    anyOnTransportVehicle: anyOnTransportVehicle,
+                    anyOnCombatAirVehicle: anyOnCombatAirVehicle,
+                    anyOnCombatGroundVehicle: anyOnCombatGroundVehicle,
+                    wasPreviouslyConfirmedGroundCrew: wasGroundCrew,
+                    wasPreviouslyConfirmedPlaneCrew: wasPlaneCrew,
+                    fullySpawned: sq.fullySpawned);
+
+                switch (cls)
                 {
-                    _confirmedInfantrySquads.Add(ptr);
-                    return false;
+                    case Logic.SquadCrewClassification.AirCrew:
+                        _confirmedInfantrySquads.Remove(ptr);
+                        _confirmedVehicleCrewSquads.Add(ptr);
+                        _confirmedPlaneCrewSquads.Add(ptr);
+                        _confirmedCrewUnitCountByPtr[ptr] = uCount;
+                        return true;
+                    case Logic.SquadCrewClassification.GroundVehicleCrew:
+                        _confirmedInfantrySquads.Remove(ptr);
+                        _confirmedVehicleCrewSquads.Add(ptr);
+                        _confirmedCrewUnitCountByPtr[ptr] = uCount;
+                        return true;
+                    case Logic.SquadCrewClassification.Infantry:
+                        _confirmedVehicleCrewSquads.Remove(ptr);
+                        _confirmedPlaneCrewSquads.Remove(ptr);
+                        _confirmedCrewUnitCountByPtr.Remove(ptr);
+                        _confirmedInfantrySquads.Add(ptr);
+                        return false;
+                    default:
+                        return false;
                 }
-
-                Soldier mech = sq.GetMechanic();
-                if (mech != null && mech.Pointer != IntPtr.Zero && mech.GetRepairTools() != null)
-                {
-                    _confirmedVehicleCrewSquads.Add(ptr);
-                    return true;
-                }
-
-                if (sq.fullySpawned)
-                    _confirmedInfantrySquads.Add(ptr);
             }
             catch { }
 
@@ -1730,7 +1849,8 @@ namespace EasyRed2HumanAI
             Transform ignoreRoot,
             bool isLethal,
             out Vector3 blockedPoint,
-            float releaseHeight = 1.45f)
+            float releaseHeight = 1.45f,
+            bool ignoreVehicles = false)
         {
             Vector3 start = Vec3(throwerPos.x, throwerPos.y + releaseHeight, throwerPos.z);
             Vector3 end = Vec3(targetPos.x, targetPos.y + 0.55f, targetPos.z);
@@ -1754,7 +1874,7 @@ namespace EasyRed2HumanAI
                 Vector3 next = EvaluateParabolicArcPoint(start, end, apexHeight, nextT);
                 if (isLethal || seg < 2 || flatDist * nextT <= 4.5f)
                 {
-                    if (LinecastEnvironment(prev, next, ignoreRoot, out RaycastHit hit))
+                    if (LinecastEnvironment(prev, next, ignoreRoot, out RaycastHit hit, ignoreVehicles: ignoreVehicles))
                     {
                         blockedPoint = hit.m_Point;
                         return false;
@@ -1773,17 +1893,56 @@ namespace EasyRed2HumanAI
             int gx = RoundToInt(feetPos.x * 0.5f) & 0xFFFF;
             int gy = RoundToInt(feetPos.y) & 0xFFFF;
             int gz = RoundToInt(feetPos.z * 0.5f) & 0xFFFF;
-            long cellKey = ((long)gx << 32) | ((long)gy << 16) | (uint)gz;
+            long cellKey = Logic.CoverAndStancePolicy.ComputeCeilingCacheKey(gx, gy, gz, maxHeight);
 
             if (_ceilingCache.TryGetValue(cellKey, out bool cachedLowCeiling))
                 return cachedLowCeiling;
 
             Vector3 origin = new Vector3(feetPos.x, feetPos.y + 0.65f, feetPos.z);
             bool hasCeiling = Physics.Raycast(origin, VecUp, maxHeight, GetSolidEnvironmentMask(), QueryTriggerInteraction.Ignore);
-            if (_ceilingCache.Count > 2048)
+            if (_ceilingCache.Count > 4096)
                 _ceilingCache.Clear();
             _ceilingCache[cellKey] = hasCeiling;
             return hasCeiling;
+        }
+
+        /// <summary>
+        /// Distinguishes ground-level tunnels/caves/bunkers (including cavities underneath a
+        /// <c>TerrainCollider</c> hillside) from elevated 2nd/3rd floors of bombed buildings.
+        /// Zero extra raycasts outdoors.
+        /// </summary>
+        public static bool IsInsideGroundLevelTunnelOrEnclosed(Vector3 feetPos)
+        {
+            if (!HasLowCeilingOverhead(feetPos, 8.5f))
+                return false;
+
+            int envMask = GetSolidEnvironmentMask();
+            if (Physics.Raycast(
+                    new Vector3(feetPos.x, feetPos.y + 0.65f, feetPos.z),
+                    VecUp,
+                    out RaycastHit upHit,
+                    12.0f,
+                    envMask,
+                    QueryTriggerInteraction.Ignore) &&
+                IsTerrainCollider(upHit.collider))
+            {
+                return true;
+            }
+
+            if (Physics.Raycast(
+                    new Vector3(feetPos.x, feetPos.y - 0.45f, feetPos.z),
+                    VecDown,
+                    out RaycastHit underHit,
+                    5.5f,
+                    envMask,
+                    QueryTriggerInteraction.Ignore) &&
+                underHit.m_Distance >= 1.35f &&
+                underHit.m_Normal.y >= 0.58f)
+            {
+                return false;
+            }
+
+            return true;
         }
 
         private static bool IsBridgeSideOpenDropOff(
@@ -2267,7 +2426,9 @@ namespace EasyRed2HumanAI
             // still resolve walkable ground while sealed sheds/buildings remain blocked by their exterior walls.
             if (gPt.y - currentFeetPos.y > maxNonTerrainDeltaY)
             {
-                if (IsTerrainCollider(gCol))
+                bool hitIsTerrain = IsTerrainCollider(gCol);
+                bool botUnderOverhead = hitIsTerrain && HasLowCeilingOverhead(currentFeetPos, 8.5f);
+                if (hitIsTerrain && !botUnderOverhead)
                 {
                     verifiedTerrain = true;
                 }
@@ -2276,38 +2437,67 @@ namespace EasyRed2HumanAI
                     float overheadY = gPt.y;
                     float subTopY = currentFeetPos.y + maxNonTerrainDeltaY;
                     float subMaxDist = subTopY - (topY - maxRayDist);
-                    if (subMaxDist <= 0.05f ||
-                        !Physics.Raycast(
+                    RaycastHit subHit = default;
+                    bool foundUnderRoof = subMaxDist > 0.05f &&
+                        Physics.Raycast(
                             new Vector3(probePos.x, subTopY, probePos.z),
                             downDir,
-                            out RaycastHit subHit,
+                            out subHit,
                             subMaxDist,
                             envMask,
-                            QueryTriggerInteraction.Ignore))
+                            QueryTriggerInteraction.Ignore);
+
+                    if (foundUnderRoof)
                     {
-                        return false;
+                        Vector3 subPt = subHit.m_Point;
+                        if (overheadY - subPt.y < 1.90f)
+                        {
+                            foundUnderRoof = false;
+                        }
+                        else
+                        {
+                            obsMask = GetMovementObstacleMask();
+                            Vector3 fromLift = new Vector3(currentFeetPos.x, currentFeetPos.y + 0.60f, currentFeetPos.z);
+                            Vector3 toLift = new Vector3(subPt.x, subPt.y + 0.60f, subPt.z);
+                            if ((Physics.Linecast(fromLift, toLift, out RaycastHit fwdWallHit, obsMask, QueryTriggerInteraction.Ignore) &&
+                                 (!IsTerrainCollider(fwdWallHit.collider) || MathF.Abs(fwdWallHit.m_Normal.y) < 0.62f)) ||
+                                (Physics.Linecast(toLift, fromLift, out RaycastHit revWallHit, obsMask, QueryTriggerInteraction.Ignore) &&
+                                 (!IsTerrainCollider(revWallHit.collider) || MathF.Abs(revWallHit.m_Normal.y) < 0.62f)))
+                            {
+                                foundUnderRoof = false;
+                            }
+                            else
+                            {
+                                gHit = subHit;
+                                gPt = subPt;
+                                gCol = subHit.collider;
+                                if (IsVehicleCollider(gCol))
+                                    return false;
+                            }
+                        }
                     }
 
-                    Vector3 subPt = subHit.m_Point;
-                    if (overheadY - subPt.y < 1.90f)
-                        return false;
-
-                    obsMask = GetMovementObstacleMask();
-                    Vector3 fromLift = new Vector3(currentFeetPos.x, currentFeetPos.y + 0.60f, currentFeetPos.z);
-                    Vector3 toLift = new Vector3(subPt.x, subPt.y + 0.60f, subPt.z);
-                    if ((Physics.Linecast(fromLift, toLift, out RaycastHit fwdWallHit, obsMask, QueryTriggerInteraction.Ignore) &&
-                         (!IsTerrainCollider(fwdWallHit.collider) || MathF.Abs(fwdWallHit.m_Normal.y) < 0.62f)) ||
-                        (Physics.Linecast(toLift, fromLift, out RaycastHit revWallHit, obsMask, QueryTriggerInteraction.Ignore) &&
-                         (!IsTerrainCollider(revWallHit.collider) || MathF.Abs(revWallHit.m_Normal.y) < 0.62f)))
+                    if (!foundUnderRoof)
                     {
-                        return false;
-                    }
+                        if (!hitIsTerrain)
+                            return false;
 
-                    gHit = subHit;
-                    gPt = subPt;
-                    gCol = subHit.collider;
-                    if (IsVehicleCollider(gCol))
-                        return false;
+                        // Near a tunnel mouth, allow keeping an elevated outdoor terrain ramp ONLY if
+                        // <= 3.5m above the bot and unobstructed in both directions against envMask
+                        // (so one-sided TerrainCollider tunnel roofs block the reverse ray).
+                        if (gPt.y - currentFeetPos.y > 3.5f)
+                            return false;
+
+                        Vector3 fromLift = new Vector3(currentFeetPos.x, currentFeetPos.y + 0.60f, currentFeetPos.z);
+                        Vector3 rampLift = new Vector3(gPt.x, gPt.y + 0.60f, gPt.z);
+                        if (Physics.Linecast(fromLift, rampLift, envMask, QueryTriggerInteraction.Ignore) ||
+                            Physics.Linecast(rampLift, fromLift, envMask, QueryTriggerInteraction.Ignore))
+                        {
+                            return false;
+                        }
+
+                        verifiedTerrain = true;
+                    }
                 }
             }
 
@@ -3238,6 +3428,7 @@ namespace EasyRed2HumanAI
         private static readonly int[] _proxWakePlayerIndices = new int[16];
         private static float _lastWorldSnapshotTime = -999f;
         private static float _nextAnomalyWatchdogScanTime;
+        private static float _nextCrewRoleAnomalyLogTime;
 
         public static bool TryGetSquadSnapshot(IntPtr sqPtr, out SquadSnapshot snap)
         {
@@ -4086,6 +4277,32 @@ namespace EasyRed2HumanAI
                 if (now < h.NextAnomalyAlertTime && (now + 60.0f) < h.NextAnomalyAlertTime)
                     h.NextAnomalyAlertTime = 0f;
 
+                // Detector 4: Infantry/non-crew soldier carrying vehicle or aircrew role (+ self-heal)
+                if (h.Veterancy.Record.Initialized &&
+                    h.Veterancy.Record.RoleCategory >= 8 &&
+                    (now - h.Veterancy.Record.SpawnTime) > 2.5f)
+                {
+                    bool crewMismatch = IsCoreInfantrySpecialist(u) ||
+                        (!ws.IsOnVehicle && !IsSoldierInVehicleOrTransition(u) && u.joinedSquad != null && !IsTrueVehicleCrewSquad(u.joinedSquad));
+                    if (crewMismatch &&
+                        VeteranAndTacticsPatches.ForceHealCrewRoleAnomaly(u, h, now, out byte oldCat, out byte newCat))
+                    {
+                        AnomalyCrewRoleCount++;
+                        if (now >= h.NextAnomalyAlertTime)
+                        {
+                            h.NextAnomalyAlertTime = now + 10.0f;
+                            BotActionTrace.RecordEvent(u, BotTraceEventKind.AnomalyAlert, "crew_role_mismatch", oldCat, newCat);
+                        }
+                        if (now >= _nextCrewRoleAnomalyLogTime || now + 5.0f < _nextCrewRoleAnomalyLogTime)
+                        {
+                            _nextCrewRoleAnomalyLogTime = now + 5.0f;
+                            string clsLbl = GetSoldierClassLabel(u);
+                            string sqCode = (u.joinedSquad != null && !string.IsNullOrEmpty(u.joinedSquad.squadCode)) ? u.joinedSquad.squadCode : "none";
+                            EnqueueAsyncLog(true, $"[Watchdog:CrewRole] Healed crew role mismatch on '{h.CachedFullName}' (cls='{clsLbl}', sqCode='{sqCode}', roleCat {oldCat}->{newCat}, total={AnomalyCrewRoleCount}).");
+                        }
+                    }
+                }
+
                 if (ws.HasSurrendered)
                 {
                     h.WatchdogStationarySince = 0f;
@@ -4331,6 +4548,9 @@ namespace EasyRed2HumanAI
             }
 
             AuditCoverStackingPairs(now);
+            try { VeteranAndTacticsPatches.RefreshFriendlyArtilleryZones(now); }
+            catch (Exception ex) { ReportPatchException("Watchdog.ArtyRefresh", ex); }
+            VeteranAndTacticsPatches.AuditFriendlyArtilleryZonesForWatchdog(now);
         }
 
         private static readonly int[] _coverAuditSoldierIndices = new int[256];
@@ -4894,6 +5114,8 @@ namespace EasyRed2HumanAI
             _confirmedVehicleCrewSquads.Clear();
             _confirmedPlaneCrewSquads.Clear();
             _confirmedInfantrySquads.Clear();
+            _confirmedCrewUnitCountByPtr.Clear();
+            _pruneCrewCountScratch.Clear();
             _formattedFactionDisplayCache.Clear();
             _nextSoldierDiagId = 0;
             _nextSquadDiagId = 0;
@@ -4904,6 +5126,7 @@ namespace EasyRed2HumanAI
             _nonUnitSpottablePtrs.Clear();
             _il2cppStringCache.Clear();
             _nextSysUiSettingsRefreshUnscaledTime = 0f;
+            _nextCrewRoleAnomalyLogTime = 0f;
             _extraSeqTickCredit = 0f;
             _cachedDetachedSoldiers.Clear();
             _nextDetachedCreatureScanTime = 0f;

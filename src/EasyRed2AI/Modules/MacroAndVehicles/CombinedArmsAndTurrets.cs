@@ -2473,10 +2473,11 @@ namespace EasyRed2HumanAI
 
                             bool hasSquadBoard = _squadBlackboards.TryGetValue(sq.Pointer, out SquadBlackboard cb);
                             SquadTask sqCurTask = sq.currentTask;
+                            bool objTickingAgainst = hasSquadBoard && cb.IsObjectiveTickingAgainstUs(now);
+                            float objZoneMargin = objTickingAgainst ? 1.0f : 1.20f;
                             bool inObjZone = (sqCurTask == null || sqCurTask.Pointer == IntPtr.Zero)
                                 ? inOrderArea
-                                : sqCurTask.IsInsideTaskArea(coverHandles.Tr.position, 1.0f);
-                            bool objTickingAgainst = hasSquadBoard && cb.IsObjectiveTickingAgainstUs(now);
+                                : sqCurTask.IsInsideTaskArea(coverHandles.Tr.position, objZoneMargin);
                             bool criticalContest = objTickingAgainst && cb.ObjectiveCaptureProgress >= 0.45f;
 
                             bool isFortifiedCover = intactCover &&
@@ -2506,6 +2507,8 @@ namespace EasyRed2HumanAI
                                 coverHandles.Stance.CoverArrivedTime = 0f;
                                 coverHandles.Stance.SettledCoverPtr = IntPtr.Zero;
                                 coverHandles.Goap.Plan.LockUnitCoverChange = false;
+                                coverHandles.Stance.NoLocalCoverUntil = AiCore.Max(coverHandles.Stance.NoLocalCoverUntil, now + 4.5f);
+                                coverHandles.Stance.NextLocalCoverSeekTime = AiCore.Max(coverHandles.Stance.NextLocalCoverSeekTime, now + 4.5f);
                                 return;
                             }
 

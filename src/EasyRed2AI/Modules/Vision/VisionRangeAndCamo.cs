@@ -1342,7 +1342,7 @@ namespace EasyRed2HumanAI
                 return _origCamoDistance != null ? _origCamoDistance(selfPtr, aware, methodInfo) : 0f;
             }
 
-            private static float EvaluateCamoDistance(AiCore.SoldierFastHandles h, Soldier s, bool aware)
+            internal static float EvaluateCamoDistance(AiCore.SoldierFastHandles h, Soldier s, bool aware)
             {
                 float now = AiCore.FastTime;
                 float camoMultiplier = AiCore.GetCachedCamoMultiplier(h, now);
@@ -1385,6 +1385,75 @@ namespace EasyRed2HumanAI
                         return true;
 
                     __result = EvaluateCamoDistance(h, __instance, __0);
+                    return false;
+                }
+                catch
+                {
+                    return true;
+                }
+            }
+        }
+
+        [HarmonyPatch(typeof(Soldier), nameof(Soldier.CamoDistance))]
+        [NativeDetourTarget(typeof(Soldier), nameof(Soldier.CamoDistance))]
+        public static class Soldier_CamoDistance_Patch
+        {
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+            private delegate float NativeCamoDistanceDelegate(IntPtr selfPtr, IntPtr methodInfo);
+
+            private static INativeDetour _nativeDetour;
+            private static NativeCamoDistanceDelegate _nativeDetourDelegate;
+            private static NativeCamoDistanceDelegate _origCamoDistance;
+
+            internal static bool InstallNativeDetour()
+            {
+                return NativeDetourHelper.TryInstall<Soldier, NativeCamoDistanceDelegate>(
+                    "NativeMethodInfoPtr_CamoDistance_Public_Virtual_Single_0",
+                    "CamoDistance",
+                    "System.Single",
+                    NativeCamoDistanceDetour,
+                    ref _nativeDetour,
+                    ref _nativeDetourDelegate,
+                    ref _origCamoDistance);
+            }
+
+            private static float NativeCamoDistanceDetour(IntPtr selfPtr, IntPtr methodInfo)
+            {
+                if (!AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) || selfPtr == IntPtr.Zero)
+                    return _origCamoDistance != null ? _origCamoDistance(selfPtr, methodInfo) : 0f;
+
+                try
+                {
+                    AiCore.SoldierFastHandles h = AiCore.TryGetSoldierHandles(selfPtr, out AiCore.SoldierFastHandles existing)
+                        ? existing
+                        : (AiCore.IsUnityNativePtrAlive(selfPtr)
+                            ? AiCore.GetOrCreateSoldierHandles(Il2CppInterop.Runtime.Runtime.Il2CppObjectPool.Get<Soldier>(selfPtr))
+                            : null);
+                    if (h != null && !ReferenceEquals(h.Ref, null))
+                    {
+                        Squad sq = h.Ref.joinedSquad;
+                        bool aware = sq == null || sq.Pointer == IntPtr.Zero || sq.IsEnemyAwareOfThisSquad;
+                        return Soldier_CamoDistanceAwareEnemies_Patch.EvaluateCamoDistance(h, h.Ref, aware);
+                    }
+                }
+                catch { }
+                return _origCamoDistance != null ? _origCamoDistance(selfPtr, methodInfo) : 0f;
+            }
+
+            public static bool Prefix(Soldier __instance, ref float __result)
+            {
+                try
+                {
+                    if (!AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) || !AiCore.IsUnityAlive(__instance))
+                        return true;
+
+                    AiCore.SoldierFastHandles h = AiCore.GetOrCreateSoldierHandles(__instance);
+                    if (h == null)
+                        return true;
+
+                    Squad sq = __instance.joinedSquad;
+                    bool aware = sq == null || sq.Pointer == IntPtr.Zero || sq.IsEnemyAwareOfThisSquad;
+                    __result = Soldier_CamoDistanceAwareEnemies_Patch.EvaluateCamoDistance(h, __instance, aware);
                     return false;
                 }
                 catch
@@ -1809,6 +1878,10 @@ namespace EasyRed2HumanAI
                     if (observerPers == VeteranAndTacticsPatches.SoldierPersonality.Marksman_Spotter)
                     {
                         allowedOpticHalfFOV += 5.0f;
+                    }
+                    if (observer.isMarksMan || opticZoom >= 1.75f)
+                    {
+                        allowedOpticHalfFOV += 10.0f;
                     }
 
                     if (opticZoom > 1.0f && angle <= allowedOpticHalfFOV)

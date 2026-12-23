@@ -995,16 +995,23 @@ namespace EasyRed2HumanAI
                                                      (curSupp >= 26f ||
                                                       now < h.Vision.UnderFireUntil ||
                                                       (h.Emergent.HasDecision && h.Emergent.CurrentDecision.TotalHarm >= 0.30f) ||
-                                                      (ctx.IsGunner && !onCoverNow && dist >= 28f));
+                                                      CoverAndStancePolicy.ShouldOpenGroundGunnerUseProne(ctx.IsGunner, onCoverNow, dist));
 
                                 SoldierPose fightPose = SoldierPose.Crouch;
                                 if (checkRotProne &&
                                     HasClearLineOfFireFromProne(soldier, ctx.TargetPos, dist, rotateTargetIsVeh) &&
                                     (curSupp >= 62f ||
-                                     (ctx.IsGunner && !onCoverNow && dist >= 28f) ||
+                                     CoverAndStancePolicy.ShouldOpenGroundGunnerUseProne(ctx.IsGunner, onCoverNow, dist) ||
                                      ShouldBotChooseOrStayProneForSafety(__instance, soldier, h, false, true, true, dist, curSupp, false, false, now)))
                                 {
                                     fightPose = SoldierPose.Prone;
+                                    if (!onCoverNow && !ctx.IsOnBridge && curSupp >= 42.0f)
+                                    {
+                                        float pinCovDist = h.Stance.CachedUnderFireCoverDist > 0f ? h.Stance.CachedUnderFireCoverDist : 99f;
+                                        float pinDur = CoverAndStancePolicy.ComputePinnedProneHoldSeconds(curSupp, pinCovDist);
+                                        if (pinDur > 0f)
+                                            h.Stance.PinnedProneUntil = AiCore.Max(h.Stance.PinnedProneUntil, now + pinDur);
+                                    }
                                 }
 
                                 SetBotPose(__instance, soldier, fightPose, priority: SoldierStancePriority.TacticalCoverOrCombat);

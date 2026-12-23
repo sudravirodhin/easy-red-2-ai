@@ -1049,17 +1049,31 @@ namespace EasyRed2HumanAI
                         {
                             Vehicle targetVeh = targetLeader.GetCurrentVehicle();
                             Vehicle joinerVeh = __0.GetCurrentVehicle();
-                            if (!__0.IsOnVehicle() || targetVeh == null || joinerVeh == null || targetVeh.Pointer != joinerVeh.Pointer)
-                                return false;
+                            if (__0.IsOnVehicle())
+                            {
+                                if (targetVeh == null || joinerVeh == null || targetVeh.Pointer != joinerVeh.Pointer)
+                                    return false;
+                            }
+                            else
+                            {
+                                // Allow dismounted lone survivors (including ACM EnhancedSquadMerge and BH transport<->foot merge)
+                                // to join dismounted transport infantry even when the transport's driver/gunner remains aboard.
+                                if (targetVeh == null ||
+                                    !targetVeh.IsTransportVehicle() ||
+                                    AiCore.IsTrueVehicleCrewSquad(__instance) ||
+                                    !VeteranAndTacticsPatches.HasDismountedMemberWithinDistance(__instance, __0.transform, 12.0f))
+                                {
+                                    return false;
+                                }
+                            }
                         }
-
-                        if (!__0.IsOnVehicle() &&
-                            !targetLeader.IsOnVehicle() &&
-                            __0.transform != null &&
-                            targetLeader.transform != null &&
-                            (targetLeader.transform.position - __0.transform.position).sqrMagnitude > 45.0f * 45.0f)
+                        else if (!__0.IsOnVehicle() &&
+                                 __0.transform != null &&
+                                 targetLeader.transform != null &&
+                                 (targetLeader.transform.position - __0.transform.position).sqrMagnitude > 45.0f * 45.0f)
                         {
-                            return false;
+                            if (!VeteranAndTacticsPatches.HasDismountedMemberWithinDistance(__instance, __0.transform, 12.0f))
+                                return false;
                         }
                     }
 
@@ -1087,6 +1101,11 @@ namespace EasyRed2HumanAI
                     {
                         joinH.CachedSquad = __instance;
                         joinH.NextSquadRefreshTime = Time.time + 0.5f;
+                        if (__state.OldSquadPtr != __instance.Pointer ||
+                            (joinH.Veterancy.Record.Initialized && joinH.Veterancy.Record.RoleCategory >= 8))
+                        {
+                            VeteranAndTacticsPatches.RevalidateRoleOnSquadJoin(__instance, __0, joinH, Time.time);
+                        }
                     }
 
                     if (joinedNewSquad &&

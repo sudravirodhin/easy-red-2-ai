@@ -104,11 +104,40 @@ namespace EasyRed2HumanAI
                         ? soldier.targetDestination.GetCoverPosition()
                         : GetActualMoveEndpoint(ai, soldier);
                     float covDistSq = (covPos - myPos).sqrMagnitude;
-                    plan.HasMoveOverride = covDistSq > 1.8f * 1.8f;
-                    plan.MoveOverrideDest = covPos;
-                    if (soldier.m_pose == SoldierPose.Prone && covDistSq > 1.8f * 1.8f)
-                        SetBotPose(ai, soldier, SoldierPose.Crouch, true, priority: SoldierStancePriority.ArmorOrSuppressionDuck);
-                    ApplyDesiredMovingPose(ai, soldier, covDistSq, suppression);
+                    float covDist = Mathf.Sqrt(covDistSq);
+                    bool holdPin = shGoap != null &&
+                                   CoverAndStancePolicy.ShouldHoldPinnedProneSuppression(
+                                       soldier.m_pose == SoldierPose.Prone,
+                                       soldier.IsOnCover(),
+                                       onNarrowBridge,
+                                       soldier.isBleeding,
+                                       armorThreatClose,
+                                       suppression,
+                                       covDist,
+                                       now,
+                                       shGoap.Stance.PinnedProneUntil);
+                    if (holdPin)
+                    {
+                        plan.HasMoveOverride = false;
+                        if (AiCore.CanBotMoveAutonomously(soldier))
+                            ai.Stop(false);
+                        SetBotPose(ai, soldier, SoldierPose.Prone, priority: SoldierStancePriority.ArmorOrSuppressionDuck);
+                    }
+                    else
+                    {
+                        plan.HasMoveOverride = covDistSq > 1.8f * 1.8f;
+                        plan.MoveOverrideDest = covPos;
+                        if (shGoap != null && covDistSq > 1.8f * 1.8f)
+                        {
+                            bool hasIntactCov = AiCore.ResolveTargetDestination(shGoap) == AiCore.CachedDestKind.CombatCover;
+                            float noProneDur = CoverAndStancePolicy.ComputeCoverDashNoProneSeconds(covDist, hasIntactCov);
+                            if (noProneDur > 0f)
+                                shGoap.Stance.NoProneUntil = AiCore.Max(shGoap.Stance.NoProneUntil, now + noProneDur);
+                        }
+                        if (soldier.m_pose == SoldierPose.Prone && covDistSq > 1.8f * 1.8f)
+                            SetBotPose(ai, soldier, SoldierPose.Crouch, true, priority: SoldierStancePriority.ArmorOrSuppressionDuck);
+                        ApplyDesiredMovingPose(ai, soldier, covDistSq, suppression);
+                    }
                 }
             }
             else
@@ -195,19 +224,61 @@ namespace EasyRed2HumanAI
                             plan.HasMoveOverride = true;
                             plan.MoveOverrideDest = finalScatterPos;
                             float scatterSq = (finalScatterPos - myPos).sqrMagnitude;
-                            if (soldier.m_pose == SoldierPose.Prone && scatterSq > 1.8f * 1.8f)
-                                SetBotPose(ai, soldier, SoldierPose.Crouch, true, priority: SoldierStancePriority.ArmorOrSuppressionDuck);
-                            ApplyDesiredMovingPose(ai, soldier, scatterSq, suppression);
-                            GoapPlansExecutedCount++;
+                            float scatterDist = Mathf.Sqrt(scatterSq);
+                            bool holdPinScatter = shGoap != null &&
+                                                  CoverAndStancePolicy.ShouldHoldPinnedProneSuppression(
+                                                      soldier.m_pose == SoldierPose.Prone,
+                                                      soldier.IsOnCover(),
+                                                      onNarrowBridge,
+                                                      soldier.isBleeding,
+                                                      armorThreatClose,
+                                                      suppression,
+                                                      scatterDist,
+                                                      now,
+                                                      shGoap.Stance.PinnedProneUntil);
+                            if (holdPinScatter)
+                            {
+                                plan.HasMoveOverride = false;
+                                if (AiCore.CanBotMoveAutonomously(soldier))
+                                    ai.Stop(false);
+                                SetBotPose(ai, soldier, SoldierPose.Prone, priority: SoldierStancePriority.ArmorOrSuppressionDuck);
+                            }
+                            else
+                            {
+                                if (soldier.m_pose == SoldierPose.Prone && scatterSq > 1.8f * 1.8f)
+                                    SetBotPose(ai, soldier, SoldierPose.Crouch, true, priority: SoldierStancePriority.ArmorOrSuppressionDuck);
+                                ApplyDesiredMovingPose(ai, soldier, scatterSq, suppression);
+                                GoapPlansExecutedCount++;
+                            }
                         }
                     }
                     else if (alreadyMovingToShelter)
                     {
                         Vector3 activeEnd = GetActualMoveEndpoint(ai, soldier);
                         float activeDistSq = (activeEnd - myPos).sqrMagnitude;
-                        if (soldier.m_pose == SoldierPose.Prone && activeDistSq > 1.8f * 1.8f)
-                            SetBotPose(ai, soldier, SoldierPose.Crouch, true, priority: SoldierStancePriority.ArmorOrSuppressionDuck);
-                        ApplyDesiredMovingPose(ai, soldier, activeDistSq, suppression);
+                        bool holdPinActive = shGoap != null &&
+                                             CoverAndStancePolicy.ShouldHoldPinnedProneSuppression(
+                                                 soldier.m_pose == SoldierPose.Prone,
+                                                 soldier.IsOnCover(),
+                                                 onNarrowBridge,
+                                                 soldier.isBleeding,
+                                                 armorThreatClose,
+                                                 suppression,
+                                                 Mathf.Sqrt(activeDistSq),
+                                                 now,
+                                                 shGoap.Stance.PinnedProneUntil);
+                        if (holdPinActive)
+                        {
+                            if (AiCore.CanBotMoveAutonomously(soldier))
+                                ai.Stop(false);
+                            SetBotPose(ai, soldier, SoldierPose.Prone, priority: SoldierStancePriority.ArmorOrSuppressionDuck);
+                        }
+                        else
+                        {
+                            if (soldier.m_pose == SoldierPose.Prone && activeDistSq > 1.8f * 1.8f)
+                                SetBotPose(ai, soldier, SoldierPose.Crouch, true, priority: SoldierStancePriority.ArmorOrSuppressionDuck);
+                            ApplyDesiredMovingPose(ai, soldier, activeDistSq, suppression);
+                        }
                     }
                     else
                     {
@@ -225,6 +296,13 @@ namespace EasyRed2HumanAI
                                                   now: now)) &&
                                              (shGoap == null || now >= shGoap.Stance.NoProneUntil);
                         SoldierPose dropPose = dropProneOpen ? SoldierPose.Prone : SoldierPose.Crouch;
+                        if (dropPose == SoldierPose.Prone && shGoap != null && !onNarrowBridge && suppression >= 42.0f)
+                        {
+                            float pinCovDist = shGoap.Stance.CachedUnderFireCoverDist > 0f ? shGoap.Stance.CachedUnderFireCoverDist : 99f;
+                            float pinDur = CoverAndStancePolicy.ComputePinnedProneHoldSeconds(suppression, pinCovDist);
+                            if (pinDur > 0f)
+                                shGoap.Stance.PinnedProneUntil = AiCore.Max(shGoap.Stance.PinnedProneUntil, now + pinDur);
+                        }
                         SetBotPose(ai, soldier, dropPose, soldier.m_pose == SoldierPose.Idle && (suppression >= 25f || underShelling || soldier.isBleeding), priority: SoldierStancePriority.ArmorOrSuppressionDuck);
                         plan.PlanExpireTime = Mathf.Min(plan.PlanExpireTime, now + 1.8f);
                     }
@@ -602,6 +680,15 @@ namespace EasyRed2HumanAI
                                        IsPilotOrVehicleCrewPersonality(lonePers);
             if (isBailedCrewOrPilot)
             {
+                if (shGoap != null &&
+                    now < shGoap.Goap.RevivedReturnUntil &&
+                    TryDirectRevivedCrewBackToVehicle(soldier, shGoap, now))
+                {
+                    plan.LockUnitCoverChange = true;
+                    ApplyDesiredMovingPose(ai, soldier, (GetActualMoveEndpoint(ai, soldier) - myPos).sqrMagnitude, suppression);
+                    return;
+                }
+
                 if (TryRemountNearbyOperableCrewVehicle(ai, soldier, sq, myPos, 28f))
                 {
                     plan.LockUnitCoverChange = true;

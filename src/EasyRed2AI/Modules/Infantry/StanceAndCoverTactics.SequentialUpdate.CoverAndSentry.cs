@@ -66,46 +66,79 @@ namespace EasyRed2HumanAI
                             retryPos = retryTarget.GetCenterOfUnit();
                             retryDist = AiCore.VecDist(in myPos, in retryPos);
                             float maxRetryRange = AiCore.Min(32.0f, soldier.GetGrenadeThrowRange(retryItem));
-                            if (retryDist < 4.5f ||
+                            AiCore.TryGetThrowablePrefabInfo(retryItem, out AiCore.ThrowablePrefabInfo rInfo);
+                            bool rIsAtOrDemo = (retryItem.TryCast<VirtualATGrenade>() != null) ||
+                                               (rInfo.IsValid && (rInfo.Type == GrenadeType.ATGrenade || rInfo.IsSatchelOrHeavyDemo)) ||
+                                               rInfo.IsSatchelOrHeavyDemo;
+                            bool rIsImpact = rInfo.IsValid && rInfo.Fuse == FuseType.ExplodeOnImpact;
+                            bool rIsPhos = rInfo.IsValid && rInfo.Type == GrenadeType.phosporusGrenade;
+                            CombatAndSupportPolicy.ResolveLethalThrowSafetyThresholds(
+                                isVehRetry,
+                                rIsAtOrDemo,
+                                rIsImpact,
+                                rIsPhos,
+                                rInfo.IsValid ? rInfo.ExplosionRadius : 0f,
+                                out float rMinSelfDist,
+                                out float rSafeRadius,
+                                out float rPlayerSafeRadius);
+                            if (retryDist < rMinSelfDist ||
                                 retryDist > maxRetryRange ||
                                 (isVehRetry && AiCore.IsHotEnabled(AiCore.HotFlag.PreventSmallArmsFireAtTanks) && !CanThrowableDamageOrFlushVehicle(soldier, retryItem, retryTarget.TryCast<Vehicle>())))
                             {
                                 targetValid = false;
                             }
+                            else
+                            {
+                                bool animReadyForRetry = !AiCore.HasMovementsSlowedFast(soldier, now) &&
+                                                         !soldier.isInBodyAnimation &&
+                                                         !soldier.isInHandsAnimation &&
+                                                         now >= soldier.stopHandsAnim_end &&
+                                                         now >= soldier.throw_end_time;
+                                bool laneClearForRetry = animReadyForRetry &&
+                                                         now >= h.Combat.NextGrenadeRetryAfterAbortTime &&
+                                                         IsSafeToThrowGrenadeAt(soldier, retryPos, retryDist, rSafeRadius, rMinSelfDist, rPlayerSafeRadius, ignoreVehicles: isVehRetry) &&
+                                                         HasClearBallisticThrowArc(soldier, retryItem, retryPos, isVehRetry);
+                                GrenadeReevalDecision reevalDecisionEarly = CombatAndSupportPolicy.EvaluateAbortedGrenadeReeval(
+                                    hasPendingAbortedTarget: true,
+                                    now,
+                                    h.Combat.AbortedThrowReevalUntil,
+                                    h.Combat.NextGrenadeRetryAfterAbortTime,
+                                    h.Combat.LastCompletedGrenadeThrowTime,
+                                    true,
+                                    laneClearForRetry);
+                                if (reevalDecisionEarly == GrenadeReevalDecision.ExpirePending)
+                                {
+                                    h.Combat.AbortedThrowTargetPtr = IntPtr.Zero;
+                                    h.Combat.AbortedThrowReevalUntil = 0f;
+                                }
+                                else if (reevalDecisionEarly == GrenadeReevalDecision.RetryThrowNow &&
+                                         AiCore.TryConsumeBotRpcBudget(0.45f))
+                                {
+                                    h.Combat.AbortedThrowTargetPtr = IntPtr.Zero;
+                                    h.Combat.AbortedThrowReevalUntil = 0f;
+                                    soldier.Throw(retryItem, retryTarget);
+                                    AiCore.InvalidateSoldierInventoryCache(h);
+                                    if (isVehRetry)
+                                    {
+                                        TryEmitVehicleContactCallout(
+                                            soldier,
+                                            AiCore.GetCachedSquad(h, now),
+                                            AiCore.GetOrCreateVehicleHandles(retryTarget.TryCast<Vehicle>()),
+                                            retryPos,
+                                            now,
+                                            0.08f);
+                                    }
+                                    threwOrRetriedGrenade = true;
+                                }
+                                targetValid = false;
+                            }
                         }
                     }
 
-                    bool animReadyForRetry = !AiCore.HasMovementsSlowedFast(soldier, now) &&
-                                             !soldier.isInBodyAnimation &&
-                                             !soldier.isInHandsAnimation &&
-                                             now >= soldier.stopHandsAnim_end &&
-                                             now >= soldier.throw_end_time;
-                    bool laneClearForRetry = targetValid &&
-                                             animReadyForRetry &&
-                                             now >= h.Combat.NextGrenadeRetryAfterAbortTime &&
-                                             IsSafeToThrowGrenadeAt(soldier, retryPos, retryDist, ComputeThrowableFriendlySafeRadius(retryItem)) &&
-                                             HasClearBallisticThrowArc(soldier, retryItem, retryPos, isVehRetry);
-                    GrenadeReevalDecision reevalDecision = CombatAndSupportPolicy.EvaluateAbortedGrenadeReeval(
-                        hasPendingAbortedTarget: true,
-                        now,
-                        h.Combat.AbortedThrowReevalUntil,
-                        h.Combat.NextGrenadeRetryAfterAbortTime,
-                        h.Combat.LastCompletedGrenadeThrowTime,
-                        targetValid,
-                        laneClearForRetry);
-                    if (reevalDecision == GrenadeReevalDecision.ExpirePending)
+                    if (!targetValid && h.Combat.AbortedThrowTargetPtr != IntPtr.Zero && h.Combat.AbortedThrowReevalUntil > 0f && now >= h.Combat.AbortedThrowReevalUntil)
                     {
                         h.Combat.AbortedThrowTargetPtr = IntPtr.Zero;
                         h.Combat.AbortedThrowReevalUntil = 0f;
-                    }
-                    else if (reevalDecision == GrenadeReevalDecision.RetryThrowNow &&
-                             AiCore.TryConsumeBotRpcBudget(0.45f))
-                    {
-                        h.Combat.AbortedThrowTargetPtr = IntPtr.Zero;
-                        h.Combat.AbortedThrowReevalUntil = 0f;
-                        soldier.Throw(retryItem, retryTarget);
-                        AiCore.InvalidateSoldierInventoryCache(soldier);
-                        threwOrRetriedGrenade = true;
                     }
                 }
 
@@ -696,9 +729,20 @@ namespace EasyRed2HumanAI
                     {
                         SetBotPose(__instance, soldier, GetDesiredMeleePose(ctx.MeleeEnemy, dist), true, priority: SoldierStancePriority.EmergencyReflex);
                     }
-                    else if (ctx.IsPeeking || ctx.IsHighBipodStanding || harmOwnsPose)
+                    else if (ctx.IsPeeking || ctx.IsHighBipodStanding || harmOwnsPose ||
+                             (now < h.Stance.BipodProneHoldUntil && soldier.m_pose == SoldierPose.Prone && !AiCore.IsOnCoverFast(h) && !soldier.IsTowardWall()))
                     {
-                        if (soldier.m_pose == SoldierPose.Prone && ctx.IsFleeingOrCoverSeeking && ctx.HasMoveIntent)
+                        bool holdPinnedProne = CoverAndStancePolicy.ShouldHoldPinnedProneSuppression(
+                            soldier.m_pose == SoldierPose.Prone,
+                            AiCore.IsOnCoverFast(h),
+                            ctx.IsOnBridge,
+                            soldier.isBleeding,
+                            ctx.IsEvadingArmor || (h.MoveOverride.Kind == AiCore.BotMoveOverrideKind.GrenadeReflex && now < h.MoveOverride.ExpireTime),
+                            suppression,
+                            h.Stance.CachedUnderFireCoverDist > 0f ? h.Stance.CachedUnderFireCoverDist : 99f,
+                            now,
+                            h.Stance.PinnedProneUntil);
+                        if (soldier.m_pose == SoldierPose.Prone && ctx.IsFleeingOrCoverSeeking && ctx.HasMoveIntent && !holdPinnedProne)
                             SetBotPose(__instance, soldier, SoldierPose.Crouch, true, priority: SoldierStancePriority.TacticalCoverOrCombat);
                         else
                             __instance.actualPose = soldier.m_pose;
@@ -772,7 +816,7 @@ namespace EasyRed2HumanAI
                                                    now < h.Vision.UnderFireUntil ||
                                                    (h.Emergent.HasDecision &&
                                                     (h.Emergent.SmoothedHarmNow >= 0.25f || h.Emergent.CurrentDecision.TotalHarm >= 0.25f)) ||
-                                                   (ctx.IsGunner && !onCoverCombat && dist >= 28f));
+                                                   CoverAndStancePolicy.ShouldOpenGroundGunnerUseProne(ctx.IsGunner, onCoverCombat, dist));
 
                                 bool proneLofClear = checkProne && HasClearLineOfFireFromProne(soldier, targetPos, dist, ctx.CurVisIsWheeledOrTank);
                                 bool harmWantsProne = canGoProne &&
@@ -790,7 +834,8 @@ namespace EasyRed2HumanAI
                                                           now: now);
 
                                 bool shouldBeProne = suppression >= 62f ||
-                                                     (ctx.IsGunner && !onCoverCombat && dist >= 28f);
+                                                     CoverAndStancePolicy.ShouldOpenGroundGunnerUseProne(ctx.IsGunner, onCoverCombat, dist) ||
+                                                     (now < h.Stance.BipodProneHoldUntil && soldier.m_pose == SoldierPose.Prone);
 
                                 SoldierPose combatPose = SoldierPose.Crouch;
                                 if (canGoProne &&
@@ -798,6 +843,14 @@ namespace EasyRed2HumanAI
                                      (harmWantsProne && (proneLofClear || suppression >= 62f || (h.Emergent.HasDecision && h.Emergent.CurrentDecision.TotalHarm >= 0.72f)))))
                                 {
                                     combatPose = SoldierPose.Prone;
+                                }
+
+                                if (combatPose == SoldierPose.Prone && !onCoverCombat && !ctx.IsOnBridge && suppression >= 42.0f)
+                                {
+                                    float pinCovDist = h.Stance.CachedUnderFireCoverDist > 0f ? h.Stance.CachedUnderFireCoverDist : 99f;
+                                    float pinDur = CoverAndStancePolicy.ComputePinnedProneHoldSeconds(suppression, pinCovDist);
+                                    if (pinDur > 0f)
+                                        h.Stance.PinnedProneUntil = AiCore.Max(h.Stance.PinnedProneUntil, now + pinDur);
                                 }
 
                                 if (__instance.actualPose != combatPose || soldier.m_pose != combatPose)
@@ -949,6 +1002,13 @@ namespace EasyRed2HumanAI
                                                    now: now);
                         if (wantSafetyProne)
                         {
+                            if (!inCoverOrWall && !ctx.IsOnBridge && suppression >= 42.0f)
+                            {
+                                float pinCovDist = h.Stance.CachedUnderFireCoverDist > 0f ? h.Stance.CachedUnderFireCoverDist : 99f;
+                                float pinDur = CoverAndStancePolicy.ComputePinnedProneHoldSeconds(suppression, pinCovDist);
+                                if (pinDur > 0f)
+                                    h.Stance.PinnedProneUntil = AiCore.Max(h.Stance.PinnedProneUntil, now + pinDur);
+                            }
                             __instance.pose = SoldierPose.Prone;
                             if (soldier.m_pose == SoldierPose.Prone)
                                 __instance.actualPose = SoldierPose.Prone;

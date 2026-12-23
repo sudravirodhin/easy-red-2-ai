@@ -325,7 +325,7 @@ namespace EasyRed2HumanAI
                     Squad partialCrewSq = veh.GetSquadInside();
                     if (partialCrewSq != null &&
                         partialCrewSq.Pointer != IntPtr.Zero &&
-                        partialCrewSq.IsVehicleCrew &&
+                        AiCore.IsTrueVehicleCrewSquad(partialCrewSq) &&
                         !partialCrewSq.InChargeTime() &&
                         !IsSquadActivelyRetreating(partialCrewSq.Pointer, now) &&
                         !AiCore.HasAnyHumanPlayerInSquad(partialCrewSq) &&
@@ -2365,7 +2365,7 @@ namespace EasyRed2HumanAI
                     }
 
                     MovableVehicle mov = __0.TryCast<MovableVehicle>();
-                    bool isPlayerTankSq = __instance.IsVehicleCrew || __0.TryCast<VehicleTank>() != null;
+                    bool isPlayerTankSq = AiCore.IsTrueVehicleCrewSquad(__instance) || __0.TryCast<VehicleTank>() != null;
                     if (!isPlayerTankSq || mov == null)
                         return;
 

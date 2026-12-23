@@ -450,8 +450,21 @@ namespace EasyRed2HumanAI
             if (atGren == null)
                 return false;
 
+            AiCore.TryGetThrowablePrefabInfo(atGren, out AiCore.ThrowablePrefabInfo atInfo);
+            bool atIsImpact = atInfo.IsValid && atInfo.Fuse == FuseType.ExplodeOnImpact;
+            bool atIsPhos = atInfo.IsValid && atInfo.Type == GrenadeType.phosporusGrenade;
+            CombatAndSupportPolicy.ResolveLethalThrowSafetyThresholds(
+                targetIsVehicle: true,
+                isDedicatedAtOrDemo: true,
+                isImpactFuse: atIsImpact,
+                isPhosphorus: atIsPhos,
+                explosionRadius: atInfo.IsValid ? atInfo.ExplosionRadius : 0f,
+                out float atMinSelfDist,
+                out float atSafeRadius,
+                out float atPlayerSafeRadius);
+            float minEffectiveRange = atMinSelfDist <= 3.0f ? 2.8f : 5.5f;
             float maxThrowRange = Mathf.Min(32.0f, soldier.GetGrenadeThrowRange(atGren));
-            if (maxThrowRange < 5.5f)
+            if (maxThrowRange < minEffectiveRange)
                 return false;
 
             Vector3 myPos = h.Tr.position;
@@ -514,7 +527,7 @@ namespace EasyRed2HumanAI
                     continue;
 
                 float d = Vector3.Distance(myPos, v.transform.position);
-                if (d < 5.5f || d > maxThrowRange || d >= secondDist)
+                if (d < atMinSelfDist || d > maxThrowRange || d >= secondDist)
                     continue;
 
                 if (VisionConfig.PreventSmallArmsFireAtTanks.Value &&
@@ -547,7 +560,7 @@ namespace EasyRed2HumanAI
                 Spottable vSpot = cand.Cast<Spottable>();
                 bool hasLos = vSpot != null && AiCore.IsValidAliveSpottable(vSpot) && soldier.CanSee(vSpot);
                 Vector3 vehPos = cand.transform.position;
-                bool safeClearance = hasLos && IsSafeToThrowGrenadeAt(soldier, vehPos, candDist, 8.5f);
+                bool safeClearance = hasLos && IsSafeToThrowGrenadeAt(soldier, vehPos, candDist, atSafeRadius, atMinSelfDist, atPlayerSafeRadius, ignoreVehicles: true);
                 bool arcClear = safeClearance && HasClearBallisticThrowArc(soldier, atGren, cand.GetCenterOfUnit(), ignoreVehicles: true);
                 if (!VehicleAndTurretPolicy.ShouldInterruptForOpportunisticAtGrenade(
                         hasDedicatedAtGrenade: true,
@@ -559,7 +572,8 @@ namespace EasyRed2HumanAI
                         safeClearance,
                         arcClear,
                         now,
-                        prevCheckTime))
+                        prevCheckTime,
+                        minVehicleDist: atMinSelfDist))
                 {
                     continue;
                 }
@@ -588,7 +602,7 @@ namespace EasyRed2HumanAI
             if (!AiCore.IsLocallyOwnedBot(soldier) || targetVeh == null || targetVeh.transform == null || soldier.inventory == null)
                 return;
 
-            if (dist <= 7.5f || dist > 32f || soldier.isInBodyAnimation || soldier.isInHandsAnimation)
+            if (dist > 32f || soldier.isInBodyAnimation || soldier.isInHandsAnimation)
                 return;
 
             // Prefer dedicated throwable AT / sapper grenades first, then non-mine grenades (Molotov / HE / frag)
@@ -604,10 +618,28 @@ namespace EasyRed2HumanAI
                     return;
                 }
 
+                AiCore.TryGetThrowablePrefabInfo(grenadeItem, out AiCore.ThrowablePrefabInfo gInfo);
+                bool isAtOrDemo = (grenadeItem.TryCast<VirtualATGrenade>() != null) ||
+                                  (gInfo.IsValid && (gInfo.Type == GrenadeType.ATGrenade || gInfo.IsSatchelOrHeavyDemo)) ||
+                                  gInfo.IsSatchelOrHeavyDemo;
+                bool isImpact = gInfo.IsValid && gInfo.Fuse == FuseType.ExplodeOnImpact;
+                bool isPhos = gInfo.IsValid && gInfo.Type == GrenadeType.phosporusGrenade;
+                CombatAndSupportPolicy.ResolveLethalThrowSafetyThresholds(
+                    targetIsVehicle: true,
+                    isDedicatedAtOrDemo: isAtOrDemo,
+                    isImpactFuse: isImpact,
+                    isPhosphorus: isPhos,
+                    explosionRadius: gInfo.IsValid ? gInfo.ExplosionRadius : 0f,
+                    out float minSelfDist,
+                    out float safeRadius,
+                    out float playerSafeRadius);
+                if (dist < minSelfDist)
+                    return;
+
                 float maxThrowRange = soldier.GetGrenadeThrowRange(grenadeItem);
                 if (dist <= maxThrowRange &&
                     UnityEngine.Random.Range(0, 100) > 65 &&
-                    IsSafeToThrowGrenadeAt(soldier, targetVeh.transform.position, dist, 8.5f) &&
+                    IsSafeToThrowGrenadeAt(soldier, targetVeh.transform.position, dist, safeRadius, minSelfDist, playerSafeRadius, ignoreVehicles: true) &&
                     AiCore.TryConsumeBotRpcBudget(0.45f))
                 {
                     soldier.Throw(grenadeItem, targetVeh.Cast<Spottable>());

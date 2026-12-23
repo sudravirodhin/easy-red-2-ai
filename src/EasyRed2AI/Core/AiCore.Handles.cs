@@ -309,12 +309,15 @@ namespace EasyRed2HumanAI
             public float CombatStanceHoldUntil;
             public float CombatCrouchLockUntil;
             public float NoProneUntil;
+            public float PinnedProneUntil;
             public float NextWallCheckTime;
             public float WallBlockedUntil;
             public float PeekRestoreTime;
             public float NextPeekAllowedTime;
             public float PoseLockUntil;
             public float BipodStandUntil;
+            public float BipodProneHoldUntil;
+            public byte ConsecutiveProneBipodFails;
             public float NextBipodDeployCheckTime;
             public float NextWallSidestepTime;
             public float LocalCoverProtectedUntil;
@@ -506,6 +509,8 @@ namespace EasyRed2HumanAI
             public IntPtr RemountTargetVehiclePtr;
             public float RemountAttemptStartedAt;
             public float RemountCooldownUntil;
+            public Vehicle RevivedReturnVehicle;
+            public float RevivedReturnUntil;
             public float BailoutShockUntil;
             public Vector3 BailoutWreckPos;
             public float PlayerTankCrewShelterUntil;

@@ -28,6 +28,11 @@ namespace EasyRed2HumanAI
         {
             public UnityEngine.UI.Text Txt;
             public GameObject Go;
+            public RectTransform ImgRt;
+            public RectTransform TxtRt;
+            public Vector2 DefaultAnchoredPos;
+            public bool HasDefaultAnchoredPos;
+            public bool OutlineEnsured;
         }
 
         internal sealed class ActiveSquad3DLabel
@@ -51,6 +56,7 @@ namespace EasyRed2HumanAI
             new Dictionary<IntPtr, MiniMapMarkerTextCache>(64);
         internal static UnityEngine.UI.Text _lastUnitMarkerTextComp;
         private static GameObject _lastUnitMarkerTextGo;
+        private static IntPtr _lastUnitMarkerImgPtr;
         internal static int _lastUsedUnitMarkerIndex = -1;
         internal static bool _insideMiniMapUpdate;
         private static Sprite _cachedMkrTankBlue;
@@ -79,6 +85,7 @@ namespace EasyRed2HumanAI
                 {
                     _lastUnitMarkerTextComp = null;
                     _lastUnitMarkerTextGo = null;
+                    _lastUnitMarkerImgPtr = IntPtr.Zero;
                     if (!VisionConfig.EnableMod.Value ||
                         __instance == null ||
                         __result == null ||
@@ -101,6 +108,9 @@ namespace EasyRed2HumanAI
                     {
                         UnityEngine.UI.Text txtResolved = null;
                         GameObject goResolved = null;
+                        RectTransform txtRtResolved = null;
+                        Vector2 defPos = Vector2.zero;
+                        bool hasDefPos = false;
                         Transform tr = __result.transform;
                         if (tr != null && tr.childCount > 0)
                         {
@@ -109,19 +119,41 @@ namespace EasyRed2HumanAI
                             {
                                 txtResolved = child0.GetComponent<UnityEngine.UI.Text>();
                                 if (txtResolved != null)
+                                {
                                     goResolved = txtResolved.gameObject;
+                                    txtRtResolved = txtResolved.rectTransform;
+                                    if (txtRtResolved != null)
+                                    {
+                                        defPos = txtRtResolved.anchoredPosition;
+                                        hasDefPos = true;
+                                    }
+                                }
                             }
                         }
                         if (_minimapMarkerTextByImgPtr.Count > 256)
                             _minimapMarkerTextByImgPtr.Clear();
-                        txtCache = new MiniMapMarkerTextCache { Txt = txtResolved, Go = goResolved };
+                        txtCache = new MiniMapMarkerTextCache
+                        {
+                            Txt = txtResolved,
+                            Go = goResolved,
+                            ImgRt = __result.rectTransform,
+                            TxtRt = txtRtResolved,
+                            DefaultAnchoredPos = defPos,
+                            HasDefaultAnchoredPos = hasDefPos,
+                            OutlineEnsured = false
+                        };
                         _minimapMarkerTextByImgPtr[imgPtr] = txtCache;
                     }
+
+                    // Restore vanilla default label offset so pooled objective / [HQ] markers remain centered.
+                    if (txtCache.HasDefaultAnchoredPos && AiCore.IsUnityAlive(txtCache.TxtRt))
+                        txtCache.TxtRt.anchoredPosition = txtCache.DefaultAnchoredPos;
 
                     UnityEngine.UI.Text txt = txtCache.Txt;
                     GameObject txtGo = txtCache.Go;
                     _lastUnitMarkerTextComp = txt;
                     _lastUnitMarkerTextGo = txtGo;
+                    _lastUnitMarkerImgPtr = imgPtr;
                     if (txt != null && !ReferenceEquals(txtGo, null) && txtGo != null)
                     {
                         bool hasText = !string.IsNullOrEmpty(__0);
@@ -195,8 +227,10 @@ namespace EasyRed2HumanAI
                 {
                     UnityEngine.UI.Text txt = _lastUnitMarkerTextComp;
                     GameObject txtGo = _lastUnitMarkerTextGo;
+                    IntPtr imgPtr = _lastUnitMarkerImgPtr;
                     _lastUnitMarkerTextComp = null;
                     _lastUnitMarkerTextGo = null;
+                    _lastUnitMarkerImgPtr = IntPtr.Zero;
 
                     if (VisionConfig.EnableMod.Value && __instance != null && __instance.Pointer != IntPtr.Zero)
                     {
@@ -242,7 +276,34 @@ namespace EasyRed2HumanAI
                         txtGo.SetActive(true);
                     if (txt.text != letter)
                         txt.text = letter;
+                    txt.horizontalOverflow = HorizontalWrapMode.Overflow;
+                    txt.verticalOverflow = VerticalWrapMode.Overflow;
                     txt.color = GetSquadLetterColor(__instance, 0.96f);
+
+                    if (imgPtr != IntPtr.Zero && _minimapMarkerTextByImgPtr.TryGetValue(imgPtr, out MiniMapMarkerTextCache mCache))
+                    {
+                        if (AiCore.IsUnityAlive(mCache.TxtRt))
+                        {
+                            float iconH = (AiCore.IsUnityAlive(mCache.ImgRt) && mCache.ImgRt.sizeDelta.y > 4f)
+                                ? mCache.ImgRt.sizeDelta.y
+                                : 24f;
+                            float offsetY = Mathf.Clamp(iconH * 0.52f + 8.5f, 16f, 26f);
+                            Vector2 defPos = mCache.HasDefaultAnchoredPos ? mCache.DefaultAnchoredPos : Vector2.zero;
+                            mCache.TxtRt.anchoredPosition = new Vector2(defPos.x, defPos.y + offsetY);
+                        }
+                        if (!mCache.OutlineEnsured)
+                        {
+                            mCache.OutlineEnsured = true;
+                            if (txtGo.GetComponent<UnityEngine.UI.Outline>() == null &&
+                                txtGo.GetComponent<UnityEngine.UI.Shadow>() == null)
+                            {
+                                UnityEngine.UI.Outline outline = txtGo.AddComponent<UnityEngine.UI.Outline>();
+                                outline.effectColor = new Color(0f, 0f, 0f, 0.92f);
+                                outline.effectDistance = new Vector2(1.0f, -1.0f);
+                            }
+                            _minimapMarkerTextByImgPtr[imgPtr] = mCache;
+                        }
+                    }
                 }
                 catch { }
             }
@@ -507,7 +568,7 @@ namespace EasyRed2HumanAI
                 rt.anchorMin = new Vector2(0.5f, 0.5f);
                 rt.anchorMax = new Vector2(0.5f, 0.5f);
                 rt.pivot = new Vector2(0.5f, 0.5f);
-                rt.anchoredPosition = Vector2.zero;
+                rt.anchoredPosition = new Vector2(0f, 18.0f);
                 rt.sizeDelta = new Vector2(36f, 24f);
                 rt.localScale = Vector3.one;
 
@@ -887,6 +948,7 @@ namespace EasyRed2HumanAI
                 _lastUsedUnitMarkerIndex = -1;
                 _lastUnitMarkerTextComp = null;
                 _lastUnitMarkerTextGo = null;
+                _lastUnitMarkerImgPtr = IntPtr.Zero;
             }
 
             public static void Postfix(MiniMapGUI __instance)
@@ -894,6 +956,7 @@ namespace EasyRed2HumanAI
                 _insideMiniMapUpdate = false;
                 _lastUnitMarkerTextComp = null;
                 _lastUnitMarkerTextGo = null;
+                _lastUnitMarkerImgPtr = IntPtr.Zero;
                 long profStart = HitchProfiler.BeginModScope();
                 try
                 {
@@ -2300,7 +2363,7 @@ namespace EasyRed2HumanAI
             }
         }
 
-        private static PlayerHqMapLinkMode ResolveLocalPlayerHqMapLinkMode(
+        internal static PlayerHqMapLinkMode ResolveLocalPlayerHqMapLinkMode(
             Soldier lpSol,
             Squad lpSq,
             string lpFac,

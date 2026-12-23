@@ -706,6 +706,10 @@ namespace EasyRed2HumanAI
             public bool IsFriendlyRadioStrike;
             public int HitCount;
             public bool IsPendingRequest;
+            public IntPtr SourceSquadPtr;
+            public bool IsConfirmed;
+            public bool HasActiveBattery;
+            public float GraceExpiresAt;
         }
 
         private static ActiveBarragePocket[] _friendlyArtilleryZones = new ActiveBarragePocket[16];
@@ -716,7 +720,12 @@ namespace EasyRed2HumanAI
         private static int _shellingPocketRingHead;
         private static float _nextLocalArtyWarnToastTime;
         private static float _nextCoopArtyWarnChatTime;
+        private static float _nextArtyZoneAnomalyLogTime;
         private static Vector3 _lastCoopArtyWarnPos;
+        private static readonly HashSet<IntPtr> _reusableActiveArtySquadPtrs = new HashSet<IntPtr>(16);
+        private static readonly HashSet<IntPtr> _reusableCountedArtyVehPtrs = new HashSet<IntPtr>(16);
+        private static readonly bool[] _reusableSideHasReadyHeArty = new bool[2];
+        private static readonly bool[] _reusableSideHasHumanHeArty = new bool[2];
 
         internal static ActiveBarragePocket[] FriendlyArtilleryZones => _friendlyArtilleryZones;
         internal static int FriendlyArtilleryZoneCount => _friendlyArtilleryZoneCount;
@@ -731,25 +740,177 @@ namespace EasyRed2HumanAI
             _shellingPocketRingHead = 0;
             _nextLocalArtyWarnToastTime = 0f;
             _nextCoopArtyWarnChatTime = 0f;
+            _nextArtyZoneAnomalyLogTime = 0f;
             _lastCoopArtyWarnPos = Vector3.zero;
+            _reusableActiveArtySquadPtrs.Clear();
+            _reusableCountedArtyVehPtrs.Clear();
+            _reusableSideHasReadyHeArty[0] = false;
+            _reusableSideHasReadyHeArty[1] = false;
+            _reusableSideHasHumanHeArty[0] = false;
+            _reusableSideHasHumanHeArty[1] = false;
             Array.Clear(_friendlyArtilleryZones, 0, _friendlyArtilleryZones.Length);
             Array.Clear(_activeShellingPockets, 0, _activeShellingPockets.Length);
         }
 
-        private static void RefreshFriendlyArtilleryZones(float now)
+        internal static void AuditFriendlyArtilleryZonesForWatchdog(float now)
         {
-            if (now < _nextFriendlyArtilleryRefreshTime)
+            if (_friendlyArtilleryZoneCount <= 0)
+                return;
+
+            int keepCount = 0;
+            for (int i = 0; i < _friendlyArtilleryZoneCount; i++)
+            {
+                ActiveBarragePocket z = _friendlyArtilleryZones[i];
+                bool invalid = !z.IsConfirmed || !z.HasActiveBattery;
+                if (!invalid && (now > z.GraceExpiresAt + 2.5f || now > z.ExpireTime + 2.5f))
+                    invalid = true;
+
+                Soldier sqLeader = null;
+                if (z.SourceSquadPtr != IntPtr.Zero &&
+                    AiCore.TryGetSquadSnapshot(z.SourceSquadPtr, out AiCore.SquadSnapshot sqSnap))
+                {
+                    sqLeader = sqSnap.Leader;
+                    if (!invalid &&
+                        !z.IsPendingRequest &&
+                        now > _nextFriendlyArtilleryRefreshTime + 2.5f)
+                    {
+                        try
+                        {
+                            if (sqSnap.Ref == null ||
+                                !sqSnap.Ref.RadioRequestActiveAndConfirmed() ||
+                                !sqSnap.Ref.RadioRequestIsExplosiveArtillery)
+                            {
+                                invalid = true;
+                            }
+                        }
+                        catch
+                        {
+                            invalid = true;
+                        }
+                    }
+                }
+                else if (!invalid &&
+                         !z.IsPendingRequest &&
+                         z.SourceSquadPtr != IntPtr.Zero &&
+                         now > _nextFriendlyArtilleryRefreshTime + 2.5f)
+                {
+                    invalid = true;
+                }
+
+                if (!invalid)
+                {
+                    _friendlyArtilleryZones[keepCount++] = z;
+                    continue;
+                }
+
+                AiCore.AnomalyArtyZoneCount++;
+                Soldier anchor = sqLeader;
+                if (anchor == null && PlayerController.currentController != null)
+                    anchor = PlayerController.currentController.ControlledCharacter;
+                if (anchor == null && AiCore.WorldSoldierCount > 0)
+                    anchor = AiCore.WorldSoldiers[0].Ref;
+                if (anchor != null)
+                    BotActionTrace.RecordEvent(anchor, BotTraceEventKind.AnomalyAlert, "phantom_arty_zone", z.Radius, now - z.GraceExpiresAt);
+
+                if (now >= _nextArtyZoneAnomalyLogTime || now + 5.0f < _nextArtyZoneAnomalyLogTime)
+                {
+                    _nextArtyZoneAnomalyLogTime = now + 5.0f;
+                    AiCore.EnqueueAsyncLog(true, $"[Watchdog:ArtyZone] Evicted phantom/stale friendly barrage pocket (confirmed={z.IsConfirmed}, battery={z.HasActiveBattery}, pending={z.IsPendingRequest}, pastGrace={(now - z.GraceExpiresAt):F1}s, fac='{z.Faction}', total={AiCore.AnomalyArtyZoneCount}).");
+                }
+            }
+            _friendlyArtilleryZoneCount = keepCount;
+        }
+
+        private static void RefreshLiveFriendlyArtilleryBatteries(bool isHostOrSp)
+        {
+            _reusableActiveArtySquadPtrs.Clear();
+            _reusableCountedArtyVehPtrs.Clear();
+            _reusableSideHasReadyHeArty[0] = false;
+            _reusableSideHasReadyHeArty[1] = false;
+            _reusableSideHasHumanHeArty[0] = false;
+            _reusableSideHasHumanHeArty[1] = false;
+
+            int solCount = AiCore.WorldSoldierCount;
+            var soldiers = AiCore.WorldSoldiers;
+            for (int i = 0; i < solCount; i++)
+            {
+                ref AiCore.SoldierSnapshot sSnap = ref soldiers[i];
+                if (!sSnap.IsOnVehicle || sSnap.Ref == null || string.IsNullOrEmpty(sSnap.Faction))
+                    continue;
+
+                Vehicle veh = sSnap.Ref.GetCurrentVehicle();
+                if (veh == null || veh.Pointer == IntPtr.Zero || veh.IsDisabled())
+                    continue;
+
+                Seats seat = sSnap.Ref.GetCurrentVehicleSeat();
+                Turret turret = (seat != null && seat.connectedTurret != null)
+                    ? seat.connectedTurret
+                    : veh.GetMainTurret(true);
+                bool isArtyVeh = veh.IsArtillery();
+                bool turretHasHe = false;
+                if (turret != null && turret.Pointer != IntPtr.Zero)
+                {
+                    turret.CheckBullets(out bool hasHe, out bool hasAp, out _, out _);
+                    turretHasHe = hasHe || (isArtyVeh && hasAp);
+                    if (turretHasHe)
+                    {
+                        TurretGun tg = turret.TryCast<TurretGun>();
+                        if (tg != null && tg.Pointer != IntPtr.Zero && !tg.HasAnyAmmo())
+                            turretHasHe = false;
+                    }
+                }
+
+                int sideIdx = EmergentRuntimeBridge.ResolveSideIndex(sSnap.Faction);
+                if (isHostOrSp)
+                {
+                    if (turret != null && turretHasHe)
+                    {
+                        TurretAI tai = turret.autoPilot;
+                        if (tai != null &&
+                            tai.Pointer != IntPtr.Zero &&
+                            tai.HasRadioSupportRequest &&
+                            tai.supportedSquad != null &&
+                            tai.supportedSquad.Pointer != IntPtr.Zero)
+                        {
+                            _reusableActiveArtySquadPtrs.Add(tai.supportedSquad.Pointer);
+                        }
+                    }
+
+                    if (isArtyVeh &&
+                        turretHasHe &&
+                        AiCore.IsAnyHumanPlayerSoldier(sSnap.Ref) &&
+                        RadioManager.IsNearRadio(sSnap.Pos))
+                    {
+                        _reusableSideHasHumanHeArty[sideIdx] = true;
+                    }
+                }
+                else
+                {
+                    if (isArtyVeh &&
+                        turretHasHe &&
+                        _reusableCountedArtyVehPtrs.Add(veh.Pointer) &&
+                        RadioManager.IsNearRadio(sSnap.Pos))
+                    {
+                        _reusableSideHasReadyHeArty[sideIdx] = true;
+                    }
+                }
+            }
+        }
+
+        internal static void RefreshFriendlyArtilleryZones(float now)
+        {
+            if (now < _nextFriendlyArtilleryRefreshTime && (now + 5.0f) >= _nextFriendlyArtilleryRefreshTime)
                 return;
 
             _nextFriendlyArtilleryRefreshTime = now + 1.0f;
 
-            // Keep active/confirmed zones for an +8s splash-down grace tail after expiration/cancel so
-            // holding squads wait for airborne shells to finish impacting before surging.
+            // Retain only previously confirmed, battery-backed barrages for a bounded <=8s splash-down
+            // tail after they stop refreshing (never retaining unconfirmed requests or old_radioRequestEnd).
             int keepCount = 0;
             for (int i = 0; i < _friendlyArtilleryZoneCount; i++)
             {
                 ActiveBarragePocket existing = _friendlyArtilleryZones[i];
-                if (CommandAndHqPolicy.ShouldRetainFriendlyBarrageZone(now, existing.ExpireTime - 8.0f, false, 8.0f))
+                if (CommandAndHqPolicy.ShouldRetainFriendlyBarrageGraceTail(now, existing.IsConfirmed, existing.HasActiveBattery, existing.GraceExpiresAt))
                 {
                     existing.IsPendingRequest = true;
                     _friendlyArtilleryZones[keepCount++] = existing;
@@ -759,33 +920,71 @@ namespace EasyRed2HumanAI
 
             int sqCount = AiCore.WorldSquadCount;
             var squads = AiCore.WorldSquads;
+            bool anyConfirmedExplosive = false;
             for (int s = 0; s < sqCount; s++)
             {
-                ref AiCore.SquadSnapshot sqSnap = ref squads[s];
-                Squad sq = sqSnap.Ref;
-                if (sq == null || sq.Pointer == IntPtr.Zero || string.IsNullOrEmpty(sqSnap.Faction))
+                Squad sq = squads[s].Ref;
+                if (sq == null || sq.Pointer == IntPtr.Zero || string.IsNullOrEmpty(squads[s].Faction))
                     continue;
-
                 try
                 {
-                    bool confirmed = sq.RadioRequestActiveAndConfirmed();
-                    bool waiting = !confirmed && sq.RadioRequestWaiting();
-                    if ((confirmed || waiting) && sq.RadioRequestIsExplosiveArtillery)
+                    if (sq.RadioRequestActiveAndConfirmed() && sq.RadioRequestIsExplosiveArtillery)
                     {
+                        anyConfirmedExplosive = true;
+                        break;
+                    }
+                }
+                catch { }
+            }
+
+            bool isHostOrSp = !AiCore.IsInMultiplayerRoom() || Photon.Pun.PhotonNetwork.IsMasterClient;
+            if (anyConfirmedExplosive)
+            {
+                try { RefreshLiveFriendlyArtilleryBatteries(isHostOrSp); } catch { }
+
+                for (int s = 0; s < sqCount; s++)
+                {
+                    ref AiCore.SquadSnapshot sqSnap = ref squads[s];
+                    Squad sq = sqSnap.Ref;
+                    if (sq == null || sq.Pointer == IntPtr.Zero || string.IsNullOrEmpty(sqSnap.Faction))
+                        continue;
+
+                    try
+                    {
+                        if (!sq.RadioRequestActiveAndConfirmed() || !sq.RadioRequestIsExplosiveArtillery)
+                            continue;
+
+                        int sideIdx = EmergentRuntimeBridge.ResolveSideIndex(sqSnap.Faction);
+                        bool hasBattery = isHostOrSp
+                            ? (_reusableActiveArtySquadPtrs.Contains(sq.Pointer) || _reusableSideHasHumanHeArty[sideIdx])
+                            : _reusableSideHasReadyHeArty[sideIdx];
+                        if (!hasBattery)
+                            continue;
+
                         float reqEnd = sq.radioRequestEnd > now ? sq.radioRequestEnd : (now + 2.0f);
                         float exp = reqEnd + 8.0f;
+                        float graceExp = now + 8.0f;
                         Vector3 reqPos = sq.radioRequestPosition;
                         bool updated = false;
                         for (int i = 0; i < _friendlyArtilleryZoneCount; i++)
                         {
                             ref ActiveBarragePocket z = ref _friendlyArtilleryZones[i];
-                            if ((z.Position - reqPos).sqrMagnitude <= 6.0f * 6.0f &&
-                                AiCore.AreSameSideFactions(z.Faction, sqSnap.Faction))
+                            bool sameSquad = z.SourceSquadPtr != IntPtr.Zero && z.SourceSquadPtr == sq.Pointer;
+                            bool sameLegacyPos = z.SourceSquadPtr == IntPtr.Zero &&
+                                                 (z.Position - reqPos).sqrMagnitude <= 6.0f * 6.0f &&
+                                                 AiCore.AreSameSideFactions(z.Faction, sqSnap.Faction);
+                            if (sameSquad || sameLegacyPos)
                             {
                                 z.Position = reqPos;
                                 z.Radius = 52.0f;
-                                z.ExpireTime = Mathf.Max(z.ExpireTime, exp);
-                                z.IsPendingRequest = !confirmed;
+                                z.Faction = sqSnap.Faction;
+                                z.ExpireTime = exp;
+                                z.GraceExpiresAt = graceExp;
+                                z.IsFriendlyRadioStrike = true;
+                                z.IsPendingRequest = false;
+                                z.SourceSquadPtr = sq.Pointer;
+                                z.IsConfirmed = true;
+                                z.HasActiveBattery = true;
                                 updated = true;
                                 break;
                             }
@@ -799,13 +998,17 @@ namespace EasyRed2HumanAI
                                 Radius = 52.0f,
                                 Faction = sqSnap.Faction,
                                 ExpireTime = exp,
+                                GraceExpiresAt = graceExp,
                                 IsFriendlyRadioStrike = true,
-                                IsPendingRequest = !confirmed
+                                IsPendingRequest = false,
+                                SourceSquadPtr = sq.Pointer,
+                                IsConfirmed = true,
+                                HasActiveBattery = true
                             };
                         }
                     }
+                    catch { }
                 }
-                catch { }
             }
 
             if (VisionConfig.EnableMod.Value && VisionConfig.EnableFriendlyBlastWarnings.Value && _friendlyArtilleryZoneCount > 0)
@@ -816,22 +1019,41 @@ namespace EasyRed2HumanAI
 
         private static void NotifyPlayersInFriendlyArtilleryZones(float now)
         {
+            bool radioNetEnabled = VisionConfig.EnableRadiomanIntelNet.Value;
             Soldier localPlayer = PlayerController.currentController != null ? PlayerController.currentController.ControlledCharacter : null;
             if (localPlayer != null && localPlayer.IsAlive && localPlayer.transform != null)
             {
                 Vector3 pPos = localPlayer.transform.position;
                 string pFac = AiCore.GetCachedFaction(localPlayer);
+                Squad localSq = localPlayer.joinedSquad;
+                IntPtr localSqPtr = localSq != null ? localSq.Pointer : IntPtr.Zero;
+                PlayerHqMapLinkMode linkMode = ResolveLocalPlayerHqMapLinkMode(localPlayer, localSq, pFac, out _);
+                bool hasRadioLink = linkMode != PlayerHqMapLinkMode.NoSignal;
+
                 for (int i = 0; i < _friendlyArtilleryZoneCount; i++)
                 {
                     ref ActiveBarragePocket z = ref _friendlyArtilleryZones[i];
-                    if (now >= z.ExpireTime || !AiCore.AreSameSideFactions(pFac, z.Faction))
+                    if (now >= z.GraceExpiresAt || now >= z.ExpireTime || !AiCore.AreSameSideFactions(pFac, z.Faction))
                         continue;
 
                     float dx = pPos.x - z.Position.x;
+                    float dy = pPos.y - z.Position.y;
                     float dz = pPos.z - z.Position.z;
                     float warnR = z.Radius + 6.0f;
                     float dSq = dx * dx + dz * dz;
-                    if (dSq <= warnR * warnR && now >= _nextLocalArtyWarnToastTime)
+                    bool inHoriz = dSq <= warnR * warnR;
+                    bool isOwnSqStrike = localSqPtr != IntPtr.Zero && z.SourceSquadPtr == localSqPtr;
+
+                    if (CommandAndHqPolicy.ShouldWarnPlayerOfFriendlyArtillery(
+                            warningsEnabled: true,
+                            isConfirmed: z.IsConfirmed,
+                            hasLiveBattery: z.HasActiveBattery,
+                            isWithinHorizontalRadius: inHoriz,
+                            verticalDeltaMeters: dy,
+                            radioNetEnabled: radioNetEnabled,
+                            playerHasRadioOrRelayLink: hasRadioLink,
+                            isOwnSquadStrike: isOwnSqStrike) &&
+                        now >= _nextLocalArtyWarnToastTime)
                     {
                         _nextLocalArtyWarnToastTime = now + 10.0f;
                         AiCore.ShowPlayerOrderOrRadioNotification(
@@ -851,7 +1073,7 @@ namespace EasyRed2HumanAI
             for (int i = 0; i < _friendlyArtilleryZoneCount; i++)
             {
                 ref ActiveBarragePocket z = ref _friendlyArtilleryZones[i];
-                if (now >= z.ExpireTime || string.IsNullOrEmpty(z.Faction))
+                if (!z.IsConfirmed || !z.HasActiveBattery || now >= z.GraceExpiresAt || now >= z.ExpireTime || string.IsNullOrEmpty(z.Faction))
                     continue;
 
                 float warnR = z.Radius + 6.0f;
@@ -866,6 +1088,8 @@ namespace EasyRed2HumanAI
                         continue;
 
                     Vector3 sp = soldiers[s].Pos;
+                    if (Mathf.Abs(sp.y - z.Position.y) > 35.0f)
+                        continue;
                     float dx = sp.x - z.Position.x;
                     float dz = sp.z - z.Position.z;
                     if (dx * dx + dz * dz <= warnRSq)
@@ -893,7 +1117,15 @@ namespace EasyRed2HumanAI
                             continue;
                         if ((soldiers[s].Pos - hp).sqrMagnitude <= 22f * 22f)
                         {
-                            TrySayTacticalVoice(ally, ally.joinedSquad, VoiceManager.VoiceClip.keepYourHeadDown, 0.15f);
+                            Squad allySq = ally.joinedSquad;
+                            bool allyHasRadio = !radioNetEnabled ||
+                                                IsNoRadiomanMissionFallbackActiveForFaction(z.Faction) ||
+                                                HasLiveRadioOrRelayLink(allySq) ||
+                                                (allySq != null && allySq.Pointer == z.SourceSquadPtr);
+                            if (!allyHasRadio)
+                                continue;
+
+                            TrySayTacticalVoice(ally, allySq, VoiceManager.VoiceClip.keepYourHeadDown, 0.15f);
                             break;
                         }
                     }
@@ -954,7 +1186,7 @@ namespace EasyRed2HumanAI
             for (int i = 0; i < _friendlyArtilleryZoneCount; i++)
             {
                 ref ActiveBarragePocket z = ref _friendlyArtilleryZones[i];
-                if (now >= z.ExpireTime || string.IsNullOrEmpty(z.Faction))
+                if (!z.IsConfirmed || !z.HasActiveBattery || now >= z.GraceExpiresAt || now >= z.ExpireTime || string.IsNullOrEmpty(z.Faction))
                     continue;
 
                 if (!AiCore.AreSameSideFactions(myFaction, z.Faction))
@@ -3723,7 +3955,7 @@ namespace EasyRed2HumanAI
                         for (int zIdx = 0; zIdx < _friendlyArtilleryZoneCount; zIdx++)
                         {
                             ref ActiveBarragePocket z = ref _friendlyArtilleryZones[zIdx];
-                            if (now >= z.ExpireTime || !AiCore.AreSameSideFactions(leaderFac, z.Faction))
+                            if (!z.IsConfirmed || !z.HasActiveBattery || now >= z.GraceExpiresAt || now >= z.ExpireTime || !AiCore.AreSameSideFactions(leaderFac, z.Faction))
                                 continue;
                             if (CommandAndHqPolicy.DoesAdvanceSegmentIntersectBarrage(leaderPos.x, leaderPos.y, leaderPos.z, advDest.x, advDest.z, z.Position.x, z.Position.y, z.Position.z, z.Radius, 65.0f))
                             {
@@ -5174,15 +5406,119 @@ namespace EasyRed2HumanAI
 
         [HarmonyPatch(typeof(Squad), nameof(Squad.GiveRadioRequest))]
         [CompatDomain(CompatYieldFlags.AiArtilleryFactionCooldown)]
+        [CompatDomain(CompatYieldFlags.CombinedArmsPrioritySupport)]
         public static class Squad_GiveRadioRequest_Patch
         {
             [HarmonyPriority(Priority.High)]
-            public static bool Prefix(Squad __instance, Vector3 __0, RadioRequest __1, bool __2)
+            public static bool Prefix(Squad __instance, ref Vector3 __0, RadioRequest __1, bool __2)
             {
                 try
                 {
                     if (!VisionConfig.EnableMod.Value || __instance == null || __instance.Pointer == IntPtr.Zero)
                         return true;
+
+                    if (__1 == RadioRequest.tankSupport)
+                    {
+                        if (!ModCompat.IsEnabled(VisionConfig.EnableArmorObjectiveStandoff, CompatYieldFlags.CombinedArmsPrioritySupport))
+                            return true;
+
+                        bool isHumanTankSq = AiCore.HasAnyHumanPlayerInSquad(__instance) || AiCore.IsSquadOwnedOrOccupiedByRemoteHuman(__instance);
+                        Soldier tankLeader = __instance.Leader;
+                        if (isHumanTankSq || tankLeader == null || tankLeader.Pointer == IntPtr.Zero || !AiCore.IsLocallyOwnedBot(tankLeader))
+                            return true;
+
+                        string tankFac = AiCore.GetCachedFaction(tankLeader);
+                        if (string.IsNullOrEmpty(tankFac) || !AiCore.IsAsymmetricDefender(tankFac))
+                            return true;
+
+                        SquadTask curTask = __instance.currentTask;
+                        bool hasTask = curTask != null && curTask.Pointer != IntPtr.Zero;
+                        bool isDefendingObj = false;
+                        Vector3 anchorPos;
+                        float anchorRadius;
+                        if (hasTask)
+                        {
+                            BattleData bd = null;
+                            try { bd = BattleManager.GetCurrentBattleData(); } catch { }
+                            AiCore.EvaluateSquadTaskForFaction(
+                                curTask,
+                                tankFac,
+                                bd,
+                                _garrisonAssignedObjectiveBySquad.ContainsKey(__instance.Pointer),
+                                out isDefendingObj,
+                                out _);
+                            anchorPos = curTask.GetTaskDestination();
+                            anchorRadius = Mathf.Clamp(curTask.GetTaskAreaRadius(), 14.0f, 45.0f);
+                        }
+                        else
+                        {
+                            Transform ldrTr = tankLeader.transform;
+                            if (ldrTr == null)
+                                return true;
+                            anchorPos = ldrTr.position;
+                            anchorRadius = 25.0f;
+                        }
+
+                        CommandAndHqPolicy.DefenderTankSupportDecision dec = CommandAndHqPolicy.EvaluateDefenderTankSupportPlacement(
+                            isHumanSquad: false,
+                            isAsymmetricDefender: true,
+                            hasObjectiveTask: hasTask,
+                            isDefendingHeldObjective: isDefendingObj,
+                            anchorX: anchorPos.x,
+                            anchorZ: anchorPos.z,
+                            anchorRadius: anchorRadius,
+                            reqX: __0.x,
+                            reqZ: __0.z,
+                            out float clampedX,
+                            out float clampedZ);
+
+                        if (dec == CommandAndHqPolicy.DefenderTankSupportDecision.RejectTooFar)
+                        {
+                            if (VisionConfig.DebugLogging.Value)
+                            {
+                                float dxR = __0.x - anchorPos.x;
+                                float dzR = __0.z - anchorPos.z;
+                                float reqDist = Mathf.Sqrt(dxR * dxR + dzR * dzR);
+                                AiCore.LogDebug(
+                                    "DefenderTankSupport",
+                                    $"Blocked overextended defender tankSupport ({tankFac}) {reqDist:F0}m from defended anchor.",
+                                    2.0f);
+                            }
+                            return false;
+                        }
+
+                        if (dec == CommandAndHqPolicy.DefenderTankSupportDecision.ClampToDefensiveLine)
+                        {
+                            float dxO = __0.x - anchorPos.x;
+                            float dzO = __0.z - anchorPos.z;
+                            float origDist = Mathf.Sqrt(dxO * dxO + dzO * dzO);
+                            float clampedY = anchorPos.y;
+                            if (Physics.Raycast(
+                                    AiCore.Vec3(clampedX, Mathf.Max(anchorPos.y, __0.y) + 25.0f, clampedZ),
+                                    AiCore.VecDown,
+                                    out RaycastHit groundHit,
+                                    80.0f,
+                                    AiCore.GetSolidEnvironmentMask(),
+                                    QueryTriggerInteraction.Ignore) &&
+                                groundHit.normal.y >= 0.55f)
+                            {
+                                clampedY = groundHit.point.y;
+                            }
+
+                            __0 = AiCore.Vec3(clampedX, clampedY, clampedZ);
+                            if (VisionConfig.DebugLogging.Value)
+                            {
+                                float dxN = clampedX - anchorPos.x;
+                                float dzN = clampedZ - anchorPos.z;
+                                float newDist = Mathf.Sqrt(dxN * dxN + dzN * dzN);
+                                AiCore.LogDebug(
+                                    "DefenderTankSupport",
+                                    $"Clamped defender tankSupport ({tankFac}) from {origDist:F0}m -> {newDist:F0}m of defended anchor.",
+                                    2.0f);
+                            }
+                        }
+                        return true;
+                    }
 
                     bool isExplosive = __1 == RadioRequest.artilleryHE || __1 == RadioRequest.artilleryAPHE;
                     if (!isExplosive)

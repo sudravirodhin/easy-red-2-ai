@@ -1008,26 +1008,174 @@ namespace EasyRed2HumanAI
             return true;
         }
 
-        private static bool ShouldBailedCrewRetreatOverJoinSquad(Soldier soldier, Squad sq, Vector3 myPos)
+        internal static bool TryDirectRevivedCrewBackToVehicle(Soldier soldier, AiCore.SoldierFastHandles h, float now)
         {
-            if (IsSquadOnRetreatTask(sq))
-                return true;
-
-            SoldierPersonality pers = GetPersonality(soldier);
-            bool isPilot = (sq != null && AiCore.IsConfirmedPlaneCrewSquad(sq)) ||
-                           pers == SoldierPersonality.Pilot_Ace ||
-                           pers == SoldierPersonality.Pilot_Daredevil ||
-                           pers == SoldierPersonality.Pilot_Disciplined;
-            if (isPilot)
-                return true;
-
-            if (!HasNearbyOpenFriendlyInfantrySquad(sq, soldier.faction, myPos, 85.0f))
-                return true;
-
-            if (HasRealPrimaryWithAmmo(soldier) || ShouldGroundedTankCrewStayAndJoinInfantry(sq, soldier.faction, myPos))
+            if (soldier == null || h == null || !AiCore.IsUnityAlive(soldier) || !soldier.IsAlive || soldier.IsInjured || soldier.HasSurrended())
                 return false;
 
-            return true;
+            if (soldier.IsOnVehicle() || AiCore.IsAnyHumanPlayerSoldier(h) || !AiCore.IsLocallyOwnedBot(soldier))
+            {
+                h.Goap.RevivedReturnVehicle = null;
+                h.Goap.RevivedReturnUntil = 0f;
+                return false;
+            }
+
+            Vehicle veh = h.Goap.RevivedReturnVehicle;
+            if (now >= h.Goap.RevivedReturnUntil ||
+                veh == null ||
+                veh.Pointer == IntPtr.Zero ||
+                !AiCore.IsUnityAlive(veh) ||
+                veh.transform == null ||
+                soldier.transform == null)
+            {
+                h.Goap.RevivedReturnVehicle = null;
+                h.Goap.RevivedReturnUntil = 0f;
+                return false;
+            }
+
+            Squad sq = soldier.joinedSquad;
+            bool isPilotSquad = sq != null && AiCore.IsConfirmedPlaneCrewSquad(sq);
+            AiCore.VehicleFastHandles vh = AiCore.GetOrCreateVehicleHandles(veh);
+            bool vehOperable = !veh.IsLocked() && !veh.IsDisabled() && !veh.IsCoverDestroyed();
+            bool vehCombatNonTransport = !veh.IsAirVehicle() && !veh.IsTransportVehicle() && veh.TryCast<MovableVehicle>() != null;
+            bool hasFreeCombatSeat = false;
+            if (veh.seats != null)
+            {
+                int sCount = veh.seats.Length;
+                for (int s = 0; s < sCount; s++)
+                {
+                    Seats seat = veh.seats[s];
+                    if (seat != null && seat.unitSet == null && (AiCore.IsDriverSeatIndex(veh, s) || seat.hasTurret))
+                    {
+                        hasFreeCombatSeat = true;
+                        break;
+                    }
+                }
+            }
+
+            Squad insideSq = veh.GetSquadInside();
+            bool sameOrEmptySquadInside = insideSq == null || insideSq.Pointer == IntPtr.Zero || (sq != null && insideSq.Pointer == sq.Pointer);
+            string vf = GetVehicleCrewFaction(veh);
+            bool friendlyOrEmptyFaction = string.IsNullOrEmpty(vf) || vf == "Civilian" || vf == soldier.faction;
+            bool mySqIsPlayerSquad = sq != null && AiCore.HasAnyHumanPlayerInSquad(sq);
+            bool vehOccupiedByHuman = AiCore.IsAnyHumanPlayerInsideVehicle(veh);
+            Vector3 myPos = soldier.transform.position;
+            float dist = Vector3.Distance(myPos, veh.transform.position);
+
+            if (!VehicleCrewSeatPolicy.ShouldRevivedCrewReturnToVehicle(
+                    vehOperable,
+                    vehCombatNonTransport,
+                    vh != null && vh.CrewRetreatedFrom,
+                    hasFreeCombatSeat,
+                    dist,
+                    sameOrEmptySquadInside,
+                    friendlyOrEmptyFaction,
+                    vehOccupiedByHuman,
+                    mySqIsPlayerSquad,
+                    isPilotSquad,
+                    85.0f))
+            {
+                h.Goap.RevivedReturnVehicle = null;
+                h.Goap.RevivedReturnUntil = 0f;
+                return false;
+            }
+
+            SoldierAI ai = h.Ai != null && AiCore.IsUnityNativePtrAlive(h.AiPtr) ? h.Ai : soldier.GetComponent<SoldierAI>();
+            if (ai == null)
+                return false;
+
+            return TryRemountNearbyOperableCrewVehicle(ai, soldier, sq, myPos, 85.0f);
+        }
+
+        private static bool ShouldBailedCrewRetreatOverJoinSquad(Soldier soldier, Squad sq, Vector3 myPos)
+        {
+            bool isPilot = (sq != null && AiCore.IsConfirmedPlaneCrewSquad(sq));
+            SoldierPersonality pers = GetPersonality(soldier);
+            if (!isPilot)
+            {
+                isPilot = pers == SoldierPersonality.Pilot_Ace ||
+                          pers == SoldierPersonality.Pilot_Daredevil ||
+                          pers == SoldierPersonality.Pilot_Disciplined;
+            }
+
+            bool optInScavengeAndFight = VisionConfig.BailedCrewScavengeAndFight != null &&
+                                         VisionConfig.BailedCrewScavengeAndFight.Value;
+            bool isAggressiveCrew = pers == SoldierPersonality.TankCrew_Brawler ||
+                                    pers == SoldierPersonality.LightCrew_Outrider ||
+                                    pers == SoldierPersonality.LightCrew_Escort;
+            bool stayAndFight = VehicleCrewSeatPolicy.ShouldGroundedTankCrewStayAndFight(
+                optInScavengeAndFight,
+                isPilot,
+                IsSquadOnRetreatTask(sq),
+                HasNearbyOpenFriendlyInfantrySquad(sq, soldier.faction, myPos, 85.0f),
+                HasRealPrimaryWithAmmo(soldier) || ShouldGroundedTankCrewStayAndJoinInfantry(sq, soldier.faction, myPos),
+                isAggressiveCrew);
+            return !stayAndFight;
+        }
+
+        internal static bool HasDismountedMemberWithinDistance(Squad sq, Transform fromTr, float maxDistMeters)
+        {
+            if (sq == null || fromTr == null || sq.units == null)
+                return false;
+
+            Vector3 fromPos = fromTr.position;
+            float maxDistSq = maxDistMeters * maxDistMeters;
+            var units = sq.units;
+            int cnt = units.Count;
+            for (int i = 0; i < cnt; i++)
+            {
+                Soldier u = units[i];
+                if (u == null || !u.IsAlive || u.IsInjured || u.HasSurrended() || u.IsOnVehicle() || u.transform == null)
+                    continue;
+                if ((u.transform.position - fromPos).sqrMagnitude <= maxDistSq)
+                    return true;
+            }
+            return false;
+        }
+
+        private static bool TryFindNearestDismountedMemberPos(
+            Squad sq,
+            Vector3 fromPos,
+            out Vector3 memberPos,
+            out float bestDistSq,
+            out bool hasMemberOnCombatVehicle)
+        {
+            memberPos = fromPos;
+            bestDistSq = float.MaxValue;
+            hasMemberOnCombatVehicle = false;
+            if (sq == null || sq.units == null)
+                return false;
+
+            var units = sq.units;
+            int cnt = units.Count;
+            bool found = false;
+            for (int i = 0; i < cnt; i++)
+            {
+                Soldier u = units[i];
+                if (u == null || u.IsDead || !u.IsAlive || u.HasSurrended())
+                    continue;
+
+                if (u.IsOnVehicle())
+                {
+                    Vehicle veh = u.GetCurrentVehicle();
+                    if (veh != null && veh.Pointer != IntPtr.Zero && !veh.IsTransportVehicle())
+                        hasMemberOnCombatVehicle = true;
+                    continue;
+                }
+
+                if (u.IsInjured || u.transform == null)
+                    continue;
+
+                Vector3 p = u.transform.position;
+                float dSq = (p - fromPos).sqrMagnitude;
+                if (dSq < bestDistSq)
+                {
+                    bestDistSq = dSq;
+                    memberPos = p;
+                    found = true;
+                }
+            }
+            return found;
         }
 
         internal static bool TryLinkUpOrJoinFriendlySquad(
@@ -1045,7 +1193,7 @@ namespace EasyRed2HumanAI
 
             float bestSq = maxRadius * maxRadius;
             Squad bestSquad = null;
-            Vector3 leaderPos = Vector3.zero;
+            Vector3 anchorPos = Vector3.zero;
             string myFaction = self.faction;
             IntPtr mySqPtr = self.joinedSquad != null ? self.joinedSquad.Pointer : IntPtr.Zero;
             bool selfIsPlayer = AiCore.IsAnyHumanPlayerSoldier(self);
@@ -1054,7 +1202,7 @@ namespace EasyRed2HumanAI
             for (int i = 0; i < sqCount; i++)
             {
                 ref AiCore.SquadSnapshot other = ref squads[i];
-                if (!other.LeaderIsAlive || other.Ptr == mySqPtr || other.IsVehicleCrew || other.LeaderOnVehicle || other.Faction != myFaction)
+                if (!other.LeaderIsAlive || other.Ptr == mySqPtr || other.IsVehicleCrew || other.Faction != myFaction)
                     continue;
                 if (other.UnitCount >= 10)
                     continue;
@@ -1062,30 +1210,39 @@ namespace EasyRed2HumanAI
                 if (!selfIsPlayer && other.IsPlayerInSquad && other.UnitCount >= 8)
                     continue;
 
-                float dSq = (other.RefPos - myPos).sqrMagnitude;
+                Vector3 candPos = other.RefPos;
+                float dSq;
+                if (other.LeaderOnVehicle)
+                {
+                    if (!TryFindNearestDismountedMemberPos(other.Ref, myPos, out candPos, out dSq, out bool onCombatVeh) || onCombatVeh)
+                        continue;
+                }
+                else
+                {
+                    dSq = (candPos - myPos).sqrMagnitude;
+                }
+
                 if (dSq < bestSq)
                 {
                     bestSq = dSq;
                     bestSquad = other.Ref;
-                    leaderPos = other.RefPos;
+                    anchorPos = candPos;
                 }
             }
 
             if (bestSquad == null || ai == null)
                 return false;
 
-            // Vanilla Squad.UpdateSquadData (0x18080C561) skips merging any squad with isOpenForJoiners == false (including
-            // vehicle crews!). When a grounded non-retreating tank crewman arrives within 10m of an eligible open friendly
-            // infantry Squad Leader, perform the Co-op-safe Squad.Join merge directly under local ownership.
+            // Vanilla Squad.UpdateSquadData (0x18080C561) skips merging any squad with isOpenForJoiners == false
+            // (including vehicle crews and transport-spawned squads!). Handle both grounded tank crews and
+            // cross-origin transport<->foot lone-survivor merges cleanly under Co-op ownership.
             Squad curSq = self.joinedSquad;
             Soldier targetLeader = bestSquad.Leader;
             if (!selfIsPlayer &&
                 bestSq <= 10.0f * 10.0f &&
-                bestSquad.isOpenForJoiners &&
                 AiCore.IsLocallyOwnedBot(self) &&
                 !AiCore.IsSoldierInVehicleOrTransition(self) &&
                 curSq != null &&
-                AiCore.IsTrueVehicleCrewSquad(curSq) &&
                 !AiCore.HasAnyHumanPlayerInSquad(curSq) &&
                 !AiCore.IsSquadOwnedOrOccupiedByRemoteHuman(curSq) &&
                 !AiCore.IsConfirmedPlaneCrewSquad(curSq) &&
@@ -1093,25 +1250,60 @@ namespace EasyRed2HumanAI
                 targetLeader != null &&
                 targetLeader.IsAlive &&
                 !targetLeader.IsInjured &&
-                !targetLeader.HasSurrended() &&
-                !targetLeader.IsOnVehicle() &&
-                (!Photon.Pun.PhotonNetwork.InRoom || AiCore.TryConsumeBotRpcBudget(0.40f)))
+                !targetLeader.HasSurrended())
             {
-                bestSquad.Join(self);
-                if (VisionConfig.DebugLogging.Value)
+                bool curIsTrueCrew = AiCore.IsTrueVehicleCrewSquad(curSq);
+                bool canTankCrewMerge = curIsTrueCrew &&
+                                        bestSquad.isOpenForJoiners &&
+                                        !targetLeader.IsOnVehicle();
+                bool canTransportInfantryMerge = false;
+                if (!canTankCrewMerge && !curIsTrueCrew && !ModCompat.IsAcmActive())
                 {
-                    AiCore.LogDebug(
-                        "CrewBailout",
-                        $"{self.faction} grounded tank crewman merged into friendly infantry squad '{bestSquad.squadName}'.");
+                    bool targetHasCombatVeh = false;
+                    bool hasDismountedInRange = TryFindNearestDismountedMemberPos(bestSquad, myPos, out _, out float dmDistSq, out targetHasCombatVeh) &&
+                                                dmDistSq <= 10.0f * 10.0f;
+                    int srcLiving = 0;
+                    if (curSq.units != null)
+                    {
+                        for (int u = 0; u < curSq.units.Count; u++)
+                        {
+                            Soldier m = curSq.units[u];
+                            if (m != null && !m.IsDead && (m.IsAlive || m.IsInjured) && !m.HasSurrended())
+                                srcLiving++;
+                        }
+                    }
+                    canTransportInfantryMerge = VehicleCrewSeatPolicy.ShouldAllowCrossOriginInfantrySquadMerge(
+                        sourceIsTrueVehicleCrew: false,
+                        targetIsTrueVehicleCrew: AiCore.IsTrueVehicleCrewSquad(bestSquad),
+                        sourceOpenForJoiners: curSq.isOpenForJoiners,
+                        targetOpenForJoiners: bestSquad.isOpenForJoiners,
+                        sourceLivingCount: srcLiving,
+                        targetUnitCount: bestSquad.units != null ? bestSquad.units.Count : 0,
+                        joinerIsHumanPlayer: false,
+                        targetHasHumanPlayer: AiCore.HasAnyHumanPlayerInSquad(bestSquad),
+                        hasDismountedTargetMemberInRange: hasDismountedInRange,
+                        targetHasMemberOnCombatVehicle: targetHasCombatVeh);
                 }
-                activeMoveDest = leaderPos;
-                return true;
+
+                if ((canTankCrewMerge || canTransportInfantryMerge) &&
+                    (!Photon.Pun.PhotonNetwork.InRoom || AiCore.TryConsumeBotRpcBudget(0.40f)))
+                {
+                    bestSquad.Join(self);
+                    if (VisionConfig.DebugLogging.Value)
+                    {
+                        AiCore.LogDebug(
+                            canTankCrewMerge ? "CrewBailout" : "TransportMerge",
+                            $"{self.faction} lone survivor merged into friendly squad '{bestSquad.squadName}'.");
+                    }
+                    activeMoveDest = anchorPos;
+                    return true;
+                }
             }
 
-            // Steer lone AI stragglers/survivors directly toward the friendly Squad Leader;
-            // once within 10m of the Squad Leader, vanilla Squad.UpdateSquadData handles the native merge & SyncSquad RPC.
-            activeMoveDest = leaderPos;
-            AiCore.MoveBotTowardPosition(ai, self, leaderPos, 3.5f, 3.0f);
+            // Steer lone AI stragglers/survivors directly toward the friendly anchor;
+            // once within 10m, vanilla Squad.UpdateSquadData or cross-origin merge handles Squad.Join & SyncSquad RPC.
+            activeMoveDest = anchorPos;
+            AiCore.MoveBotTowardPosition(ai, self, anchorPos, 3.5f, 3.0f);
             return true;
         }
 
@@ -1202,6 +1394,7 @@ namespace EasyRed2HumanAI
         }
 
         private static float _nextLonePlayerRejoinCheckTime;
+        private static float _nextCrossOriginMergeCheckTime;
         private static readonly HashSet<IntPtr> _hadMultiMemberPlayerSquads = new HashSet<IntPtr>();
         internal static readonly Dictionary<IntPtr, IntPtr> _warnedWipedSquadByPlayerSoldier = new Dictionary<IntPtr, IntPtr>(8);
 
@@ -1211,6 +1404,13 @@ namespace EasyRed2HumanAI
                 return;
 
             float now = Time.time;
+            if (now >= _nextCrossOriginMergeCheckTime || (_nextCrossOriginMergeCheckTime - now) > 5.0f)
+            {
+                _nextCrossOriginMergeCheckTime = now + 1.0f;
+                if (!ModCompat.IsAcmActive())
+                    UpdateCrossOriginTransportSquadMerges();
+            }
+
             if (now < _nextLonePlayerRejoinCheckTime && (_nextLonePlayerRejoinCheckTime - now) <= 5.0f)
                 return;
 
@@ -1262,7 +1462,7 @@ namespace EasyRed2HumanAI
                 return;
 
             Squad sq = player.joinedSquad;
-            if (sq == null || sq.Pointer == IntPtr.Zero || sq.IsVehicleCrew)
+            if (sq == null || sq.Pointer == IntPtr.Zero || AiCore.IsTrueVehicleCrewSquad(sq))
                 return;
 
             int activeOrDownedCount = 0;
@@ -1317,6 +1517,128 @@ namespace EasyRed2HumanAI
             }
         }
 
+        private static void UpdateCrossOriginTransportSquadMerges()
+        {
+            AiCore.EnsureWorldSnapshot();
+            int sqCount = AiCore.WorldSquadCount;
+            if (sqCount < 2)
+                return;
+
+            var squads = AiCore.WorldSquads;
+            bool inRoom = Photon.Pun.PhotonNetwork.InRoom;
+            for (int i = 0; i < sqCount; i++)
+            {
+                ref AiCore.SquadSnapshot srcSnap = ref squads[i];
+                if (srcSnap.IsVehicleCrew || srcSnap.Ptr == IntPtr.Zero || srcSnap.Ref == null)
+                    continue;
+
+                Squad srcSq = srcSnap.Ref;
+                if (!srcSq.fullySpawned || srcSq.units == null)
+                    continue;
+
+                int livingCount = 0;
+                Soldier candidate = null;
+                var srcUnits = srcSq.units;
+                int srcTotal = srcUnits.Count;
+                for (int u = 0; u < srcTotal; u++)
+                {
+                    Soldier m = srcUnits[u];
+                    if (m != null && !m.IsDead && (m.IsAlive || m.IsInjured) && !m.HasSurrended())
+                    {
+                        livingCount++;
+                        candidate = m;
+                    }
+                }
+
+                if (livingCount != 1 || candidate == null || candidate.Pointer == IntPtr.Zero)
+                    continue;
+                if (!candidate.IsAlive || candidate.IsInjured || candidate.HasSurrended() ||
+                    AiCore.IsSoldierInVehicleOrTransition(candidate) || candidate.transform == null)
+                    continue;
+
+                bool joinerIsHuman = AiCore.IsAnyHumanPlayerSoldier(candidate);
+                if (inRoom)
+                {
+                    if (joinerIsHuman)
+                    {
+                        SyncSoldier syn = candidate.soldierSyncher;
+                        if (syn == null || !syn.OwnSyncher)
+                            continue;
+                    }
+                    else if (!AiCore.IsLocallyOwnedBot(candidate))
+                    {
+                        continue;
+                    }
+                }
+                else if (!joinerIsHuman && !AiCore.IsLocallyOwnedBot(candidate))
+                {
+                    continue;
+                }
+
+                string srcFac = candidate.faction;
+                if (string.IsNullOrEmpty(srcFac))
+                    continue;
+
+                Vector3 candPos = candidate.transform.position;
+                Squad bestTarget = null;
+                float bestDistSq = 10.0f * 10.0f;
+
+                for (int j = 0; j < sqCount; j++)
+                {
+                    if (j == i)
+                        continue;
+                    ref AiCore.SquadSnapshot tgtSnap = ref squads[j];
+                    if (tgtSnap.IsVehicleCrew || tgtSnap.Ptr == IntPtr.Zero || tgtSnap.Ptr == srcSnap.Ptr || tgtSnap.Ref == null)
+                        continue;
+                    if (tgtSnap.UnitCount <= 0 || tgtSnap.UnitCount >= 10 || !AiCore.AreSameSideFactions(srcFac, tgtSnap.Faction))
+                        continue;
+                    Squad tgtSq = tgtSnap.Ref;
+                    if (!tgtSq.fullySpawned || tgtSq.units == null)
+                        continue;
+
+                    Soldier tgtLeader = tgtSq.Leader;
+                    if (tgtLeader == null || !tgtLeader.IsAlive || tgtLeader.IsInjured || tgtLeader.HasSurrended())
+                        continue;
+
+                    if (srcSq.isOpenForJoiners && tgtSq.isOpenForJoiners)
+                        continue;
+
+                    bool hasDismounted = TryFindNearestDismountedMemberPos(tgtSq, candPos, out _, out float dmDistSq, out bool hasCombatVeh);
+                    bool allowed = VehicleCrewSeatPolicy.ShouldAllowCrossOriginInfantrySquadMerge(
+                        sourceIsTrueVehicleCrew: false,
+                        targetIsTrueVehicleCrew: false,
+                        sourceOpenForJoiners: srcSq.isOpenForJoiners,
+                        targetOpenForJoiners: tgtSq.isOpenForJoiners,
+                        sourceLivingCount: 1,
+                        targetUnitCount: tgtSq.units.Count,
+                        joinerIsHumanPlayer: joinerIsHuman,
+                        targetHasHumanPlayer: tgtSnap.IsPlayerInSquad,
+                        hasDismountedTargetMemberInRange: hasDismounted && dmDistSq <= 10.0f * 10.0f,
+                        targetHasMemberOnCombatVehicle: hasCombatVeh);
+
+                    if (!allowed || dmDistSq > bestDistSq)
+                        continue;
+
+                    bestDistSq = dmDistSq;
+                    bestTarget = tgtSq;
+                }
+
+                if (bestTarget == null)
+                    continue;
+
+                if (inRoom && !joinerIsHuman && !AiCore.TryConsumeBotRpcBudget(0.40f))
+                    continue;
+
+                bestTarget.Join(candidate);
+                if (VisionConfig.DebugLogging.Value)
+                {
+                    AiCore.LogDebug(
+                        "TransportMerge",
+                        $"{srcFac} lone {(joinerIsHuman ? "player" : "soldier")} merged into '{bestTarget.squadName}' ({Mathf.Sqrt(bestDistSq):F1}m).");
+                }
+            }
+        }
+
         private static bool TryFindNearestOpenFriendlyFootSquad(
             string myFaction,
             IntPtr excludeSqPtr,
@@ -1341,7 +1663,6 @@ namespace EasyRed2HumanAI
                     other.Ptr == IntPtr.Zero ||
                     other.Ptr == excludeSqPtr ||
                     other.IsVehicleCrew ||
-                    other.LeaderOnVehicle ||
                     other.UnitCount <= 0 ||
                     other.UnitCount >= 10 ||
                     other.Faction != myFaction)
@@ -1349,12 +1670,23 @@ namespace EasyRed2HumanAI
                     continue;
                 }
 
-                float dSq = (other.RefPos - fromPos).sqrMagnitude;
+                Vector3 anchorPos = other.RefPos;
+                float dSq;
+                if (other.LeaderOnVehicle)
+                {
+                    if (!TryFindNearestDismountedMemberPos(other.Ref, fromPos, out anchorPos, out dSq, out bool onCombatVeh) || onCombatVeh)
+                        continue;
+                }
+                else
+                {
+                    dSq = (anchorPos - fromPos).sqrMagnitude;
+                }
+
                 if (dSq < bestDistSq)
                 {
                     bestDistSq = dSq;
                     nearestSquad = other.Ref;
-                    nearestLeaderPos = other.RefPos;
+                    nearestLeaderPos = anchorPos;
                 }
             }
 

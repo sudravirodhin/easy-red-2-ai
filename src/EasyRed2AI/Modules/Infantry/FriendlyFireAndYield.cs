@@ -221,39 +221,7 @@ namespace EasyRed2HumanAI
                 return true;
 
             float barrelH = CoverAndStancePolicy.GetBarrelHeightForPose(AiCore.ToInfantryPose(shooter.m_pose));
-
-            float midLowWallDist = distToTarget > 3.5f ? AiCore.Min(12.0f, distToTarget * 0.45f) : (distToTarget - 0.35f);
-            Vector3 spineAtBarrel = AiCore.VecAddScaled(in soldierPos, in AiCore.VecUp, barrelH);
-            if (AiCore.Abs(leanAngle) > 0.15f)
-            {
-                Vector3 trRight = AiCore.FastGetRight(tr);
-                spineAtBarrel = AiCore.VecAddScaled(in spineAtBarrel, in trRight, leanAngle * 0.40f);
-            }
-            Vector3 toTargetFromSpine = AiCore.VecSub(in targetPos, in spineAtBarrel);
-            if (AiCore.VecSqrMag(in toTargetFromSpine) > 0.04f)
-            {
-                Vector3 spineAimDir = AiCore.VecNorm(in toTargetFromSpine);
-                float spineMaxCheck = AiCore.Min(AiCore.Max(VisionConfig.MuzzleObstructionCheckDist.Value + 0.65f, midLowWallDist), distToTarget - 0.35f);
-                if (spineMaxCheck > 0.25f)
-                {
-                    Vector3 spineStart = AiCore.VecAddScaled(in spineAtBarrel, in spineAimDir, -0.10f);
-                    if (AiCore.IsDirectionBlockedByEnvironment(spineStart, spineAimDir, spineMaxCheck, myRoot, targetIsVehicle))
-                        return true;
-                }
-
-                // Short solid-environment eye-lintel check catches face-in-wall or low window headers
-                // without tripping on friendly silhouettes or waist-high parapets.
-                if (!activelyLeaning)
-                {
-                    float eyeCheckDist = AiCore.Min(0.55f, distToTarget - 0.35f);
-                    if (eyeCheckDist > 0.20f &&
-                        AiCore.IsDirectionBlockedByEnvironment(shooter.FacePosition(), spineAimDir, eyeCheckDist, myRoot, targetIsVehicle))
-                    {
-                        return true;
-                    }
-                }
-            }
-
+            bool actualGunRayClear = false;
             if (!shooter.isInBodyAnimation && !shooter.IsReloading && shooter.pointingGun)
             {
                 Vector3 gunPos = shooter.GunPosition();
@@ -271,14 +239,55 @@ namespace EasyRed2HumanAI
                     Vector3 toTarget = AiCore.VecSub(in targetPos, in receiverPos);
                     Vector3 aimDir = AiCore.VecSqrMag(in toTarget) > 0.01f ? AiCore.VecNorm(in toTarget) : AiCore.GetSafeSoldierFireDir(shooter);
 
-                    float maxCheck = AiCore.Min(AiCore.Max(VisionConfig.MuzzleObstructionCheckDist.Value + 0.35f, midLowWallDist), distToTarget - 0.35f);
-                    if (maxCheck > 0.25f)
+                    float gunCheckDist = AiCore.Min(VisionConfig.MuzzleObstructionCheckDist.Value + 0.65f, distToTarget - 0.35f);
+                    if (gunCheckDist > 0.25f)
                     {
-                        if (AiCore.IsDirectionBlockedByEnvironment(AiCore.VecAddScaled(in receiverPos, in aimDir, -0.10f), aimDir, maxCheck, myRoot, targetIsVehicle))
+                        if (AiCore.IsDirectionBlockedByEnvironment(AiCore.VecAddScaled(in receiverPos, in aimDir, -0.10f), aimDir, gunCheckDist, myRoot, targetIsVehicle))
                             return true;
 
-                        if (AiCore.IsDirectionBlockedByEnvironment(AiCore.VecAddScaled(in gunPos, in aimDir, -0.15f), aimDir, maxCheck, myRoot, targetIsVehicle))
+                        if (AiCore.IsDirectionBlockedByEnvironment(AiCore.VecAddScaled(in gunPos, in aimDir, -0.15f), aimDir, gunCheckDist, myRoot, targetIsVehicle))
                             return true;
+
+                        actualGunRayClear = true;
+                    }
+                }
+            }
+
+            InfantryPose shooterPose = AiCore.ToInfantryPose(shooter.m_pose);
+            Vector3 spineAtBarrel = AiCore.VecAddScaled(in soldierPos, in AiCore.VecUp, barrelH);
+            if (AiCore.Abs(leanAngle) > 0.15f)
+            {
+                Vector3 trRight = AiCore.FastGetRight(tr);
+                spineAtBarrel = AiCore.VecAddScaled(in spineAtBarrel, in trRight, leanAngle * 0.40f);
+            }
+            Vector3 toTargetFromSpine = AiCore.VecSub(in targetPos, in spineAtBarrel);
+            if (AiCore.VecSqrMag(in toTargetFromSpine) > 0.04f)
+            {
+                Vector3 spineAimDir = AiCore.VecNorm(in toTargetFromSpine);
+                if (!(actualGunRayClear && shooterPose == InfantryPose.Prone))
+                {
+                    float spineMaxCheck = CoverAndStancePolicy.ComputeMuzzleSpineObstructionCheckDist(
+                        shooterPose,
+                        VisionConfig.MuzzleObstructionCheckDist.Value,
+                        distToTarget,
+                        actualGunRayClear);
+                    if (spineMaxCheck > 0.25f)
+                    {
+                        Vector3 spineStart = AiCore.VecAddScaled(in spineAtBarrel, in spineAimDir, -0.10f);
+                        if (AiCore.IsDirectionBlockedByEnvironment(spineStart, spineAimDir, spineMaxCheck, myRoot, targetIsVehicle))
+                            return true;
+                    }
+                }
+
+                // Short solid-environment eye-lintel check catches face-in-wall or low window headers
+                // without tripping on friendly silhouettes or waist-high parapets.
+                if (!activelyLeaning)
+                {
+                    float eyeCheckDist = AiCore.Min(0.55f, distToTarget - 0.35f);
+                    if (eyeCheckDist > 0.20f &&
+                        AiCore.IsDirectionBlockedByEnvironment(shooter.FacePosition(), spineAimDir, eyeCheckDist, myRoot, targetIsVehicle))
+                    {
+                        return true;
                     }
                 }
             }

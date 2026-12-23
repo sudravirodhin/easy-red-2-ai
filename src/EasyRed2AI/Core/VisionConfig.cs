@@ -64,6 +64,7 @@ namespace EasyRed2HumanAI
         public static ConfigEntry<float> VehicleCamoDistance;
         public static ConfigEntry<bool> LimitAircraftInfantrySpotting;
         public static ConfigEntry<float> AircraftUnmarkedInfantryMaxDist;
+        public static ConfigEntry<bool> BailedCrewScavengeAndFight;
 
         // 5. Phase 2: Veteran Progression (15-Minute Linear Scale & Realistic Caps)
         public static ConfigEntry<bool> EnableVeteranSystem;

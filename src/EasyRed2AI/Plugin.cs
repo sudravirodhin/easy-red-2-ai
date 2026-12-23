@@ -111,11 +111,16 @@ namespace EasyRed2HumanAI
     [BepInDependency("er2.bettermapnavigation", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("er2.voiceChanger", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("com.juan.er2clothesanywhere", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("er2.historicalir", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("er2.personalmodpack.qol", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("er2.reduxcombatfeed", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("er2.reduxminimap", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("er2.reduxconfigurator", BepInDependency.DependencyFlags.SoftDependency)]
     public class Plugin : BasePlugin
     {
         public const string PluginGuid = "com.antigravity.easyred2.humanai";
         public const string PluginName = "Easy Red 2 - Battle Hardened";
-        public const string PluginVersion = "1.3.1";
+        public const string PluginVersion = "1.3.2";
         public const string DisplayVersion = PluginVersion;
 
         internal static Plugin Instance;
@@ -536,6 +541,7 @@ namespace EasyRed2HumanAI
                 ModCompat.IsEnabled(VisionConfig.EnableVehicleRoadAndClearPathing, CompatYieldFlags.VehicleRoadAndClearPathing);
 
             // Smart NativeDetours (evaluated post-chainloader so later-loading plugins' Harmony patches are visible)
+            InstallSmartDetourOrPatch(allowNativeDetours, typeof(VisionPatches.Soldier_CamoDistance_Patch), VisionPatches.Soldier_CamoDistance_Patch.InstallNativeDetour);
             InstallSmartDetourOrPatch(allowNativeDetours, typeof(VisionPatches.Soldier_CamoDistanceAwareEnemies_Patch), VisionPatches.Soldier_CamoDistanceAwareEnemies_Patch.InstallNativeDetour);
             InstallSmartDetourOrPatch(allowNativeDetours, typeof(VisionPatches.Creature_CanSee_Patch), VisionPatches.Creature_CanSee_Patch.InstallNativeDetour);
             if (!_earlyPatchedRoTurretHooks)

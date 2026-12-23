@@ -1492,6 +1492,78 @@ namespace EasyRed2HumanAI.Logic
         }
 
         /// <summary>
+        /// Builds a spatial + half-meter height-bucketed cache key for ceiling raycasts so
+        /// 2.0m, 3.0m, 4.2m, 5.5m, 6.5m, and 8.5m queries at the same cell never poison each other.
+        /// </summary>
+        public static long ComputeCeilingCacheKey(int gx, int gy, int gz, float maxHeight)
+        {
+            float clampedH = maxHeight < 0.5f ? 0.5f : maxHeight;
+            int hBucket = (int)LogicMath.Clamp((int)(clampedH * 2.0f + 0.5f), 1, 255);
+            return ((long)hBucket << 48) | ((long)(gx & 0xFFFF) << 32) | ((long)(gy & 0xFFFF) << 16) | (uint)(gz & 0xFFFF);
+        }
+
+        /// <summary>
+        /// Cancels vanilla sideways squad spacing scatter inside enclosed tunnels/bunkers/rooms only
+        /// when the scattered destination jumps vertically onto a roof/hill or crosses a solid wall,
+        /// preserving natural spread inside wide unobstructed halls.
+        /// </summary>
+        public static bool ShouldCancelEnclosedSpacingScatter(
+            bool botOrDestUnderCeiling,
+            float moveDestY,
+            float scatterY,
+            bool scatterBlockedBySolidWall)
+        {
+            if (!botOrDestUnderCeiling)
+                return false;
+
+            return LogicMath.Abs(scatterY - moveDestY) > 2.5f || scatterBlockedBySolidWall;
+        }
+
+        /// <summary>
+        /// Suppresses 6.2m upper-floor cliff-drop escapes on ground-level tunnels/bunkers/caves
+        /// while keeping them enabled on elevated bombed floors and vehicle hulls.
+        /// </summary>
+        public static bool ShouldSuppressUpperFloorCliffEscape(
+            bool isGroundLevelTunnelOrEnclosed,
+            bool onVehicleHull)
+        {
+            return isGroundLevelTunnelOrEnclosed && !onVehicleHull;
+        }
+
+        /// <summary>
+        /// Evaluates Pass 3 last-resort stuck-trapped surrender: preserves 45s/4 outdoors or on
+        /// ruined upper floors, while relaxing ground-level tunnel bottlenecks to 90s/6 with no
+        /// active friendly nearby.
+        /// </summary>
+        public static bool ShouldTriggerStuckTrappedSurrender(
+            float roomTrapAgeSec,
+            int consecutiveUnsticks,
+            float toEndFlatSq,
+            bool isGroundLevelTunnelOrEnclosed,
+            bool hasNearbyActiveFriendly)
+        {
+            if (toEndFlatSq <= 25.0f * 25.0f)
+                return false;
+
+            if (isGroundLevelTunnelOrEnclosed)
+                return roomTrapAgeSec >= 90.0f && consecutiveUnsticks >= 6 && !hasNearbyActiveFriendly;
+
+            return roomTrapAgeSec >= 45.0f && consecutiveUnsticks >= 4;
+        }
+
+        /// <summary>
+        /// Returns how long a non-cover foot bot must remain stationary before unstick recovery triggers:
+        /// 0s on a vehicle hull, 3.5s for AI squad leaders (preserving brief command/radio pauses),
+        /// and 1.8s for regular soldiers.
+        /// </summary>
+        public static float ComputeFootUnstickDelaySeconds(bool isSquadLeader, bool onVehicleHull)
+        {
+            if (onVehicleHull)
+                return 0f;
+            return isSquadLeader ? 3.5f : 1.8f;
+        }
+
+        /// <summary>
         /// Constrains close-range moving fire (MoveFPSOptimized) to a forward assault cone and disables
         /// sideways strafing while a bot is actively seeking cover, repositioning, or falling back.
         /// </summary>
@@ -1947,6 +2019,94 @@ namespace EasyRed2HumanAI.Logic
             if (distMeters <= 14.0f)
                 return busyFrame ? 0.20f : 0.16f;
             return busyFrame ? 0.26f : 0.22f;
+        }
+
+        public static bool ShouldOpenGroundGunnerUseProne(bool isGunner, bool onCover, float targetDistMeters)
+        {
+            return isGunner && !onCover && targetDistMeters >= 12.0f;
+        }
+
+        public static void EvaluateProneBipodRetryCooldown(
+            bool canStartDeployNow,
+            byte consecutiveFails,
+            out float nextCheckDelaySec,
+            out float noProneCooldownSec,
+            out byte nextFailCount)
+        {
+            if (!canStartDeployNow)
+            {
+                nextCheckDelaySec = 0.55f;
+                noProneCooldownSec = 0f;
+                nextFailCount = consecutiveFails;
+                return;
+            }
+
+            if (consecutiveFails < 1)
+            {
+                nextCheckDelaySec = 0.85f;
+                noProneCooldownSec = 0f;
+                nextFailCount = (byte)(consecutiveFails + 1);
+                return;
+            }
+
+            nextCheckDelaySec = 2.0f;
+            noProneCooldownSec = 6.0f;
+            nextFailCount = 0;
+        }
+
+        public static float ComputePinnedProneHoldSeconds(float suppression, float nearestCoverDist)
+        {
+            if (suppression < 42.0f || nearestCoverDist <= 5.0f)
+                return 0f;
+
+            return LogicMath.Clamp(3.5f + (suppression - 42.0f) / 28.0f, 3.5f, 5.5f);
+        }
+
+        public static bool ShouldHoldPinnedProneSuppression(
+            bool currentlyProne,
+            bool isInCover,
+            bool onBridge,
+            bool isBleeding,
+            bool isEmergencyEvade,
+            float suppression,
+            float nearestCoverDist,
+            float now,
+            float pinnedProneUntil)
+        {
+            return currentlyProne &&
+                   !isInCover &&
+                   !onBridge &&
+                   !isBleeding &&
+                   !isEmergencyEvade &&
+                   now < pinnedProneUntil &&
+                   suppression >= 28.0f &&
+                   nearestCoverDist > 5.0f;
+        }
+
+        public static float ComputeCoverDashNoProneSeconds(float destDistMeters, bool hasIntactCombatCover)
+        {
+            if (!hasIntactCombatCover || destDistMeters <= 1.8f || destDistMeters > 16.0f)
+                return 0f;
+
+            return LogicMath.Clamp((destDistMeters / 4.2f) + 0.6f, 1.8f, 3.4f);
+        }
+
+        public static float ComputeMuzzleSpineObstructionCheckDist(
+            InfantryPose pose,
+            float cfgMuzzleCheckDist,
+            float distToTarget,
+            bool actualGunRayClear)
+        {
+            float maxAllowed = distToTarget - 0.35f;
+            if (maxAllowed <= 0.25f)
+                return 0f;
+
+            float baseNear = LogicMath.Max(0.5f, cfgMuzzleCheckDist) + 0.65f;
+            if (pose == InfantryPose.Prone || actualGunRayClear)
+                return LogicMath.Min(baseNear, maxAllowed);
+
+            float midWall = distToTarget > 3.5f ? LogicMath.Min(7.5f, distToTarget * 0.38f) : maxAllowed;
+            return LogicMath.Min(LogicMath.Max(baseNear, midWall), maxAllowed);
         }
     }
 

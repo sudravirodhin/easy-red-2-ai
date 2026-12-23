@@ -2343,6 +2343,28 @@ namespace EasyRed2HumanAI
                         VeteranAndTacticsPatches.RecordMechanicCasualtyIfRepairing(__instance);
                         float incNow = AiCore.FastTime;
                         AiCore.SoldierFastHandles incH = AiCore.GetOrCreateSoldierHandles(__instance);
+                        if (incH != null)
+                        {
+                            Vehicle knockedOutVeh = __instance.GetCurrentVehicle();
+                            if ((knockedOutVeh == null || knockedOutVeh.Pointer == IntPtr.Zero) &&
+                                incH.CachedVehicleHandles != null &&
+                                !ReferenceEquals(incH.CachedVehicleHandles.Ref, null))
+                            {
+                                knockedOutVeh = incH.CachedVehicleHandles.Ref;
+                            }
+                            if (knockedOutVeh != null &&
+                                knockedOutVeh.Pointer != IntPtr.Zero &&
+                                AiCore.IsUnityAlive(knockedOutVeh) &&
+                                !knockedOutVeh.IsAirVehicle() &&
+                                !knockedOutVeh.IsTransportVehicle() &&
+                                !knockedOutVeh.IsDisabled() &&
+                                !knockedOutVeh.IsCoverDestroyed() &&
+                                knockedOutVeh.TryCast<MovableVehicle>() != null)
+                            {
+                                incH.Goap.RevivedReturnVehicle = knockedOutVeh;
+                                incH.Goap.RevivedReturnUntil = incNow + 180.0f;
+                            }
+                        }
                         if (incH == null || incH.Combat.LastFatalWitnessNotifyTime <= 0f || (incNow - incH.Combat.LastFatalWitnessNotifyTime) >= 0.75f)
                         {
                             if (incH != null)
@@ -2377,6 +2399,17 @@ namespace EasyRed2HumanAI
                         if (__instance.IsAlive && !__instance.IsInjured && __instance.HasSurrended())
                         {
                             EnsureSurrenderedPrisonerAnimatorAndPose(__instance);
+                        }
+                        else if (__instance.IsAlive && !__instance.IsInjured)
+                        {
+                            float revNow = Time.time;
+                            AiCore.SoldierFastHandles revH = AiCore.GetOrCreateSoldierHandles(__instance);
+                            if (revH != null && revH.Goap.RevivedReturnVehicle != null)
+                            {
+                                revH.Goap.RevivedReturnUntil = revNow + 45.0f;
+                                revH.Goap.RemountCooldownUntil = 0f;
+                                VeteranAndTacticsPatches.TryDirectRevivedCrewBackToVehicle(__instance, revH, revNow);
+                            }
                         }
                     }
 

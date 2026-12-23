@@ -117,14 +117,17 @@ namespace EasyRed2HumanAI
             }
             bool hasLdrTr = AiCore.IsUnityAlive(ldrTr);
             Vector3 ldrPos = hasLdrTr ? AiCore.FastGetPosition(ldrTr) : AiCore.VecZero;
-            bool laggingBehindLeader = !soldier.IsSquadLeader() &&
+            bool isSl = soldier.IsSquadLeader();
+            bool laggingBehindLeader = !isSl &&
                                        !soldier.IsOnCover() &&
                                        hasLdrTr &&
                                        AiCore.VecDistSq(in ldrPos, in myPos) > 28.0f * 28.0f;
             float rawMoveDestSq = AiCore.VecSqrMag(in rawMoveDest);
+            float minEndSq = isSl ? (4.0f * 4.0f) : (2.5f * 2.5f);
+            float minRawSq = isSl ? (4.0f * 4.0f) : (3.5f * 3.5f);
             bool tryingToMove = onVehicleHull ||
-                                toEndFlatSq > 2.5f * 2.5f ||
-                                (ai.IsMoving() && rawMoveDestSq > 0.01f && toMoveDestFlatSq > 3.5f * 3.5f) ||
+                                toEndFlatSq > minEndSq ||
+                                (ai.IsMoving() && rawMoveDestSq > 0.01f && toMoveDestFlatSq > minRawSq) ||
                                 laggingBehindLeader;
 
             bool farFromSquadOrGoal = toEndFlatSq > 28.0f * 28.0f ||
@@ -173,6 +176,7 @@ namespace EasyRed2HumanAI
                 return false;
             }
 
+            float unstickDelay = CoverAndStancePolicy.ComputeFootUnstickDelaySeconds(isSl, onVehicleHull);
             if (roomTrapped)
             {
                 if (now < st.NextUnstickTime)
@@ -182,7 +186,7 @@ namespace EasyRed2HumanAI
                     return false;
                 }
             }
-            else if ((!onVehicleHull && now - st.AnchorTime < 1.8f) || now < st.NextUnstickTime)
+            else if ((!onVehicleHull && now - st.AnchorTime < unstickDelay) || now < st.NextUnstickTime)
             {
                 return false;
             }
@@ -268,11 +272,13 @@ namespace EasyRed2HumanAI
             bool destSignificantlyBelow = (desiredEndSq > 0.01f && myPos.y - desiredEnd.y >= 1.15f) ||
                                           (rawMoveDestSq > 0.01f && myPos.y - rawMoveDest.y >= 1.15f);
             bool destSignificantlyAbove = roomTrapped && desiredEndSq > 0.01f && desiredEnd.y - myPos.y >= 0.55f;
-            float safeCliffDropMax = soldier.isBleeding ? 3.2f : 6.2f;
+            bool isGroundLevelTunnel = !onVehicleHull && !isOnBridge && AiCore.IsInsideGroundLevelTunnelOrEnclosed(myPos);
+            bool suppressCliffEscape = CoverAndStancePolicy.ShouldSuppressUpperFloorCliffEscape(isGroundLevelTunnel, onVehicleHull);
+            float safeCliffDropMax = suppressCliffEscape ? 1.85f : (soldier.isBleeding ? 3.2f : 6.2f);
             bool elevatedOrChronicTrap = onVehicleHull || roomTrapped || st.ConsecutiveUnsticks >= 2 || destSignificantlyBelow;
             float maxMicroFlatDist = onVehicleHull ? 5.0f : (elevatedOrChronicTrap ? 4.8f : 2.5f);
             float maxMicroUpY = onVehicleHull ? 2.85f : (destSignificantlyAbove ? 1.35f : 0.72f);
-            float maxMicroDownY = roomTrapped ? safeCliffDropMax : (onVehicleHull ? 4.2f : (elevatedOrChronicTrap ? 2.85f : 0.72f));
+            float maxMicroDownY = suppressCliffEscape ? 1.85f : (roomTrapped ? safeCliffDropMax : (onVehicleHull ? 4.2f : (elevatedOrChronicTrap ? 2.85f : 0.72f)));
 
             int tableLen = _playerUnstickCosTable.Length;
             int rotStart = st.ConsecutiveUnsticks % tableLen;
@@ -354,7 +360,7 @@ namespace EasyRed2HumanAI
 
                 bool isVerticalEscape = candPos.y <= myPos.y - 0.55f ||
                                         (destSignificantlyAbove && candPos.y >= myPos.y + 0.45f);
-                if (!onVehicleHull && elevatedOrChronicTrap && !isVerticalEscape)
+                if (!onVehicleHull && elevatedOrChronicTrap && !suppressCliffEscape && !isVerticalEscape)
                 {
                     if (!hasLevelFallback)
                     {
@@ -384,7 +390,7 @@ namespace EasyRed2HumanAI
                 return true;
             }
 
-            if (hasLevelFallback && !roomTrapped)
+            if (hasLevelFallback && (!roomTrapped || suppressCliffEscape))
             {
                 st.CliffStepOffUntil = 0f;
                 st.UnstickDest = levelFallbackCand;
@@ -527,7 +533,7 @@ namespace EasyRed2HumanAI
                     }
 
                     // If trapped >45s, don't spin endlessly on a level A* retry inside the same enclosed shell.
-                    if (roomTrapAge >= 45.0f && st.ConsecutiveUnsticks >= 4 && AiCore.Abs(candPos.y - myPos.y) < 0.85f)
+                    if (roomTrapAge >= 45.0f && !suppressCliffEscape && st.ConsecutiveUnsticks >= 4 && AiCore.Abs(candPos.y - myPos.y) < 0.85f)
                         continue;
 
                     st.CliffStepOffUntil = 0f;
@@ -550,14 +556,47 @@ namespace EasyRed2HumanAI
                 }
             }
 
-            // Pass 3 (Last Resort): Irrecoverably entombed bot (>45s inside 6.5m box while dest is >25m away) surrenders
-            // cleanly rather than stranding a squad leader / rifleman off in distant ruins for the entire match.
-            if (roomTrapAge >= 45.0f &&
-                st.ConsecutiveUnsticks >= 4 &&
-                toEndFlatSq > 25.0f * 25.0f &&
+            // Pass 3 (Last Resort): Irrecoverably entombed bot (>45s outdoors/upper-floor, or >90s alone inside
+            // a ground-level tunnel/bunker) surrenders cleanly rather than stranding a squad leader / rifleman.
+            bool hasNearbyActiveFriendly = false;
+            if (isGroundLevelTunnel &&
+                roomTrapAge >= 90.0f &&
+                st.ConsecutiveUnsticks >= 6 &&
+                toEndFlatSq > 25.0f * 25.0f)
+            {
+                AiCore.EnsureWorldSnapshot();
+                string myFac = stuckH != null ? AiCore.GetCachedFaction(stuckH, now) : soldier.faction;
+                int wCount = AiCore.WorldSoldierCount;
+                for (int i = 0; i < wCount; i++)
+                {
+                    ref AiCore.SoldierSnapshot ws = ref AiCore.WorldSoldiers[i];
+                    if (ws.Ptr == IntPtr.Zero || ws.Ptr == ptr || ws.HasSurrendered || ws.IsInjured ||
+                        ReferenceEquals(ws.Ref, null) || !AiCore.AreSameSideFactions(myFac, ws.Faction))
+                    {
+                        continue;
+                    }
+                    if (AiCore.Abs(ws.Pos.y - myPos.y) > 4.0f)
+                        continue;
+                    float dx = ws.Pos.x - myPos.x;
+                    float dz = ws.Pos.z - myPos.z;
+                    if (dx * dx + dz * dz <= 15.0f * 15.0f)
+                    {
+                        hasNearbyActiveFriendly = true;
+                        break;
+                    }
+                }
+            }
+
+            if (CoverAndStancePolicy.ShouldTriggerStuckTrappedSurrender(
+                    roomTrapAge,
+                    st.ConsecutiveUnsticks,
+                    toEndFlatSq,
+                    isGroundLevelTunnel,
+                    hasNearbyActiveFriendly) &&
                 !onVehicleHull &&
                 !isOnBridge &&
                 !AiCore.IsAnyHumanPlayerSoldier(soldier) &&
+                !(isSl && mySq != null && AiCore.HasAnyHumanPlayerInSquad(mySq)) &&
                 !soldier.HasSurrended() &&
                 !AiCore.IsSoldierInVehicleOrTransition(soldier) &&
                 !ai.HasEnemyAndCanFireAtHim &&
@@ -800,11 +839,21 @@ namespace EasyRed2HumanAI
                             continue;
 
                         float maxRange = Mathf.Min(23.0f, soldier.GetGrenadeThrowRange(vi));
-                        if (dTarget < 4.5f || dTarget > maxRange)
+                        bool isImpact = tInfo.IsValid && tInfo.Fuse == FuseType.ExplodeOnImpact;
+                        bool isPhos = tInfo.IsValid && tInfo.Type == GrenadeType.phosporusGrenade;
+                        CombatAndSupportPolicy.ResolveLethalThrowSafetyThresholds(
+                            targetIsVehicle: true,
+                            isDedicatedAtOrDemo: true,
+                            isImpactFuse: isImpact,
+                            isPhosphorus: isPhos,
+                            explosionRadius: tInfo.IsValid ? tInfo.ExplosionRadius : 0f,
+                            out float minSelfDist,
+                            out float safeRadius,
+                            out float playerSafeRadius);
+                        if (dTarget < minSelfDist || dTarget > maxRange)
                             continue;
 
-                        float safeRadius = Mathf.Max(8.5f, tInfo.ExplosionRadius + 3.0f);
-                        if (!IsSafeToThrowGrenadeAt(soldier, targetPos, dTarget, safeRadius))
+                        if (!IsSafeToThrowGrenadeAt(soldier, targetPos, dTarget, safeRadius, minSelfDist, playerSafeRadius, ignoreVehicles: true))
                             continue;
 
                         if (syncOnline && !AiCore.TryConsumeBotRpcBudget(0.45f))

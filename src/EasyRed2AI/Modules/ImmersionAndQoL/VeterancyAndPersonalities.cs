@@ -131,28 +131,41 @@ namespace EasyRed2HumanAI
                 return 0;
 
             Squad sq = s.joinedSquad;
-            if (s.IsOnVehicle())
+            bool isCoreInfSpec = AiCore.IsCoreInfantrySpecialist(s);
+            if (!isCoreInfSpec)
             {
-                Vehicle curVeh = s.GetCurrentVehicle();
-                if (curVeh != null &&
-                    curVeh.Pointer != IntPtr.Zero &&
-                    !curVeh.IsTransportVehicle() &&
-                    (sq == null || AiCore.IsTrueVehicleCrewSquad(sq)))
+                if (s.IsOnVehicle())
                 {
-                    return DetermineVehicleRoleCategory(curVeh);
+                    Vehicle curVeh = s.GetCurrentVehicle();
+                    AiCore.VehicleFastHandles cvh = (curVeh != null && curVeh.Pointer != IntPtr.Zero)
+                        ? AiCore.GetOrCreateVehicleHandles(curVeh)
+                        : null;
+                    if (curVeh != null &&
+                        curVeh.Pointer != IntPtr.Zero &&
+                        cvh != null &&
+                        !cvh.IsParachute &&
+                        !cvh.IsStaticEmplacement &&
+                        !curVeh.IsTransportVehicle() &&
+                        (sq == null || AiCore.IsTrueVehicleCrewSquad(sq)))
+                    {
+                        return DetermineVehicleRoleCategory(curVeh);
+                    }
                 }
-            }
-            if (sq != null && !sq.isOpenForJoiners)
-            {
-                Vehicle opVeh = s.VehicleToOperate();
-                if (opVeh != null && opVeh.Pointer != IntPtr.Zero && !opVeh.IsTransportVehicle())
-                    return DetermineVehicleRoleCategory(opVeh);
+                if (sq != null && AiCore.IsTrueVehicleCrewSquad(sq))
+                {
+                    if (AiCore.IsConfirmedPlaneCrewSquad(sq))
+                        return 10; // Bailed Aircraft Pilot / Aircrew
 
-                if (AiCore.IsConfirmedPlaneCrewSquad(sq))
-                    return 10; // Bailed Aircraft Pilot / Aircrew
+                    Vehicle opVeh = s.VehicleToOperate();
+                    if (opVeh != null && opVeh.Pointer != IntPtr.Zero && !opVeh.IsTransportVehicle())
+                    {
+                        AiCore.VehicleFastHandles ovh = AiCore.GetOrCreateVehicleHandles(opVeh);
+                        if (ovh != null && !ovh.IsParachute && !ovh.IsStaticEmplacement)
+                            return DetermineVehicleRoleCategory(opVeh);
+                    }
 
-                if (AiCore.IsTrueVehicleCrewSquad(sq))
                     return 8;  // Bailed Armored Tank / Vehicle Crew
+                }
             }
 
             if (sq != null && sq.Leader != null && sq.Leader.Pointer == s.Pointer)
@@ -495,6 +508,7 @@ namespace EasyRed2HumanAI
                 return false;
 
             SoldierPersonality promoted = ResolveRiseToOccasionPersonality(s, rec.Personality);
+            rec.RoleCategory = 1;
             rec.Personality = promoted;
             rec.RoseToTheOccasion = true;
             rec.NameInitialized = false;
@@ -541,6 +555,15 @@ namespace EasyRed2HumanAI
                 return SoldierPersonality.None;
 
             SoldierRecord rec = GetOrCreateRecord(s);
+            if (rec.RoleCategory >= 8)
+            {
+                float now = AiCore.FastTime;
+                if (now >= rec.NextRoleCheckTime && AiCore.TryGetSoldierHandles(s.Pointer, out AiCore.SoldierFastHandles ph))
+                {
+                    TryRevalidateSoldierRoleCategory(s, ph, now);
+                    rec = ph.Veterancy.Record;
+                }
+            }
             bool isVehOrAir = rec.RoleCategory >= 8;
             if (isVehOrAir && !VisionConfig.EnableVehicleAndPilotPersonalities.Value)
                 return SoldierPersonality.None;
@@ -842,6 +865,113 @@ namespace EasyRed2HumanAI
             }
         }
 
+        private static void TryRevalidateSoldierRoleCategory(Soldier s, AiCore.SoldierFastHandles h, float now)
+        {
+            if (h == null || s == null || s.Pointer == IntPtr.Zero || !h.Veterancy.Record.Initialized)
+                return;
+
+            ref SoldierRecord rec = ref h.Veterancy.Record;
+            if (now < rec.NextRoleCheckTime)
+                return;
+
+            rec.NextRoleCheckTime = now + 4.0f;
+            if (rec.RoseToTheOccasion)
+                return;
+
+            if (rec.RoleCategory >= 8)
+            {
+                byte freshCat = DetermineRoleCategory(s);
+                if (freshCat < 8)
+                {
+                    rec.RoleCategory = freshCat;
+                    rec.Personality = RollPersonalityForRole(s, freshCat);
+                    rec.NameInitialized = false;
+                    h.Emergent.WeightsInitialized = false;
+                    RefreshSoldierBracketNameAndRoster(s, ref rec);
+                }
+                return;
+            }
+
+            if ((now - rec.SpawnTime) <= 12.0f &&
+                !AiCore.IsCoreInfantrySpecialist(s) &&
+                s.joinedSquad != null &&
+                AiCore.IsTrueVehicleCrewSquad(s.joinedSquad))
+            {
+                byte freshCat = DetermineRoleCategory(s);
+                if (freshCat >= 8)
+                {
+                    rec.RoleCategory = freshCat;
+                    rec.Personality = RollPersonalityForRole(s, freshCat);
+                    rec.NameInitialized = false;
+                    h.Emergent.WeightsInitialized = false;
+                    RefreshSoldierBracketNameAndRoster(s, ref rec);
+                }
+            }
+        }
+
+        internal static bool ForceHealCrewRoleAnomaly(
+            Soldier s,
+            AiCore.SoldierFastHandles h,
+            float now,
+            out byte oldRoleCategory,
+            out byte newRoleCategory)
+        {
+            oldRoleCategory = 0;
+            newRoleCategory = 0;
+            if (h == null || s == null || s.Pointer == IntPtr.Zero || !h.Veterancy.Record.Initialized)
+                return false;
+
+            ref SoldierRecord rec = ref h.Veterancy.Record;
+            if (rec.RoleCategory < 8)
+                return false;
+
+            byte freshCat = DetermineRoleCategory(s);
+            if (freshCat >= 8)
+                return false;
+
+            oldRoleCategory = rec.RoleCategory;
+            newRoleCategory = freshCat;
+            rec.RoleCategory = freshCat;
+            rec.Personality = RollPersonalityForRole(s, freshCat);
+            rec.NameInitialized = false;
+            rec.NextRoleCheckTime = now + 4.0f;
+            h.Emergent.WeightsInitialized = false;
+            RefreshSoldierBracketNameAndRoster(s, ref rec);
+            RefreshSquadSoldierLabelIfShown(s);
+            return true;
+        }
+
+        internal static void RevalidateRoleOnSquadJoin(
+            Squad newSquad,
+            Soldier soldier,
+            AiCore.SoldierFastHandles h,
+            float now)
+        {
+            if (newSquad == null || newSquad.Pointer == IntPtr.Zero ||
+                soldier == null || soldier.Pointer == IntPtr.Zero ||
+                h == null || !h.Veterancy.Record.Initialized)
+            {
+                return;
+            }
+
+            ref SoldierRecord rec = ref h.Veterancy.Record;
+            if (rec.RoleCategory < 8 || rec.RoseToTheOccasion)
+                return;
+
+            byte freshCat = DetermineRoleCategory(soldier);
+            if (freshCat >= 8)
+                return;
+
+            rec.RoleCategory = freshCat;
+            rec.Personality = RollPersonalityForRole(soldier, freshCat);
+            rec.NameInitialized = false;
+            rec.NextRoleCheckTime = now + 4.0f;
+            h.Emergent.WeightsInitialized = false;
+            h.Emergent.ProfileTraced = false;
+            RefreshSoldierBracketNameAndRoster(soldier, ref rec);
+            RefreshSquadSoldierLabelIfShown(soldier);
+        }
+
         private static void CheckAndApplyFieldPromotion(Soldier s)
         {
             AiCore.SoldierFastHandles h = AiCore.GetOrCreateSoldierHandles(s);
@@ -857,6 +987,7 @@ namespace EasyRed2HumanAI
             h.Veterancy.NextPromotionCheckTime = now + 4.0f + jitter;
 
             GetOrCreateRecord(s);
+            TryRevalidateSoldierRoleCategory(s, h, now);
             ref SoldierRecord rec = ref h.Veterancy.Record;
             int tier = VisionConfig.EnableVeteranSystem.Value ? GetVeteranTier(s) : 0;
             bool tierPromoted = false;
@@ -1627,25 +1758,25 @@ namespace EasyRed2HumanAI
                     Vector3 lethalTargetPos = keepFixedBlindPoint ? h.Combat.PendingLethalAimPoint : __1.GetCenterOfUnit();
                     float dist = Vector3.Distance(h.Tr.position, lethalTargetPos);
                     bool lethalIsVeh = __1.IsWheeledVehicleOrTank();
+                    AiCore.TryGetThrowablePrefabInfo(__0, out AiCore.ThrowablePrefabInfo tInfo);
+                    bool isDedicatedAtOrDemo = (__0.TryCast<VirtualATGrenade>() != null) ||
+                                               (tInfo.IsValid && (tInfo.Type == GrenadeType.ATGrenade || tInfo.IsSatchelOrHeavyDemo)) ||
+                                               tInfo.IsSatchelOrHeavyDemo;
+                    bool isImpactFuse = tInfo.IsValid && tInfo.Fuse == FuseType.ExplodeOnImpact;
+                    bool isPhosphorus = tInfo.IsValid && tInfo.Type == GrenadeType.phosporusGrenade;
+                    CombatAndSupportPolicy.ResolveLethalThrowSafetyThresholds(
+                        lethalIsVeh,
+                        isDedicatedAtOrDemo,
+                        isImpactFuse,
+                        isPhosphorus,
+                        tInfo.IsValid ? tInfo.ExplosionRadius : 0f,
+                        out float minSelfDist,
+                        out float reqSafeRadius,
+                        out float reqPlayerSafeRadius);
                     bool throwBlocked = false;
                     if (VisionConfig.FriendlyFireConeDegrees.Value > 0.1f)
                     {
-                        float reqSafeRadius = 11.5f;
-                        if (AiCore.TryGetThrowablePrefabInfo(__0, out AiCore.ThrowablePrefabInfo tInfo) &&
-                            tInfo.IsValid)
-                        {
-                            if (tInfo.Type == GrenadeType.phosporusGrenade)
-                            {
-                                reqSafeRadius = Mathf.Max(14.0f, tInfo.ExplosionRadius + 5.0f);
-                            }
-                            else if (tInfo.ExplosionRadius > 0.1f)
-                            {
-                                reqSafeRadius = Mathf.Max(11.5f, tInfo.ExplosionRadius + 3.5f);
-                                if (tInfo.IsSatchelOrHeavyDemo)
-                                    reqSafeRadius = Mathf.Max(reqSafeRadius, 16.0f);
-                            }
-                        }
-                        if (!IsSafeToThrowGrenadeAt(__instance, lethalTargetPos, dist, reqSafeRadius) ||
+                        if (!IsSafeToThrowGrenadeAt(__instance, lethalTargetPos, dist, reqSafeRadius, minSelfDist, reqPlayerSafeRadius, ignoreVehicles: lethalIsVeh) ||
                             !HasClearBallisticThrowArc(__instance, __0, lethalTargetPos, lethalIsVeh))
                         {
                             throwBlocked = true;
@@ -1769,6 +1900,31 @@ namespace EasyRed2HumanAI
                             h.Ai.shotFiresEnd = 0f;
                             if (h.Ai.nextAvailableShotFires < holdUntil)
                                 h.Ai.nextAvailableShotFires = holdUntil;
+                        }
+
+                        // Step back cleanly after a close-range timed/sticky AT charge or TNT toss at a vehicle
+                        if (h.Combat.PendingLethalIsVehicle &&
+                            __0 != null &&
+                            !AiCore.IsSoldierInVehicleOrTransition(__instance) &&
+                            AiCore.IsUnityAlive(h.Tr))
+                        {
+                            AiCore.TryGetThrowablePrefabInfo(__0, out AiCore.ThrowablePrefabInfo postInfo);
+                            bool isPostAtOrDemo = (__0.TryCast<VirtualATGrenade>() != null) ||
+                                                  (postInfo.IsValid && (postInfo.Type == GrenadeType.ATGrenade || postInfo.IsSatchelOrHeavyDemo)) ||
+                                                  postInfo.IsSatchelOrHeavyDemo;
+                            bool isPostImpact = postInfo.IsValid && postInfo.Fuse == FuseType.ExplodeOnImpact;
+                            Vector3 myPos = h.Tr.position;
+                            float throwDistSq = (h.Combat.PendingLethalAimPoint - myPos).sqrMagnitude;
+                            if (isPostAtOrDemo && !isPostImpact && throwDistSq <= 9.5f * 9.5f)
+                            {
+                                Vector3 away = myPos - h.Combat.PendingLethalAimPoint;
+                                away.y = 0f;
+                                Vector3 awayDir = away.sqrMagnitude > 0.04f ? away.normalized : -h.Tr.forward;
+                                Vector3 sapDest = myPos + awayDir * 8.5f;
+                                AiCore.SetBotMoveOverride(h, AiCore.BotMoveOverrideKind.SapperStepBack, sapDest, now + 3.0f);
+                                if (AiCore.IsUnityAlive(h.Ai))
+                                    AiCore.MoveBotTowardPosition(h.Ai, __instance, sapDest, 1.0f, 3.0f);
+                            }
                         }
                     }
                 }

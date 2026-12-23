@@ -204,7 +204,7 @@ namespace EasyRed2HumanAI
                 return;
 
             AiCore.VehicleFastHandles vh = AiCore.GetOrCreateVehicleHandles(veh);
-            if (vh == null || vh.IsParachute)
+            if (vh == null || vh.IsParachute || vh.IsStaticEmplacement)
                 return;
 
             if (vh.IsPlane || vh.IsAir)
@@ -219,7 +219,7 @@ namespace EasyRed2HumanAI
                         Soldier u = units[i];
                         if (u == null || u.Pointer == IntPtr.Zero || !u.IsAlive)
                             continue;
-                        if (u.IsMedic() || u.hasMg || u.IsRadioman() || u.isAtUnit)
+                        if (AiCore.IsCoreInfantrySpecialist(u))
                             return;
                         if (!u.IsOnVehicle() && u.transform != null && (u.transform.position - vPos).sqrMagnitude > 40.0f * 40.0f)
                             return;
@@ -227,7 +227,8 @@ namespace EasyRed2HumanAI
                 }
 
                 AiCore.MarkConfirmedPlaneCrewSquad(sq);
-                vh.LastKnownCrewSquad = sq;
+                if (AiCore.IsConfirmedPlaneCrewSquad(sq))
+                    vh.LastKnownCrewSquad = sq;
                 return;
             }
 
@@ -237,7 +238,8 @@ namespace EasyRed2HumanAI
             if (vh.IsTank)
             {
                 AiCore.MarkConfirmedVehicleCrewSquad(sq);
-                vh.LastKnownCrewSquad = sq;
+                if (AiCore.IsTrueVehicleCrewSquad(sq))
+                    vh.LastKnownCrewSquad = sq;
                 return;
             }
 
@@ -245,7 +247,8 @@ namespace EasyRed2HumanAI
             if (wheeled != null && wheeled.RetreatCrewOnDestroy() && !wheeled.IsTransportVehicle())
             {
                 AiCore.MarkConfirmedVehicleCrewSquad(sq);
-                vh.LastKnownCrewSquad = sq;
+                if (AiCore.IsTrueVehicleCrewSquad(sq))
+                    vh.LastKnownCrewSquad = sq;
             }
         }
 
@@ -709,7 +712,21 @@ namespace EasyRed2HumanAI
                 return false;
             }
 
-            if (!HasNearbyOpenFriendlyInfantrySquad(sq, faction, originPos, 85.0f))
+            bool optInScavengeAndFight = VisionConfig.BailedCrewScavengeAndFight != null &&
+                                         VisionConfig.BailedCrewScavengeAndFight.Value;
+            if (optInScavengeAndFight)
+            {
+                return VehicleCrewSeatPolicy.ShouldGroundedTankCrewStayAndFight(
+                    optInScavengeAndFight: true,
+                    isAirCrew: false,
+                    isOnRetreatTask: IsSquadOnRetreatTask(sq),
+                    hasNearbyOpenFriendlyInfantrySquad: false,
+                    hasRealPrimaryWithAmmo: false,
+                    isAggressiveCrewPersonality: false);
+            }
+
+            bool hasNearbyOpenInf = HasNearbyOpenFriendlyInfantrySquad(sq, faction, originPos, 85.0f);
+            if (!hasNearbyOpenInf)
                 return false;
 
             int uCount = sq.units.Count;
@@ -719,13 +736,17 @@ namespace EasyRed2HumanAI
                 if (u == null || u.Pointer == IntPtr.Zero || u.IsDead || u.IsInjured || u.HasSurrended())
                     continue;
 
-                if (HasRealPrimaryWithAmmo(u))
-                    return true;
-
                 SoldierPersonality pers = GetPersonality(u);
-                if (pers == SoldierPersonality.TankCrew_Brawler ||
-                    pers == SoldierPersonality.LightCrew_Outrider ||
-                    pers == SoldierPersonality.LightCrew_Escort)
+                bool isAggressiveCrew = pers == SoldierPersonality.TankCrew_Brawler ||
+                                        pers == SoldierPersonality.LightCrew_Outrider ||
+                                        pers == SoldierPersonality.LightCrew_Escort;
+                if (VehicleCrewSeatPolicy.ShouldGroundedTankCrewStayAndFight(
+                        optInScavengeAndFight: false,
+                        isAirCrew: false,
+                        isOnRetreatTask: false,
+                        hasNearbyOpenFriendlyInfantrySquad: hasNearbyOpenInf,
+                        hasRealPrimaryWithAmmo: HasRealPrimaryWithAmmo(u),
+                        isAggressiveCrewPersonality: isAggressiveCrew))
                 {
                     return true;
                 }

@@ -1209,7 +1209,7 @@ namespace EasyRed2HumanAI
                 inp.CurrentStep0 != EmergentActionId.FallbackRegroup &&
                 (inp.LastReflexTime <= 0f || (now - inp.LastReflexTime) >= 3.0f))
             {
-                decision = MakeReflexDecision(EmergentActionId.SeekCover, EmergentReflexKind.SuddenPenetratingFire, harmTotal, 0.84f, inp, now, 1.40f, "reflex_penetrating_fire");
+                decision = MakeReflexDecision(EmergentActionId.SeekCover, EmergentReflexKind.SuddenPenetratingFire, harmTotal, 0.84f, inp, now, 2.60f, "reflex_penetrating_fire");
                 return true;
             }
 
@@ -1638,6 +1638,8 @@ namespace EasyRed2HumanAI
             {
                 float disc = inp.CoverDisciplineMult > 0.01f ? inp.CoverDisciplineMult : 1.0f;
                 float harmMin = disc > 1.05f ? 0.18f : (disc < 0.90f ? 0.42f : 0.28f);
+                if (inp.CoverAvailable && inp.NearestCoverDist <= 14.0f && inp.Suppression >= 24.0f)
+                    harmMin = Mathf.Min(harmMin, 0.20f);
                 if (curHarm >= harmMin)
                 {
                     float coverHarmDrop = curHarm * (inp.CoverAvailable ? 0.26f : 0.48f);
@@ -2092,6 +2094,7 @@ namespace EasyRed2HumanAI
                         : Mathf.Max(curHarm * 0.85f, curHarm - defReduction * 0.25f);
                     if (cqbImmediate)
                         afterFightHarm = Mathf.Max(0f, afterFightHarm - 0.22f);
+                    bool isStandoffSpecialist = w.BiasStandoff >= 1.25f;
                     float offWin = (0.34f + inp.ObjectiveUrgency * 0.24f) * inp.CanHarmTarget * w.BiasStandoff;
                     if (defenderHoldingGround || (inp.IsHomeGroundDefender && safeInCover))
                         offWin *= defHold;
@@ -2099,9 +2102,10 @@ namespace EasyRed2HumanAI
                     {
                         if (inp.SmokeActive || inp.AllyPinningThreat || inp.EnemyRelief >= 0.15f)
                             offWin *= 0.72f;
-                        else if (inp.VisibleEnemyDist > 30f)
+                        else if (!isStandoffSpecialist && inp.VisibleEnemyDist > 30f)
                             offWin *= 0.82f;
                     }
+                    float standoffBonus = (isStandoffSpecialist && inp.CanHarmTarget >= 0.45f && inp.VisibleEnemyDist >= 35f && !inp.ObjectiveTickingAgainstUs) ? 0.12f : 0f;
                     float cqbBonus = cqbImmediate
                         ? Mathf.Lerp(0.46f, 0.18f, Mathf.Clamp01((inp.VisibleEnemyDist - 2.0f) / 10.0f))
                         : 0f;
@@ -2119,7 +2123,7 @@ namespace EasyRed2HumanAI
                         offWin,
                         aidFight,
                         afterFightHarm,
-                        (safeInCover ? 0.12f : 0.02f) + cqbBonus + cohesionFight + franceCoverGrit + usBarrageHold,
+                        (safeInCover ? 0.12f : 0.02f) + standoffBonus + cqbBonus + cohesionFight + franceCoverGrit + usBarrageHold,
                         cqbImmediate ? "cqb_snap_engage" : "direct_engage");
                 }
             }

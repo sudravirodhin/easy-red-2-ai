@@ -9,7 +9,7 @@ Battle Hardened automatically inspects loaded BepInEx 6 IL2CPP plugins at startu
 ## 1. How Auto-Compat & Hotkey Coexistence Work
 
 * **Zero Config Mutation:** Detected yields are runtime-only and marked `[YIELDED: <Mod>]` inside the **`F6`** 5-tab config menu. You can still manually toggle individual overrides live in `F6`.
-* **Smart Win64 NativeDetours Preserved:** Across our Nexus binary audit (`87` newly audited plugins + previous ecosystem stack), **zero** clean companion mods conflict with Battle Hardened's 22 hot native detours, and `ER2 Vehicle Realism` overlaps **only 1** (`TurretAI.AutoPilot`)—auto-chaining that method via HarmonyX while leaving `21/22` (`22/22` without TankRealism) native detours active.
+* **Smart Win64 NativeDetours Preserved:** Across our Nexus binary audit (`87` newly audited plugins + previous ecosystem stack), **zero** clean companion mods conflict with Battle Hardened's 23 hot native detours, and `ER2 Vehicle Realism` overlaps **only 1** (`TurretAI.AutoPilot`)—auto-chaining that method via HarmonyX while leaving `22/23` (`23/23` without TankRealism) native detours active.
 * **Shared Hotkey Guard:** When a loaded mod binds **`F8`**, **`F9`**, or **`F10`**, Battle Hardened's corresponding debug hotkey automatically shifts to **`Ctrl+F8` / `Ctrl+F9` / `Ctrl+F10`** and notes shared **`F5` / `F6` / `F7` / `M`** bindings in `LogOutput.log` and the `F6` banner. All BH hotkeys can also be rebound live in `F6`.
 
 ---
@@ -39,21 +39,21 @@ Battle Hardened automatically inspects loaded BepInEx 6 IL2CPP plugins at startu
 | **UngodlyBallistics** | `#56` | `3.0.0` | `com.stixsworldhd.easyred2.ungodlyballistics` | Yields `RealisticVehicleArmor`. | `F7` |
 | **Artillery Cooldown** | `#133` | `1.x` | `easyred2.artillerycooldown` | Yields `AiArtilleryFactionCooldown` while keeping BH danger-close safety. | — |
 | **AI Grenade Avoidance** | `#102` | `1.7.6` | `er2.grenade_avoidance` | Yields `LiveGrenadeReflexes`. | — |
-| **ER2 Vehicle Realism** *(Cochonnes)* | `#72` | `1.9.26` | `cochonnes.er2.vehiclerealism` | Yields `RealisticVehicleArmor`, `SmartTankCrewRepair`, `PlaneAudioSmoothing`. Smart NativeDetours auto-chains `TurretAI.AutoPilot` via HarmonyX while keeping `21/22` Win64 `NativeDetours` active (`22/22` if TankRealism is disabled). | — |
-| **ER2 — Tank AI Overhaul** *(Draxemir)* | `#202` | `1.1.0` | `ER2_TankAIOverhaul` | Yields `SmartTankCrewRepair`, `CombinedArmsPrioritySupport`, `SmartVehicleAmmoSelection`, `VehicleRoadAndClearPathing` (incl. tank rock-unstick assist), `UrgentVehicleCruiseSpeed`, `SmartApcDismount`. Smart NativeDetours auto-chains 3 shared targets (`TurretAI.AutoPilot`, `AIVehicle.MovableVehicleRoutine`, `VehicleTank.FixedUpdate`) via HarmonyX, skips 2 A* hot hooks cleanly, and keeps `17/22` Win64 `NativeDetours` active (`0` `DetourFails`, `0` `PatchErrs`). *Note: `ER2_TankAIOverhaul.dll` v1.1.0 itself allocates ~`98.5–165.1 KB/f` IL2CPP / ~`12.7–23.0 KB/f` .NET 6 in tank-heavy battles (verified even with BH `F8 OFF`), which can cause periodic ~10–15s .NET Gen1 GC hitches on mid-range CPUs.* | — |
-| **Unit Animation Overhaul** *(Zhaashi)* | `#208` | `1.18.0` | `er2.unitdynamics` | Yields `AutoPeekOverCover` when `[Animation] Enabled = true` and `CoverAim = true` (auto-keeps BH auto-peek if either is `false`). Live-verified on *Stalingrad* (`90s`, `307.0 FPS` steady, `P99 160 FPS`, `0.23 ms/f` ModCPU, `17.4 KB/f` IL2CPP, `2.43 KB/f` Net6, `22/22` Win64 `NativeDetours`, `0` fallbacks/errors, `0` shared hotkeys; SP only — mod disables itself online). | — |
-| **ER2 Explosive Flamethrower Tank** | — | `1.0.0` | `com.er2mods.FlamethrowerExplode` | Yields `FlamethrowerTankRupture` cleanly while keeping `22/22` Win64 `NativeDetours` active so both mods coexist without double-detonation. | — |
+| **ER2 Vehicle Realism** *(Cochonnes)* | `#72` | `1.9.26` | `cochonnes.er2.vehiclerealism` | Yields `RealisticVehicleArmor`, `SmartTankCrewRepair`, `PlaneAudioSmoothing`. Smart NativeDetours auto-chains `TurretAI.AutoPilot` via HarmonyX while keeping `22/23` Win64 `NativeDetours` active (`23/23` if TankRealism is disabled). | — |
+| **ER2 — Tank AI Overhaul** *(Draxemir)* | `#202` | `1.1.0` | `ER2_TankAIOverhaul` | Yields `SmartTankCrewRepair`, `CombinedArmsPrioritySupport`, `SmartVehicleAmmoSelection`, `VehicleRoadAndClearPathing` (incl. tank rock-unstick assist), `UrgentVehicleCruiseSpeed`, `SmartApcDismount`. Smart NativeDetours auto-chains 3 shared targets (`TurretAI.AutoPilot`, `AIVehicle.MovableVehicleRoutine`, `VehicleTank.FixedUpdate`) via HarmonyX, skips 2 A* hot hooks cleanly, and keeps `18/23` Win64 `NativeDetours` active (`0` `DetourFails`, `0` `PatchErrs`). *Note: `ER2_TankAIOverhaul.dll` v1.1.0 itself allocates ~`98.5–165.1 KB/f` IL2CPP / ~`12.7–23.0 KB/f` .NET 6 in tank-heavy battles (verified even with BH `F8 OFF`), which can cause periodic ~10–15s .NET Gen1 GC hitches on mid-range CPUs.* | — |
+| **Unit Animation Overhaul** *(Zhaashi)* | `#208` | `1.18.0` | `er2.unitdynamics` | Yields `AutoPeekOverCover` when `[Animation] Enabled = true` and `CoverAim = true` (auto-keeps BH auto-peek if either is `false`). Live-verified on *Stalingrad* (`90s`, `307.0 FPS` steady, `P99 160 FPS`, `0.23 ms/f` ModCPU, `17.4 KB/f` IL2CPP, `2.43 KB/f` Net6, `23/23` Win64 `NativeDetours`, `0` fallbacks/errors, `0` shared hotkeys; SP only — mod disables itself online). | — |
+| **ER2 Explosive Flamethrower Tank** | — | `1.0.0` | `com.er2mods.FlamethrowerExplode` | Yields `FlamethrowerTankRupture` cleanly while keeping `23/23` Win64 `NativeDetours` active so both mods coexist without double-detonation. | — |
 
 ---
 
-## 4. Clean Companions (`0` Yields, Full `22/22 NativeDetours`)
+## 4. Clean Companions (`0` Yields, Full `23/23 NativeDetours`)
 
 All plugins below are binary-verified `BepInEx 6 IL2CPP` plugins with clean HarmonyX chaining (`CompatYieldFlags.None`):
 
 ### Gore, Wounds, Ragdolls & Visual FX
 * **BloodWorks v2.0** (`#59`, `ER2_Gore`) + **Live Bridge** for smoke/water decal occlusion & body settle pooling
 * **BloodWorks Legacy Suite**: `ER2_ImpactFX`, `ER2_FleshWounds`, `ER2_DeathAnimations`, `ER2_ReactiveRagdoll`, `ER2_RemoveStains`, `ER2_RealisticEffects`
-* **Cinematic Warfare FX (`Cinematic Bleedout` v1.2)** (`#163`, `0.1.8`, `er2.community.cinematicbleedout`) + optional **Cinematic Bleedout – Lights-Out Compat Patch** (`#163`, `0.1.0`, `er2.community.cinematicbleedout.lightsoutcompat`, `F8` checkbox auto-shifts BH `F8` to `Ctrl+F8`, `22/22 NativeDetours`)
+* **Cinematic Warfare FX (`Cinematic Bleedout` v1.2)** (`#163`, `0.1.8`, `er2.community.cinematicbleedout`) + optional **Cinematic Bleedout – Lights-Out Compat Patch** (`#163`, `0.1.0`, `er2.community.cinematicbleedout.lightsoutcompat`, `F8` checkbox auto-shifts BH `F8` to `Ctrl+F8`, `23/23 NativeDetours`)
 * **Gore Enhanced** (`#128`, `1.4.1`, `er2.gore`)
 * **Lights-Out Death Effect** (`#40`, `1.6.4`, `er2.deathscreen.effect`, `F8` toggle) + **Live Bridge** preserving blackout state
 * **Realistic Limb Injuries & Dismemberment** (`#81`, `2.13.101`, `er2.limbtweaks`)
@@ -163,6 +163,13 @@ All plugins below are binary-verified `BepInEx 6 IL2CPP` plugins with clean Harm
 * **Custom Campaign Order** (`#184`, `5.4.0`, `com.er2mods.missionorder`)
 * **Local Workshop Loader** (`#185`, `1.0.0`, `com.er2mods.LocalWorkshop`)
 * **Better Rich Presence** (`#176`, `3.3.0`, `com.custom.easyred2rpc`)
+
+### Easy Red 2 Field Kit & Redux Modpack (`#187`)
+* **ER2 Historical IR** (`0.5.0`, `er2.historicalir`, `F7`/`F8` ZG 1229 IR probe keys in `RuntimeTick` auto-shift BH `F8` to `Ctrl+F8` and flag `F7`, `23/23 NativeDetours`)
+* **FieldKit QoL (`ER2_PersonalModpack_QoL`)** (`0.1.20`, `er2.personalmodpack.qol`, Smart NativeDetours auto-chains `TurretAI.CanSee` via HarmonyX while keeping `22/23` Win64 `NativeDetours`, 0 BH yields needed across Infantry/Rockfix/Vehicle MG)
+* **ER2 Redux CombatFeed** (`0.2.2`, `er2.reduxcombatfeed`, 13 read-only HarmonyX observers, `23/23 NativeDetours`)
+* **ER2 Redux Minimap** (`0.1.20`, `er2.reduxminimap`, standalone `ER2_ReduxMinimap_Canvas` overlay, `23/23 NativeDetours`)
+* **Redux Mod Configurator** (`0.3.0`, `er2.reduxconfigurator`, default `F11`, live `.cfg`-aware hotkey lookup in `er2.reduxconfigurator.cfg`, `23/23 NativeDetours`)
 
 ---
 

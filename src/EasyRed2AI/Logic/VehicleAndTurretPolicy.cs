@@ -433,7 +433,8 @@ namespace EasyRed2HumanAI.Logic
             bool hasSafeFriendlyClearance,
             bool hasClearThrowArc,
             float now,
-            float nextAllowedCheckTime)
+            float nextAllowedCheckTime,
+            float minVehicleDist = 5.5f)
         {
             if (!hasDedicatedAtGrenade || now < nextAllowedCheckTime)
                 return false;
@@ -441,7 +442,7 @@ namespace EasyRed2HumanAI.Logic
             if (hasCloseEnemyInfantryShootingMe && closestThreatInfantryDist < 12.0f)
                 return false;
 
-            if (vehicleDist < 5.5f || vehicleDist > maxThrowRange)
+            if (vehicleDist < minVehicleDist || vehicleDist > maxThrowRange)
                 return false;
 
             return hasPersonalLosToVehicle &&

@@ -718,7 +718,7 @@ namespace EasyRed2HumanAI.Logic
 
         internal static float ClampVoicePitchSpread(float rawSpread)
         {
-            return LogicMath.Clamp(rawSpread, 0.0f, 0.07f);
+            return LogicMath.Clamp(rawSpread, 0.0f, 0.50f);
         }
 
         internal static VoicePersonaProfile ComputeVoicePersonaProfile(uint identityHash, int bornYear, float rawPitchSpread)
@@ -798,8 +798,11 @@ namespace EasyRed2HumanAI.Logic
             {
                 float infl = LogicMath.Clamp(lineInflectionSigned1, -1.0f, 1.0f) * LogicMath.Min(0.005f, spread * 0.16f);
                 float stressLift = (isInjured || suppression >= 60.0f) ? LogicMath.Min(0.008f, spread * 0.23f) : 0.0f;
-                float maxDev = LogicMath.Min(0.075f, spread + 0.005f);
-                finalPitch = LogicMath.Clamp(persona.BasePitch + infl + stressLift, 1.0f - maxDev, 1.0f + maxDev);
+                float maxDev = LogicMath.Min(0.55f, spread + 0.008f);
+                finalPitch = LogicMath.Clamp(
+                    persona.BasePitch + infl + stressLift,
+                    LogicMath.Max(0.45f, 1.0f - maxDev),
+                    LogicMath.Min(1.55f, 1.0f + maxDev));
             }
 
             lowPassHz = 22000.0f;
@@ -911,7 +914,8 @@ namespace EasyRed2HumanAI.Logic
 
         /// <summary>
         /// Evaluates whether an AI spotting callout should play for a same-side engagement cluster
-        /// across all nearby squads (~50m, re-arming after a ~22s combat lull or on first armor/artillery escalation).
+        /// using independent per-class cooldowns (~15s infantry / ~18s active combat, ~20s armor/artillery)
+        /// so ongoing firefights do not permanently silence "enemy spotted" barks.
         /// </summary>
         internal static bool EvaluateAndRecordSpottingCallout(
             VoiceEngagementCluster[] clusters,
@@ -920,8 +924,10 @@ namespace EasyRed2HumanAI.Logic
             float posZ,
             VoiceCalloutClass spotClass,
             bool activeEmergentCombatNearby,
-            float clusterRadiusMeters = 50.0f,
-            float lullExpireSec = 22.0f)
+            float clusterRadiusMeters = 45.0f,
+            float lullExpireSec = 22.0f,
+            float infantrySpotCooldownSec = 15.0f,
+            float heavySpotCooldownSec = 20.0f)
         {
             if (clusters == null || clusters.Length == 0 || now < 0f)
                 return true;
@@ -952,7 +958,7 @@ namespace EasyRed2HumanAI.Logic
 
             if (spotClass == VoiceCalloutClass.SpotArmor)
             {
-                if (cl.HasArmorSpotted)
+                if (cl.HasArmorSpotted && now >= cl.ArmorSpottedTime && (now - cl.ArmorSpottedTime) < heavySpotCooldownSec)
                     return false;
                 cl.HasArmorSpotted = true;
                 cl.ArmorSpottedTime = now;
@@ -961,20 +967,16 @@ namespace EasyRed2HumanAI.Logic
 
             if (spotClass == VoiceCalloutClass.SpotArtillery)
             {
-                if (cl.HasArtillerySpotted)
+                if (cl.HasArtillerySpotted && now >= cl.ArtillerySpottedTime && (now - cl.ArtillerySpottedTime) < heavySpotCooldownSec)
                     return false;
                 cl.HasArtillerySpotted = true;
                 cl.ArtillerySpottedTime = now;
                 return true;
             }
 
-            if (cl.HasInfantrySpotted || activeEmergentCombatNearby)
-            {
-                cl.HasInfantrySpotted = true;
-                if (cl.InfantrySpottedTime <= 0f)
-                    cl.InfantrySpottedTime = now;
+            float effInfCooldown = activeEmergentCombatNearby ? (infantrySpotCooldownSec + 3.0f) : infantrySpotCooldownSec;
+            if (cl.HasInfantrySpotted && now >= cl.InfantrySpottedTime && (now - cl.InfantrySpottedTime) < effInfCooldown)
                 return false;
-            }
 
             cl.HasInfantrySpotted = true;
             cl.InfantrySpottedTime = now;
