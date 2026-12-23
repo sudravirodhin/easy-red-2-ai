@@ -441,22 +441,46 @@ namespace EasyRed2HumanAI
             params string[] paramTypeNames)
             where TDelegate : Delegate
         {
+            return TryInstall(
+                typeof(TTarget),
+                nativeMethodInfoFieldName,
+                methodName,
+                returnTypeName,
+                callback,
+                ref detourSlot,
+                ref delegateSlot,
+                ref origSlot,
+                paramTypeNames);
+        }
+
+        internal static bool TryInstall<TDelegate>(
+            Type targetType,
+            string nativeMethodInfoFieldName,
+            string methodName,
+            string returnTypeName,
+            TDelegate callback,
+            ref INativeDetour detourSlot,
+            ref TDelegate delegateSlot,
+            ref TDelegate origSlot,
+            params string[] paramTypeNames)
+            where TDelegate : Delegate
+        {
             if (detourSlot != null && origSlot != null)
                 return true;
 
             try
             {
-                if (!OperatingSystem.IsWindows() || IntPtr.Size != 8)
+                if (targetType == null || !OperatingSystem.IsWindows() || IntPtr.Size != 8)
                     return false;
 
-                RuntimeHelpers.RunClassConstructor(typeof(TTarget).TypeHandle);
-                FieldInfo fi = typeof(TTarget).GetField(
+                RuntimeHelpers.RunClassConstructor(targetType.TypeHandle);
+                FieldInfo fi = targetType.GetField(
                     nativeMethodInfoFieldName,
                     BindingFlags.NonPublic | BindingFlags.Static);
                 IntPtr methodInfoPtr = fi != null ? (IntPtr)fi.GetValue(null) : IntPtr.Zero;
                 if (methodInfoPtr == IntPtr.Zero)
                 {
-                    IntPtr cls = Il2CppClassPointerStore<TTarget>.NativeClassPtr;
+                    IntPtr cls = AiCore.ResolveIl2CppClassPtr(targetType);
                     if (cls != IntPtr.Zero)
                         methodInfoPtr = IL2CPP.GetIl2CppMethod(cls, false, methodName, returnTypeName, paramTypeNames ?? Array.Empty<string>());
                 }

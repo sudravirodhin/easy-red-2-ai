@@ -344,7 +344,39 @@ internal static class VerifyPatches
                 }
 
                 if (targetType == null || methodName == null)
-                    continue;
+                {
+                    MethodInfo targetMethodFinder = t.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
+                        .FirstOrDefault(m => m.GetCustomAttributesData().Any(x => x.AttributeType.Name == "HarmonyTargetMethod"));
+                    if (targetMethodFinder == null)
+                    {
+                        Console.Error.WriteLine($"  [DETOUR ERROR] Dynamic NativeDetourTarget missing [HarmonyTargetMethod]: {t.FullName}");
+                        mismatchCount++;
+                        continue;
+                    }
+
+                    MethodInfo dynTarget;
+                    try
+                    {
+                        dynTarget = targetMethodFinder.Invoke(null, null) as MethodInfo;
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.Error.WriteLine($"  [DETOUR ERROR] {t.FullName}.TargetMethod() threw: {ex.InnerException?.Message ?? ex.Message}");
+                        mismatchCount++;
+                        continue;
+                    }
+
+                    if (dynTarget == null)
+                    {
+                        Console.Error.WriteLine($"  [DETOUR ERROR] {t.FullName}.TargetMethod() returned null.");
+                        mismatchCount++;
+                        continue;
+                    }
+
+                    targetType = dynTarget.DeclaringType;
+                    methodName = dynTarget.Name;
+                    argTypes = dynTarget.GetParameters().Select(p => p.ParameterType).ToArray();
+                }
 
                 var methods = targetType.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly)
                     .Where(m => m.Name == methodName)

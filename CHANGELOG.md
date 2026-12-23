@@ -5,6 +5,26 @@ For pre-compiled downloads, see **[GitHub Releases](https://github.com/sudraviro
 
 ---
 
+## `v1.3.5` — 12/23 Steam Beta (`27624712`) Dual-Branch Pathfinding Fix & Optional Trusted Companion Whitelist
+
+> **TL;DR:** Updates Battle Hardened to support the December 23 Steam publicbeta pathfinding changes alongside Steam Public from the same single DLL, and adds an optional config list for trusting personal or unlisted clean-companion plugins without disabling native AI optimizations.
+> - Added automatic dual-branch pathfinding compatibility so the same DLL runs cleanly on both Easy Red 2 Steam Public (build 27471949) and the December 23 Steam publicbeta update (build 27624712) after its internal pathfinding refactor
+> - Added an optional config whitelist for personal or unlisted clean-companion mods so they can keep full native AI optimizations active while automatic per-method safety fallbacks stay on
+
+### 1. Dual-Branch Pathfinding Compatibility (`A.*` & `CPath*`) & Zero-Allocation Native Path Reads (`Core/AiCore.cs`, `Core/AiCore.Handles.cs`, `Core/AiCore.WorldQuery.cs`, `Core/BattleContracts.cs`, `Modules/MacroAndVehicles/GroundVehicleTactics.cs`, `Modules/MacroAndVehicles/VehicleRoadkillAndRightOfWay.cs`, `Modules/Infantry/LocomotionAndVaulting.cs`, `Modules/Infantry/StanceAndCoverTactics.cs`, `Modules/Vision/ThreatMemoryAndWatchSectors.cs`, `UI/SpectatorCommandNetOverlay.cs`, `tools/verify_patches/VerifyPatches.cs`)
+* **Eliminated all compile-time `A.*` TypeRefs:** Added pure managed `PathInteropTypes` (kept separate from `AiCore` so offline `VerifyPatches` reflection never initializes Unity/IL2CPP static state) to resolve `CPathData`/`A.d`, `CPathFindingProfiles`/`A.F`, `CPathGrid`/`A.f`, and `CPathNode`/`A.G` at runtime from `typeof(SoldierAI).Assembly` — supporting both Steam `public` (`27471949`, obfuscated `A.*`) and 12/23 `publicbeta` (`27624712`, de-obfuscated `CPath*` / `CResultVector`) from a single universal DLL.
+* **Dynamic `[HarmonyTargetMethod]` & `[NativeDetourTarget]` vehicle-grid hooks:** Converted all 4 `A_f_*` patches (`AddToOpenList`/`A`, `IsInLineOfSight`/`A`, `ClearGrid`/`A`, `ClearNodesInArea`/`A`) to dynamic runtime targeting backed by a non-generic `NativeDetourHelper.TryInstall(Type, ...)` overload, dynamic `HasExternalRawNativeDetour` / `CanInstallSmartNativeDetour` resolution, and dynamic `VerifyPatches.cs` validation (preserving full `shared=1` disasm checks across both branches).
+* **Zero-allocation `IntPtr` path helpers:** Replaced managed `A.d` wrapper caches (`CachedPathObj` / `CachedAiVehPath`) and callers with `GetRawAiPathPtr`, `GetRawAiVehiclePathPtr`, `IsPathOkFast`, `TryGetPathDestinationFast`, `TryGetPathNodePointFast`, `CopyPathNodePointsFast`, and `TryAdvancePathNextNode`.
+
+### 2. Optional Trusted Companion GUID Whitelist (`Core/FeatureDescriptor.cs`, `Core/VisionConfig.cs`, `Core/ModCompat.cs`, `Logic/NativeDetourPolicy.cs`, `tools/verify_patches/VerifyLogicCore.ps1`)
+* **Added `CompatTrustedCompanionGuids` (`148 -> 149` options):** Optional comma/semicolon/newline-separated list of exact (trimmed, case-insensitive) BepInEx plugin GUIDs parsed by `NativeDetourPolicy.IsUserTrustedCompanionGuid`. Matched plugins are treated as `CleanCompanion` so Win64 `NativeDetours` stay active while per-method Smart NativeDetour fallback still protects contested targets. Added Logic Core Assertion `230`.
+
+### Verification (`v1.3.5`)
+* **Automated Dual-Branch (`.\build.ps1 -Test`):** `70` C# files (`16` pure `Logic` files, `149` `FeatureDescriptor` bindings), **`253` HarmonyPatch signatures**, **`23` Win64 `INativeDetour` targets (`shared=1`)**, **`390` imported TypeRefs & `2,180` MemberRefs** verified with **`0` mismatches on both `stable_interop` (`27471949`) and `beta_interop` (`27624712`)**, `9` coroutine watch-list entries, `10` Animator literals, `47` `[CompatDomain]` patches, `38` cross-branch enums; **`232/232` Logic Core**, **`103/103` Emergent**, **`1,190/1,190` Physics/Acoustics**, `756`-battle `BattleLossModel`, and Path Audit `CRITICAL:0 HIGH:0 MEDIUM:0 INFO:0`.
+* **Live 12/23 `publicbeta` (`27624712`) Traced Smoke (*Stalingrad* `8f8v084u`, `1920x1080`, `60s`, `Seed 1337`, `20261223-101714`):** `Started=True Complete=True`, `11,284` frames, **`261.1 FPS`** (`251.1 FPS` steady avg, `P99 102 FPS / 9.8ms`), **`0.29 ms/f` Mod CPU**, `IL2CPP 21.4 KB/f`, `Net6 2.47 KB/f`, **`Patches: 230/230 OK`**, **`NativeDetours: 23` (`SmartFallbacks:0`, `DetourFails:0`, `ExtDetourSkips:0`)**, **`fastOffsets=16/16`**, `PatchErrs:0`, `0` BH exceptions, Pass 5 Path Audit (`01_8f8v084u_ON.jsonl`, `920` lines / `752` plans) **`CRITICAL:0 HIGH:0 MEDIUM:0 INFO:0`** (`0/5` preventable deaths).
+
+---
+
 ## `v1.3.4` — ER-V 2.5.36 Full Auto-Compat & Legacy BepInEx (`be.755`) Crash Fix
 
 > **TL;DR:** Expands automatic compatibility to all 29 ER-V 2.5.36 plugins and guards older BepInEx loaders (like ER-V's bundled loader) against crashes during air target checks, bullet hit feedback, and knee mortar fire so deployment and battles run cleanly alongside ER-V 2.5.

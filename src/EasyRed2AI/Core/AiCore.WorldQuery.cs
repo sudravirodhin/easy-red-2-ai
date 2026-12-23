@@ -2289,21 +2289,17 @@ namespace EasyRed2HumanAI
             Vector3 probeTarget = moveDest;
             if (!ReferenceEquals(ai, null) && h != null)
             {
-                A.d path = GetCachedAiPath(h, ai);
-                if (!ReferenceEquals(path, null) && path.Pointer != IntPtr.Zero)
+                IntPtr pathPtr = GetRawAiPathPtr(ai);
+                if (pathPtr != IntPtr.Zero && GetPathNodesCountFast(pathPtr) > 0)
                 {
-                    int nc = GetPathNodesCountFast(path.Pointer);
-                    if (nc > 0 || (nc < 0 && path.NodesCount >= 1))
+                    if (TryGetCurrentPathNodePointFast(pathPtr, out Vector3 nodePt))
                     {
-                        if (TryGetCurrentPathNodePoint(path, out Vector3 nodePt))
-                        {
-                            if (IsOnBridgeOrNarrowCrossing(nodePt))
-                                return true;
+                        if (IsOnBridgeOrNarrowCrossing(nodePt))
+                            return true;
 
-                            Vector3 toNode = new Vector3(nodePt.x - myPos.x, 0f, nodePt.z - myPos.z);
-                            if (VecSqrMag(in toNode) > 10.5f * 10.5f)
-                                probeTarget = nodePt;
-                        }
+                        Vector3 toNode = new Vector3(nodePt.x - myPos.x, 0f, nodePt.z - myPos.z);
+                        if (VecSqrMag(in toNode) > 10.5f * 10.5f)
+                            probeTarget = nodePt;
                     }
                 }
             }
@@ -2691,15 +2687,15 @@ namespace EasyRed2HumanAI
                         bool isReversing = (aiVeh != null && aiVeh.going_in_retro) ||
                                            (bestVelSpeed >= 0.35f && Vector3.Dot(new Vector3(bestVel.x / bestVelSpeed, 0f, bestVel.z / bestVelSpeed), fwd) < -0.35f) ||
                                            (isPlayerDriven && v.movingDir.y < -0.10f);
-                        A.d vehPath = aiVeh != null && !aiVeh.placingInUnstuck && !isReversing && !aiVeh.stopToShoot
-                            ? GetCachedAiVehiclePath(vh, aiVeh)
-                            : null;
+                        IntPtr vehPathPtr = aiVeh != null && !aiVeh.placingInUnstuck && !isReversing && !aiVeh.stopToShoot
+                            ? GetRawAiVehiclePathPtr(aiVeh)
+                            : IntPtr.Zero;
                         bool aiMovingIntent = aiVeh != null &&
                                               !aiVeh.placingInUnstuck &&
                                               (isReversing ||
                                                (!aiVeh.stopToShoot &&
-                                                vehPath != null &&
-                                                vehPath.NodesCount > 0 &&
+                                                vehPathPtr != IntPtr.Zero &&
+                                                GetPathNodesCountFast(vehPathPtr) > 0 &&
                                                 now >= aiVeh.resumeDriveTime - 0.50f));
 
                         bool hullPivoting = false;

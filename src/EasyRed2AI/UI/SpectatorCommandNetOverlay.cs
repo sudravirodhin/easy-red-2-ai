@@ -623,8 +623,8 @@ namespace EasyRed2HumanAI
 
                 if (ss.Handles != null && ss.Handles.Ai != null && !ss.IsOnVehicle)
                 {
-                    A.d p = AiCore.GetCachedAiPath(ss.Handles, ss.Handles.Ai);
-                    if (!ReferenceEquals(p, null) && p.Pointer != IntPtr.Zero && p.IsOk)
+                    IntPtr p = AiCore.GetRawAiPathPtr(ss.Handles.Ai);
+                    if (p != IntPtr.Zero && AiCore.IsPathOkFast(p))
                         activePaths++;
                 }
             }
@@ -1064,10 +1064,10 @@ namespace EasyRed2HumanAI
                         bool drewPoly = false;
                         try
                         {
-                            A.d path = ss.Handles != null ? AiCore.GetCachedAiPath(ss.Handles, ai) : ai.path;
-                            if (!ReferenceEquals(path, null) && path.Pointer != IntPtr.Zero && path.IsOk && path.NodesCount > 0)
+                            IntPtr pathPtr = AiCore.GetRawAiPathPtr(ai);
+                            if (pathPtr != IntPtr.Zero && AiCore.IsPathOkFast(pathPtr) && AiCore.GetPathNodesCountFast(pathPtr) > 0)
                             {
-                                int nodeCount = AiCore.CopyPathNodePoints(path, _cmdNetPathScratch, 14);
+                                int nodeCount = AiCore.CopyPathNodePointsFast(pathPtr, _cmdNetPathScratch, 14);
                                 if (nodeCount > 0)
                                 {
                                     Vector3 prevW = myWPos;
@@ -1078,9 +1078,12 @@ namespace EasyRed2HumanAI
                                             DrawScreenLine(g0, g1, 2.3f, pathCol);
                                         prevW = nextW;
                                     }
-                                    Vector3 endW = path.Destination + new Vector3(0f, 0.8f, 0f);
-                                    if (TryProjectSegmentToGui(cam, camPos, camFwd, prevW, endW, out Vector2 gl0, out Vector2 gl1))
-                                        DrawScreenArrow(gl0, gl1, 2.3f, pathCol);
+                                    if (AiCore.TryGetPathDestinationFast(pathPtr, out Vector3 pathDest))
+                                    {
+                                        Vector3 endW = pathDest + new Vector3(0f, 0.8f, 0f);
+                                        if (TryProjectSegmentToGui(cam, camPos, camFwd, prevW, endW, out Vector2 gl0, out Vector2 gl1))
+                                            DrawScreenArrow(gl0, gl1, 2.3f, pathCol);
+                                    }
                                     drewPoly = true;
                                 }
                             }

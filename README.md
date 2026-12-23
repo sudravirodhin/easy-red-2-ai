@@ -1,6 +1,6 @@
-![Easy Red 2: Battle Hardened v1.3.4](docs/images/hero-banner.jpg)
+![Easy Red 2: Battle Hardened v1.3.5](docs/images/hero-banner.jpg)
 
-# Easy Red 2: Battle Hardened (`v1.3.4`)
+# Easy Red 2: Battle Hardened (`v1.3.5`)
 *Tactical AI, human sight and hearing, squad radio teamwork, vehicle tactics, and Host-Only Co-op QoL for Easy Red 2*
 
 > **Compatibility:** Built and tested on **Easy Red 2 Steam Public** (`Iwo Jima` `buildid 27471949`) and **`publicbeta`** from the same single DLL.
@@ -25,7 +25,7 @@ There are no aimbots, no 360-degree vision, and no HP bloat. Both teams deal wit
 * **Auto-Compatibility + Live Overrides:** Automatically detects 170 Nexus & community plugins at startup (including *ACM*, *ER2 Realism Overhaul*, *ER-V / Battle HUD*, *BloodWorks*, *Gore Enhanced*, *AI Rescue System*, *Lights-Out*, *Cochonnes*, *SSM*, *Advanced Weapon Handling*, *Magfix*, *Easy Red Gate*, *HDRI Lighting*, *Modern UI Overhaul*, *Asset Streaming Overhaul*, *Grenade Avoidance*, and *FieldKit V2*) and yields overlapping features without touching your config file. See the full [`tested mod list`](docs/mod-compatibility-matrix.md) or flip overrides live in `F6`.
 * **1-Click Auto-Updater:** Run [`Launch-BattleHardened.bat`](Launch-BattleHardened.bat) on Windows to install or update in under a second and launch via Steam, so you do not have to swap `EasyRed2HumanAI.dll` by hand every patch.
 * **Host-Only Co-op Friendly:** Host a match and unmodded friends automatically fight with and against the upgraded AI with nothing installed on their PC. Low-level vehicle steering and plane flight physics stay vanilla so terrain pathing stays reliable, while tactical armor, transport, crew, and air AI are heavily upgraded.
-* **Light CPU Footprint & Instant Vanilla Toggle:** All debug tools ship OFF by default. Press **`F6`** to land on the streamlined **Quick Setup** view (curated everyday dials plus UI Scale and a 2-click Reset All Defaults button), or flip to **Advanced: All 5 Tabs** anytime for all **148 options** (including an opt-in **Tactical Intensity** cycle: `Standard` / `Hardened` / `Ruthless` / `Elite Enemy`). Press **`F8`** mid-match (`Ctrl+F8` when another mod uses `F8`) to switch back to pure vanilla AI without restarting.
+* **Light CPU Footprint & Instant Vanilla Toggle:** All debug tools ship OFF by default. Press **`F6`** to land on the streamlined **Quick Setup** view (curated everyday dials plus UI Scale and a 2-click Reset All Defaults button), or flip to **Advanced: All 5 Tabs** anytime for all **149 options** (including an opt-in **Tactical Intensity** cycle: `Standard` / `Hardened` / `Ruthless` / `Elite Enemy`). Press **`F8`** mid-match (`Ctrl+F8` when another mod uses `F8`) to switch back to pure vanilla AI without restarting.
 
 ---
 
@@ -62,23 +62,23 @@ Download **[`Launch-BattleHardened.bat`](Launch-BattleHardened.bat)** and run it
 * Automatically locates your Steam *Easy Red 2* folder, checks GitHub for updates (with checksum verification), installs or updates the mod, and launches *Easy Red 2* via Steam.
 * Want to update without launching? Run **[`Update-BattleHardened.bat`](Update-BattleHardened.bat)** instead. No need to drag and replace `EasyRed2HumanAI.dll` manually on each patch.
 
-### Option 2: Quartermaster Mod Manager or Existing BepInEx (`EasyRed2HumanAI-v1.3.4-Plugin-Only.zip`)
-* **Using [Quartermaster - ER2 Mod Manager](https://www.nexusmods.com/easyred2/mods/107):** Let Quartermaster set up BepInEx 6 IL2CPP, download **`EasyRed2HumanAI-v1.3.4-Plugin-Only.zip`**, and import it directly in Quartermaster's Mods tab (*do not* import the `with-BepInEx` zip).
+### Option 2: Quartermaster Mod Manager or Existing BepInEx (`EasyRed2HumanAI-v1.3.5-Plugin-Only.zip`)
+* **Using [Quartermaster - ER2 Mod Manager](https://www.nexusmods.com/easyred2/mods/107):** Let Quartermaster set up BepInEx 6 IL2CPP, download **`EasyRed2HumanAI-v1.3.5-Plugin-Only.zip`**, and import it directly in Quartermaster's Mods tab (*do not* import the `with-BepInEx` zip).
 * **Already have BepInEx 6 BE (`Unity.IL2CPP-win-x64`) installed manually?** Extract the plugin so it lands at:
   ```text
   Easy Red 2\BepInEx\plugins\EasyRed2HumanAI.dll
   ```
 
-### Option 3: Manual Fresh Install (`EasyRed2HumanAI-v1.3.4-with-BepInEx.zip`)
+### Option 3: Manual Fresh Install (`EasyRed2HumanAI-v1.3.5-with-BepInEx.zip`)
 1. Open your **Easy Red 2** folder (next to `Easy Red 2.exe`).
-2. Extract **`EasyRed2HumanAI-v1.3.4-with-BepInEx.zip`** directly into that folder.
+2. Extract **`EasyRed2HumanAI-v1.3.5-with-BepInEx.zip`** directly into that folder.
 3. Launch the game via Steam or `Launch-BattleHardened.bat`.
 
 <details>
 <summary><b>Linux &amp; Steam Deck (Proton) + Experimental macOS Setup</b></summary>
 
 1. In Steam: right-click **Easy Red 2** -> **Properties** -> **Compatibility** -> check **Force the use of a specific Steam Play compatibility tool** -> select **Proton Experimental** or **Proton 9.0+**.
-2. Open **Manage** -> **Browse local files** and extract **`EasyRed2HumanAI-v1.3.4-with-BepInEx.zip`** directly into that folder.
+2. Open **Manage** -> **Browse local files** and extract **`EasyRed2HumanAI-v1.3.5-with-BepInEx.zip`** directly into that folder.
 3. Under **Properties** -> **General** -> **Launch Options**, paste:
    ```bash
    WINEDLLOVERRIDES="winhttp=n,b" %command%
@@ -150,7 +150,7 @@ See the complete **[Tested Mod Compatibility Matrix (`170` Plugins)](docs/mod-co
 | Key | Action |
 | :--- | :--- |
 | **`F5`** | Open Campaign / Workshop Playlist, Difficulty, **Instant Action**, & Bot Scale (`25%-300%`) Menu |
-| **`F6` / `Shift+F6`** | Open **Live Config Menu** (defaults to **Quick Setup**, switches to **Advanced: All 5 Tabs** for all `148` options, 2-click Reset All Defaults, click-to-rebind hotkeys & Single-Hotkey Mode) / **Welcome Field Guide** |
+| **`F6` / `Shift+F6`** | Open **Live Config Menu** (defaults to **Quick Setup**, switches to **Advanced: All 5 Tabs** for all `149` options, 2-click Reset All Defaults, click-to-rebind hotkeys & Single-Hotkey Mode) / **Welcome Field Guide** |
 | **`F7`** | Open Searchable **Dogtag Collection Archive** |
 | **`F8`** | **Master ON / OFF Switch** to toggle cleanly back to 100% Vanilla AI mid-match |
 | **`F9`** | Reload `.cfg` config file from disk |
@@ -231,5 +231,5 @@ Want the technical specs, Photon Co-op table, companion plugin IDs, automated QA
 **Inspiration & Loader:**  
 Credit to **[AtlasActual (`Easy-Red-2-Realism-Overhaul`)](https://github.com/AtlasActual/Easy-Red-2-Realism-Overhaul)** for inspiring parts of the combined-arms roadmap, and the **[BepInEx Team](https://github.com/BepInEx/BepInEx)** for the IL2CPP loader.
 
-**Community Testers & Contributors (`v1.1.0-v1.3.4`):**  
+**Community Testers & Contributors (`v1.1.0-v1.3.5`):**  
 Thanks to **`sysuah` / `naruto6440752`**, **`Muruyamaliangshu`**, **`BerenOneHand`**, **`Animal Xavier`**, **`YouMoMCallME` / `YouMoMCallMee` / `YOUMOMCALLMEE`**, **`Placeholder`**, **`2ndarium` / `2ndary`** (*AI Rescue System* and tactical map symbol pack), **`vros`**, **`NeptuneTheGreat`**, **`TheCalcMan`**, **`Monsieur`**, **`Ineloquent Reverie`**, **`maggotnum`**, **`Se7enupMustang`**, **`lovlxshed`** (*ACM* continuation, *Lights-Out Death Effect*, and *ER2 Grenade Avoidance*), **`Biarchus Longpretzel Misholder`**, **`MainQuestish`**, **`qin666yy`**, **`BobCranesTripod`**, **`kijin13`**, **`MeguminAura`**, **`Disconnect`**, **`Quentin | Jagdpanzer IV`**, **`CaptainFrostty`**, **`afc1915`**, **`Kismakkasz`**, **`BB15NYC`**, **`Tiny42069`**, **`Prince.ofPride`**, **`chenxiang6666`**, **`anthony1098`**, **`ZoneBandit69`**, **`Alysson2314`**, and **`Hanagawa46`** for the bug reports, diagnostics, and feedback.

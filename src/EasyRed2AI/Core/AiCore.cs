@@ -12,6 +12,7 @@ using Corvostudio.Weapons;
 using EasyRed2HumanAI.Logic;
 using HarmonyLib;
 using Il2CppInterop.Runtime;
+using Il2CppInterop.Runtime.InteropTypes;
 using Photon.Pun;
 using UnityEngine;
 
@@ -28,12 +29,47 @@ namespace EasyRed2HumanAI
         public string MethodName { get; }
         public Type[] ArgTypes { get; }
 
+        public NativeDetourTargetAttribute()
+        {
+        }
+
         public NativeDetourTargetAttribute(Type targetType, string methodName, params Type[] argTypes)
         {
             TargetType = targetType;
             MethodName = methodName;
             ArgTypes = argTypes;
         }
+    }
+
+    /// <summary>
+    /// Pure managed runtime type resolver for ER2 pathfinding types across Steam public (obfuscated <c>A.*</c>)
+    /// and Steam publicbeta (de-obfuscated <c>CPath*</c>). Kept separate from <see cref="AiCore"/> so its type
+    /// initializer never touches Unity/IL2CPP static state during offline <c>VerifyPatches</c> reflection.
+    /// </summary>
+    internal static class PathInteropTypes
+    {
+        private static bool _resolved;
+        private static Type _pathDataType;
+        private static Type _pathProfilesType;
+        private static Type _pathGridType;
+        private static Type _pathNodeType;
+
+        private static void EnsureResolved()
+        {
+            if (_resolved)
+                return;
+            _resolved = true;
+            Assembly gameAsm = typeof(SoldierAI).Assembly;
+            _pathDataType = gameAsm.GetType("CPathData") ?? gameAsm.GetType("A.d");
+            _pathProfilesType = gameAsm.GetType("CPathFindingProfiles") ?? gameAsm.GetType("A.F");
+            _pathGridType = gameAsm.GetType("CPathGrid") ?? gameAsm.GetType("A.f");
+            _pathNodeType = gameAsm.GetType("CPathNode") ?? gameAsm.GetType("A.G");
+        }
+
+        internal static Type PathDataType { get { EnsureResolved(); return _pathDataType; } }
+        internal static Type PathProfilesType { get { EnsureResolved(); return _pathProfilesType; } }
+        internal static Type PathGridType { get { EnsureResolved(); return _pathGridType; } }
+        internal static Type PathNodeType { get { EnsureResolved(); return _pathNodeType; } }
     }
 
     /// <summary>
@@ -502,6 +538,19 @@ namespace EasyRed2HumanAI
             return false;
         }
 
+        private static MethodBase ResolveDynamicHarmonyTargetMethod(Type patchClass)
+        {
+            if (patchClass == null)
+                return null;
+            MethodInfo[] methods = patchClass.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+            for (int i = 0; i < methods.Length; i++)
+            {
+                if (Attribute.IsDefined(methods[i], typeof(HarmonyTargetMethod), false))
+                    return methods[i].Invoke(null, null) as MethodBase;
+            }
+            return null;
+        }
+
         public static bool HasExternalRawNativeDetour(Type patchClass, out string targetDesc, out string prologueHex)
         {
             targetDesc = null;
@@ -516,6 +565,12 @@ namespace EasyRed2HumanAI
                 if (hm != null && hm.declaringType != null && !string.IsNullOrEmpty(hm.methodName))
                 {
                     return CheckHarmonyInfoForExternalRawDetour(hm, out targetDesc, out prologueHex);
+                }
+
+                MethodBase dynTarget = ResolveDynamicHarmonyTargetMethod(patchClass);
+                if (dynTarget != null)
+                {
+                    return CheckTargetForExternalRawDetour(dynTarget, out targetDesc, out prologueHex);
                 }
 
                 MethodInfo[] patchMethods = patchClass.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly);
@@ -573,7 +628,12 @@ namespace EasyRed2HumanAI
                 var hpAttr = (HarmonyPatch)Attribute.GetCustomAttribute(patchClass, typeof(HarmonyPatch), false);
                 HarmonyMethod hm = hpAttr?.info;
                 if (hm == null || hm.declaringType == null || string.IsNullOrEmpty(hm.methodName))
+                {
+                    MethodBase dynTarget = ResolveDynamicHarmonyTargetMethod(patchClass);
+                    if (dynTarget != null)
+                        return !IsMethodPatchedByOtherMod(dynTarget, out conflictOwner);
                     return true;
+                }
 
                 const BindingFlags allMembers =
                     BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly;
@@ -791,12 +851,16 @@ namespace EasyRed2HumanAI
         private static int _offsetSoldierAiPathRequest = -1;
         private static int _offsetSoldierAiMoveDestination = -1;
         private static int _offsetPathStack = -1;
+        private static int _offsetPathDestination = -1;
+        private static int _offsetPathIsOk = -1;
         private static int _offsetPathStackArray = -1;
         private static int _offsetPathStackSize = -1;
         private static int _pathNodeElemSize = -1;
         private static int _pathNodePointRelOffset = -1;
-        private static PropertyInfo _pathCurrentNodeProp;
-        private static PropertyInfo _pathNodePointProp;
+        private static PropertyInfo _soldierAiPathProp;
+        private static PropertyInfo _aiVehiclePathProp;
+        private static MethodInfo _pathNextNodeMethod;
+        private static ConstructorInfo _pathDataPtrCtor;
         internal const int FastOffsetsExpectedCount = 16;
         internal static int FastOffsetsResolvedCount { get; private set; }
         private static int _offsetPhotonViewIsMine = -1;
@@ -876,6 +940,11 @@ namespace EasyRed2HumanAI
             }
             return null;
         }
+
+        internal static Type ResolvePathDataType() => PathInteropTypes.PathDataType;
+        internal static Type ResolvePathProfilesType() => PathInteropTypes.PathProfilesType;
+        internal static Type ResolvePathGridType() => PathInteropTypes.PathGridType;
+        internal static Type ResolvePathNodeType() => PathInteropTypes.PathNodeType;
 
         internal static IntPtr ResolveIl2CppClassPtr(Type t)
         {
@@ -974,16 +1043,22 @@ namespace EasyRed2HumanAI
             _offsetSoldierIsReloading = ResolveIl2CppFieldOffset<Soldier>("<IsReloading>k__BackingField");
             _offsetSoldierAiPathRequest = ResolveIl2CppFieldOffset<SoldierAI>("pathRequest");
             _offsetSoldierAiMoveDestination = ResolveIl2CppFieldOffset<SoldierAI>("<MoveDestination>k__BackingField");
-            PropertyInfo pathStackProp = typeof(global::A.d).GetProperty("path", BindingFlags.Public | BindingFlags.Instance);
-            PropertyInfo pathCurNodeProp = typeof(global::A.d).GetProperty("CurrentNode", BindingFlags.Public | BindingFlags.Instance);
+            Type pathDataType = ResolvePathDataType();
+            PropertyInfo pathStackProp = pathDataType?.GetProperty("path", BindingFlags.Public | BindingFlags.Instance);
+            PropertyInfo pathCurNodeProp = pathDataType?.GetProperty("CurrentNode", BindingFlags.Public | BindingFlags.Instance);
             Type pathStackType = pathStackProp?.PropertyType;
             Type pathNodeType = pathCurNodeProp?.PropertyType;
-            _pathCurrentNodeProp = pathCurNodeProp;
-            _pathNodePointProp = pathNodeType?.GetProperty("point", BindingFlags.Public | BindingFlags.Instance);
 
-            _offsetPathStack = ResolveIl2CppFieldOffset<global::A.d>("path");
+            _offsetPathStack = ResolveIl2CppFieldOffset(pathDataType, "path");
+            _offsetPathDestination = ResolveIl2CppFieldOffset(pathDataType, "destination");
+            _offsetPathIsOk = ResolveIl2CppFieldOffset(pathDataType, "isOk");
             _offsetPathStackArray = ResolveIl2CppFieldOffset(pathStackType, "_array");
             _offsetPathStackSize = ResolveIl2CppFieldOffset(pathStackType, "_size");
+            _soldierAiPathProp = typeof(SoldierAI).GetProperty("path", BindingFlags.Public | BindingFlags.Instance);
+            _aiVehiclePathProp = typeof(AIVehicle).GetProperty("path", BindingFlags.Public | BindingFlags.Instance);
+            _pathDataPtrCtor = pathDataType?.GetConstructor(new[] { typeof(IntPtr) });
+            _pathNextNodeMethod = pathDataType?.GetMethod("NextNode", BindingFlags.Public | BindingFlags.Instance, null, new[] { typeof(AIUsingPath) }, null)
+                                  ?? pathDataType?.GetMethod("A", BindingFlags.Public | BindingFlags.Instance, null, new[] { typeof(AIUsingPath) }, null);
             _offsetPhotonViewIsMine = ResolveIl2CppFieldOffset<Photon.Pun.PhotonView>("<IsMine>k__BackingField");
             _offsetVehicleHasDriverAlive = ResolveIl2CppFieldOffset<Vehicle>("<HasDriverAlive>k__BackingField");
             _offsetSquadCurrentTask = ResolveIl2CppFieldOffset<Squad>("currentTask");
@@ -1295,28 +1370,67 @@ namespace EasyRed2HumanAI
             return true;
         }
 
-        public static bool TryGetCurrentPathNodePoint(global::A.d path, out Vector3 point)
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool TryGetPathNodePointFast(IntPtr pathPtr, int index, out Vector3 point)
         {
             point = VecZero;
-            if (ReferenceEquals(path, null) || path.Pointer == IntPtr.Zero)
+            if (pathPtr == IntPtr.Zero || index < 0)
                 return false;
-            if (TryGetCurrentPathNodePointFast(path.Pointer, out point))
-                return true;
-            if (_pathCurrentNodeProp != null && _pathNodePointProp != null)
-            {
-                object curNode = _pathCurrentNodeProp.GetValue(path);
-                if (curNode != null)
-                {
-                    point = (Vector3)_pathNodePointProp.GetValue(curNode);
-                    return true;
-                }
-            }
-            return false;
+            if (!_nativeFieldOffsetsResolved)
+                EnsureNativeFieldOffsetsResolved();
+            if (_offsetPathStack <= 0 || _offsetPathStackArray <= 0 || _offsetPathStackSize <= 0 || _pathNodeElemSize <= 0 || _pathNodePointRelOffset < 0)
+                return false;
+
+            IntPtr stackPtr = Marshal.ReadIntPtr(pathPtr + _offsetPathStack);
+            if (stackPtr == IntPtr.Zero)
+                return false;
+            int size = Marshal.ReadInt32(stackPtr + _offsetPathStackSize);
+            if (index >= size)
+                return false;
+            IntPtr arrPtr = Marshal.ReadIntPtr(stackPtr + _offsetPathStackArray);
+            if (arrPtr == IntPtr.Zero)
+                return false;
+            uint stackIdx = (uint)(size - 1 - index);
+            if (stackIdx >= IL2CPP.il2cpp_array_length(arrPtr))
+                return false;
+
+            IntPtr elemPtr = arrPtr + (4 * IntPtr.Size) + (int)stackIdx * _pathNodeElemSize + _pathNodePointRelOffset;
+            float x = BitConverter.Int32BitsToSingle(Marshal.ReadInt32(elemPtr));
+            float y = BitConverter.Int32BitsToSingle(Marshal.ReadInt32(elemPtr + 4));
+            float z = BitConverter.Int32BitsToSingle(Marshal.ReadInt32(elemPtr + 8));
+            point = new Vector3(x, y, z);
+            return true;
         }
 
-        public static int CopyPathNodePoints(global::A.d path, Vector3[] dst, int maxNodes)
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool IsPathOkFast(IntPtr pathPtr)
         {
-            if (ReferenceEquals(path, null) || path.Pointer == IntPtr.Zero || dst == null || maxNodes <= 0)
+            if (pathPtr == IntPtr.Zero)
+                return false;
+            if (!_nativeFieldOffsetsResolved)
+                EnsureNativeFieldOffsetsResolved();
+            if (_offsetPathIsOk > 0)
+                return Marshal.ReadByte(pathPtr + _offsetPathIsOk) != 0;
+            return GetPathNodesCountFast(pathPtr) > 0;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool TryGetPathDestinationFast(IntPtr pathPtr, out Vector3 dest)
+        {
+            dest = VecZero;
+            if (pathPtr == IntPtr.Zero)
+                return false;
+            if (!_nativeFieldOffsetsResolved)
+                EnsureNativeFieldOffsetsResolved();
+            if (_offsetPathDestination <= 0)
+                return false;
+            dest = ReadVector3Native(pathPtr, _offsetPathDestination);
+            return true;
+        }
+
+        public static int CopyPathNodePointsFast(IntPtr pathPtr, Vector3[] dst, int maxNodes)
+        {
+            if (pathPtr == IntPtr.Zero || dst == null || maxNodes <= 0)
                 return 0;
             int limit = Math.Min(maxNodes, dst.Length);
             if (!_nativeFieldOffsetsResolved)
@@ -1324,7 +1438,7 @@ namespace EasyRed2HumanAI
 
             if (_offsetPathStack > 0 && _offsetPathStackArray > 0 && _offsetPathStackSize > 0 && _pathNodeElemSize > 0 && _pathNodePointRelOffset >= 0)
             {
-                IntPtr stackPtr = Marshal.ReadIntPtr(path.Pointer + _offsetPathStack);
+                IntPtr stackPtr = Marshal.ReadIntPtr(pathPtr + _offsetPathStack);
                 if (stackPtr == IntPtr.Zero)
                     return 0;
                 int size = Marshal.ReadInt32(stackPtr + _offsetPathStackSize);
@@ -1350,10 +1464,27 @@ namespace EasyRed2HumanAI
                 return count;
             }
 
-            int fallbackCount = Math.Min(limit, path.NodesCount);
-            for (int k = 0; k < fallbackCount; k++)
-                dst[k] = path.A(k);
-            return fallbackCount;
+            return 0;
+        }
+
+        public static bool TryAdvancePathNextNode(IntPtr pathPtr, AIUsingPath aiUsing)
+        {
+            if (pathPtr == IntPtr.Zero)
+                return false;
+            if (!_nativeFieldOffsetsResolved)
+                EnsureNativeFieldOffsetsResolved();
+            if (_pathDataPtrCtor == null || _pathNextNodeMethod == null)
+                return false;
+            try
+            {
+                object wrapper = _pathDataPtrCtor.Invoke(new object[] { pathPtr });
+                _pathNextNodeMethod.Invoke(wrapper, new object[] { aiUsing });
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         /// <summary>

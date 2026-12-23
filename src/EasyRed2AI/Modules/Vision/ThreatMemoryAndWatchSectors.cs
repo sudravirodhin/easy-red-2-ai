@@ -2025,13 +2025,9 @@ namespace EasyRed2HumanAI
                 return AiCore.VecSqrMag(in pieLookDir) > 0.01f;
             }
 
-            var path = AiCore.GetCachedAiPath(h, ai);
-            int fastNodes = (!ReferenceEquals(path, null) && path.Pointer != IntPtr.Zero)
-                ? AiCore.GetPathNodesCountFast(path.Pointer)
-                : 0;
-            if (ReferenceEquals(path, null) ||
-                path.Pointer == IntPtr.Zero ||
-                (fastNodes >= 0 ? fastNodes : path.NodesCount) < 2 ||
+            IntPtr pathPtr = AiCore.GetRawAiPathPtr(ai);
+            if (pathPtr == IntPtr.Zero ||
+                AiCore.GetPathNodesCountFast(pathPtr) < 2 ||
                 soldier.isTowardWallTps)
             {
                 h.Vision.CornerPie = new CornerPieState { NextRefreshTime = now + 0.32f, IsPieing = false };
@@ -2039,7 +2035,7 @@ namespace EasyRed2HumanAI
             }
 
             Vector3 myPos = AiCore.GetCachedPosition(h, AiCore.FastFrameCount);
-            if (!AiCore.TryGetCurrentPathNodePoint(path, out Vector3 node0))
+            if (!AiCore.TryGetCurrentPathNodePointFast(pathPtr, out Vector3 node0))
             {
                 h.Vision.CornerPie = new CornerPieState { NextRefreshTime = now + 0.26f, IsPieing = false };
                 return false;
@@ -2079,7 +2075,11 @@ namespace EasyRed2HumanAI
             }
             else
             {
-                node1 = path.A(1);
+                if (!AiCore.TryGetPathNodePointFast(pathPtr, 1, out node1))
+                {
+                    h.Vision.CornerPie = new CornerPieState { NextRefreshTime = now + 0.30f, IsPieing = false };
+                    return false;
+                }
                 Vector3 checkSeg1 = AiCore.Vec3(node1.x - node0.x, 0f, node1.z - node0.z);
                 float checkSeg1Sq = AiCore.VecSqrMag(in checkSeg1);
                 if (checkSeg1Sq < 0.64f)

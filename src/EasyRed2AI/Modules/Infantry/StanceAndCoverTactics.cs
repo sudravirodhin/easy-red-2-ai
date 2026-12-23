@@ -432,12 +432,10 @@ namespace EasyRed2HumanAI
             int nc = -1;
             if (hasPath)
             {
-                var p = AiCore.GetCachedAiPath(h, ai);
-                if (!ReferenceEquals(p, null) && p.Pointer != IntPtr.Zero)
+                IntPtr pathPtr = AiCore.GetRawAiPathPtr(ai);
+                if (pathPtr != IntPtr.Zero && AiCore.TryGetPathDestinationFast(pathPtr, out ep))
                 {
-                    ep = p.destination;
-                    int fastNc = AiCore.GetPathNodesCountFast(p.Pointer);
-                    nc = fastNc >= 0 ? fastNc : p.NodesCount;
+                    nc = AiCore.GetPathNodesCountFast(pathPtr);
                 }
                 else
                 {

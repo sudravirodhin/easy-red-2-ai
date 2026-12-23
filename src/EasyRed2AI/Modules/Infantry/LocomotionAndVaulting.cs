@@ -1247,14 +1247,11 @@ namespace EasyRed2HumanAI
                     return;
                 }
 
-                A.d path = AiCore.GetCachedAiPath(h, ai);
-                if (ReferenceEquals(path, null) || path.Pointer == IntPtr.Zero)
-                    return;
-                int preNodes = AiCore.GetPathNodesCountFast(path.Pointer);
-                if (preNodes == 0 || (preNodes < 0 && path.NodesCount <= 0))
+                IntPtr pathPtr = AiCore.GetRawAiPathPtr(ai);
+                if (pathPtr == IntPtr.Zero || AiCore.GetPathNodesCountFast(pathPtr) <= 0)
                     return;
 
-                if (!AiCore.TryGetCurrentPathNodePoint(path, out Vector3 nodePos))
+                if (!AiCore.TryGetCurrentPathNodePointFast(pathPtr, out Vector3 nodePos))
                     return;
 
                 Vector3 myPos = AiCore.GetCachedPosition(h, frameCount);
@@ -1276,15 +1273,12 @@ namespace EasyRed2HumanAI
                 if (ReferenceEquals(aiUsing, null))
                     return;
 
-                path.A(aiUsing);
-                A.d postPath = AiCore.GetCachedAiPath(h, ai);
-                int postNodes = (!ReferenceEquals(postPath, null) && postPath.Pointer != IntPtr.Zero)
-                    ? AiCore.GetPathNodesCountFast(postPath.Pointer)
-                    : 0;
-                if (!ReferenceEquals(postPath, null) && postPath.Pointer != IntPtr.Zero &&
-                    (postNodes > 0 || (postNodes < 0 && postPath.NodesCount > 0)))
+                if (!AiCore.TryAdvancePathNextNode(pathPtr, aiUsing))
+                    return;
+                IntPtr postPathPtr = AiCore.GetRawAiPathPtr(ai);
+                if (postPathPtr != IntPtr.Zero && AiCore.GetPathNodesCountFast(postPathPtr) > 0)
                 {
-                    if (!AiCore.TryGetCurrentPathNodePoint(postPath, out Vector3 nextPt))
+                    if (!AiCore.TryGetCurrentPathNodePointFast(postPathPtr, out Vector3 nextPt))
                         return;
                     ai.dir = AiCore.VecSub(in nextPt, in myPos);
                     soldier.CheckInteractionInWalkRange(myPos, nextPt);

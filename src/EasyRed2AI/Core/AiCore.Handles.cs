@@ -12,6 +12,7 @@ using Corvostudio.Weapons;
 using EasyRed2HumanAI.Logic;
 using HarmonyLib;
 using Il2CppInterop.Runtime;
+using Il2CppInterop.Runtime.InteropTypes;
 using Photon.Pun;
 using UnityEngine;
 
@@ -120,8 +121,6 @@ namespace EasyRed2HumanAI
             public float NextEndpointCheckTime;
             public Vector3 CachedEndpoint;
             public int CachedNodesCount;
-            public IntPtr CachedPathPtr;
-            public A.d CachedPathObj;
             public float NextMoveDirectRedirectPathTime;
             public Vector3 LastRedirectedMoveDest;
 
@@ -744,8 +743,6 @@ namespace EasyRed2HumanAI
             public float PlaneAudioPitchDetune;
             public float CachedExplosionArmor = -1f;
             public float NextFireSeepageTime;
-            public IntPtr CachedAiVehPathPtr;
-            public A.d CachedAiVehPath;
             public Spottable CachedSpottable;
             public int LastTrFrame = -1;
             public Vector3 CachedPos;
@@ -1603,40 +1600,7 @@ namespace EasyRed2HumanAI
             if (_offsetSoldierAiPath > 0)
                 return Marshal.ReadIntPtr(aiPtr + _offsetSoldierAiPath);
 
-            A.d p = ai.path;
-            return (!ReferenceEquals(p, null) && p != null) ? p.Pointer : IntPtr.Zero;
-        }
-
-        /// <summary>
-        /// Zero-allocation cached <c>A.d</c> path lookup (<c>SoldierAI.path</c>).
-        /// Only materializes a managed <c>A.d</c> wrapper when the underlying native path pointer changes.
-        /// </summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static A.d GetCachedAiPath(SoldierFastHandles h, SoldierAI ai)
-        {
-            IntPtr rawPathPtr = GetRawAiPathPtr(ai);
-            if (rawPathPtr == IntPtr.Zero)
-            {
-                if (h != null && h.CachedPathPtr != IntPtr.Zero)
-                {
-                    h.CachedPathPtr = IntPtr.Zero;
-                    h.CachedPathObj = null;
-                }
-                return null;
-            }
-
-            if (h != null)
-            {
-                if (rawPathPtr == h.CachedPathPtr && !ReferenceEquals(h.CachedPathObj, null))
-                    return h.CachedPathObj;
-
-                A.d resolved = ai.path;
-                h.CachedPathPtr = rawPathPtr;
-                h.CachedPathObj = resolved;
-                return resolved;
-            }
-
-            return ai.path;
+            return (_soldierAiPathProp?.GetValue(ai) as Il2CppObjectBase)?.Pointer ?? IntPtr.Zero;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -2251,43 +2215,21 @@ namespace EasyRed2HumanAI
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static A.d GetCachedAiVehiclePath(VehicleFastHandles vh, AIVehicle aiVeh)
+        public static IntPtr GetRawAiVehiclePathPtr(AIVehicle aiVeh)
         {
             if (ReferenceEquals(aiVeh, null))
-                return null;
+                return IntPtr.Zero;
             IntPtr aiVehPtr = aiVeh.Pointer;
             if (aiVehPtr == IntPtr.Zero)
-                return null;
+                return IntPtr.Zero;
 
             if (!_nativeFieldOffsetsResolved)
                 EnsureNativeFieldOffsetsResolved();
 
-            if (_offsetAiVehiclePath <= 0)
-                return aiVeh.path;
+            if (_offsetAiVehiclePath > 0)
+                return Marshal.ReadIntPtr(aiVehPtr + _offsetAiVehiclePath);
 
-            IntPtr rawPathPtr = Marshal.ReadIntPtr(aiVehPtr + _offsetAiVehiclePath);
-            if (rawPathPtr == IntPtr.Zero)
-            {
-                if (vh != null && vh.CachedAiVehPathPtr != IntPtr.Zero)
-                {
-                    vh.CachedAiVehPathPtr = IntPtr.Zero;
-                    vh.CachedAiVehPath = null;
-                }
-                return null;
-            }
-
-            if (vh != null)
-            {
-                if (rawPathPtr == vh.CachedAiVehPathPtr && !ReferenceEquals(vh.CachedAiVehPath, null))
-                    return vh.CachedAiVehPath;
-
-                A.d resolved = aiVeh.path;
-                vh.CachedAiVehPathPtr = rawPathPtr;
-                vh.CachedAiVehPath = resolved;
-                return resolved;
-            }
-
-            return aiVeh.path;
+            return (_aiVehiclePathProp?.GetValue(aiVeh) as Il2CppObjectBase)?.Pointer ?? IntPtr.Zero;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

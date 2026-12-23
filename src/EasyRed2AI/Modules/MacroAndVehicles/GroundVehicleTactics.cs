@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using BepInEx.Unity.IL2CPP.Hook;
 using HarmonyLib;
 using Il2CppInterop.Runtime;
+using Il2CppInterop.Runtime.InteropTypes;
 using UnityEngine;
 using EasyRed2HumanAI.Logic;
 
@@ -2239,7 +2240,7 @@ namespace EasyRed2HumanAI
             Vehicle veh,
             AiCore.VehicleFastHandles vh,
             bool isReversing,
-            A.d vehPath,
+            IntPtr vehPathPtr,
             float now)
         {
             if (!AiCore.IsUnityAlive(aiVeh) || !AiCore.IsUnityAlive(veh) || vh == null)
@@ -2398,7 +2399,7 @@ namespace EasyRed2HumanAI
                     vh.HullAdvanceCooldownUntil = now + Logic.ArmorFacingAndBailoutPolicy.DefaultAdvanceResumeCooldownSeconds;
             }
 
-            bool isStoppedOrEngaging = (vehPath == null || vehPath.NodesCount <= 0) ||
+            bool isStoppedOrEngaging = (vehPathPtr == IntPtr.Zero || AiCore.GetPathNodesCountFast(vehPathPtr) <= 0) ||
                                        aiVeh.stopToShoot ||
                                        aiVeh.hasEnemyTank ||
                                        vh.ObjectiveStandoffActive ||
@@ -4061,11 +4062,11 @@ namespace EasyRed2HumanAI
             if (AiCore.IsUnityAlive(vh.CachedFloating) && vh.CachedFloating.OnWater)
                 return;
 
-            A.d path = AiCore.GetCachedAiVehiclePath(vh, ai);
-            if (ReferenceEquals(path, null) || path.Pointer == IntPtr.Zero)
+            IntPtr pathPtr = AiCore.GetRawAiVehiclePathPtr(ai);
+            if (pathPtr == IntPtr.Zero)
                 return;
 
-            int nodesCount = path.NodesCount;
+            int nodesCount = AiCore.GetPathNodesCountFast(pathPtr);
             if (nodesCount <= 0)
                 return;
 
@@ -4101,14 +4102,14 @@ namespace EasyRed2HumanAI
             }
 
             Vector3 vPos = AiCore.FastGetPosition(vh.Tr);
-            Vector3 n0 = path.A(0);
+            if (!AiCore.TryGetPathNodePointFast(pathPtr, 0, out Vector3 n0))
+                return;
             Vector3 seg0 = AiCore.Vec3(n0.x - vPos.x, 0f, n0.z - vPos.z);
             float dist0 = AiCore.VecMag(seg0);
             float cornerCap = straightCap;
 
-            if (nodesCount >= 2 && dist0 > 0.25f)
+            if (nodesCount >= 2 && dist0 > 0.25f && AiCore.TryGetPathNodePointFast(pathPtr, 1, out Vector3 n1))
             {
-                Vector3 n1 = path.A(1);
                 Vector3 seg1 = AiCore.Vec3(n1.x - n0.x, 0f, n1.z - n0.z);
                 if (AiCore.VecSqrMag(seg1) > 0.25f)
                 {
@@ -4125,9 +4126,8 @@ namespace EasyRed2HumanAI
                     if (nodesCount >= 3)
                     {
                         float dist1 = dist0 + AiCore.VecMag(seg1);
-                        if (dist1 < 34.0f)
+                        if (dist1 < 34.0f && AiCore.TryGetPathNodePointFast(pathPtr, 2, out Vector3 n2))
                         {
-                            Vector3 n2 = path.A(2);
                             Vector3 seg2 = AiCore.Vec3(n2.x - n1.x, 0f, n2.z - n1.z);
                             if (AiCore.VecSqrMag(seg2) > 0.25f)
                             {
@@ -4239,20 +4239,37 @@ namespace EasyRed2HumanAI
         private static int _agWorldPosOff = -1;
         private static int _agHCostOff = -1;
         private static int _agPrevNodeOff = -1;
+        private static PropertyInfo _vehicleGridProp;
 
         private static bool EnsureAfFieldOffsetsResolved()
         {
             if (_afOffsetsAttempted)
                 return _afOffsetsReady;
             _afOffsetsAttempted = true;
+            Type gridType = AiCore.ResolvePathGridType();
+            Type nodeType = AiCore.ResolvePathNodeType();
+            Type profilesType = AiCore.ResolvePathProfilesType();
+            _vehicleGridProp = profilesType?.GetProperty("vehicleGrid", BindingFlags.Public | BindingFlags.Static);
             _afOffsetsReady =
-                AiCore.TryResolveFieldOffset(typeof(global::A.f), "NativeFieldInfoPtr_pathIsInsideCollider", out _afPathInsideColOff) &&
-                AiCore.TryResolveFieldOffset(typeof(global::A.f), "NativeFieldInfoPtr_nodeWidth", out _afNodeWidthOff) &&
-                AiCore.TryResolveFieldOffset(typeof(global::A.f), "NativeFieldInfoPtr_preferOpenFieldNodes", out _afPreferOpenOff) &&
-                AiCore.TryResolveFieldOffset(typeof(global::A.G), "NativeFieldInfoPtr_worldPosition", out _agWorldPosOff) &&
-                AiCore.TryResolveFieldOffset(typeof(global::A.G), "NativeFieldInfoPtr_h_cost", out _agHCostOff) &&
-                AiCore.TryResolveFieldOffset(typeof(global::A.G), "NativeFieldInfoPtr__PreviousNode_k__BackingField", out _agPrevNodeOff);
+                gridType != null &&
+                nodeType != null &&
+                AiCore.TryResolveFieldOffset(gridType, "NativeFieldInfoPtr_pathIsInsideCollider", out _afPathInsideColOff) &&
+                AiCore.TryResolveFieldOffset(gridType, "NativeFieldInfoPtr_nodeWidth", out _afNodeWidthOff) &&
+                AiCore.TryResolveFieldOffset(gridType, "NativeFieldInfoPtr_preferOpenFieldNodes", out _afPreferOpenOff) &&
+                AiCore.TryResolveFieldOffset(nodeType, "NativeFieldInfoPtr_worldPosition", out _agWorldPosOff) &&
+                AiCore.TryResolveFieldOffset(nodeType, "NativeFieldInfoPtr_h_cost", out _agHCostOff) &&
+                AiCore.TryResolveFieldOffset(nodeType, "NativeFieldInfoPtr__PreviousNode_k__BackingField", out _agPrevNodeOff);
             return _afOffsetsReady;
+        }
+
+        private static MethodBase ResolvePathGridMethod(string deobfName, string obfName, params Type[] paramTypes)
+        {
+            Type gridType = PathInteropTypes.PathGridType;
+            if (gridType == null)
+                return null;
+            const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly;
+            return gridType.GetMethod(deobfName, flags, null, paramTypes, null)
+                   ?? gridType.GetMethod(obfName, flags, null, paramTypes, null);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -4263,9 +4280,15 @@ namespace EasyRed2HumanAI
 
             if (_cachedVehicleGridPtr == IntPtr.Zero)
             {
-                global::A.f vg = global::A.F.vehicleGrid;
-                if (!ReferenceEquals(vg, null) && vg != null)
-                    _cachedVehicleGridPtr = vg.Pointer;
+                if (!_afOffsetsAttempted)
+                    EnsureAfFieldOffsetsResolved();
+                try
+                {
+                    Il2CppObjectBase vg = _vehicleGridProp?.GetValue(null) as Il2CppObjectBase;
+                    if (vg != null && vg.Pointer != IntPtr.Zero)
+                        _cachedVehicleGridPtr = vg.Pointer;
+                }
+                catch { }
             }
 
             if (_cachedVehicleGridPtr != IntPtr.Zero)
@@ -4278,22 +4301,9 @@ namespace EasyRed2HumanAI
                    BitConverter.Int32BitsToSingle(Marshal.ReadInt32(gridPtr + _afNodeWidthOff)) >= 3.5f;
         }
 
-        private static bool IsVehicleGrid(global::A.f grid)
+        private static bool IsVehicleGrid(Il2CppObjectBase grid)
         {
-            if (ReferenceEquals(grid, null) || grid == null || grid.Pointer == IntPtr.Zero)
-                return false;
-
-            if (_cachedVehicleGridPtr == IntPtr.Zero)
-            {
-                global::A.f vg = global::A.F.vehicleGrid;
-                if (!ReferenceEquals(vg, null) && vg != null)
-                    _cachedVehicleGridPtr = vg.Pointer;
-            }
-
-            if (_cachedVehicleGridPtr != IntPtr.Zero)
-                return grid.Pointer == _cachedVehicleGridPtr;
-
-            return grid.preferOpenFieldNodes || grid.nodeWidth >= 3.5f;
+            return grid != null && IsVehicleGridPtr(grid.Pointer);
         }
 
         private static int GetVehicleStaticObstacleMask()
@@ -4740,8 +4750,8 @@ namespace EasyRed2HumanAI
             return desiredMult;
         }
 
-        [HarmonyPatch(typeof(global::A.f), nameof(global::A.f.A), new[] { typeof(global::A.G), typeof(float) })]
-        [NativeDetourTarget(typeof(global::A.f), nameof(global::A.f.A), typeof(global::A.G), typeof(float))]
+        [HarmonyPatch]
+        [NativeDetourTarget]
         [CompatDomain(CompatYieldFlags.VehicleRoadAndClearPathing)]
         public static class A_f_EnqueueOrUpdateOpenNode_Patch
         {
@@ -4752,20 +4762,33 @@ namespace EasyRed2HumanAI
             private static NativeEnqueueOpenNodeDelegate _nativeDetourDelegate;
             private static NativeEnqueueOpenNodeDelegate _origEnqueue;
 
+            [HarmonyTargetMethod]
+            public static MethodBase TargetMethod()
+            {
+                Type nodeType = PathInteropTypes.PathNodeType;
+                return nodeType != null ? ResolvePathGridMethod("AddToOpenList", "A", nodeType, typeof(float)) : null;
+            }
+
             internal static bool InstallNativeDetour()
             {
                 if (!EnsureAfFieldOffsetsResolved())
                     return false;
 
-                return NativeDetourHelper.TryInstall<global::A.f, NativeEnqueueOpenNodeDelegate>(
-                    "NativeMethodInfoPtr_A_Private_Void_G_Single_0",
-                    "A",
+                Type gridType = AiCore.ResolvePathGridType();
+                if (gridType == null)
+                    return false;
+                bool isDeobf = string.Equals(gridType.Name, "CPathGrid", StringComparison.Ordinal);
+
+                return NativeDetourHelper.TryInstall(
+                    gridType,
+                    isDeobf ? "NativeMethodInfoPtr_AddToOpenList_Private_Void_CPathNode_Single_0" : "NativeMethodInfoPtr_A_Private_Void_G_Single_0",
+                    isDeobf ? "AddToOpenList" : "A",
                     "System.Void",
                     NativeEnqueueOpenNodeDetour,
                     ref _nativeDetour,
                     ref _nativeDetourDelegate,
                     ref _origEnqueue,
-                    "A.G", "System.Single");
+                    isDeobf ? "CPathNode" : "A.G", "System.Single");
             }
 
             private static void NativeEnqueueOpenNodeDetour(IntPtr selfPtr, IntPtr nodePtr, float costMult, IntPtr methodInfo)
@@ -4794,23 +4817,24 @@ namespace EasyRed2HumanAI
                 _origEnqueue?.Invoke(selfPtr, nodePtr, costMult, methodInfo);
             }
 
-            static void Prefix(global::A.f __instance, global::A.G __0, ref float __1)
+            static void Prefix(Il2CppObjectBase __instance, Il2CppObjectBase __0, ref float __1)
             {
                 if (!VisionConfig.EnableMod.Value || !ModCompat.IsEnabled(VisionConfig.EnableVehicleRoadAndClearPathing, CompatYieldFlags.VehicleRoadAndClearPathing))
                     return;
-                if (!IsVehicleGrid(__instance))
+                if (!EnsureAfFieldOffsetsResolved() || __instance == null || !IsVehicleGridPtr(__instance.Pointer))
                     return;
-                if (__0 == null || __0.Pointer == IntPtr.Zero || __instance.pathIsInsideCollider)
+                if (__0 == null || __0.Pointer == IntPtr.Zero || Marshal.ReadByte(__instance.Pointer + _afPathInsideColOff) != 0)
                     return;
 
-                float hCost = __0.h_cost;
+                IntPtr nodePtr = __0.Pointer;
+                float hCost = BitConverter.Int32BitsToSingle(Marshal.ReadInt32(nodePtr + _agHCostOff));
                 if (hCost <= 0.01f || float.IsNaN(hCost) || float.IsInfinity(hCost))
                     return;
 
-                Vector3 pos = __0.worldPosition;
-                global::A.G prev = __0.PreviousNode;
-                bool hasPrev = prev != null && prev.Pointer != IntPtr.Zero && prev.Pointer != __0.Pointer;
-                Vector3 prevPos = hasPrev ? prev.worldPosition : AiCore.VecZero;
+                Vector3 pos = AiCore.ReadVector3Native(nodePtr, _agWorldPosOff);
+                IntPtr prevPtr = Marshal.ReadIntPtr(nodePtr + _agPrevNodeOff);
+                bool hasPrev = prevPtr != IntPtr.Zero && prevPtr != nodePtr;
+                Vector3 prevPos = hasPrev ? AiCore.ReadVector3Native(prevPtr, _agWorldPosOff) : AiCore.VecZero;
                 __1 = ComputeOpenNodeCostMultiplier(in pos, hCost, hasPrev, in prevPos, __1);
             }
         }
@@ -4870,8 +4894,8 @@ namespace EasyRed2HumanAI
             return true;
         }
 
-        [HarmonyPatch(typeof(global::A.f), nameof(global::A.f.A), new[] { typeof(global::A.G), typeof(global::A.G), typeof(byte) })]
-        [NativeDetourTarget(typeof(global::A.f), nameof(global::A.f.A), typeof(global::A.G), typeof(global::A.G), typeof(byte))]
+        [HarmonyPatch]
+        [NativeDetourTarget]
         [CompatDomain(CompatYieldFlags.VehicleRoadAndClearPathing)]
         public static class A_f_CanSkipStringPullNode_Patch
         {
@@ -4882,20 +4906,33 @@ namespace EasyRed2HumanAI
             private static NativeCanSkipStringPullDelegate _nativeDetourDelegate;
             private static NativeCanSkipStringPullDelegate _origCanSkip;
 
+            [HarmonyTargetMethod]
+            public static MethodBase TargetMethod()
+            {
+                Type nodeType = PathInteropTypes.PathNodeType;
+                return nodeType != null ? ResolvePathGridMethod("IsInLineOfSight", "A", nodeType, nodeType, typeof(byte)) : null;
+            }
+
             internal static bool InstallNativeDetour()
             {
                 if (!EnsureAfFieldOffsetsResolved())
                     return false;
 
-                return NativeDetourHelper.TryInstall<global::A.f, NativeCanSkipStringPullDelegate>(
-                    "NativeMethodInfoPtr_A_Private_Boolean_G_G_Byte_0",
-                    "A",
+                Type gridType = AiCore.ResolvePathGridType();
+                if (gridType == null)
+                    return false;
+                bool isDeobf = string.Equals(gridType.Name, "CPathGrid", StringComparison.Ordinal);
+
+                return NativeDetourHelper.TryInstall(
+                    gridType,
+                    isDeobf ? "NativeMethodInfoPtr_IsInLineOfSight_Private_Boolean_CPathNode_CPathNode_Byte_0" : "NativeMethodInfoPtr_A_Private_Boolean_G_G_Byte_0",
+                    isDeobf ? "IsInLineOfSight" : "A",
                     "System.Boolean",
                     NativeCanSkipStringPullDetour,
                     ref _nativeDetour,
                     ref _nativeDetourDelegate,
                     ref _origCanSkip,
-                    "A.G", "A.G", "System.Byte");
+                    isDeobf ? "CPathNode" : "A.G", isDeobf ? "CPathNode" : "A.G", "System.Byte");
             }
 
             private static byte NativeCanSkipStringPullDetour(IntPtr selfPtr, IntPtr nodeAPtr, IntPtr nodeBPtr, byte flags, IntPtr methodInfo)
@@ -4919,17 +4956,17 @@ namespace EasyRed2HumanAI
                 return _origCanSkip != null ? _origCanSkip(selfPtr, nodeAPtr, nodeBPtr, flags, methodInfo) : (byte)0;
             }
 
-            static bool Prefix(global::A.f __instance, global::A.G __0, global::A.G __1, byte __2, ref bool __result)
+            static bool Prefix(Il2CppObjectBase __instance, Il2CppObjectBase __0, Il2CppObjectBase __1, byte __2, ref bool __result)
             {
                 if (!VisionConfig.EnableMod.Value || !ModCompat.IsEnabled(VisionConfig.EnableVehicleRoadAndClearPathing, CompatYieldFlags.VehicleRoadAndClearPathing))
                     return true;
-                if (!IsVehicleGrid(__instance))
+                if (!EnsureAfFieldOffsetsResolved() || __instance == null || !IsVehicleGridPtr(__instance.Pointer))
                     return true;
                 if (__0 == null || __0.Pointer == IntPtr.Zero || __1 == null || __1.Pointer == IntPtr.Zero)
                     return true;
 
-                Vector3 a = __0.worldPosition;
-                Vector3 b = __1.worldPosition;
+                Vector3 a = AiCore.ReadVector3Native(__0.Pointer, _agWorldPosOff);
+                Vector3 b = AiCore.ReadVector3Native(__1.Pointer, _agWorldPosOff);
                 if (!ShouldAllowStringPullSkip(in a, in b))
                 {
                     __result = false;
@@ -4940,20 +4977,32 @@ namespace EasyRed2HumanAI
             }
         }
 
-        [HarmonyPatch(typeof(global::A.f), nameof(global::A.f.A), new[] { typeof(bool) })]
+        [HarmonyPatch]
         public static class A_f_ClearGrid_Patch
         {
-            static void Postfix(global::A.f __instance)
+            [HarmonyTargetMethod]
+            public static MethodBase TargetMethod()
+            {
+                return ResolvePathGridMethod("ClearGrid", "A", typeof(bool));
+            }
+
+            static void Postfix(Il2CppObjectBase __instance)
             {
                 if (IsVehicleGrid(__instance))
                     ClearVehiclePathingCaches(keepRoadMap: false);
             }
         }
 
-        [HarmonyPatch(typeof(global::A.f), nameof(global::A.f.A), new[] { typeof(Vector3), typeof(float) })]
+        [HarmonyPatch]
         public static class A_f_InvalidateRadius_Patch
         {
-            static void Postfix(global::A.f __instance, Vector3 __0, float __1)
+            [HarmonyTargetMethod]
+            public static MethodBase TargetMethod()
+            {
+                return ResolvePathGridMethod("ClearNodesInArea", "A", typeof(Vector3), typeof(float));
+            }
+
+            static void Postfix(Il2CppObjectBase __instance, Vector3 __0, float __1)
             {
                 if (!IsVehicleGrid(__instance) || (_vehicleCellClearanceActive.Count == 0 && _vehicleCellClearancePrevious.Count == 0))
                     return;
