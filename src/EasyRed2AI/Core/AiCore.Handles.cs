@@ -311,6 +311,10 @@ namespace EasyRed2HumanAI
             public float PinnedProneUntil;
             public float NextWallCheckTime;
             public float WallBlockedUntil;
+            public float WallBlockedSince;
+            public IntPtr WallBlockedTargetPtr;
+            public IntPtr WallBlockedIgnoreTargetPtr;
+            public float WallBlockedTargetIgnoreUntil;
             public float PeekRestoreTime;
             public float NextPeekAllowedTime;
             public float PoseLockUntil;
@@ -410,6 +414,8 @@ namespace EasyRed2HumanAI
             public byte ConsecutiveSlopeVaultRejects;
             public byte ConsecutiveNoFloorVaultRejects;
             public float MeleeWhiffFallbackUntil;
+            public float MeleeStallStartTime;
+            public IntPtr MeleeStallTargetPtr;
             public float NextAtCapCheckTime;
             public bool CachedHasUsableAt;
             public float NextRoleTagRefreshTime;
@@ -789,6 +795,7 @@ namespace EasyRed2HumanAI
             public bool CanShoot360;
             public bool IsSecondaryTurret;
             public float YawBondDeg;
+            public float MaxElevationDeg;
             public float AimFov;
         }
 
@@ -2853,12 +2860,15 @@ namespace EasyRed2HumanAI
 
             bool can360 = false;
             float yawBondDeg = 180.0f;
+            float maxElevDeg = turret.isAA ? 85.0f : 25.0f;
             bool isSecondary = false;
             try
             {
                 can360 = turret.CanShoot360;
                 int rawBond = turret.yAxisBond;
                 yawBondDeg = can360 ? 180.0f : Mathf.Clamp(rawBond > 0 ? (float)rawBond : 25.0f, 10.0f, 179.0f);
+                int rawXBond = turret.xAxisBond;
+                maxElevDeg = rawXBond > 0 ? Mathf.Clamp((float)rawXBond, 5.0f, 90.0f) : (turret.isAA ? 85.0f : 25.0f);
                 if (rootVeh != null)
                 {
                     Turret mainTurret = rootVeh.GetMainTurret(false);
@@ -2884,6 +2894,7 @@ namespace EasyRed2HumanAI
                 CanShoot360 = can360,
                 IsSecondaryTurret = isSecondary,
                 YawBondDeg = yawBondDeg,
+                MaxElevationDeg = maxElevDeg,
                 AimFov = turret.GetAimingFOV()
             };
 

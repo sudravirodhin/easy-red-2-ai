@@ -2108,6 +2108,55 @@ namespace EasyRed2HumanAI.Logic
             float midWall = distToTarget > 3.5f ? LogicMath.Min(7.5f, distToTarget * 0.38f) : maxAllowed;
             return LogicMath.Min(LogicMath.Max(baseNear, midWall), maxAllowed);
         }
+
+        /// <summary>
+        /// Returns false when a close visible threat or incoming side-fire attacker should interrupt
+        /// Committed Forward Bound sprint suppression instead of running blindly past the shooter.
+        /// </summary>
+        public static bool ShouldCommittedBoundSuppressCombat(
+            bool hasVisibleEnemy,
+            float targetDist,
+            bool isSeekingCoverOrFallback,
+            bool isUnderFireFromTarget)
+        {
+            if (!hasVisibleEnemy)
+                return true;
+            if (isUnderFireFromTarget && targetDist <= 28.0f)
+                return false;
+            if (!isSeekingCoverOrFallback && targetDist <= 18.0f)
+                return false;
+            if (isSeekingCoverOrFallback && targetDist <= 8.5f)
+                return false;
+            return true;
+        }
+
+        /// <summary>
+        /// Escalates persistent unresolvable wall/muzzle blocks from Emergent harm degradation
+        /// to breaking the deadlocked target lock so bots stop staring at each other with lowered rifles.
+        /// </summary>
+        public static PersistentWallBlockAction EvaluatePersistentWallBlockEscape(
+            bool isWallBlockedNow,
+            float wallBlockedSince,
+            float now,
+            bool isFullyOccluded)
+        {
+            if (!isWallBlockedNow || wallBlockedSince <= 0f || now < wallBlockedSince)
+                return PersistentWallBlockAction.None;
+
+            float elapsed = now - wallBlockedSince;
+            if ((isFullyOccluded && elapsed >= 1.6f) || elapsed >= 2.8f)
+                return PersistentWallBlockAction.BreakTargetLock;
+            if (elapsed >= 1.4f)
+                return PersistentWallBlockAction.DegradeEmergentHarm;
+            return PersistentWallBlockAction.None;
+        }
+    }
+
+    public enum PersistentWallBlockAction : byte
+    {
+        None = 0,
+        DegradeEmergentHarm = 1,
+        BreakTargetLock = 2
     }
 
     public enum CloseAmbushSuppressionResponse : byte

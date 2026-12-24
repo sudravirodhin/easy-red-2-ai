@@ -164,9 +164,9 @@ namespace EasyRed2HumanAI
 
             float rain01 = AiCore.RainIntensity01;
             float deafening01 = ComputeAmbientAcousticDeafening01(observerPos, now);
-            float maxGunR = 20.0f * ComputeGunfireMaskMultiplier(rain01, deafening01);
+            float maxGunR = 34.0f * ComputeGunfireMaskMultiplier(rain01, deafening01);
             float maxGunRSq = maxGunR * maxGunR;
-            float bestDistSq = 20.0f * 20.0f + 1.0f;
+            float bestDistSq = 34.0f * 34.0f + 1.0f;
             bool found = false;
 
             for (int i = 0; i < VisionAcousticsPolicy.GunfireRingSize; i++)
@@ -180,7 +180,7 @@ namespace EasyRed2HumanAI
                     continue;
 
                 float dy = e.PosY - observerPos.y;
-                if (AiCore.Abs(dy) > 6.0f)
+                if (AiCore.Abs(dy) > 14.0f)
                     continue;
 
                 float dx = e.PosX - observerPos.x;
@@ -1768,6 +1768,15 @@ namespace EasyRed2HumanAI
                     bool isActiveUnderFireAttacker = now < obsH.Vision.UnderFireUntil &&
                                                      obsH.Vision.UnderFireAttackerPtr != IntPtr.Zero &&
                                                      targetPtr == obsH.Vision.UnderFireAttackerPtr;
+                    if (obsH.Stance.WallBlockedIgnoreTargetPtr == targetPtr &&
+                        now < obsH.Stance.WallBlockedTargetIgnoreUntil &&
+                        !isActiveUnderFireAttacker &&
+                        dist > 4.0f)
+                    {
+                        forcedResult = false;
+                        runVanillaLinecast = false;
+                        return false;
+                    }
                     bool overwatchEnabled = AiCore.IsHotEnabled(AiCore.HotFlag.EnableThreatSectorConcentration);
                     bool overwatchEvaluated = false;
                     bool isStationaryOverwatch = false;

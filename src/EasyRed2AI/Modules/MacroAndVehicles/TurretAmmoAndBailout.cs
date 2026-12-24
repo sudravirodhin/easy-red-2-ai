@@ -1644,6 +1644,19 @@ namespace EasyRed2HumanAI
 
                     if (isAirTarget)
                     {
+                        AiCore.TurretFastTraits tTraits = AiCore.GetCachedTurretTraits(__instance);
+                        if (rootVeh != null &&
+                            !rootVeh.IsAirVehicle() &&
+                            tTraits.VehHandles != null &&
+                            tTraits.VehHandles.IsTank &&
+                            !tTraits.IsSecondaryTurret &&
+                            !tTraits.IsExposedCrewSeat &&
+                            !tTraits.IsAA &&
+                            tTraits.MaxElevationDeg < 45.0f)
+                        {
+                            return;
+                        }
+
                         // Aircraft target: prioritize Flak / Time-Fuse Flak, then rapid-fire AA autocannon/MG, then highest plane efficiency
                         float bestAirScore = -1f;
                         for (int wIdx = 0; wIdx < weapons.Length; wIdx++)

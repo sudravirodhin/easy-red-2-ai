@@ -703,6 +703,8 @@ namespace EasyRed2HumanAI
             public bool IsAmmoCarrier;
             public bool IsMachineGunnerOrBipod;
             public bool IsAtCapable;
+            public bool FireLineBlocked;
+            public bool ActiveAtArmorEngagement;
 
             public float RawHarmNow;
             public float SmoothedHarmNow;
@@ -891,6 +893,7 @@ namespace EasyRed2HumanAI
             public bool FlankCoverAvailable;
             public bool HasIntactRadio;
             public bool IsVehicleCrew;
+            public bool VehicleCanFight;
             public bool IsDefendingObjective;
             public bool LeaderIsSpearhead;
             public bool IsGyokusaiOrFinalStand;
@@ -1660,6 +1663,8 @@ namespace EasyRed2HumanAI
                         : ((curHarm >= 0.48f && !inp.SmokeActive && !inp.AllyPinningThreat)
                             ? 0.18f
                             : (curHarm >= midUrgencyMin ? 0.10f : -0.05f))) + discUrgency + midOpenPenalty + nearCoverBonus;
+                    if (inp.ActiveAtArmorEngagement && !inp.FireLineBlocked && inp.Suppression < 48f)
+                        urgency *= 0.35f;
                     ConsiderCandidate(
                         ref s,
                         EmergentActionId.SeekCover,
@@ -2041,18 +2046,19 @@ namespace EasyRed2HumanAI
                 !cqbImmediate &&
                 !(inp.HasVisibleEnemy && inp.CanHarmTarget > 0.05f && inp.VisibleEnemyDist <= 16.0f))
             {
-                float atScavHarm = safeInCover ? curHarm * 0.40f : curHarm;
-                if (inp.RawHarmNow < 0.32f && IsSafeForDuration(atScavHarm, 1.5f, w.RiskThreshold))
+                float atRealHarm = CombatAndSupportPolicy.ComputeScavengeExposureHarm(inp.Suppression, inp.RawHarmNow, inp.UncounterableArmorClose);
+                float atScavHarm = safeInCover ? atRealHarm * 0.40f : atRealHarm;
+                if (atRealHarm < 0.32f && IsSafeForDuration(atScavHarm, 1.5f, w.RiskThreshold))
                 {
                     ConsiderCandidate(
                         ref s,
                         EmergentActionId.ResupplyAmmo,
                         EmergentActionId.HoldAndFight,
-                        curHarm * 0.55f,
-                        inp.UncounterableArmorClose ? 0.68f : 0.46f,
+                        inp.UncounterableArmorClose ? curHarm * 0.35f : curHarm * 0.55f,
+                        inp.UncounterableArmorClose ? 0.78f : 0.46f,
                         0f,
                         atScavHarm,
-                        (inp.UncounterableArmorClose ? 0.26f : 0.20f) * w.BiasScavenge,
+                        (inp.UncounterableArmorClose ? 0.34f : 0.20f) * w.BiasScavenge,
                         "scavenge_at_weapon");
                 }
                 else if (inp.UncounterableArmorClose)
@@ -2094,11 +2100,14 @@ namespace EasyRed2HumanAI
                         : Mathf.Max(curHarm * 0.85f, curHarm - defReduction * 0.25f);
                     if (cqbImmediate)
                         afterFightHarm = Mathf.Max(0f, afterFightHarm - 0.22f);
+                    bool activeAtShot = inp.ActiveAtArmorEngagement && !inp.FireLineBlocked;
+                    if (activeAtShot)
+                        afterFightHarm = Mathf.Max(0f, afterFightHarm - 0.25f);
                     bool isStandoffSpecialist = w.BiasStandoff >= 1.25f;
                     float offWin = (0.34f + inp.ObjectiveUrgency * 0.24f) * inp.CanHarmTarget * w.BiasStandoff;
                     if (defenderHoldingGround || (inp.IsHomeGroundDefender && safeInCover))
                         offWin *= defHold;
-                    if (!safeInCover && !cqbImmediate && inp.HasObjectiveTask && !inp.InsideObjectiveZone)
+                    if (!safeInCover && !cqbImmediate && inp.HasObjectiveTask && !inp.InsideObjectiveZone && !activeAtShot)
                     {
                         if (inp.SmokeActive || inp.AllyPinningThreat || inp.EnemyRelief >= 0.15f)
                             offWin *= 0.72f;
@@ -2106,6 +2115,7 @@ namespace EasyRed2HumanAI
                             offWin *= 0.82f;
                     }
                     float standoffBonus = (isStandoffSpecialist && inp.CanHarmTarget >= 0.45f && inp.VisibleEnemyDist >= 35f && !inp.ObjectiveTickingAgainstUs) ? 0.12f : 0f;
+                    float atArmorBonus = activeAtShot ? 0.36f : 0f;
                     float cqbBonus = cqbImmediate
                         ? Mathf.Lerp(0.46f, 0.18f, Mathf.Clamp01((inp.VisibleEnemyDist - 2.0f) / 10.0f))
                         : 0f;
@@ -2123,8 +2133,8 @@ namespace EasyRed2HumanAI
                         offWin,
                         aidFight,
                         afterFightHarm,
-                        (safeInCover ? 0.12f : 0.02f) + standoffBonus + cqbBonus + cohesionFight + franceCoverGrit + usBarrageHold,
-                        cqbImmediate ? "cqb_snap_engage" : "direct_engage");
+                        (safeInCover ? 0.12f : 0.02f) + standoffBonus + atArmorBonus + cqbBonus + cohesionFight + franceCoverGrit + usBarrageHold,
+                        cqbImmediate ? "cqb_snap_engage" : (activeAtShot ? "at_armor_engage" : "direct_engage"));
                 }
             }
             else
@@ -2584,7 +2594,12 @@ namespace EasyRed2HumanAI
 
             if (inp.IsVehicleCrew)
             {
-                bool bail = inp.AliveMembers <= 0 || (harmTotal > tolerance && !inp.SquadHasAT && inp.ThreatIsArmor);
+                bool bail = VehicleAndTurretPolicy.ShouldVehicleCrewTier2Bail(
+                    inp.AliveMembers,
+                    inp.VehicleCanFight,
+                    harmTotal,
+                    tolerance,
+                    inp.ThreatIsArmor);
                 return new Tier2SquadDecision
                 {
                     Directive = bail ? Tier2SquadDirective.LocalFallback : Tier2SquadDirective.AdvanceBound,
@@ -3028,6 +3043,8 @@ namespace EasyRed2HumanAI
             if (unsafePrereqRejected)          f |= 1u << 25;
             if (inp.IsOnBridge)                f |= 1u << 26;
             if (inp.PointBlankThreat)          f |= 1u << 27;
+            if (inp.FireLineBlocked)           f |= 1u << 28;
+            if (inp.ActiveAtArmorEngagement)   f |= 1u << 29;
             return f;
         }
 

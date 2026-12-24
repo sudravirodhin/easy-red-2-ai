@@ -1108,5 +1108,62 @@ namespace EasyRed2HumanAI.Logic
             float chance = ComputeFlamethrowerTankIgnitionChance(isFireOrIncendiary, isHeOrExplosive, isTracer, caliberMm);
             return roll01 < chance;
         }
+
+        /// <summary>
+        /// Breaks point-blank melee deadlocks when a height-gate or animation stall prevents swinging
+        /// for 1.8s while the bot still holds a loaded firearm.
+        /// </summary>
+        public static bool ShouldAbortStalledMeleeEngagement(
+            float meleeEnteredAt,
+            float lastMeleeSwingTime,
+            float now,
+            bool hasLoadedFirearm)
+        {
+            return hasLoadedFirearm &&
+                   meleeEnteredAt > 0f &&
+                   now >= meleeEnteredAt &&
+                   (now - meleeEnteredAt) >= 1.8f &&
+                   (lastMeleeSwingTime < meleeEnteredAt || (now - lastMeleeSwingTime) >= 1.8f);
+        }
+
+        /// <summary>
+        /// Permits urgent AT weapon scavenging against an active armor threat, allowing Squad Leaders
+        /// to grab AT strictly in small (<=3 alive) squads that have no usable AT capability.
+        /// </summary>
+        public static bool ShouldAllowUrgentAtScavenge(
+            bool hasAtCap,
+            bool armorThreatPresent,
+            bool isSquadLeader,
+            int squadAliveCount,
+            bool squadHasAt,
+            bool isRadioman,
+            bool isMedic,
+            bool isBleeding,
+            bool inPointBlankMelee,
+            float suppression)
+        {
+            return !hasAtCap &&
+                   armorThreatPresent &&
+                   !isBleeding &&
+                   !inPointBlankMelee &&
+                   !isRadioman &&
+                   !isMedic &&
+                   suppression < 22.0f &&
+                   (!isSquadLeader || (!squadHasAt && squadAliveCount <= 3));
+        }
+
+        /// <summary>
+        /// Uses actual gunfire suppression harm instead of the synthetic 0.65 IsEvadingArmor floor
+        /// when deciding whether a bot behind cover can safely step out to pick up an AT weapon.
+        /// </summary>
+        public static float ComputeScavengeExposureHarm(
+            float suppression,
+            float rawHarmNow,
+            bool uncounterableArmorClose)
+        {
+            return uncounterableArmorClose
+                ? LogicMath.Clamp01(suppression / 68.0f)
+                : rawHarmNow;
+        }
     }
 }

@@ -30,8 +30,10 @@ namespace EasyRed2HumanAI
             public GameObject Go;
             public RectTransform ImgRt;
             public RectTransform TxtRt;
-            public Vector2 DefaultAnchoredPos;
-            public bool HasDefaultAnchoredPos;
+            public Vector3 DefaultLocalPos;
+            public bool HasDefaultLocalPos;
+            public TextAnchor DefaultAlignment;
+            public bool HasDefaultAlignment;
             public bool OutlineEnsured;
         }
 
@@ -58,6 +60,11 @@ namespace EasyRed2HumanAI
         private static GameObject _lastUnitMarkerTextGo;
         private static IntPtr _lastUnitMarkerImgPtr;
         internal static int _lastUsedUnitMarkerIndex = -1;
+        private static readonly float[] _hqPlacedBadgeX = new float[32];
+        private static readonly float[] _hqPlacedBadgeY = new float[32];
+        private static readonly float[] _hqPlacedBadgeW = new float[32];
+        private static readonly Vector2[] _hqZoomedLocalPos = new Vector2[32];
+        private static readonly bool[] _hqZoomedLocalValid = new bool[32];
         internal static bool _insideMiniMapUpdate;
         private static Sprite _cachedMkrTankBlue;
         private static Sprite _cachedMkrTankRed;
@@ -109,8 +116,8 @@ namespace EasyRed2HumanAI
                         UnityEngine.UI.Text txtResolved = null;
                         GameObject goResolved = null;
                         RectTransform txtRtResolved = null;
-                        Vector2 defPos = Vector2.zero;
-                        bool hasDefPos = false;
+                        Vector3 defLocalPos = Vector3.zero;
+                        bool hasDefLocalPos = false;
                         Transform tr = __result.transform;
                         if (tr != null && tr.childCount > 0)
                         {
@@ -124,8 +131,8 @@ namespace EasyRed2HumanAI
                                     txtRtResolved = txtResolved.rectTransform;
                                     if (txtRtResolved != null)
                                     {
-                                        defPos = txtRtResolved.anchoredPosition;
-                                        hasDefPos = true;
+                                        defLocalPos = txtRtResolved.localPosition;
+                                        hasDefLocalPos = true;
                                     }
                                 }
                             }
@@ -138,16 +145,20 @@ namespace EasyRed2HumanAI
                             Go = goResolved,
                             ImgRt = __result.rectTransform,
                             TxtRt = txtRtResolved,
-                            DefaultAnchoredPos = defPos,
-                            HasDefaultAnchoredPos = hasDefPos,
+                            DefaultLocalPos = defLocalPos,
+                            HasDefaultLocalPos = hasDefLocalPos,
+                            DefaultAlignment = txtResolved != null ? txtResolved.alignment : TextAnchor.MiddleCenter,
+                            HasDefaultAlignment = txtResolved != null,
                             OutlineEnsured = false
                         };
                         _minimapMarkerTextByImgPtr[imgPtr] = txtCache;
                     }
 
-                    // Restore vanilla default label offset so pooled objective / [HQ] markers remain centered.
-                    if (txtCache.HasDefaultAnchoredPos && AiCore.IsUnityAlive(txtCache.TxtRt))
-                        txtCache.TxtRt.anchoredPosition = txtCache.DefaultAnchoredPos;
+                    // Restore vanilla default label offset & alignment so pooled objective / [HQ] markers remain centered.
+                    if (txtCache.HasDefaultLocalPos && AiCore.IsUnityAlive(txtCache.TxtRt))
+                        txtCache.TxtRt.localPosition = txtCache.DefaultLocalPos;
+                    if (txtCache.HasDefaultAlignment && txtCache.Txt != null)
+                        txtCache.Txt.alignment = txtCache.DefaultAlignment;
 
                     UnityEngine.UI.Text txt = txtCache.Txt;
                     GameObject txtGo = txtCache.Go;
@@ -284,12 +295,21 @@ namespace EasyRed2HumanAI
                     {
                         if (AiCore.IsUnityAlive(mCache.TxtRt))
                         {
-                            float iconH = (AiCore.IsUnityAlive(mCache.ImgRt) && mCache.ImgRt.sizeDelta.y > 4f)
-                                ? mCache.ImgRt.sizeDelta.y
+                            float iconW = (AiCore.IsUnityAlive(mCache.ImgRt) && mCache.ImgRt.rect.width > 4f)
+                                ? mCache.ImgRt.rect.width
                                 : 24f;
-                            float offsetY = Mathf.Clamp(iconH * 0.52f + 8.5f, 16f, 26f);
-                            Vector2 defPos = mCache.HasDefaultAnchoredPos ? mCache.DefaultAnchoredPos : Vector2.zero;
-                            mCache.TxtRt.anchoredPosition = new Vector2(defPos.x, defPos.y + offsetY);
+                            float iconH = (AiCore.IsUnityAlive(mCache.ImgRt) && mCache.ImgRt.rect.height > 4f)
+                                ? mCache.ImgRt.rect.height
+                                : 24f;
+                            CommandAndHqPolicy.ComputeMinimapSquadLetterOffset(iconW, iconH, out float offX, out float offY);
+                            Vector2 imgCenter = AiCore.IsUnityAlive(mCache.ImgRt) ? mCache.ImgRt.rect.center : Vector2.zero;
+                            Vector2 txtCenter = mCache.TxtRt.rect.center;
+                            Vector3 txtScale = mCache.TxtRt.localScale;
+                            txt.alignment = TextAnchor.MiddleCenter;
+                            mCache.TxtRt.localPosition = new Vector3(
+                                imgCenter.x + offX - txtCenter.x * txtScale.x,
+                                imgCenter.y + offY - txtCenter.y * txtScale.y,
+                                mCache.DefaultLocalPos.z);
                         }
                         if (!mCache.OutlineEnsured)
                         {
@@ -3159,13 +3179,41 @@ namespace EasyRed2HumanAI
                     else
                     {
                         int drawCount = Math.Min(snap.SquadCount, snap.Squads.Length);
+                        int preCount = Math.Min(drawCount, _hqZoomedLocalPos.Length);
+                        for (int i = 0; i < preCount; i++)
+                        {
+                            ref readonly HqMapNetSquadEntry pe = ref snap.Squads[i];
+                            if (TryProjectWorldPosToActiveMap(useTopoMap, mm, topoContentRt, topoUiCam, topoMapRect, new Vector3(pe.X, 0f, pe.Z), uiScale, out Vector2 preGui))
+                            {
+                                _hqZoomedLocalPos[i] = preGui - clipOrigin;
+                                _hqZoomedLocalValid[i] = true;
+                            }
+                            else
+                            {
+                                _hqZoomedLocalValid[i] = false;
+                            }
+                        }
+
+                        int placedCount = 0;
                         for (int i = 0; i < drawCount; i++)
                         {
                             ref readonly HqMapNetSquadEntry e = ref snap.Squads[i];
-                            if (!TryProjectWorldPosToActiveMap(useTopoMap, mm, topoContentRt, topoUiCam, topoMapRect, new Vector3(e.X, 0f, e.Z), uiScale, out Vector2 fromGui))
-                                continue;
+                            Vector2 localFrom;
+                            Vector2 fromGui;
+                            if (i < preCount)
+                            {
+                                if (!_hqZoomedLocalValid[i])
+                                    continue;
+                                localFrom = _hqZoomedLocalPos[i];
+                                fromGui = localFrom + clipOrigin;
+                            }
+                            else
+                            {
+                                if (!TryProjectWorldPosToActiveMap(useTopoMap, mm, topoContentRt, topoUiCam, topoMapRect, new Vector3(e.X, 0f, e.Z), uiScale, out fromGui))
+                                    continue;
+                                localFrom = fromGui - clipOrigin;
+                            }
 
-                            Vector2 localFrom = fromGui - clipOrigin;
                             Color roleCol = GetHqRoleColor(e.Role);
                             float dx = e.TargetX - e.X;
                             float dz = e.TargetZ - e.Z;
@@ -3181,7 +3229,8 @@ namespace EasyRed2HumanAI
 
                             if (localBounds.Contains(localFrom))
                             {
-                                if (iconTexs != null)
+                                if (iconTexs != null &&
+                                    (e.Role == HqMapNetRoleCode.Garrison || e.Role == HqMapNetRoleCode.Building || e.Role == HqMapNetRoleCode.Anvil))
                                 {
                                     float faceAng = 0f;
                                     if (hasRoute)
@@ -3195,18 +3244,47 @@ namespace EasyRed2HumanAI
                                         DrawMapAtlasSprite(iconTexs, localFrom, 20f, faceAng, TexIdxGarrison, roleCol);
                                     else if (e.Role == HqMapNetRoleCode.Building)
                                         DrawMapAtlasSprite(iconTexs, localFrom, 20f, 0f, TexIdxBuilding, roleCol);
-                                    else if (e.Role == HqMapNetRoleCode.Anvil)
-                                        DrawMapAtlasSprite(iconTexs, localFrom, 18f, faceAng, TexIdxAnvilArch, roleCol);
                                     else
-                                        DrawMapAtlasSprite(iconTexs, localFrom, 16f, 0f, TexIdxInfantryBox, roleCol);
+                                        DrawMapAtlasSprite(iconTexs, localFrom, 18f, faceAng, TexIdxAnvilArch, roleCol);
                                 }
 
-                                string roleWord = GetHqRoleBadge(e.Role);
-                                string badge = !string.IsNullOrEmpty(e.Callsign)
-                                    ? $"{e.Callsign}:{roleWord}"
-                                    : roleWord;
-                                Vector2 badgePos = AdjustMapBadgeForPlayerClearance(new Vector2(localFrom.x, localFrom.y + 10f), hasPlayerLocal, playerLocal, localBounds);
-                                DrawMapBadge(badgePos, localBounds, badge, roleCol, badge.Length > 7 ? 74f : 52f);
+                                int nearbySquadCount = 0;
+                                for (int j = 0; j < preCount; j++)
+                                {
+                                    if (j == i || !_hqZoomedLocalValid[j])
+                                        continue;
+                                    if ((_hqZoomedLocalPos[j] - localFrom).sqrMagnitude <= 56.0f * 56.0f)
+                                        nearbySquadCount++;
+                                }
+
+                                if (CommandAndHqPolicy.ShouldShowZoomedHqSquadBadge(e.Role, e.IsPinned, nearbySquadCount))
+                                {
+                                    string roleWord = GetHqRoleBadge(e.Role);
+                                    string badge = !string.IsNullOrEmpty(e.Callsign)
+                                        ? $"{e.Callsign[0]}:{roleWord}"
+                                        : roleWord;
+                                    float badgeW = 50f;
+                                    Vector2 badgePos = AdjustMapBadgeForPlayerClearance(new Vector2(localFrom.x, localFrom.y + 11f), hasPlayerLocal, playerLocal, localBounds);
+                                    badgePos.y = CommandAndHqPolicy.ResolveNonOverlappingBadgeY(
+                                        badgePos.x,
+                                        badgePos.y,
+                                        badgeW,
+                                        16.5f,
+                                        localBounds.yMin + 8f,
+                                        localBounds.yMax - 18f,
+                                        _hqPlacedBadgeX,
+                                        _hqPlacedBadgeY,
+                                        _hqPlacedBadgeW,
+                                        placedCount);
+                                    if (placedCount < _hqPlacedBadgeX.Length)
+                                    {
+                                        _hqPlacedBadgeX[placedCount] = badgePos.x;
+                                        _hqPlacedBadgeY[placedCount] = badgePos.y;
+                                        _hqPlacedBadgeW[placedCount] = badgeW;
+                                        placedCount++;
+                                    }
+                                    DrawMapBadge(badgePos, localBounds, badge, roleCol, badgeW);
+                                }
                                 if (e.IsPinned)
                                     DrawMapAlertGlyph(new Vector2(localFrom.x + 11f, localFrom.y - 11f), localBounds, "!", HqColPinnedAlert, 14f);
                             }

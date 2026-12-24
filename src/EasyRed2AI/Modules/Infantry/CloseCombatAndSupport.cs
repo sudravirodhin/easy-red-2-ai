@@ -488,6 +488,27 @@ namespace EasyRed2HumanAI
             {
                 ch.Combat.PointBlankFaceUntil = now + 0.65f;
                 ch.Combat.CachedMeleeEnemy = meleeEnemy;
+                if (ch.Combat.MeleeStallTargetPtr != meleeEnemy.Pointer ||
+                    ch.Combat.MeleeStallStartTime <= 0f ||
+                    (now - ch.Combat.MeleeStallStartTime) > 8.0f)
+                {
+                    ch.Combat.MeleeStallTargetPtr = meleeEnemy.Pointer;
+                    ch.Combat.MeleeStallStartTime = now;
+                }
+
+                if (dist <= strikeRange + 0.15f &&
+                    CombatAndSupportPolicy.ShouldAbortStalledMeleeEngagement(
+                        ch.Combat.MeleeStallStartTime,
+                        ch.Combat.LastMeleeSwingTime,
+                        now,
+                        !AiCore.IsHeldGunEmptyOrReloading(soldier, soldier.GetHeldGun())))
+                {
+                    ch.Combat.MeleeWhiffFallbackUntil = now + 3.5f;
+                    ch.Combat.MeleeStallStartTime = 0f;
+                    ch.Combat.MeleeStallTargetPtr = IntPtr.Zero;
+                    ch.Combat.CachedInPointBlankMelee = false;
+                    return;
+                }
             }
             SoldierPose desiredPose = GetDesiredMeleePose(meleeEnemy, dist);
             if (ch != null)

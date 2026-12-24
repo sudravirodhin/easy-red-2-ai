@@ -756,37 +756,66 @@ namespace EasyRed2HumanAI
                     // vanilla's dist <= 60m sprint=false casual firefight stroll, and vanilla's NodesCount == 1 long slow-walk,
                     // while letting vanilla's MoveFPSOptimized settle smoothly inside 1.65m of the final endpoint and
                     // dropping sprint during sharp (>55 deg) turns so bots do not orbit waypoints.
+                    // Do NOT suppress close-range visible enemies or active incoming fire from the side/rear.
                     if (remDistSq > 1.65f * 1.65f &&
-                        !AiCore.IsCarryingBodyFast(soldier) &&
-                        (AiCore.HasEnemyAndCanFireAtHimFast(__instance) ||
-                         AiCore.GetRawVisibleTargetPtr(__instance) != IntPtr.Zero ||
-                         (nodesCount == 1)))
+                        !AiCore.IsCarryingBodyFast(soldier))
                     {
-                        __state.PieHandled = true;
-                        soldier.SetGunTriggerPressed(false);
-                        bool sharpTurn = false;
-                        if (AiCore.IsUnityAlive(h.Tr))
+                        IntPtr rawVisPtr = AiCore.GetRawVisibleTargetPtr(__instance);
+                        bool hasFireableVis = AiCore.HasEnemyAndCanFireAtHimFast(__instance);
+                        bool hasVisTarget = hasFireableVis || rawVisPtr != IntPtr.Zero;
+                        bool underFireFromVis = now < h.Vision.UnderFireUntil &&
+                                                h.Vision.UnderFireAttackerPtr != IntPtr.Zero &&
+                                                h.Vision.UnderFireAttackerPtr == rawVisPtr;
+                        bool allowBoundSuppress = CoverAndStancePolicy.ShouldCommittedBoundSuppressCombat(
+                            hasVisTarget,
+                            __instance.distFromTarget,
+                            seekingCoverOrFallback,
+                            underFireFromVis);
+                        if (!allowBoundSuppress)
                         {
-                            Vector3 steerDir = __instance.dir;
-                            steerDir.y = 0f;
-                            if (AiCore.VecSqrMag(in steerDir) < 0.01f)
+                            if (hasFireableVis &&
+                                soldier.m_pose != SoldierPose.Prone &&
+                                !AiCore.HasMovementsSlowedFast(soldier, now) &&
+                                AiCore.TryGetVisibleTargetCenterFast(__instance, out Vector3 closeSidePos))
                             {
-                                steerDir = AiCore.Vec3(endpoint.x - myPos.x, 0f, endpoint.z - myPos.z);
-                            }
-                            Vector3 fwd = AiCore.GetCachedForward(h, frameCount);
-                            fwd.y = 0f;
-                            if (AiCore.VecSqrMag(in steerDir) > 0.01f && AiCore.VecSqrMag(in fwd) > 0.01f)
-                            {
-                                sharpTurn = AiCore.VecAngle(in fwd, in steerDir) > 55.0f;
+                                __instance.moveDirectlyToward_end = 0f;
+                                if (__instance.IsMoving())
+                                    __instance.Stop(false);
+                                soldier.StopMove(soldier.m_pose, __0);
+                                __instance.moveLookingTarget = true;
+                                __instance.RotateAndFireToward(closeSidePos, __0);
+                                return false;
                             }
                         }
-                        bool shouldSprint = soldier.m_pose != SoldierPose.Prone &&
-                                            !AiCore.IsStealthFast(h, now) &&
-                                            !activeStealthCrouch &&
-                                            !sharpTurn;
-                        h.Vision.LastMovementRoutineCatchUpMode = shouldSprint ? (byte)1 : (byte)2;
-                        __instance.MoveOptimized(shouldSprint, __0);
-                        return false;
+                        else if ((hasVisTarget || nodesCount == 1) &&
+                                 !(now < h.Vision.UnderFireUntil && !hasVisTarget))
+                        {
+                            __state.PieHandled = true;
+                            soldier.SetGunTriggerPressed(false);
+                            bool sharpTurn = false;
+                            if (AiCore.IsUnityAlive(h.Tr))
+                            {
+                                Vector3 steerDir = __instance.dir;
+                                steerDir.y = 0f;
+                                if (AiCore.VecSqrMag(in steerDir) < 0.01f)
+                                {
+                                    steerDir = AiCore.Vec3(endpoint.x - myPos.x, 0f, endpoint.z - myPos.z);
+                                }
+                                Vector3 fwd = AiCore.GetCachedForward(h, frameCount);
+                                fwd.y = 0f;
+                                if (AiCore.VecSqrMag(in steerDir) > 0.01f && AiCore.VecSqrMag(in fwd) > 0.01f)
+                                {
+                                    sharpTurn = AiCore.VecAngle(in fwd, in steerDir) > 55.0f;
+                                }
+                            }
+                            bool shouldSprint = soldier.m_pose != SoldierPose.Prone &&
+                                                !AiCore.IsStealthFast(h, now) &&
+                                                !activeStealthCrouch &&
+                                                !sharpTurn;
+                            h.Vision.LastMovementRoutineCatchUpMode = shouldSprint ? (byte)1 : (byte)2;
+                            __instance.MoveOptimized(shouldSprint, __0);
+                            return false;
+                        }
                     }
                 }
                 catch { }
@@ -882,8 +911,8 @@ namespace EasyRed2HumanAI
                                 string obsFac = AiCore.GetCachedFaction(h, now);
                                 Vector3 mSoundPos = AiCore.VecZero;
                                 bool hasMovingAcoustic = !string.IsNullOrEmpty(obsFac) &&
-                                    VisionPatches.TryGetNearestCloseAcousticThreat(obsPos, obsFac, now, out mSoundPos, out float mAcousticDist, out _) &&
-                                    mAcousticDist <= 14.0f;
+                                    VisionPatches.TryGetNearestCloseAcousticThreat(obsPos, obsFac, now, out mSoundPos, out float mAcousticDist, out bool mAcousticIsGunfire) &&
+                                    mAcousticDist <= (mAcousticIsGunfire ? 28.0f : 14.0f);
                                 if (hasMovingAcoustic)
                                 {
                                     Vector3 toSound = AiCore.Vec3(mSoundPos.x - obsPos.x, 0f, mSoundPos.z - obsPos.z);

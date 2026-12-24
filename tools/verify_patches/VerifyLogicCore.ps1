@@ -2313,6 +2313,85 @@ internal static class VerifyLogicCoreProgram
                 VehicleAndTurretPolicy.EvaluateMissionStaticEmplacementReboard(false, false, false, false, true, false, false, false) == StaticEmplacementReboardAction.WaitKeepingBinding &&
                 VehicleAndTurretPolicy.EvaluateMissionStaticEmplacementReboard(false, false, false, false, true, false, true, true) == StaticEmplacementReboardAction.WaitKeepingBinding &&
                 VehicleAndTurretPolicy.EvaluateMissionStaticEmplacementReboard(false, false, false, false, true, false, true, false) == StaticEmplacementReboardAction.BoardNow);
+
+            float segSqHit = VisionAcousticsPolicy.ComputePointToSegmentDistanceSq(20f, 1f, 3f, 0f, 1f, 0f, 60f, 1f, 0f, out float segTHit);
+            float segSqBehind = VisionAcousticsPolicy.ComputePointToSegmentDistanceSq(-5f, 1f, 1f, 0f, 1f, 0f, 60f, 1f, 0f, out float segTBehind);
+            Assert("239. Bullet whiz-by segment distance detects near-misses past bots while rejecting short travel or behind-shooter points",
+                segTHit > 0.30f && segTHit < 0.36f &&
+                System.Math.Abs(segSqHit - 9.0f) < 0.01f &&
+                VisionAcousticsPolicy.ShouldTriggerBulletNearMissOrWhizBy(1600f, 90.25f, segSqHit, segTHit, 4.5f, 3600f) &&
+                VisionAcousticsPolicy.ShouldTriggerBulletNearMissOrWhizBy(25f, 90.25f, 400f, 0.5f, 4.5f, 9f) &&
+                !VisionAcousticsPolicy.ShouldTriggerBulletNearMissOrWhizBy(1600f, 90.25f, segSqBehind, segTBehind, 4.5f, 3600f) &&
+                !VisionAcousticsPolicy.ShouldTriggerBulletNearMissOrWhizBy(1600f, 90.25f, segSqHit, segTHit, 4.5f, 9f));
+
+            Assert("240. ShouldCommittedBoundSuppressCombat interrupts sprinting on close threats and active incoming side fire",
+                CoverAndStancePolicy.ShouldCommittedBoundSuppressCombat(false, 5f, false, false) &&
+                !CoverAndStancePolicy.ShouldCommittedBoundSuppressCombat(true, 18f, false, false) &&
+                CoverAndStancePolicy.ShouldCommittedBoundSuppressCombat(true, 19f, false, false) &&
+                !CoverAndStancePolicy.ShouldCommittedBoundSuppressCombat(true, 28f, true, true) &&
+                CoverAndStancePolicy.ShouldCommittedBoundSuppressCombat(true, 30f, true, true) &&
+                !CoverAndStancePolicy.ShouldCommittedBoundSuppressCombat(true, 8.5f, true, false) &&
+                CoverAndStancePolicy.ShouldCommittedBoundSuppressCombat(true, 12f, true, false));
+
+            Assert("241. EvaluatePersistentWallBlockEscape degrades Emergent harm at 1.4s and breaks target lock on stalled walls",
+                CoverAndStancePolicy.EvaluatePersistentWallBlockEscape(false, 10f, 15f, true) == PersistentWallBlockAction.None &&
+                CoverAndStancePolicy.EvaluatePersistentWallBlockEscape(true, 10f, 11.2f, true) == PersistentWallBlockAction.None &&
+                CoverAndStancePolicy.EvaluatePersistentWallBlockEscape(true, 10f, 11.5f, false) == PersistentWallBlockAction.DegradeEmergentHarm &&
+                CoverAndStancePolicy.EvaluatePersistentWallBlockEscape(true, 10f, 11.7f, true) == PersistentWallBlockAction.BreakTargetLock &&
+                CoverAndStancePolicy.EvaluatePersistentWallBlockEscape(true, 10f, 12.9f, false) == PersistentWallBlockAction.BreakTargetLock);
+
+            Assert("242. ShouldAbortStalledMeleeEngagement escapes height-gate stalls after 1.8s only with a loaded firearm",
+                !CombatAndSupportPolicy.ShouldAbortStalledMeleeEngagement(10f, 0f, 11.5f, true) &&
+                CombatAndSupportPolicy.ShouldAbortStalledMeleeEngagement(10f, 0f, 11.85f, true) &&
+                !CombatAndSupportPolicy.ShouldAbortStalledMeleeEngagement(10f, 0f, 12.5f, false) &&
+                !CombatAndSupportPolicy.ShouldAbortStalledMeleeEngagement(10f, 11.0f, 12.5f, true) &&
+                CombatAndSupportPolicy.ShouldAbortStalledMeleeEngagement(10f, 10.5f, 12.4f, true));
+
+            Assert("243. AT scavenge permits small SL-only squads without AT and bypasses synthetic 0.65 armor harm floor",
+                !CombatAndSupportPolicy.ShouldAllowUrgentAtScavenge(false, true, true, 6, false, false, false, false, false, 0f) &&
+                CombatAndSupportPolicy.ShouldAllowUrgentAtScavenge(false, true, true, 3, false, false, false, false, false, 10f) &&
+                !CombatAndSupportPolicy.ShouldAllowUrgentAtScavenge(false, true, true, 2, true, false, false, false, false, 0f) &&
+                !CombatAndSupportPolicy.ShouldAllowUrgentAtScavenge(false, true, false, 4, false, true, false, false, false, 0f) &&
+                !CombatAndSupportPolicy.ShouldAllowUrgentAtScavenge(false, true, false, 4, false, false, false, false, false, 24f) &&
+                System.Math.Abs(CombatAndSupportPolicy.ComputeScavengeExposureHarm(0f, 0.65f, true) - 0f) < 0.001f &&
+                CombatAndSupportPolicy.ComputeScavengeExposureHarm(34f, 0.65f, true) > 0.45f &&
+                System.Math.Abs(CombatAndSupportPolicy.ComputeScavengeExposureHarm(0f, 0.65f, false) - 0.65f) < 0.001f);
+
+            Assert("244. ShouldPrioritizeAtLauncherEngagement commits ranged AT against armor unless pinned, bleeding, or rushed",
+                VehicleAndTurretPolicy.ShouldPrioritizeAtLauncherEngagement(true, true, 60f, false, 20f, false, false, false) &&
+                VehicleAndTurretPolicy.ShouldPrioritizeAtLauncherEngagement(true, false, 85f, true, 40f, false, false, false) &&
+                !VehicleAndTurretPolicy.ShouldPrioritizeAtLauncherEngagement(true, true, 120f, true, 10f, false, false, false) &&
+                !VehicleAndTurretPolicy.ShouldPrioritizeAtLauncherEngagement(true, true, 50f, false, 55f, false, false, false) &&
+                !VehicleAndTurretPolicy.ShouldPrioritizeAtLauncherEngagement(true, true, 50f, false, 10f, false, true, false) &&
+                !VehicleAndTurretPolicy.ShouldPrioritizeAtLauncherEngagement(true, true, 50f, false, 10f, false, false, true));
+
+            Assert("245. ShouldTurretEngageAirTarget keeps low-elevation tank main guns off aircraft while preserving AA, flak, and plane gunners",
+                VehicleAndTurretPolicy.ShouldTurretEngageAirTarget(true, false, false, false, 20f, 70f, false) &&
+                VehicleAndTurretPolicy.ShouldTurretEngageAirTarget(false, false, true, true, 20f, 50f, true) &&
+                !VehicleAndTurretPolicy.ShouldTurretEngageAirTarget(false, false, false, true, 20f, 40f, true) &&
+                !VehicleAndTurretPolicy.ShouldTurretEngageAirTarget(false, true, false, true, 25f, 40f, true) &&
+                VehicleAndTurretPolicy.ShouldTurretEngageAirTarget(false, true, false, false, 80f, 65f, true) &&
+                !VehicleAndTurretPolicy.ShouldTurretEngageAirTarget(false, true, false, false, 50f, 65f, true));
+
+            Assert("246. ShouldVehicleCrewTier2Bail prevents intact fighting tanks from falsely withdrawing on missing infantry AT",
+                !VehicleAndTurretPolicy.ShouldVehicleCrewTier2Bail(3, true, 0.95f, 0.50f, true) &&
+                VehicleAndTurretPolicy.ShouldVehicleCrewTier2Bail(3, false, 0.95f, 0.50f, true) &&
+                !VehicleAndTurretPolicy.ShouldVehicleCrewTier2Bail(3, false, 0.40f, 0.50f, true) &&
+                VehicleAndTurretPolicy.ShouldVehicleCrewTier2Bail(0, true, 0f, 0.50f, false));
+
+            CommandAndHqPolicy.ComputeMinimapSquadLetterOffset(24f, 24f, out float sqLetX, out float sqLetY);
+            float[] placedXs = { 100f };
+            float[] placedYs = { 100f };
+            float[] placedWs = { 50f };
+            float shiftedY = CommandAndHqPolicy.ResolveNonOverlappingBadgeY(104f, 102f, 50f, 16.5f, 20f, 200f, placedXs, placedYs, placedWs, 1);
+            Assert("247. Map label right-alignment, crowded PUSH suppression, and badge collision separation",
+                sqLetX >= 20f && sqLetX <= 24f && System.Math.Abs(sqLetY) < 0.001f &&
+                CommandAndHqPolicy.ShouldShowZoomedHqSquadBadge(HqMapNetRoleCode.Advance, false, 1) &&
+                !CommandAndHqPolicy.ShouldShowZoomedHqSquadBadge(HqMapNetRoleCode.Advance, false, 2) &&
+                CommandAndHqPolicy.ShouldShowZoomedHqSquadBadge(HqMapNetRoleCode.Advance, true, 4) &&
+                CommandAndHqPolicy.ShouldShowZoomedHqSquadBadge(HqMapNetRoleCode.Flank, false, 4) &&
+                CommandAndHqPolicy.ShouldShowZoomedHqSquadBadge(HqMapNetRoleCode.Withdraw, false, 4) &&
+                System.Math.Abs(shiftedY - 100f) >= 18.0f);
         }
 
         Console.WriteLine($"VerifyLogicCore: {_passed} passed, {_failed} failed");

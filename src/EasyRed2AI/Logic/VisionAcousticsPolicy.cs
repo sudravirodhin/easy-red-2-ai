@@ -1135,5 +1135,66 @@ namespace EasyRed2HumanAI.Logic
         {
             return targetIsWheeledOrTank || targetIsExposedStaticGunner;
         }
+
+        /// <summary>
+        /// Computes squared distance from point P to line segment A-B, outputting clamped segment parameter t in [0..1].
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static float ComputePointToSegmentDistanceSq(
+            float px,
+            float py,
+            float pz,
+            float ax,
+            float ay,
+            float az,
+            float bx,
+            float by,
+            float bz,
+            out float t)
+        {
+            float abx = bx - ax;
+            float aby = by - ay;
+            float abz = bz - az;
+            float lenSq = abx * abx + aby * aby + abz * abz;
+            if (lenSq <= 1e-4f)
+            {
+                t = 1.0f;
+                float dxb = px - bx;
+                float dyb = py - by;
+                float dzb = pz - bz;
+                return dxb * dxb + dyb * dyb + dzb * dzb;
+            }
+
+            float proj = ((px - ax) * abx + (py - ay) * aby + (pz - az) * abz) / lenSq;
+            t = LogicMath.Clamp01(proj);
+            float cx = ax + abx * t;
+            float cy = ay + aby * t;
+            float cz = az + abz * t;
+            float dx = px - cx;
+            float dy = py - cy;
+            float dz = pz - cz;
+            return dx * dx + dy * dy + dz * dz;
+        }
+
+        /// <summary>
+        /// Returns true when a projectile should trigger a near-miss / whiz-by alert either because its
+        /// impact point landed within impactRadius or its flight path passed within whizRadiusMeters.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool ShouldTriggerBulletNearMissOrWhizBy(
+            float impactDistSq,
+            float impactRadiusSq,
+            float segDistSq,
+            float segT,
+            float whizRadiusMeters,
+            float bulletTravelDistSq)
+        {
+            if (impactDistSq <= impactRadiusSq)
+                return true;
+
+            return bulletTravelDistSq >= 16.0f &&
+                   segT >= 0.04f &&
+                   segDistSq <= whizRadiusMeters * whizRadiusMeters;
+        }
     }
 }

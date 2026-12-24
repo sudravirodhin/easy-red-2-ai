@@ -376,9 +376,14 @@ namespace EasyRed2HumanAI
 
             var soldiers = AiCore.WorldSoldiers;
             Vector3 impactPos = hit.point;
+            Vector3 startPos = bullet.startPosition;
+            if (startPos.sqrMagnitude < 0.01f)
+                startPos = fromPos;
+            float travelSq = (impactPos - startPos).sqrMagnitude;
             float rainBulletMult = VisionPatches.ComputeGunfireRainMaskMultiplier(AiCore.RainIntensity01);
             float footR = ((isHeavy || directHitFootPtr != IntPtr.Zero) ? 12.0f : 9.5f) * rainBulletMult;
             float footRadiusSq = footR * footR;
+            float whizR = (isHeavy ? 5.5f : 4.5f) * rainBulletMult;
             float vehRadiusSq = isHeavy ? (11.0f * 11.0f) : (6.0f * 6.0f);
             int footAlerted = 0;
             int vehAlerted = 0;
@@ -402,7 +407,18 @@ namespace EasyRed2HumanAI
                 float dSq = (snap.Pos - impactPos).sqrMagnitude;
                 if (!snap.IsOnVehicle)
                 {
-                    if (dSq <= footRadiusSq &&
+                    float segDistSq = VisionAcousticsPolicy.ComputePointToSegmentDistanceSq(
+                        snap.Pos.x,
+                        snap.Pos.y + 1.0f,
+                        snap.Pos.z,
+                        startPos.x,
+                        startPos.y,
+                        startPos.z,
+                        impactPos.x,
+                        impactPos.y,
+                        impactPos.z,
+                        out float segT);
+                    if (VisionAcousticsPolicy.ShouldTriggerBulletNearMissOrWhizBy(dSq, footRadiusSq, segDistSq, segT, whizR, travelSq) &&
                         footAlerted < 6 &&
                         snap.Handles != null &&
                         AiCore.IsLocallyOwnedBot(snap.Handles))

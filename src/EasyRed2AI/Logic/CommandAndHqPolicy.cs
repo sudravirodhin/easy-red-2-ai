@@ -3179,5 +3179,75 @@ namespace EasyRed2HumanAI.Logic
             float dot = (coverFwdX * fInv) * (tx * tInv) + (coverFwdZ * fInv) * (tz * tInv);
             return dot < 0.55f;
         }
+
+        /// <summary>
+        /// Anchors the single-letter minimap squad code snugly to the right of the NATO icon, vertically centered.
+        /// </summary>
+        public static void ComputeMinimapSquadLetterOffset(
+            float iconWidth,
+            float iconHeight,
+            out float outX,
+            out float outY)
+        {
+            outX = LogicMath.Clamp(iconWidth * 0.50f + 9.0f, 15.0f, 24.0f);
+            outY = 0f;
+        }
+
+        /// <summary>
+        /// Suppresses redundant default PUSH text pills in crowded zoomed-in clusters while preserving
+        /// distinctive roles (FLANK, ANVIL, WDRW, GARR, BLDG) and pinned squad alerts.
+        /// </summary>
+        public static bool ShouldShowZoomedHqSquadBadge(
+            HqMapNetRoleCode role,
+            bool isPinned,
+            int nearbySquadCount)
+        {
+            if (role != HqMapNetRoleCode.Advance || isPinned)
+                return true;
+            return nearbySquadCount < 2;
+        }
+
+        private static readonly float[] _badgeYOffsets = { 0f, 18f, -18f, 36f, -36f, 54f, -54f };
+
+        /// <summary>
+        /// Shifts stacked zoomed-in HQ map badges vertically onto the nearest non-overlapping slot within clip bounds.
+        /// </summary>
+        public static float ResolveNonOverlappingBadgeY(
+            float desiredX,
+            float desiredY,
+            float badgeW,
+            float badgeH,
+            float minY,
+            float maxY,
+            float[] placedXs,
+            float[] placedYs,
+            float[] placedWs,
+            int placedCount)
+        {
+            float clampedDesired = LogicMath.Clamp(desiredY, minY, maxY);
+            if (placedXs == null || placedYs == null || placedWs == null || placedCount <= 0)
+                return clampedDesired;
+
+            for (int o = 0; o < _badgeYOffsets.Length; o++)
+            {
+                float candY = LogicMath.Clamp(desiredY + _badgeYOffsets[o], minY, maxY);
+                bool overlaps = false;
+                for (int i = 0; i < placedCount; i++)
+                {
+                    float minDx = (badgeW + placedWs[i]) * 0.5f + 2.0f;
+                    float minDy = badgeH + 1.5f;
+                    if (LogicMath.Abs(desiredX - placedXs[i]) < minDx &&
+                        LogicMath.Abs(candY - placedYs[i]) < minDy)
+                    {
+                        overlaps = true;
+                        break;
+                    }
+                }
+                if (!overlaps)
+                    return candY;
+            }
+
+            return clampedDesired;
+        }
     }
 }

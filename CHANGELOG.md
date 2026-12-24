@@ -5,6 +5,47 @@ For pre-compiled downloads, see **[GitHub Releases](https://github.com/sudraviro
 
 ---
 
+## `v1.3.8` — Close-Range Gunfire Reflexes, Wall-Block Escape, AT Aggression & Map Declutter
+
+> **TL;DR:** Infantry now react faster to near-miss shots, upper-floor window fire, close flankers, and stalled wall-block or melee fights, while AT troops push to use launchers and scavenge behind cover, tanks stop firing coax MGs at planes or falsely withdrawing, and the M map is much cleaner.
+> - Infantry now react to bullets whizzing past, hear gunfire from upper-floor windows farther out, and break out of movement bounds to return fire on close side threats instead of jogging past (thanks to PanzerDragon45, ElvasPL, and DJ Azbest)
+> - Fixed prolonged staring contests where soldiers stayed locked onto targets blocked by walls or stalled in close melee loops when they had a loaded weapon ready (thanks to PanzerDragon45)
+> - Anti-tank soldiers and small-squad leaders now pick up nearby AT weapons behind hard cover when facing armor, instead of hesitating behind a false exposure check (thanks to kijin13)
+> - Soldiers carrying bazookas or panzerfausts now commit harder to taking a shot at spotted tanks instead of running straight for cover when unpinned (thanks to Indy409)
+> - Tank main guns that cannot elevate far enough no longer waste their coaxial MG tracking aircraft, and intact fighting tanks no longer falsely show withdraw just because their crew lacks handheld AT (thanks to Dxdd❀xy)
+> - Moved friendly squad letters snugly to the right of NATO icons on the M map, removed duplicate square infantry boxes when zoomed in, shortened badge text, hid crowded default PUSH tags, and spaced stacked labels apart (thanks to lovlxshed and 2ndary)
+
+### 1. Bullet Whiz-By, Upper-Window Acoustics & Close Threat Reflexes (`Logic/VisionAcousticsPolicy.cs`, `Logic/CoverAndStancePolicy.cs`, `Modules/Vision/ThreatMemoryAndWatchSectors.cs`, `Modules/Vision/ThreatMemoryAndWatchSectors.MovementRoutine.cs`, `Modules/Vision/VisionRangeAndCamo.cs`)
+* **Near-miss segment reactions:** Added `ComputePointToSegmentDistanceSq` and `ShouldTriggerBulletNearMissOrWhizBy` so `NotifyProjectileImpactReaction` triggers off bullet travel paths (`4.5m` small arms / `5.5m` heavy, `travelSq >= 16f`, `segT >= 0.04f`) as well as impact radius.
+* **Upper-floor gunfire hearing & bound breaks:** Raised `TryGetNearestCloseAcousticThreat` gunfire range `20m -> 34m` and vertical delta `6m -> 14m` (keeping footsteps unchanged). Added `ShouldCommittedBoundSuppressCombat` so committed forward bounds stop suppressing visible close threats (`<= 18m` advancing, `<= 8.5m` cover dash) or incoming attackers (`<= 28m`), snap-halting to return fire and raising moving gunfire reflex from `14m -> 28m`.
+
+### 2. Wall-Block Staring Contests & Melee Stall Escapes (`Core/AiCore.Handles.cs`, `Logic/CoverAndStancePolicy.cs`, `Logic/CombatAndSupportPolicy.cs`, `Modules/Infantry/StanceAndCoverTactics.FireAndAim.cs`, `Modules/Infantry/CloseCombatAndSupport.cs`, `Modules/Vision/VisionRangeAndCamo.cs`, `Modules/Emergent/EmergentDecisionCore.cs`, `Modules/Emergent/EmergentRuntimeBridge.cs`)
+* **Persistent wall-block escape:** Tracked `WallBlockedSince`, `WallBlockedTargetPtr`, `WallBlockedIgnoreTargetPtr`, and `WallBlockedTargetIgnoreUntil` on `SoldierStanceState` with `EvaluatePersistentWallBlockEscape` (degrading emergent harm at `1.4s` and breaking target lock with a `3s` ignore in `Creature_CanSee_Patch` at `1.6s` occluded / `2.8s` muzzle-blocked). Added `FireLineBlocked` to `EmergentInput` (packed bit `28`) to clamp `canHarm <= 0.04f` after `1.4s` `WallBlocked` or `1.8s` `FFBlocked`.
+* **Melee height-gate stall escape:** Tracked `MeleeStallStartTime` and `MeleeStallTargetPtr` on `SoldierCombatState` and added `ShouldAbortStalledMeleeEngagement` to break `>= 1.8s` swingless melee stalls back to point-blank gunfire when carrying a loaded firearm.
+
+### 3. Covered AT Scavenging & Launcher Commit Priority (`Logic/CombatAndSupportPolicy.cs`, `Logic/VehicleAndTurretPolicy.cs`, `Modules/Goap/BattlefieldScavengingAndWeight.cs`, `Modules/Emergent/EmergentDecisionCore.cs`, `Modules/Emergent/EmergentRuntimeBridge.cs`)
+* **AT scavenging behind cover:** Added `ComputeScavengeExposureHarm` (using `suppression / 68f` instead of the `0.65f` armor-evasion floor) and `ShouldAllowUrgentAtScavenge` (letting SLs grab urgent AT in small `<= 3` alive squads lacking AT), boosted `scavenge_at_weapon` priority against armor, and updated `IsScavengePositionSafeFromThreat` to permit urgent AT pickups within `28m` (`>= 6m` from threat) when `LinecastEnvironment(..., ignoreVehicles: true)` confirms solid wall/bunker cover.
+* **AT launcher commit priority:** Added `ShouldPrioritizeAtLauncherEngagement` and `ActiveAtArmorEngagement` (packed bit `29`) to wake planning, scale `SeekCover` urgency `* 0.35f` when unpinned (`suppression < 48`), skip the open-ground `0.82f` `HoldAndFight` penalty, and add `+0.36f` commit bonus.
+
+### 4. Tank Coax-vs-Aircraft & False Crew Withdraw Fix (`Core/AiCore.Handles.cs`, `Logic/VehicleAndTurretPolicy.cs`, `Modules/MacroAndVehicles/CombinedArmsAndTurrets.cs`, `Modules/MacroAndVehicles/TurretAmmoAndBailout.cs`, `Modules/Emergent/EmergentDecisionCore.cs`, `Modules/Emergent/EmergentRuntimeBridge.cs`)
+* **Elevation-gated air targeting:** Cached `MaxElevationDeg` from `turret.xAxisBond` on `TurretFastTraits`, added `ShouldTurretEngageAirTarget`, cleared unengageable air targets on low-elevation tank main guns in `TryHandleAirOrPendingTurretHandoff`, and blocked `TurretGun_SelectBestAmmo_Patch` from swapping main tank turrets to coax MGs for aircraft.
+* **Vehicle crew Tier-2 withdraw guard:** Added `VehicleCanFight` to `Tier2SquadInput` and `ShouldVehicleCrewTier2Bail` so intact fighting tanks stop falsely entering `LocalFallback` (`WDRW`) due to lacking infantry handheld AT.
+
+### 5. `M` Map Squad-Letter Alignment & Zoomed HQ Overlay Declutter (`Logic/CommandAndHqPolicy.cs`, `UI/SquadMapAndWorldMarkers.cs`)
+* **Right-aligned `M`-map squad letters:** Added `ComputeMinimapSquadLetterOffset` anchored via `TextAnchor.MiddleCenter` and `localPosition` compensating for `ImgRt.rect` (`32x32`) and vanilla's wide `TxtRt.rect` (`250x30`), caching and restoring `DefaultLocalPos` and `DefaultAlignment` on pooled marker reuse so objective letters stay centered.
+* **Decluttered zoomed HQ overlay:** Removed redundant zoomed-in `TexIdxInfantryBox` sprites, compacted badges to `{initial}:{roleWord}` (`50f`), added `ShouldShowZoomedHqSquadBadge` (hiding crowded default `PUSH` pills when `nearbySquadCount >= 2` within `56px`), and added `ResolveNonOverlappingBadgeY` (`_badgeYOffsets` in `18f` steps, `badgeH = 16.5f`, reusable `float[32]` scratch buffers).
+
+### 6. Tests (`tools/verify_patches/VerifyLogicCore.ps1`)
+* Added Pure Logic Core Assertions `239`–`247` (`240 -> 249` passed) covering near-miss segment reactions, committed-bound combat breaks, persistent wall-block & melee-stall escapes, covered AT scavenging, AT launcher commit priority, turret air-elevation gating, vehicle crew Tier-2 bailout guards, and map label alignment/decluttering.
+
+### Verification (`v1.3.8`)
+* **Automated Dual-Branch (`.\build.ps1 -Test`):** `70` C# files (`16` pure `Logic` files, `149` `FeatureDescriptor` bindings), **`253` HarmonyPatch signatures**, **`23` Win64 `INativeDetour` targets (`shared=1`)**, **`390` imported TypeRefs & `2,187` MemberRefs** verified with **`0` mismatches on both `stable_interop` (`27471949`) and `beta_interop` (`27624712`)**; **`249/249` Logic Core**, **`103/103` Emergent**, **`1,190/1,190` Physics/Acoustics**, `756`-battle `BattleLossModel`, and Path Audit `CRITICAL:0 HIGH:0 MEDIUM:0 INFO:0`.
+* **Live Kwajalein Smoke (`sp_ME_Kwajalein_181al3mz`, `1920x1080`, `Seed 1337`, `PatchErrs:0`, `0` BH exceptions):**
+  * 75s combat + UI (`20261224-153306`): `12,040` frames, **`200.9 FPS`** (`P99 68 FPS / 14.8ms`), **`0.62 ms/f` Mod CPU** (`0.33 ms/f` / `0` hitches final window), **`Patches: 230/230 OK`**, **`NativeDetours: 23/23`**, `AirMgBlk:3`, `Acoust:14`.
+  * Zoomed HQ map & deployed `M`-map visual re-checks (`20261224-153908` `169.9 FPS` / `0.73 ms/f`; `20261224-160722` `307.5 FPS` / `0.25 ms/f`, `PatchErrs:0`): visually verified right-aligned squad letters (`txtLocalPos=(24.0,0.0)`), centered pooled objective boxes (`A`/`B`/`C`), and non-overlapping zoomed HQ badges.
+
+---
+
 ## `v1.3.7` — Mission-Spawned Static Gun & Mortar Crew Retention
 
 > **TL;DR:** Mission-spawned static gun and mortar crews now stay bound to their weapons under incoming fire and shell blasts instead of dismounting and getting sent to other flags, stepping off temporarily only to fight off close attackers or bandage before climbing right back on (thanks to lovlxshed).

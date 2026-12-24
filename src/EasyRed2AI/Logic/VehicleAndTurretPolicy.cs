@@ -1278,6 +1278,66 @@ namespace EasyRed2HumanAI.Logic
 
             return StaticEmplacementReboardAction.BoardNow;
         }
+
+        /// <summary>
+        /// Gives ranged AT launcher holders strong commit priority against visible/committed armor
+        /// within 100m instead of fleeing into cover without firing.
+        /// </summary>
+        public static bool ShouldPrioritizeAtLauncherEngagement(
+            bool hasRangedAtAmmo,
+            bool hasVisibleArmorTarget,
+            float armorDist,
+            bool hasActiveAtCommit,
+            float suppression,
+            bool inPointBlankMelee,
+            bool isBleeding,
+            bool hasCloseInfantryUnder18m)
+        {
+            return hasRangedAtAmmo &&
+                   (hasVisibleArmorTarget || hasActiveAtCommit) &&
+                   armorDist <= 100.0f &&
+                   !inPointBlankMelee &&
+                   !isBleeding &&
+                   !hasCloseInfantryUnder18m &&
+                   suppression < 52.0f;
+        }
+
+        /// <summary>
+        /// Prevents low-elevation tank main turrets from locking onto aircraft and firing coax MGs at planes
+        /// while preserving engagement for aircraft gunners, flak shells, and high-angle AA mounts.
+        /// </summary>
+        public static bool ShouldTurretEngageAirTarget(
+            bool rootVehIsAir,
+            bool turretIsAA,
+            bool hasTimeFuseFlak,
+            bool isMainTankTurret,
+            float maxElevationDeg,
+            float targetElevationDeg,
+            bool canShootInDirection)
+        {
+            if (rootVehIsAir)
+                return true;
+            if (hasTimeFuseFlak)
+                return canShootInDirection;
+            if (!turretIsAA)
+                return false;
+            if (isMainTankTurret && maxElevationDeg < 45.0f)
+                return false;
+            return canShootInDirection && targetElevationDeg <= (maxElevationDeg + 6.0f);
+        }
+
+        /// <summary>
+        /// Prevents intact fighting vehicle crews from falsely triggering infantry !SquadHasAT LocalFallback (WDRW).
+        /// </summary>
+        public static bool ShouldVehicleCrewTier2Bail(
+            int aliveMembers,
+            bool vehicleCanFight,
+            float harmTotal,
+            float tolerance,
+            bool threatIsArmor)
+        {
+            return aliveMembers <= 0 || (!vehicleCanFight && harmTotal > tolerance && threatIsArmor);
+        }
     }
 
     public enum StaticEmplacementDismountAction : byte

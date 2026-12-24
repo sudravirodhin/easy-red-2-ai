@@ -1007,6 +1007,8 @@ namespace EasyRed2HumanAI
             public bool HasFrag;
             public bool HasUsableArms;
             public bool HasAtCap;
+            public bool FireLineBlocked;
+            public bool ActiveAtArmorEngagement;
             public float CanHarm;
             public bool VisTargetIsHeavyArmor;
             public float RawHarmNow;
@@ -1250,6 +1252,56 @@ namespace EasyRed2HumanAI
             }
 
             float rawHarmNow = AiCore.Clamp01(ctx.Suppression / 68.0f);
+            bool fireLineBlocked = (now < h.Stance.WallBlockedUntil && h.Stance.WallBlockedSince > 0f && (now - h.Stance.WallBlockedSince) >= 1.4f) ||
+                                   (now < h.Combat.FFBlockedUntil && h.Combat.FFBlockedSince > 0f && (now - h.Combat.FFBlockedSince) >= 1.8f);
+            if (fireLineBlocked && !ctx.InPointBlankMelee)
+                canHarm = AiCore.Min(canHarm, 0.04f);
+
+            bool activeAtArmorEngagement = false;
+            if (hasAtCap)
+            {
+                bool hasRangedAt = false;
+                for (int slot = 0; slot <= 2; slot++)
+                {
+                    GenericGun atG = soldier.GetHeldGun(slot);
+                    if (atG != null && atG.IsAtWeapon() && (atG.GetCurrentAmmoCount() > 0 || !soldier.IsOutOfAmmosFor(atG)))
+                    {
+                        hasRangedAt = true;
+                        break;
+                    }
+                }
+                if (hasRangedAt)
+                {
+                    bool visArmorForAt = false;
+                    if (hasVisible)
+                    {
+                        bool visIsVehAt = visVehH != null ? visVehH.IsWheeledOrTank : (visSolH == null && visTarget.IsWheeledVehicleOrTank());
+                        if (visIsVehAt)
+                        {
+                            Vehicle tvAt = visVehH != null ? visVehH.Ref : visTarget.TryCast<Vehicle>();
+                            visArmorForAt = AiCore.IsUnityAlive(tvAt) && VeteranAndTacticsPatches.GetVehicleMaxHullArmorMm(tvAt) >= 6.0f;
+                        }
+                    }
+                    bool activeAtCommit = now < h.Combat.AtCommitUntil && h.Combat.AtCommitTargetPtr != IntPtr.Zero;
+                    bool closeInfUnder18 = (hasVisible && visVehH == null && !visArmorForAt && ctx.Dist <= 18.0f) ||
+                                           (now < h.Vision.UnderFireUntil &&
+                                            h.Vision.UnderFireAttackerPtr != IntPtr.Zero &&
+                                            AiCore.TryGetSoldierHandles(h.Vision.UnderFireAttackerPtr, out AiCore.SoldierFastHandles ufInfH) &&
+                                            ufInfH != null &&
+                                            AiCore.IsUnityAlive(ufInfH.Tr) &&
+                                            AiCore.VecDistSq(in myPos, ufInfH.Tr.position) <= 18.0f * 18.0f);
+                    activeAtArmorEngagement = VehicleAndTurretPolicy.ShouldPrioritizeAtLauncherEngagement(
+                        hasRangedAt,
+                        visArmorForAt,
+                        ctx.Dist,
+                        activeAtCommit,
+                        ctx.Suppression,
+                        ctx.InPointBlankMelee,
+                        soldier.isBleeding,
+                        closeInfUnder18);
+                }
+            }
+
             if (hasVisible && canHarm <= 0.05f && visTargetIsHeavyArmor && ctx.Dist <= 45f) rawHarmNow = AiCore.Max(rawHarmNow, 0.65f);
             if (ctx.IsEvadingArmor && !hasAtCap)
             {
@@ -1313,6 +1365,8 @@ namespace EasyRed2HumanAI
             ctx.HasFrag = hasFrag;
             ctx.HasUsableArms = hasUsableArms;
             ctx.HasAtCap = hasAtCap;
+            ctx.FireLineBlocked = fireLineBlocked;
+            ctx.ActiveAtArmorEngagement = activeAtArmorEngagement;
             ctx.CanHarm = canHarm;
             ctx.VisTargetIsHeavyArmor = visTargetIsHeavyArmor;
             ctx.RawHarmNow = rawHarmNow;
@@ -1505,14 +1559,17 @@ namespace EasyRed2HumanAI
                                       suppression < 22.0f &&
                                       !(ctx.HasVisible && dist <= 16.0f) &&
                                       !VeteranAndTacticsPatches.HasRealPrimaryWithAmmo(soldier);
-            bool allowUrgentAt = !ctx.InPointBlankMelee &&
-                                 !soldier.isBleeding &&
-                                 !ctx.HasAtCap &&
-                                 armorThreatPresent &&
-                                 suppression < 18.0f &&
-                                 !soldier.IsSquadLeader() &&
-                                 !soldier.IsRadioman() &&
-                                 !isMedic &&
+            bool allowUrgentAt = CombatAndSupportPolicy.ShouldAllowUrgentAtScavenge(
+                                     ctx.HasAtCap,
+                                     armorThreatPresent,
+                                     soldier.IsSquadLeader(),
+                                     ctx.Board.AliveMemberCount,
+                                     ctx.Board.SquadHasAntiTank,
+                                     soldier.IsRadioman(),
+                                     isMedic,
+                                     soldier.isBleeding,
+                                     ctx.InPointBlankMelee,
+                                     suppression) &&
                                  !(ctx.HasVisible && !ctx.VisTargetIsHeavyArmor && dist <= 16.0f);
             var repairTools = soldier.GetRepairTools();
             bool allowBailedCrewToolbox = isBailedCrew && !soldier.isBleeding && !ctx.IsEvadingArmor && suppression < 20.0f && (ReferenceEquals(repairTools, null) || repairTools.Pointer == IntPtr.Zero);
@@ -2233,6 +2290,8 @@ namespace EasyRed2HumanAI
                 PointBlankThreat = ctx.InPointBlankMelee,
                 VisibleEnemyDist = ctx.Dist,
                 CanHarmTarget = ctx.CanHarm,
+                FireLineBlocked = ctx.FireLineBlocked,
+                ActiveAtArmorEngagement = ctx.ActiveAtArmorEngagement,
                 CoverAvailable = ctx.Now >= h.Stance.NoLocalCoverUntil,
                 FlankCoverAvailable = ctx.EffAllowFlank && ctx.Now >= h.Goap.NextFlankCoverAssignTime && VeteranAndTacticsPatches.HasClaimableFlankCover(soldier, h.Ptr, in ctx.Board),
                 AllyPinningThreat = ctx.Board.IsThreatBeingPinned(ctx.Now),
@@ -2329,7 +2388,8 @@ namespace EasyRed2HumanAI
                                           ctx.Dist <= 16.0f &&
                                           ctx.HasUsableArms &&
                                           ctx.CanHarm > 0.20f) ||
-                                         ctx.UnderFireCloseAmbush) &&
+                                         ctx.UnderFireCloseAmbush ||
+                                         (inp.ActiveAtArmorEngagement && !inp.FireLineBlocked)) &&
                                         (!h.Emergent.HasDecision ||
                                          (h.Emergent.CurrentDecision.Step0 != EmergentEngine.EmergentActionId.HoldAndFight &&
                                           h.Emergent.CurrentDecision.Step0 != EmergentEngine.EmergentActionId.CloseBreach &&
@@ -3430,6 +3490,27 @@ namespace EasyRed2HumanAI
                 var prof = VeteranAndTacticsPatches.GetFactionCommandProfile(sqSnap.Faction);
                 var pers = VeteranAndTacticsPatches.GetPersonality(leader);
 
+                bool vehCanFight = false;
+                if (sqSnap.IsVehicleCrew)
+                {
+                    Vehicle sqVeh = (AiCore.IsUnityAlive(leader) && AiCore.IsOnVehicleFast(leader)) ? leader.GetCurrentVehicle() : null;
+                    if (!AiCore.IsUnityAlive(sqVeh) && sq.units != null)
+                    {
+                        var sqUnits = sq.units;
+                        for (int ui = 0; ui < sqUnits.Count; ui++)
+                        {
+                            Soldier u = sqUnits[ui];
+                            if (AiCore.IsUnityAlive(u) && AiCore.IsAliveFast(u) && AiCore.IsOnVehicleFast(u))
+                            {
+                                sqVeh = u.GetCurrentVehicle();
+                                if (AiCore.IsUnityAlive(sqVeh))
+                                    break;
+                            }
+                        }
+                    }
+                    vehCanFight = AiCore.IsUnityAlive(sqVeh) && sqVeh.CanFight();
+                }
+
                 var t2Inp = new EmergentEngine.Tier2SquadInput
                 {
                     Now = now,
@@ -3450,6 +3531,7 @@ namespace EasyRed2HumanAI
                     FlankCoverAvailable = board.FlankLeftCover != null || board.FlankRightCover != null,
                     HasIntactRadio = board.IsConnectedToRadioNet,
                     IsVehicleCrew = sqSnap.IsVehicleCrew,
+                    VehicleCanFight = vehCanFight,
                     IsDefendingObjective = board.IsDefendingObjective,
                     LeaderIsSpearhead = pers == VeteranAndTacticsPatches.SoldierPersonality.Leader_Spearhead,
                     IsGyokusaiOrFinalStand = VeteranAndTacticsPatches.IsTrueCoordinatedGyokusaiOrBanzaiCondition(in prof, sq, in board),
@@ -4410,7 +4492,7 @@ namespace EasyRed2HumanAI
             bool needAtWeapon = !urgentBandageWhileBleeding &&
                                 !hasAtCap &&
                                 !onRetreatTask &&
-                                !s.IsSquadLeader() &&
+                                (!s.IsSquadLeader() || (!board.SquadHasAntiTank && board.AliveMemberCount <= 3)) &&
                                 !isRad &&
                                 !isMedicRole &&
                                 (allowUrgentAt || (isAtRole && nonUrgentScavengeAllowed));

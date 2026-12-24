@@ -1165,19 +1165,41 @@ namespace EasyRed2HumanAI
                 else
                 {
                     if (ctx.CurTarget.IsAirVehicle())
-                        return true;
+                    {
+                        Vector3 airCenter = ctx.CurTarget.GetCenterOfUnit();
+                        Vector3 toAir = AiCore.VecSub(in airCenter, in firePos);
+                        float airDist = AiCore.VecMag(in toAir);
+                        float horiz = AiCore.Sqrt(toAir.x * toAir.x + toAir.z * toAir.z);
+                        float elevDeg = Mathf.Atan2(toAir.y, AiCore.Max(0.01f, horiz)) * Mathf.Rad2Deg;
+                        bool canShootAir = airDist >= 5.0f && turret.CanShootInDirection(AiCore.VecScale(in toAir, 1.0f / airDist), 1.0f);
+                        turret.CheckBullets(out _, out _, out _, out bool hasTimeFuseFlak);
+                        bool isMainTankTurret = vh != null && vh.IsTank && !traits.IsSecondaryTurret && !traits.IsExposedCrewSeat;
+                        if (VehicleAndTurretPolicy.ShouldTurretEngageAirTarget(
+                                veh.IsAirVehicle(),
+                                traits.IsAA,
+                                hasTimeFuseFlak,
+                                isMainTankTurret,
+                                traits.MaxElevationDeg,
+                                elevDeg,
+                                canShootAir))
+                        {
+                            return true;
+                        }
+                        turretAi.CurrentVisibleTarget = null;
+                        ctx.CurTarget = null;
+                    }
 
-                    Vector3 curCenter = ctx.CurTarget.GetCenterOfUnit();
-                    float curDist = AiCore.VecDist(in firePos, in curCenter);
+                    Vector3 curCenter = ctx.CurTarget != null ? ctx.CurTarget.GetCenterOfUnit() : firePos;
+                    float curDist = ctx.CurTarget != null ? AiCore.VecDist(in firePos, in curCenter) : 999f;
                     // Never override point-blank direct-fire self-defense
-                    if (!isIndirectOrArty && curDist < 32.0f)
+                    if (ctx.CurTarget != null && !isIndirectOrArty && curDist < 32.0f)
                     {
                         _pendingTurretIntercom.Remove(turretPtr);
                         return true;
                     }
 
                     // Never distract from an active close/mid-range duel against an armed enemy vehicle
-                    if (ctx.CurTarget.IsWheeledVehicleOrTank() && curDist < 130.0f)
+                    if (ctx.CurTarget != null && ctx.CurTarget.IsWheeledVehicleOrTank() && curDist < 130.0f)
                     {
                         Vehicle curVeh = ctx.CurTarget.TryCast<Vehicle>();
                         if (AiCore.IsUnityAlive(curVeh) && AiCore.IsUnityAlive(curVeh.GetMainTurret(false)))

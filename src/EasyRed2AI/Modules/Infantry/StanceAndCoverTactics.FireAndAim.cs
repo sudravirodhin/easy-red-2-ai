@@ -1137,6 +1137,7 @@ namespace EasyRed2HumanAI
                                 blockedAtRaw = false;
                             }
 
+                            bool fullyOccludedThisTick = false;
                             if (blockedAtRaw)
                             {
                                 h.Stance.WallBlockedUntil = now + 0.28f;
@@ -1252,11 +1253,50 @@ namespace EasyRed2HumanAI
                                      IsTargetFullyOccludedBySolidWall(soldier, ctx.GetVisTarget(), ctx.TargetPos, dist))
                             {
                                 h.Stance.WallBlockedUntil = now + 0.22f;
+                                fullyOccludedThisTick = true;
                                 WallsBlocked++;
                             }
                             else
                             {
                                 h.Stance.WallBlockedUntil = 0f;
+                                h.Stance.WallBlockedSince = 0f;
+                                h.Stance.WallBlockedTargetPtr = IntPtr.Zero;
+                            }
+
+                            if (blockedAtRaw || fullyOccludedThisTick)
+                            {
+                                if (h.Stance.WallBlockedSince <= 0f ||
+                                    h.Stance.WallBlockedTargetPtr != ctx.CurVisPtr ||
+                                    (now - h.Stance.WallBlockedSince) > 8.0f)
+                                {
+                                    h.Stance.WallBlockedSince = now;
+                                    h.Stance.WallBlockedTargetPtr = ctx.CurVisPtr;
+                                }
+
+                                PersistentWallBlockAction wallEsc = CoverAndStancePolicy.EvaluatePersistentWallBlockEscape(
+                                    true,
+                                    h.Stance.WallBlockedSince,
+                                    now,
+                                    fullyOccludedThisTick);
+                                if (wallEsc == PersistentWallBlockAction.BreakTargetLock &&
+                                    ctx.CurVisPtr != IntPtr.Zero &&
+                                    !ctx.VisIsWheeledOrTank &&
+                                    !ctx.VisIsAir)
+                                {
+                                    h.Stance.WallBlockedIgnoreTargetPtr = ctx.CurVisPtr;
+                                    h.Stance.WallBlockedTargetIgnoreUntil = now + 3.0f;
+                                    __instance.visibleTarget = null;
+                                    soldier.CurrentVisibleTarget = null;
+                                    __instance.allowFireAtEnemy = false;
+                                    __instance.aimingEnemy = false;
+                                    __instance.shotFiresEnd = 0f;
+                                    soldier.SetGunTriggerPressed(false);
+                                    h.Stance.WallBlockedSince = 0f;
+                                    h.Stance.WallBlockedTargetPtr = IntPtr.Zero;
+                                    h.Stance.WallBlockedUntil = 0f;
+                                    h.Emergent.NextPlanTime = AiCore.Min(h.Emergent.NextPlanTime, now);
+                                    AiCore.EnqueueUrgentUnderFireWake(h, now + 0.12f);
+                                }
                             }
                         }
                     }

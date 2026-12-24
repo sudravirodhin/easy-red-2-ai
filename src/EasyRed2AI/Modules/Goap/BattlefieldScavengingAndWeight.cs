@@ -1913,7 +1913,9 @@ namespace EasyRed2HumanAI
             Vector3 targetPos,
             bool hasBoard,
             ref SquadBlackboard board,
-            float now)
+            float now,
+            bool allowCoverShieldedAt = false,
+            Transform ignoreRoot = null)
         {
             if (!hasBoard)
                 return true;
@@ -1926,15 +1928,28 @@ namespace EasyRed2HumanAI
                 return false;
             }
 
-            // 2. Active Threat Standoff & Exposure Guard: never walk within 28m of the enemy threat or forward in front of our cover line!
+            // 2. Active Threat Standoff & Exposure Guard: never walk within 28m of the enemy threat or forward in front of our cover line
+            //    (except urgent AT pickups shielded behind solid walls/bunkers at least 6m from the threat!).
             if (board.HasActiveThreat)
             {
-                if ((targetPos - board.ThreatPosition).sqrMagnitude < 28.0f * 28.0f)
+                float threatDistSq = (targetPos - board.ThreatPosition).sqrMagnitude;
+                bool exposedByProximity = threatDistSq < 28.0f * 28.0f;
+                bool exposedForward = (targetPos - myPos).sqrMagnitude > 3.3f * 3.3f && Vector3.Dot(targetPos - myPos, board.ThreatDirection) > 1.5f;
+                if (exposedByProximity || exposedForward)
+                {
+                    if (allowCoverShieldedAt &&
+                        threatDistSq >= 6.0f * 6.0f &&
+                        AiCore.LinecastEnvironment(
+                            board.ThreatPosition + Vector3.up * 1.4f,
+                            targetPos + Vector3.up * 0.9f,
+                            ignoreRoot,
+                            out _,
+                            ignoreVehicles: true))
+                    {
+                        return true;
+                    }
                     return false;
-
-                float dFromMeSq = (targetPos - myPos).sqrMagnitude;
-                if (dFromMeSq > 3.3f * 3.3f && Vector3.Dot(targetPos - myPos, board.ThreatDirection) > 1.5f)
-                    return false;
+                }
             }
 
             return true;
@@ -2023,7 +2038,7 @@ namespace EasyRed2HumanAI
                 (!result.IsRadioPackPickup || wantRadioPack) &&
                 (!result.IsUrgentPrimaryPickup || needUrgentPrimary))
             {
-                if (TryReuseCachedScavengeTarget(ptr, soldier.faction, myPos, hasBoard, ref scBoard, now, ref result))
+                if (TryReuseCachedScavengeTarget(ptr, soldier.faction, myPos, hasBoard, ref scBoard, now, soldier.transform != null ? soldier.transform.root : null, ref result))
                     return true;
                 if (result.TargetBuddyDonor == null && result.TargetNeedyAllyToFeed == null &&
                     result.TargetFloorItem == null && result.TargetRefillCrate == null && result.TargetInventory == null)
@@ -2120,7 +2135,7 @@ namespace EasyRed2HumanAI
                         continue;
 
                     ItemObject item = fEntry.Item;
-                    if (!IsScavengePositionSafeFromThreat(myPos, itemPos, ctx.HasBoard, ref ctx.Board, now) ||
+                    if (!IsScavengePositionSafeFromThreat(myPos, itemPos, ctx.HasBoard, ref ctx.Board, now, ctx.NeedAtWeapon, ctx.Soldier.transform != null ? ctx.Soldier.transform.root : null) ||
                         !IsFloorItemFreeToPickUp(item) ||
                         IsScavengeTargetClaimedByOtherBot(ptr, item.Pointer, now))
                         continue;
@@ -2196,6 +2211,7 @@ namespace EasyRed2HumanAI
             bool hasBoard,
             ref SquadBlackboard scBoard,
             float now,
+            Transform ignoreRoot,
             ref BotScavengeCache result)
         {
             if ((result.IsBuddyBandageRefill || result.IsBuddyAmmoBorrow) &&
@@ -2232,7 +2248,7 @@ namespace EasyRed2HumanAI
                     !IsScavengeTargetClaimedByOtherBot(ptr, result.TargetFloorItem.Pointer, now))
                 {
                     Vector3 fPos = result.TargetFloorItem.transform.position;
-                    if (IsScavengePositionSafeFromThreat(myPos, fPos, hasBoard, ref scBoard, now))
+                    if (IsScavengePositionSafeFromThreat(myPos, fPos, hasBoard, ref scBoard, now, result.IsAtWeaponPickup, ignoreRoot))
                     {
                         result.TargetPosition = fPos;
                         return true;
@@ -2248,7 +2264,7 @@ namespace EasyRed2HumanAI
                     !IsScavengeTargetClaimedByOtherBot(ptr, result.TargetRefillCrate.Pointer, now))
                 {
                     Vector3 crPos = result.TargetRefillCrate.transform.position;
-                    if (IsScavengePositionSafeFromThreat(myPos, crPos, hasBoard, ref scBoard, now))
+                    if (IsScavengePositionSafeFromThreat(myPos, crPos, hasBoard, ref scBoard, now, result.IsAtWeaponPickup, ignoreRoot))
                     {
                         result.TargetPosition = crPos;
                         return true;
@@ -2260,7 +2276,7 @@ namespace EasyRed2HumanAI
                      !IsScavengeTargetClaimedByOtherBot(ptr, result.TargetInventory.Pointer, now))
             {
                 Vector3 invPos = result.TargetInventory.InventoryPosition;
-                if (IsScavengePositionSafeFromThreat(myPos, invPos, hasBoard, ref scBoard, now))
+                if (IsScavengePositionSafeFromThreat(myPos, invPos, hasBoard, ref scBoard, now, result.IsAtWeaponPickup, ignoreRoot))
                 {
                     result.TargetPosition = invPos;
                     return true;
@@ -2785,7 +2801,7 @@ namespace EasyRed2HumanAI
                 float dSq = (cPos - myPos).sqrMagnitude;
                 if (dSq >= ctx.MaxSearchSq ||
                     (dSq * 0.45f) >= ctx.BestDistSq ||
-                    !IsScavengePositionSafeFromThreat(myPos, cPos, ctx.HasBoard, ref ctx.Board, now) ||
+                    !IsScavengePositionSafeFromThreat(myPos, cPos, ctx.HasBoard, ref ctx.Board, now, ctx.NeedAtWeapon, ctx.Soldier.transform != null ? ctx.Soldier.transform.root : null) ||
                     IsScavengeTargetClaimedByOtherBot(ctx.Ptr, crate.Pointer, now))
                     continue;
 
@@ -2843,7 +2859,7 @@ namespace EasyRed2HumanAI
                 if (minInvScoreSq >= ctx.BestDistSq && (!ctx.NeedUrgentPrimary || minInvScoreSq >= ctx.BestDryFallbackScoreSq))
                     continue;
 
-                if (!IsScavengePositionSafeFromThreat(myPos, invPos, ctx.HasBoard, ref ctx.Board, now) ||
+                if (!IsScavengePositionSafeFromThreat(myPos, invPos, ctx.HasBoard, ref ctx.Board, now, ctx.NeedAtWeapon, ctx.Soldier.transform != null ? ctx.Soldier.transform.root : null) ||
                     IsScavengeTargetClaimedByOtherBot(ctx.Ptr, sEntry.Ptr, now))
                     continue;
 
