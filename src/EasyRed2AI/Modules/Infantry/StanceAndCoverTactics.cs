@@ -1927,6 +1927,9 @@ namespace EasyRed2HumanAI
             if (sParams != null && (!sParams.canMove || !sParams.findCoverWhenSuppressed))
                 return false;
 
+            if (AiCore.IsSoldierHoldingOperativeStaticEmplacement(soldier))
+                return false;
+
             float now = AiCore.FastTime;
             if (!soldier.isBleeding)
             {

@@ -5372,6 +5372,12 @@ namespace EasyRed2HumanAI
                 return false;
 
             bool wantsNonNullDest = !ReferenceEquals(dest, null) && dest != null && dest.Pointer != IntPtr.Zero;
+            if (IsSoldierHoldingOperativeStaticEmplacement(soldier, out Vehicle boundStatic) &&
+                (!wantsNonNullDest || dest.Pointer != boundStatic.Pointer))
+            {
+                return false;
+            }
+
             soldier.CoverPosition(dest);
             InvalidateTargetDestinationCache(soldier);
             if (TryGetSoldierHandles(soldier.Pointer, out SoldierFastHandles assignH))

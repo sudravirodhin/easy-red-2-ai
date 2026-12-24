@@ -1719,6 +1719,38 @@ namespace EasyRed2HumanAI
             return true;
         }
 
+        internal static bool IsSoldierHoldingOperativeStaticEmplacement(Soldier soldier)
+        {
+            return IsSoldierHoldingOperativeStaticEmplacement(soldier, out _);
+        }
+
+        internal static bool IsSoldierHoldingOperativeStaticEmplacement(Soldier soldier, out Vehicle boundStaticVeh)
+        {
+            boundStaticVeh = null;
+            if (ReferenceEquals(soldier, null) || soldier.Pointer == IntPtr.Zero || !soldier.dontLeaveVehicle)
+                return false;
+
+            Vehicle veh = soldier.IsOnVehicle() ? soldier.GetCurrentVehicle() : soldier.VehicleToOperate();
+            if (!IsUnityAlive(veh))
+                return false;
+
+            bool isStatic = TryGetVehicleHandles(veh.Pointer, out VehicleFastHandles vh)
+                ? vh.IsStaticEmplacement
+                : veh.IsStatic();
+            if (!isStatic)
+                return false;
+
+            if (veh.IsDisabled() || veh.IsCoverDestroyed() || veh.IsLocked())
+                return false;
+
+            Turret mt = veh.GetMainTurret(false);
+            if (mt == null || mt.WeaponsCount() <= 0 || !VeteranAndTacticsPatches.HasAnyEmplacementTurretAmmo(veh, mt))
+                return false;
+
+            boundStaticVeh = veh;
+            return true;
+        }
+
         internal static bool ShouldBotYieldCoverForVehicleRepairOrReboard(
             SoldierFastHandles h,
             Soldier soldier,
@@ -1726,6 +1758,9 @@ namespace EasyRed2HumanAI
         {
             if (h == null || ReferenceEquals(soldier, null) || soldier.Pointer == IntPtr.Zero)
                 return false;
+
+            if (IsSoldierHoldingOperativeStaticEmplacement(soldier))
+                return true;
 
             bool isReboarding = IsBotActivelyReboardingOperationalVehicle(h, now, out bool vehDeadOrRetreated);
             if (vehDeadOrRetreated)

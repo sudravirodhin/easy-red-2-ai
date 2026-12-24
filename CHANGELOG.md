@@ -5,6 +5,28 @@ For pre-compiled downloads, see **[GitHub Releases](https://github.com/sudraviro
 
 ---
 
+## `v1.3.7` — Mission-Spawned Static Gun & Mortar Crew Retention
+
+> **TL;DR:** Mission-spawned static gun and mortar crews now stay bound to their weapons under incoming fire and shell blasts instead of dismounting and getting sent to other flags, stepping off temporarily only to fight off close attackers or bandage before climbing right back on (thanks to lovlxshed).
+> - Fixed mission-spawned static gun and mortar crews abandoning their positions under suppression or nearby blasts and getting reassigned across the map to other objectives (thanks to lovlxshed)
+> - Mission crews now only step off briefly when enemies rush inside close range out of the gun's aim, when flanked, or when bleeding, staying right by the pit to defend themselves or bandage before automatically re-manning the weapon once clear, and waiting politely to re-man if a player borrows their gun
+
+### 1. Static Crew Dismount, Re-board & Human Takeover Policies (`Logic/VehicleAndTurretPolicy.cs`, `Core/AiCore.cs`, `Core/AiCore.WorldQuery.cs`, `Modules/MacroAndVehicles/EmplacementAndCrewBoarding.cs`)
+* **Pure dismount & re-board policy contracts:** Added `StaticEmplacementDismountAction`, `StaticEmplacementReboardAction`, `EvaluateStaticEmplacementDismount`, and `EvaluateMissionStaticEmplacementReboard`. Mission-bound static crews (`dontLeaveVehicle == true`) honor `Params.neverLeaveVehicle`, never bail on suppression, shell blasts, or distant squad movement, step off temporarily on close overrun, blind-spot flanks, or bleeding, and release permanently only when disabled/destroyed or completely dry. Volunteer infantry (`dontLeaveVehicle == false`) retain existing self-preservation and front-moved-on behavior.
+* **Ammo verification & close-overrun detection:** Updated `HasAnyEmplacementTurretAmmo` to check `HasAmmo() || HasAnyAmmo()` so unrefreshed vehicle inventory shells count alongside loaded shells, and added `closeOverrunOutOfReach` (`<= 15m` and `!mainTurret.CanAimAt(sol.Pos)`) to `EvaluateEmplacementImmediateThreat`.
+* **Vanilla-aligned temporary step-off & human takeover grace:** `TryReleaseStaleStaticEmplacementCrew` stamps `leftEmplacementTime = now`, preserves `dontLeaveVehicle` and `targetDestination = veh`, and crouches in place beside the pit on temporary step-offs or vanilla Co-op client yields. `Vehicle_OnCoverReached_Patch` routes returning mission-bound crews through `EvaluateMissionStaticEmplacementReboard` with a `4s` human-takeover grace window, and `ExecuteHumanTakeoverGetOnVehicle`, `ReleaseAiClaimsOnPlayerTakeoverVehicle`, and `Vehicle_GetOnVehicle_Patch` preserve crew bindings when a player borrows an operative static gun.
+
+### 2. Macro, Stance, Bandage & Emergent Protections (`Modules/MacroAndVehicles/MacroObjectiveDirector.cs`, `Modules/Infantry/StanceAndCoverTactics.cs`, `Modules/Infantry/CloseCombatAndSupport.cs`, `tools/verify_patches/VerifyLogicCore.ps1`)
+* **Prevent cross-map reassignment & cover overwrites:** Added `AiCore.IsSoldierHoldingOperativeStaticEmplacement` (fast short-circuit on `!soldier.dontLeaveVehicle`), gated `ShouldBotYieldCoverForVehicleRepairOrReboard` and `AssignBotCoverOrDestination`, and added `IsSquadBoundToOperativeStaticEmplacement` in `MacroObjectiveDirector` (`IsSquadUnloadingOrScripted` / `IsSquadEligibleForCoordinatedCounterattack`).
+* **In-place pit bandaging:** Blocked `TrySeekNearbyCover`, skipped `ShouldDeferBandageForShortCoverHop`, and allowed in-place bandaging in `SoldierAI_TryStopBleeding_Patch` (deferring only when an enemy is within `<= 6m`).
+* **Unit tests:** Added Pure Logic Core Assertions `236`–`238` (`237 -> 240` passed).
+
+### Verification (`v1.3.7`)
+* **Automated Dual-Branch (`.\build.ps1 -Test`):** `70` C# files (`16` pure `Logic` files, `149` `FeatureDescriptor` bindings), **`253` HarmonyPatch signatures**, **`23` Win64 `INativeDetour` targets (`shared=1`)**, **`390` imported TypeRefs & `2,183` MemberRefs** verified with **`0` mismatches on both `stable_interop` (`27471949`) and `beta_interop` (`27624712`)**; **`240/240` Logic Core**, **`103/103` Emergent**, **`1,190/1,190` Physics/Acoustics**, `756`-battle `BattleLossModel`, and Path Audit `CRITICAL:0 HIGH:0 MEDIUM:0 INFO:0`.
+* **Live Traced Smoke (*Baoshan Siege* `sp_ME_Shanghai_2kl1br3r`, `1920x1080`, `90s`, `Seed 1337`, `20261223-182026`):** `Started=True Complete=True`, `19,754` frames, **`276.3 FPS`** (`263.6 FPS` steady avg, `2` hitches `>28ms`), **`0.33 ms/f` Mod CPU**, `IL2CPP 11.5 KB/f`, `Net6 2.41 KB/f`, **`Patches: 230/230 OK`**, **`NativeDetours: 23` (`SmartFallbacks:0`, `DetourFails:0`, `ExtDetourSkips:0`)**, **`fastOffsets=16/16`**, `PatchErrs:0`, `0` BH exceptions, `0/21` preventable deaths (`2,158` trace lines; volunteer `static_gun` boarding & `self_preservation` dismount verified live).
+
+---
+
 ## `v1.3.6` — Approaching-Squad Killzone Memory & Open-Lane MG Avoidance
 
 > **TL;DR:** Approaching attacking squads now recognize fresh casualty pileups in open-ground machine-gun lanes via radio warnings or sight of the bodies, swinging laterally around the beaten zone, throwing crossing smoke, and avoiding exposed cover inside it (thanks to lovlxshed).

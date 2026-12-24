@@ -698,6 +698,9 @@ namespace EasyRed2HumanAI
             if (soldier == null || h == null || !AiCore.IsUnityAlive(h.Tr) || AiCore.IsOnCoverFast(h))
                 return false;
 
+            if (AiCore.IsSoldierHoldingOperativeStaticEmplacement(soldier))
+                return false;
+
             AiCore.ResolveTargetDestination(h);
             bool hasCovDest = (h.DestKind == AiCore.CachedDestKind.CombatCover || h.DestKind == AiCore.CachedDestKind.DestinationWithoutCover) &&
                               !ReferenceEquals(h.CachedDest, null) &&
@@ -732,6 +735,20 @@ namespace EasyRed2HumanAI
 
                     float now = Time.time;
                     Soldier soldier = h.Ref;
+
+                    if (AiCore.IsSoldierHoldingOperativeStaticEmplacement(soldier))
+                    {
+                        if (__instance.visibleTarget != null && __instance.distFromTarget <= 6.0f)
+                        {
+                            CountBandageBlocked(h.Ptr, now);
+                            BotActionTrace.RecordEvent(soldier, BotTraceEventKind.BandageBlocked, "enemy_melee_range", __instance.distFromTarget);
+                            return false;
+                        }
+
+                        BotActionTrace.RecordEvent(soldier, BotTraceEventKind.BandageStart, "static_crew_pit", __instance.distFromTarget);
+                        ApplyBandageLowPose(__instance, soldier, h, now);
+                        return true;
+                    }
 
                     if (VisionConfig.EnableEmergentDecisionEngine.Value && h.Emergent.HasDecision)
                     {

@@ -1203,6 +1203,95 @@ namespace EasyRed2HumanAI.Logic
 
             return hasRepairOrReboardLease || isTargetingOperationalFriendlyVehicleWithSpace;
         }
+
+        /// <summary>
+        /// Decides whether a static gun/mortar occupant stays, steps off temporarily (preserving
+        /// <c>dontLeaveVehicle</c> and <c>targetDestination</c>), or releases the weapon permanently.
+        /// Mission-bound static crews never bail on suppression, shell blasts, or distant squad moves;
+        /// volunteer infantry retain existing self-preservation and front-moved-on dismount logic.
+        /// </summary>
+        public static StaticEmplacementDismountAction EvaluateStaticEmplacementDismount(
+            bool isMissionBoundCrew,
+            bool hasNeverLeaveParam,
+            bool canMoveParam,
+            bool weaponDisabledOrDestroyed,
+            bool outOfAmmo,
+            bool isBleeding,
+            bool nearBlast,
+            bool inConcreteBunker,
+            bool exposedSeat,
+            float suppression,
+            bool hasLiveTarget,
+            bool flankedBlindSpot,
+            bool closeOverrunOutOfReach,
+            bool enemyInFiringSector,
+            bool anyFriendlySquadNear,
+            bool soldierSquadMovedOn)
+        {
+            if (!canMoveParam || hasNeverLeaveParam)
+                return StaticEmplacementDismountAction.Stay;
+
+            if (isMissionBoundCrew)
+            {
+                if (weaponDisabledOrDestroyed || outOfAmmo)
+                    return StaticEmplacementDismountAction.PermanentRelease;
+
+                if (closeOverrunOutOfReach || flankedBlindSpot || isBleeding)
+                    return StaticEmplacementDismountAction.TemporaryStepOff;
+
+                return StaticEmplacementDismountAction.Stay;
+            }
+
+            bool selfPreservationBail =
+                isBleeding ||
+                nearBlast ||
+                (!inConcreteBunker && exposedSeat && (suppression >= 62f || (suppression >= 45f && !hasLiveTarget)));
+
+            if (selfPreservationBail || flankedBlindSpot || closeOverrunOutOfReach || outOfAmmo || weaponDisabledOrDestroyed)
+                return StaticEmplacementDismountAction.PermanentRelease;
+
+            if (hasLiveTarget || enemyInFiringSector || (anyFriendlySquadNear && !soldierSquadMovedOn))
+                return StaticEmplacementDismountAction.Stay;
+
+            return StaticEmplacementDismountAction.PermanentRelease;
+        }
+
+        /// <summary>
+        /// Decides whether a mission-bound static gun/mortar crewman returning to their own weapon
+        /// boards immediately, waits beside the pit while keeping their crew binding, or permanently releases.
+        /// </summary>
+        public static StaticEmplacementReboardAction EvaluateMissionStaticEmplacementReboard(
+            bool weaponDestroyedOrDisabled,
+            bool weaponLocked,
+            bool hasHostileOccupant,
+            bool weaponOutOfAmmo,
+            bool canReturnToEmplacement,
+            bool isBleeding,
+            bool hasOpenSeat,
+            bool humanGraceActive)
+        {
+            if (weaponDestroyedOrDisabled || weaponLocked || weaponOutOfAmmo)
+                return StaticEmplacementReboardAction.PermanentRelease;
+
+            if (hasHostileOccupant || !canReturnToEmplacement || isBleeding || !hasOpenSeat || humanGraceActive)
+                return StaticEmplacementReboardAction.WaitKeepingBinding;
+
+            return StaticEmplacementReboardAction.BoardNow;
+        }
+    }
+
+    public enum StaticEmplacementDismountAction : byte
+    {
+        Stay = 0,
+        TemporaryStepOff = 1,
+        PermanentRelease = 2
+    }
+
+    public enum StaticEmplacementReboardAction : byte
+    {
+        BoardNow = 0,
+        WaitKeepingBinding = 1,
+        PermanentRelease = 2
     }
 
     public enum TankUnstickAction : byte

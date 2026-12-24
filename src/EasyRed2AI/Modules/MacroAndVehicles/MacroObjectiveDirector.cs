@@ -1321,9 +1321,30 @@ namespace EasyRed2HumanAI
             return false;
         }
 
+        private static bool IsSquadBoundToOperativeStaticEmplacement(Squad sq)
+        {
+            if (sq == null || sq.units == null)
+                return false;
+            var units = sq.units;
+            int uCount = units.Count;
+            for (int i = 0; i < uCount; i++)
+            {
+                Soldier u = units[i];
+                if (u != null && u.Pointer != IntPtr.Zero && u.IsAlive && u.dontLeaveVehicle &&
+                    AiCore.IsSoldierHoldingOperativeStaticEmplacement(u))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         private static bool IsSquadUnloadingOrScripted(Squad sq, ref AiCore.SquadSnapshot sqSnap)
         {
             if (sq == null || sq.Pointer == IntPtr.Zero)
+                return true;
+
+            if (IsSquadBoundToOperativeStaticEmplacement(sq))
                 return true;
 
             Soldier leader = sqSnap.Leader;
@@ -1362,6 +1383,8 @@ namespace EasyRed2HumanAI
         private static bool IsSquadEligibleForCoordinatedCounterattack(Squad sq, float now)
         {
             if (sq == null || sq.Pointer == IntPtr.Zero || AiCore.HasAnyHumanPlayerInSquad(sq) || !sq.fullySpawned)
+                return false;
+            if (IsSquadBoundToOperativeStaticEmplacement(sq))
                 return false;
             Soldier leader = sq.Leader;
             if (leader == null || !leader.IsAlive || !AiCore.IsLocallyOwnedBot(leader) || leader.dontLeaveVehicle)

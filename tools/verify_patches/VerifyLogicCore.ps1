@@ -2284,6 +2284,35 @@ internal static class VerifyLogicCoreProgram
                 !CommandAndHqPolicy.EvaluateKillzoneAvoidanceEligibility(false, false, false, false, false, false, true, true, 60f, false, false, 30f, 20f) &&
                 !CommandAndHqPolicy.EvaluateKillzoneAvoidanceEligibility(false, false, false, false, false, false, false, true, 60f, true, false, 30f, 20f) &&
                 !CommandAndHqPolicy.EvaluateKillzoneAvoidanceEligibility(false, false, false, false, false, false, false, true, 60f, false, false, 15f, 20f));
+
+            Assert("236. EvaluateStaticEmplacementDismount retains mission-bound crews under fire/blasts and steps off temporarily only for close overrun/flank/bleeding",
+                VehicleAndTurretPolicy.EvaluateStaticEmplacementDismount(true, false, true, false, false, false, true, false, true, 90f, false, false, false, false, false, true) == StaticEmplacementDismountAction.Stay &&
+                VehicleAndTurretPolicy.EvaluateStaticEmplacementDismount(true, true, true, true, true, true, true, false, true, 95f, false, true, true, false, false, true) == StaticEmplacementDismountAction.Stay &&
+                VehicleAndTurretPolicy.EvaluateStaticEmplacementDismount(true, false, false, true, true, true, true, false, true, 95f, false, true, true, false, false, true) == StaticEmplacementDismountAction.Stay &&
+                VehicleAndTurretPolicy.EvaluateStaticEmplacementDismount(true, false, true, false, false, false, false, false, true, 10f, false, false, true, false, true, false) == StaticEmplacementDismountAction.TemporaryStepOff &&
+                VehicleAndTurretPolicy.EvaluateStaticEmplacementDismount(true, false, true, false, false, false, false, false, true, 10f, false, true, false, false, true, false) == StaticEmplacementDismountAction.TemporaryStepOff &&
+                VehicleAndTurretPolicy.EvaluateStaticEmplacementDismount(true, false, true, false, false, true, false, false, true, 10f, false, false, false, false, true, false) == StaticEmplacementDismountAction.TemporaryStepOff &&
+                VehicleAndTurretPolicy.EvaluateStaticEmplacementDismount(true, false, true, true, false, false, false, false, true, 0f, false, false, false, false, true, false) == StaticEmplacementDismountAction.PermanentRelease &&
+                VehicleAndTurretPolicy.EvaluateStaticEmplacementDismount(true, false, true, false, true, false, false, false, true, 0f, false, false, false, false, true, false) == StaticEmplacementDismountAction.PermanentRelease);
+
+            Assert("237. EvaluateStaticEmplacementDismount preserves volunteer infantry self-preservation and front-moved-on dismount logic",
+                VehicleAndTurretPolicy.EvaluateStaticEmplacementDismount(false, false, true, false, false, false, false, false, true, 46f, false, false, false, true, true, false) == StaticEmplacementDismountAction.PermanentRelease &&
+                VehicleAndTurretPolicy.EvaluateStaticEmplacementDismount(false, false, true, false, false, false, false, false, true, 46f, true, false, false, true, true, false) == StaticEmplacementDismountAction.Stay &&
+                VehicleAndTurretPolicy.EvaluateStaticEmplacementDismount(false, false, true, false, false, false, true, false, true, 0f, true, false, false, true, true, false) == StaticEmplacementDismountAction.PermanentRelease &&
+                VehicleAndTurretPolicy.EvaluateStaticEmplacementDismount(false, false, true, false, false, false, false, false, true, 0f, false, false, false, false, true, false) == StaticEmplacementDismountAction.Stay &&
+                VehicleAndTurretPolicy.EvaluateStaticEmplacementDismount(false, false, true, false, false, false, false, false, true, 0f, false, false, false, false, true, true) == StaticEmplacementDismountAction.PermanentRelease &&
+                VehicleAndTurretPolicy.EvaluateStaticEmplacementDismount(false, false, true, false, false, false, false, false, true, 0f, false, false, false, false, false, false) == StaticEmplacementDismountAction.PermanentRelease);
+
+            Assert("238. EvaluateMissionStaticEmplacementReboard keeps binding during cooldown/bleed/human takeover and releases only when inoperable/locked/dry",
+                VehicleAndTurretPolicy.EvaluateMissionStaticEmplacementReboard(true, false, false, false, true, false, true, false) == StaticEmplacementReboardAction.PermanentRelease &&
+                VehicleAndTurretPolicy.EvaluateMissionStaticEmplacementReboard(false, true, false, false, true, false, true, false) == StaticEmplacementReboardAction.PermanentRelease &&
+                VehicleAndTurretPolicy.EvaluateMissionStaticEmplacementReboard(false, false, false, true, true, false, true, false) == StaticEmplacementReboardAction.PermanentRelease &&
+                VehicleAndTurretPolicy.EvaluateMissionStaticEmplacementReboard(false, false, true, false, true, false, true, false) == StaticEmplacementReboardAction.WaitKeepingBinding &&
+                VehicleAndTurretPolicy.EvaluateMissionStaticEmplacementReboard(false, false, false, false, false, false, true, false) == StaticEmplacementReboardAction.WaitKeepingBinding &&
+                VehicleAndTurretPolicy.EvaluateMissionStaticEmplacementReboard(false, false, false, false, true, true, true, false) == StaticEmplacementReboardAction.WaitKeepingBinding &&
+                VehicleAndTurretPolicy.EvaluateMissionStaticEmplacementReboard(false, false, false, false, true, false, false, false) == StaticEmplacementReboardAction.WaitKeepingBinding &&
+                VehicleAndTurretPolicy.EvaluateMissionStaticEmplacementReboard(false, false, false, false, true, false, true, true) == StaticEmplacementReboardAction.WaitKeepingBinding &&
+                VehicleAndTurretPolicy.EvaluateMissionStaticEmplacementReboard(false, false, false, false, true, false, true, false) == StaticEmplacementReboardAction.BoardNow);
         }
 
         Console.WriteLine($"VerifyLogicCore: {_passed} passed, {_failed} failed");
