@@ -614,6 +614,52 @@ namespace EasyRed2HumanAI.Logic
             return false;
         }
 
+        public static bool EvaluateVisibleTargetStationaryState(
+            bool hasVisibleTarget,
+            bool hasEnemyAndCanFire,
+            bool isInCommittedFiringHalt,
+            bool isMoving,
+            bool farFromSquadOrGoal,
+            bool hasPathOrRequest,
+            float stationarySeconds,
+            out bool deferUnstickWithoutAnchorReset)
+        {
+            deferUnstickWithoutAnchorReset = false;
+            if (!hasVisibleTarget)
+                return false;
+
+            if (isInCommittedFiringHalt)
+                return true;
+
+            if (!hasEnemyAndCanFire)
+                return false;
+
+            if (!isMoving && !farFromSquadOrGoal)
+                return true;
+
+            if (!isMoving && farFromSquadOrGoal && hasPathOrRequest && stationarySeconds < 5.0f)
+            {
+                deferUnstickWithoutAnchorReset = true;
+                return false;
+            }
+
+            return false;
+        }
+
+        public static bool IsCommittedCoverRearwardForAttacker(
+            bool isAttacker,
+            bool isAmphibiousBeachInvader,
+            float dotTowardAdvance,
+            float distToDestMeters)
+        {
+            if (!isAttacker || distToDestMeters <= 2.5f)
+                return false;
+
+            return isAmphibiousBeachInvader
+                ? (dotTowardAdvance < -0.15f)
+                : (dotTowardAdvance < -0.35f && distToDestMeters > 4.0f);
+        }
+
         public static bool HasCommittedOrSettledCoverDestination(
             bool isOnCover,
             bool hasNoCoverDest,
@@ -622,10 +668,14 @@ namespace EasyRed2HumanAI.Logic
             float distToDestSq,
             bool isMovingOrPathing,
             bool isBareGroundOpenBound = false,
-            bool underFireOrSuppressed = false)
+            bool underFireOrSuppressed = false,
+            bool isRearwardAttackerCover = false)
         {
             if (isOnCover)
                 return true;
+
+            if (isRearwardAttackerCover)
+                return false;
 
             if (hasNoCoverDest &&
                 !(isBareGroundOpenBound && underFireOrSuppressed) &&
@@ -2149,6 +2199,107 @@ namespace EasyRed2HumanAI.Logic
             if (elapsed >= 1.4f)
                 return PersistentWallBlockAction.DegradeEmergentHarm;
             return PersistentWallBlockAction.None;
+        }
+
+        /// <summary>
+        /// Suppresses rearward tactical retreats and open-field rearward scatter when the user disables
+        /// 3-Tier Tactical Retreats &amp; Regroup, or for amphibious beachhead invaders under non-armor fire
+        /// so landing waves hold/shift laterally along the seawall rather than retreating back onto open sand.
+        /// </summary>
+        public static bool ShouldSuppressRearwardFallback(
+            bool tacticalRetreatsEnabled,
+            bool isAmphibiousBeachInvader,
+            bool uncounterableArmorClose)
+        {
+            if (!tacticalRetreatsEnabled)
+                return true;
+            if (isAmphibiousBeachInvader && !uncounterableArmorClose)
+                return true;
+            return false;
+        }
+
+        /// <summary>
+        /// Scores cover candidates relative to an attacking soldier's horizontal advance axis.
+        /// Rewards forward and lateral cover, penalizes backtracking behind an advancing attacker,
+        /// and rejects rearward beach backtracking on amphibious beachhead landings.
+        /// Defenders and micro-steps (&lt;= 1.6m, e.g. snapping onto an adjacent seawall lip) are never penalized.
+        /// </summary>
+        public static void ComputeAttackerCoverDirectionPenalty(
+            bool isAttacker,
+            bool isAmphibiousBeachInvader,
+            bool urgentSelfPreservation,
+            float dotTowardAdvance,
+            float stepDistMeters,
+            out bool rejectCandidate,
+            out float scoreMult,
+            out float scoreAdd)
+        {
+            rejectCandidate = false;
+            scoreMult = 1.0f;
+            scoreAdd = 0f;
+
+            if (!isAttacker || stepDistMeters <= 1.6f)
+                return;
+
+            // Forward hemisphere (advancing toward objective / threat)
+            if (dotTowardAdvance >= 0.25f)
+            {
+                scoreMult = isAmphibiousBeachInvader ? 0.52f : 0.68f;
+                return;
+            }
+
+            // Lateral arc (spreading along a seawall / hedgerow / street line)
+            if (dotTowardAdvance >= -0.15f)
+            {
+                scoreMult = isAmphibiousBeachInvader ? 0.85f : 0.95f;
+                return;
+            }
+
+            // Obliquely rearward (-0.45 .. -0.15)
+            if (dotTowardAdvance >= -0.45f)
+            {
+                if (isAmphibiousBeachInvader && !urgentSelfPreservation && stepDistMeters > 4.0f)
+                {
+                    rejectCandidate = true;
+                    scoreMult = 6.0f;
+                    scoreAdd = 180.0f;
+                    return;
+                }
+
+                if (isAmphibiousBeachInvader)
+                {
+                    scoreMult = 4.0f;
+                    scoreAdd = 64.0f;
+                }
+                else
+                {
+                    scoreMult = urgentSelfPreservation ? 1.65f : 2.60f;
+                    scoreAdd = urgentSelfPreservation ? 9.0f : 25.0f;
+                }
+                return;
+            }
+
+            // Directly rearward (< -0.45): turning back on enemy to backtrack behind assault line
+            if (isAmphibiousBeachInvader &&
+                stepDistMeters > 2.5f &&
+                (!urgentSelfPreservation || stepDistMeters > 4.5f))
+            {
+                rejectCandidate = true;
+                scoreMult = 12.0f;
+                scoreAdd = 400.0f;
+                return;
+            }
+
+            if (!isAmphibiousBeachInvader && !urgentSelfPreservation && stepDistMeters > 6.5f)
+            {
+                rejectCandidate = true;
+                scoreMult = 8.0f;
+                scoreAdd = 196.0f;
+                return;
+            }
+
+            scoreMult = urgentSelfPreservation ? 2.40f : 4.50f;
+            scoreAdd = urgentSelfPreservation ? 25.0f : 81.0f;
         }
     }
 

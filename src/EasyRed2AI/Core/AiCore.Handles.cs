@@ -684,6 +684,7 @@ namespace EasyRed2HumanAI
             public float TankSupportHoldUntil;
             public bool ObjectiveStandoffActive;
             public float ObjectiveStandoffHoldUntil;
+            public float ObjectiveStandoffStartedAt;
             public Vector3 ObjectiveStandoffAnchor;
             public float NextStandoffCountTime;
             public Vector3 LastTrackedWorldPos;

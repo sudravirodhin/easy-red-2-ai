@@ -1883,8 +1883,9 @@ namespace EasyRed2HumanAI
                     ctx.CanHarm = 0f;
             }
 
+            bool radioIntelEnabled = VisionConfig.EnableRadiomanIntelNet != null && VisionConfig.EnableRadiomanIntelNet.Value;
             bool radioLinkDrifting = false;
-            if (soldier.IsRadioman() && ctx.SqLeaderAlive)
+            if (radioIntelEnabled && soldier.IsRadioman() && ctx.SqLeaderAlive)
             {
                 Vector3 leaderPos = ctx.SqLeaderPos;
                 if (AiCore.VecDistSq(in myPos, in leaderPos) > 14f * 14f)
@@ -2250,6 +2251,9 @@ namespace EasyRed2HumanAI
         {
             Soldier soldier = ctx.Soldier;
             AiCore.SoldierFastHandles h = ctx.H;
+            bool tacticalRetreatsOn = AiCore.IsHotEnabled(AiCore.HotFlag.TacticalRetreatsAndRegroup);
+            bool uncounterableArmorClose = ctx.IsEvadingArmor || (ctx.VisTargetIsHeavyArmor && !ctx.HasAtCap && ctx.Dist <= 45f);
+            bool isAmphibBeachInvader = !ctx.EffIsHomeGroundDef && AiCore.IsAmphibiousBeachheadInvader(ctx.Fac, ctx.MyPos);
             var inp = new EmergentEngine.EmergentInput
             {
                 Now = ctx.Now,
@@ -2300,7 +2304,11 @@ namespace EasyRed2HumanAI
                 LastKnownThreatDist = ctx.FragDist,
                 TargetBehindCover = ctx.Board.HasActiveThreat && !ctx.CanFireAtVis,
                 Overwhelmed = ctx.Board.AliveMemberCount <= 2 && ctx.RawHarmNow >= 0.65f,
-                UncounterableArmorClose = ctx.IsEvadingArmor || (ctx.VisTargetIsHeavyArmor && !ctx.HasAtCap && ctx.Dist <= 45f),
+                UncounterableArmorClose = uncounterableArmorClose,
+                SuppressTacticalRetreats = Logic.CoverAndStancePolicy.ShouldSuppressRearwardFallback(
+                    tacticalRetreatsOn,
+                    isAmphibBeachInvader,
+                    uncounterableArmorClose),
                 HasObjectiveTask = ctx.EffHasObjTask,
                 InsideObjectiveZone = ctx.EffInsideObjZone,
                 IsHomeGroundDefender = ctx.EffIsHomeGroundDef,
@@ -3165,7 +3173,8 @@ namespace EasyRed2HumanAI
                 now, out _, out _, out _);
 
             float rawHarm = hullDoomed ? 0.98f : Mathf.Clamp01(hullDmg01 * (isHeavy ? 0.6f : 1.0f));
-            bool needRepair = !hullDoomed && (hullDmg01 >= 0.35f);
+            bool smartRepairEnabled = ModCompat.IsEnabled(VisionConfig.EnableSmartTankCrewRepair, CompatYieldFlags.SmartTankCrewRepair);
+            bool needRepair = smartRepairEnabled && !hullDoomed && (hullDmg01 >= 0.35f);
             float vdt = (vh != null && vh.Emergent.LastSampleTime > 0f) ? Mathf.Max(0.01f, now - vh.Emergent.LastSampleTime) : 0.25f;
             if (vh != null) vh.Emergent.LastSampleTime = now;
 
@@ -3388,7 +3397,7 @@ namespace EasyRed2HumanAI
 
             _reusableConnectedInfSquads.Clear();
             _reusableActiveVehAnvils.Clear();
-            int squadBoardRefreshBudget = 2;
+            int squadBoardRefreshBudget = 6;
 
             var squads = AiCore.WorldSquads;
             _seenAliveSquadPtrs.Clear();
@@ -3409,7 +3418,8 @@ namespace EasyRed2HumanAI
                 if (!sqSnap.LeaderIsAlive)
                 {
                     // Check MIA Comms Heartbeat Timeout under Radio Fog-of-War!
-                    if (hb.HadRadioLink && !hb.MiaStamped && hb.LastHeartbeatTime > 0f && (now - hb.LastHeartbeatTime) >= 18.0f)
+                    bool radioIntelEnabled = VisionConfig.EnableRadiomanIntelNet != null && VisionConfig.EnableRadiomanIntelNet.Value;
+                    if (radioIntelEnabled && hb.HadRadioLink && !hb.MiaStamped && hb.LastHeartbeatTime > 0f && (now - hb.LastHeartbeatTime) >= 18.0f)
                     {
                         hb.MiaStamped = true;
                         ring.StampMiaCommsTimeout(hb.LastKnownPos, sqId, 0.78f, now);
@@ -3465,6 +3475,11 @@ namespace EasyRed2HumanAI
 
                 // Evaluate Tier 2 SL Approve / Balk Pushback
                 VeteranAndTacticsPatches.SquadBlackboard board = VeteranAndTacticsPatches.GetSquadBlackboardBudgeted(sq, leader, now, ref squadBoardRefreshBudget);
+                if (sqSnap.RefOnPlane || board.NextRefreshTime <= 0f)
+                {
+                    _squadHeartbeats[sq.Pointer] = hb;
+                    continue;
+                }
                 if (board.SquadHasAntiTank)
                     sideHasAt[sIdx] = true;
                 if (AiCore.IsUnityAlive(board.FlankLeftCover) || AiCore.IsUnityAlive(board.FlankRightCover))
@@ -3490,31 +3505,47 @@ namespace EasyRed2HumanAI
                 var prof = VeteranAndTacticsPatches.GetFactionCommandProfile(sqSnap.Faction);
                 var pers = VeteranAndTacticsPatches.GetPersonality(leader);
 
-                bool vehCanFight = false;
-                if (sqSnap.IsVehicleCrew)
+                Vehicle sqVeh = null;
+                if (AiCore.IsUnityAlive(leader))
                 {
-                    Vehicle sqVeh = (AiCore.IsUnityAlive(leader) && AiCore.IsOnVehicleFast(leader)) ? leader.GetCurrentVehicle() : null;
-                    if (!AiCore.IsUnityAlive(sqVeh) && sq.units != null)
+                    sqVeh = AiCore.IsOnVehicleFast(leader) ? leader.GetCurrentVehicle() : leader.VehicleToOperate();
+                }
+                if (!AiCore.IsUnityAlive(sqVeh) && sq.units != null)
+                {
+                    var sqUnits = sq.units;
+                    for (int ui = 0; ui < sqUnits.Count; ui++)
                     {
-                        var sqUnits = sq.units;
-                        for (int ui = 0; ui < sqUnits.Count; ui++)
+                        Soldier u = sqUnits[ui];
+                        if (!AiCore.IsUnityAlive(u) || !AiCore.IsAliveFast(u))
+                            continue;
+                        Vehicle candVeh = AiCore.IsOnVehicleFast(u) ? u.GetCurrentVehicle() : u.VehicleToOperate();
+                        if (AiCore.IsUnityAlive(candVeh))
                         {
-                            Soldier u = sqUnits[ui];
-                            if (AiCore.IsUnityAlive(u) && AiCore.IsAliveFast(u) && AiCore.IsOnVehicleFast(u))
-                            {
-                                sqVeh = u.GetCurrentVehicle();
-                                if (AiCore.IsUnityAlive(sqVeh))
-                                    break;
-                            }
+                            sqVeh = candVeh;
+                            break;
                         }
                     }
-                    vehCanFight = AiCore.IsUnityAlive(sqVeh) && sqVeh.CanFight();
+                }
+                bool operatingCombatGroundVeh = AiCore.IsUnityAlive(sqVeh) &&
+                                                !sqVeh.IsAirVehicle() &&
+                                                !sqVeh.IsStatic() &&
+                                                !sqVeh.IsTransportVehicle();
+                bool effectiveIsVehicleCrew = sqSnap.IsVehicleCrew || operatingCombatGroundVeh;
+                bool vehCanFight = false;
+                if (effectiveIsVehicleCrew && AiCore.IsUnityAlive(sqVeh))
+                {
+                    bool vehIntact = !sqVeh.IsCoverDestroyed() && !sqVeh.IsDisabled();
+                    vehCanFight = sqVeh.CanFight() || (vehIntact && (sq.SomeoneIsRepairing() || !sqSnap.LeaderOnVehicle));
                 }
 
+                bool tacticalRetreatsOn = ModCompat.IsEnabled(VisionConfig.EnableTacticalRetreatsAndRegroup, CompatYieldFlags.TacticalRetreatsAndRegroup);
+                float t2ThreatDist = board.HasActiveThreat ? AiCore.VecDist(in sqSnap.RefPos, in board.ThreatPosition) : 999f;
+                bool t2AmphibBeachInvader = !board.IsDefendingObjective && AiCore.IsAmphibiousBeachheadInvader(sqSnap.Faction, sqSnap.RefPos);
+                bool t2ArmorUrgent = board.ThreatIsArmor && !board.SquadHasAntiTank && board.HasActiveThreat && t2ThreatDist <= 48f;
                 var t2Inp = new EmergentEngine.Tier2SquadInput
                 {
                     Now = now,
-                    AliveMembers = board.AliveMemberCount,
+                    AliveMembers = AiCore.MaxInt(board.AliveMemberCount, sqSnap.UnitCount),
                     AvgSquadHarm = laneHarm,
                     ProjectedLaneHarm = laneHarm,
                     DecayedRecentDeaths = board.DecayedRecentDeaths,
@@ -3522,7 +3553,7 @@ namespace EasyRed2HumanAI
                     ObjectiveDist = board.HasActiveObjectiveTask ? AiCore.VecDist(in sqSnap.RefPos, in board.ObjectivePosition) : 0f,
                     ObjectiveUrgency = board.HasActiveObjectiveTask ? AiCore.Clamp01(0.45f + board.ObjectiveCaptureProgress * 0.55f) : 0.25f,
                     HasActiveThreat = board.HasActiveThreat,
-                    ThreatDist = board.HasActiveThreat ? AiCore.VecDist(in sqSnap.RefPos, in board.ThreatPosition) : 999f,
+                    ThreatDist = t2ThreatDist,
                     ThreatIsArmor = board.ThreatIsArmor,
                     SquadHasAT = board.SquadHasAntiTank,
                     SquadHasSmoke = board.SquadHasSmokeAvailable,
@@ -3530,11 +3561,15 @@ namespace EasyRed2HumanAI
                     AllySquadPinning = board.IsThreatBeingPinned(now),
                     FlankCoverAvailable = board.FlankLeftCover != null || board.FlankRightCover != null,
                     HasIntactRadio = board.IsConnectedToRadioNet,
-                    IsVehicleCrew = sqSnap.IsVehicleCrew,
+                    IsVehicleCrew = effectiveIsVehicleCrew,
                     VehicleCanFight = vehCanFight,
                     IsDefendingObjective = board.IsDefendingObjective,
                     LeaderIsSpearhead = pers == VeteranAndTacticsPatches.SoldierPersonality.Leader_Spearhead,
                     IsGyokusaiOrFinalStand = VeteranAndTacticsPatches.IsTrueCoordinatedGyokusaiOrBanzaiCondition(in prof, sq, in board),
+                    SuppressTacticalRetreats = Logic.CoverAndStancePolicy.ShouldSuppressRearwardFallback(
+                        tacticalRetreatsOn,
+                        t2AmphibBeachInvader,
+                        t2ArmorUrgent),
                     SectorDesperationBias = sIdx == 0 ? _side0Desperation : _side1Desperation
                 };
 
@@ -3634,7 +3669,7 @@ namespace EasyRed2HumanAI
                     board.NetDirectiveExpireTime = 0f;
                 }
 
-                if (!sqSnap.IsVehicleCrew && !sqSnap.RefOnPlane)
+                if (!effectiveIsVehicleCrew && !sqSnap.RefOnPlane && !sqSnap.LeaderOnVehicle)
                 {
                     EmergentEngine.Tier3NetLever activeT3Lever = sIdx == 0 ? _lastSide0Lever : _lastSide1Lever;
                     VeteranAndTacticsPatches.ExecuteEmergentSquadLeaderOrders(
@@ -3705,7 +3740,8 @@ namespace EasyRed2HumanAI
                         _squadHeartbeats.Remove(sqPtr);
                         continue;
                     }
-                    if (hb.HadRadioLink && !hb.MiaStamped && hb.LastHeartbeatTime > 0f && (now - hb.LastHeartbeatTime) >= 18.0f && !string.IsNullOrEmpty(hb.Faction))
+                    bool radioIntelEnabled = VisionConfig.EnableRadiomanIntelNet != null && VisionConfig.EnableRadiomanIntelNet.Value;
+                    if (radioIntelEnabled && hb.HadRadioLink && !hb.MiaStamped && hb.LastHeartbeatTime > 0f && (now - hb.LastHeartbeatTime) >= 18.0f && !string.IsNullOrEmpty(hb.Faction))
                     {
                         int sIdx = ResolveSideIndex(hb.Faction);
                         GetRing(sIdx).StampMiaCommsTimeout(hb.LastKnownPos, PtrToKey(sqPtr), 0.78f, now);

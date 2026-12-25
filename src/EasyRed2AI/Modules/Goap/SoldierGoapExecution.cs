@@ -199,11 +199,19 @@ namespace EasyRed2HumanAI
                         armorThreatClose ||
                         (ai.HasEnemyAndCanFireAtHim && ai.distFromTarget <= 35.0f);
 
+                    string openFac = AiCore.GetCachedFaction(soldier);
+                    bool openRetreatsOn = ModCompat.IsEnabled(VisionConfig.EnableTacticalRetreatsAndRegroup, CompatYieldFlags.TacticalRetreatsAndRegroup);
+                    bool openAmphibInv = AiCore.IsAmphibiousBeachheadInvader(openFac, myPos);
+                    bool useLateralScatter = CoverAndStancePolicy.ShouldSuppressRearwardFallback(openRetreatsOn, openAmphibInv, armorThreatClose);
+                    Vector3 openScatterPos = myPos;
+                    CombatCover openScatterCover = null;
                     if (AiCore.CanBotMoveAutonomously(soldier) &&
                         !onNarrowBridge &&
                         scatterOffCooldown &&
                         (!tooFarBehindSquad || immediatePersonalDanger) &&
-                        TryComputeTacticalFallbackPosition(soldier, sq, myPos, myPos + openThreatDir * 20.0f, 6.0f, 10.5f, out Vector3 openScatterPos, out CombatCover openScatterCover))
+                        (useLateralScatter
+                            ? TryComputeLateralAdvanceScatterPosition(soldier, sq, myPos, openThreatDir, 4.5f, 8.5f, out openScatterPos, out openScatterCover)
+                            : TryComputeTacticalFallbackPosition(soldier, sq, myPos, myPos + openThreatDir * 20.0f, 6.0f, 10.5f, out openScatterPos, out openScatterCover)))
                     {
                         bool assignedScatter = openScatterCover != null &&
                                                AiCore.AssignBotCoverOrDestination(ai, soldier, openScatterCover.Cast<AiDestination>());
@@ -823,12 +831,22 @@ namespace EasyRed2HumanAI
                                  now < shGoap.MoveOverride.ExpireTime;
             float fbEnd = hasActiveDest ? shGoap.MoveOverride.ExpireTime : 0f;
             Vector3 fbDest = hasActiveDest ? shGoap.MoveOverride.Dest : Vector3.zero;
+            bool armorEvadeUrgent = shGoap != null &&
+                                    now < shGoap.Combat.LastSeenEnemyArmorUntil &&
+                                    !HasUsableAntiTankCapability(soldier);
+            bool tacticalRetreatsOn = ModCompat.IsEnabled(VisionConfig.EnableTacticalRetreatsAndRegroup, CompatYieldFlags.TacticalRetreatsAndRegroup);
+            bool isAmphibBeachInv = AiCore.IsAmphibiousBeachheadInvader(AiCore.GetCachedFaction(soldier), myPos);
+            if (CoverAndStancePolicy.ShouldSuppressRearwardFallback(tacticalRetreatsOn, isAmphibBeachInv, armorEvadeUrgent))
+            {
+                AiCore.ClearBotMoveOverride(shGoap, AiCore.BotMoveOverrideKind.EmergencyFallback);
+                plan.PlanExpireTime = 0f;
+                if (shGoap != null)
+                    shGoap.Emergent.NextPlanTime = now;
+                return;
+            }
 
             if (!hasActiveDest)
             {
-                bool armorEvadeUrgent = shGoap != null &&
-                                        now < shGoap.Combat.LastSeenEnemyArmorUntil &&
-                                        !HasUsableAntiTankCapability(soldier);
                 if (shGoap != null &&
                     now < shGoap.Goap.NextIndividualFallbackTime &&
                     !(armorEvadeUrgent && now >= shGoap.Goap.NextIndividualFallbackTime - 28.0f))
@@ -857,7 +875,15 @@ namespace EasyRed2HumanAI
                     soldier.GetSuppressionValue() < 30.0f;
                 float minFbDist = alreadyTrailingLeader ? 12.0f : 22.0f;
                 float maxFbDist = alreadyTrailingLeader ? 18.0f : 36.0f;
-                if (!TryComputeTacticalFallbackPosition(soldier, sq, myPos, threatRef, minFbDist, maxFbDist, out fbDest))
+                bool foundFb = false;
+                if (isAmphibBeachInv && armorEvadeUrgent)
+                {
+                    Vector3 threatDirFlat = threatRef - myPos;
+                    threatDirFlat.y = 0f;
+                    Vector3 latFwd = threatDirFlat.sqrMagnitude > 0.01f ? threatDirFlat.normalized : Vector3.forward;
+                    foundFb = TryComputeLateralAdvanceScatterPosition(soldier, sq, myPos, latFwd, 12.0f, 20.0f, out fbDest, out _);
+                }
+                if (!foundFb && !TryComputeTacticalFallbackPosition(soldier, sq, myPos, threatRef, minFbDist, maxFbDist, out fbDest))
                 {
                     if (shGoap != null)
                     {

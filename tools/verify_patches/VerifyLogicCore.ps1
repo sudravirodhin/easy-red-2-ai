@@ -2427,6 +2427,98 @@ internal static class VerifyLogicCoreProgram
                 VehicleAndTurretPolicy.ShouldAcceptLimitedArcStaticEmplacement(false, -0.5f, true, false) &&
                 VehicleAndTurretPolicy.ShouldAcceptLimitedArcStaticEmplacement(false, -0.5f, false, true) &&
                 !VehicleAndTurretPolicy.ShouldAcceptLimitedArcStaticEmplacement(false, 0.5f, false, false));
+
+            Assert("252. ShouldSuppressRearwardFallback gates F6 retreats toggle and amphibious beachhead invaders",
+                CoverAndStancePolicy.ShouldSuppressRearwardFallback(false, false, false) &&
+                CoverAndStancePolicy.ShouldSuppressRearwardFallback(false, false, true) &&
+                CoverAndStancePolicy.ShouldSuppressRearwardFallback(true, true, false) &&
+                !CoverAndStancePolicy.ShouldSuppressRearwardFallback(true, true, true) &&
+                !CoverAndStancePolicy.ShouldSuppressRearwardFallback(true, false, false));
+
+            CoverAndStancePolicy.ComputeAttackerCoverDirectionPenalty(false, true, false, -0.95f, 10f, out bool defRej, out float defMult, out float defAdd);
+            CoverAndStancePolicy.ComputeAttackerCoverDirectionPenalty(true, true, false, -0.95f, 1.5f, out bool microRej, out float microMult, out float microAdd);
+            CoverAndStancePolicy.ComputeAttackerCoverDirectionPenalty(true, true, false, 0.85f, 7f, out bool fwdRej, out float fwdMult, out float fwdAdd);
+            CoverAndStancePolicy.ComputeAttackerCoverDirectionPenalty(true, true, false, 0.0f, 5f, out bool latRej, out float latMult, out float latAdd);
+            CoverAndStancePolicy.ComputeAttackerCoverDirectionPenalty(true, true, true, -0.80f, 6f, out bool beachUrgRej, out float beachUrgMult, out float beachUrgAdd);
+            CoverAndStancePolicy.ComputeAttackerCoverDirectionPenalty(true, false, false, -0.80f, 8f, out bool inlDeepRej, out float inlDeepMult, out float inlDeepAdd);
+            CoverAndStancePolicy.ComputeAttackerCoverDirectionPenalty(true, false, true, -0.80f, 3.5f, out bool inlUrgRej, out float inlUrgMult, out float inlUrgAdd);
+            Assert("253. ComputeAttackerCoverDirectionPenalty rewards forward/lateral cover and rejects beachhead backtracking",
+                !defRej && System.Math.Abs(defMult - 1.0f) < 0.001f && System.Math.Abs(defAdd) < 0.001f &&
+                !microRej && System.Math.Abs(microMult - 1.0f) < 0.001f && System.Math.Abs(microAdd) < 0.001f &&
+                !fwdRej && fwdMult < 0.6f && System.Math.Abs(fwdAdd) < 0.001f &&
+                !latRej && latMult < 1.0f && System.Math.Abs(latAdd) < 0.001f &&
+                beachUrgRej &&
+                inlDeepRej &&
+                !inlUrgRej && inlUrgMult > 2.0f && inlUrgAdd > 0f);
+
+            bool visCantFire = CoverAndStancePolicy.EvaluateVisibleTargetStationaryState(true, false, false, false, true, false, 1.0f, out bool defCantFire);
+            bool visFarDefer = CoverAndStancePolicy.EvaluateVisibleTargetStationaryState(true, true, false, false, true, true, 2.0f, out bool defFar2s);
+            bool visFarExpired = CoverAndStancePolicy.EvaluateVisibleTargetStationaryState(true, true, false, false, true, true, 5.1f, out bool defFar5s);
+            bool visFarNoPath = CoverAndStancePolicy.EvaluateVisibleTargetStationaryState(true, true, false, false, true, false, 2.0f, out bool defFarNoPath);
+            bool visCommit = CoverAndStancePolicy.EvaluateVisibleTargetStationaryState(true, false, true, false, true, false, 9.0f, out bool defCommit);
+            bool visNearFire = CoverAndStancePolicy.EvaluateVisibleTargetStationaryState(true, true, false, false, false, false, 9.0f, out bool defNearFire);
+            Assert("254. EvaluateVisibleTargetStationaryState prevents 193m non-firing zombie freeze and lets 5s far-firing window expire without anchor reset",
+                !visCantFire && !defCantFire &&
+                !visFarDefer && defFar2s &&
+                !visFarExpired && !defFar5s &&
+                !visFarNoPath && !defFarNoPath &&
+                visCommit && !defCommit &&
+                visNearFire && !defNearFire);
+
+            Assert("255. EvaluateZombieStallRecovery immediately clears stale destination on >=15s no-path stall while preserving RepathCurrentDest for <15s or no-dest",
+                CombatAndSupportPolicy.EvaluateZombieStallRecovery(false, false, false, 0, true, 15.5f) == ZombieRecoveryAction.ClearTargetAndRepathTask &&
+                CombatAndSupportPolicy.EvaluateZombieStallRecovery(false, false, false, 0, true, 10.0f) == ZombieRecoveryAction.RepathCurrentDest &&
+                CombatAndSupportPolicy.EvaluateZombieStallRecovery(false, false, false, 0, false, 18.0f) == ZombieRecoveryAction.RepathCurrentDest &&
+                CombatAndSupportPolicy.EvaluateZombieStallRecovery(false, true, false, 0, true, 18.0f) == ZombieRecoveryAction.None);
+
+            bool rearAmphib = CoverAndStancePolicy.IsCommittedCoverRearwardForAttacker(true, true, -0.85f, 12.4f);
+            bool fwdAmphib = CoverAndStancePolicy.IsCommittedCoverRearwardForAttacker(true, true, 0.70f, 12.4f);
+            bool rearDef = CoverAndStancePolicy.IsCommittedCoverRearwardForAttacker(false, true, -0.85f, 12.4f);
+            Assert("256. IsCommittedCoverRearwardForAttacker & HasCommittedOrSettledCoverDestination drop stale rearward attacker cover while keeping forward/defender/settled cover",
+                rearAmphib && !fwdAmphib && !rearDef &&
+                !CoverAndStancePolicy.HasCommittedOrSettledCoverDestination(false, false, true, true, 12.4f * 12.4f, true, isRearwardAttackerCover: rearAmphib) &&
+                CoverAndStancePolicy.HasCommittedOrSettledCoverDestination(false, false, true, true, 12.4f * 12.4f, true, isRearwardAttackerCover: fwdAmphib) &&
+                CoverAndStancePolicy.HasCommittedOrSettledCoverDestination(false, false, true, true, 12.4f * 12.4f, true, isRearwardAttackerCover: rearDef) &&
+                CoverAndStancePolicy.HasCommittedOrSettledCoverDestination(true, false, true, true, 12.4f * 12.4f, true, isRearwardAttackerCover: rearAmphib));
+
+            int gerSsTankHint = VehicleCrewSeatPolicy.ClassifySquadCodeCrewHint("ger_ss_tankCrew_1945_spr");
+            int rusTankHint = VehicleCrewSeatPolicy.ClassifySquadCodeCrewHint("rus_tankCrew_1945_win");
+            int gerAirHint = VehicleCrewSeatPolicy.ClassifySquadCodeCrewHint("ger_airplaneCrew");
+            int rusAirHint = VehicleCrewSeatPolicy.ClassifySquadCodeCrewHint("rus_airplaneCrew_1945");
+            int gerLuftwHint = VehicleCrewSeatPolicy.ClassifySquadCodeCrewHint("ger_luftw_crew_win");
+            int rusArtyHint = VehicleCrewSeatPolicy.ClassifySquadCodeCrewHint("rus_artilleryCrew_1945_win");
+            int gerMortarHint = VehicleCrewSeatPolicy.ClassifySquadCodeCrewHint("ger_mortarCrew");
+            int japMgHint = VehicleCrewSeatPolicy.ClassifySquadCodeCrewHint("jap_MGCrew");
+            Assert("257. ClassifySquadCodeCrewHint & EvaluateSquadVehicleCrewClassification handle camelCase ER2 tank/air crew codes",
+                gerSsTankHint == 1 &&
+                rusTankHint == 1 &&
+                VehicleCrewSeatPolicy.ClassifySquadCodeCrewHint("ger_spgCrew") == 1 &&
+                VehicleCrewSeatPolicy.ClassifySquadCodeCrewHint("hun_spg_tankcrew_1945") == 1 &&
+                VehicleCrewSeatPolicy.ClassifySquadCodeCrewHint("mgl_cav_tankcrew_1939") == 1 &&
+                VehicleCrewSeatPolicy.ClassifySquadCodeCrewHint("jap_tankCrew_snlf") == 1 &&
+                gerAirHint == 2 && rusAirHint == 2 && gerLuftwHint == 2 &&
+                rusArtyHint == -1 && gerMortarHint == -1 && japMgHint == -1 &&
+                VehicleCrewSeatPolicy.EvaluateSquadVehicleCrewClassification(gerSsTankHint, true, false, 5, false, false, false, false, false, false, true) == SquadCrewClassification.GroundVehicleCrew &&
+                VehicleCrewSeatPolicy.EvaluateSquadVehicleCrewClassification(rusTankHint, true, false, 6, false, false, false, false, false, false, true) == SquadCrewClassification.GroundVehicleCrew &&
+                VehicleCrewSeatPolicy.EvaluateSquadVehicleCrewClassification(gerAirHint, true, false, 2, false, false, false, false, false, false, true) == SquadCrewClassification.AirCrew &&
+                VehicleCrewSeatPolicy.EvaluateSquadVehicleCrewClassification(rusAirHint, true, false, 4, false, false, false, false, false, false, true) == SquadCrewClassification.AirCrew &&
+                VehicleCrewSeatPolicy.EvaluateSquadVehicleCrewClassification(gerLuftwHint, true, false, 3, false, false, false, false, false, false, true) == SquadCrewClassification.AirCrew &&
+                VehicleCrewSeatPolicy.EvaluateSquadVehicleCrewClassification(rusArtyHint, false, false, 4, false, false, false, false, false, false, true) == SquadCrewClassification.Infantry &&
+                VehicleCrewSeatPolicy.EvaluateSquadVehicleCrewClassification(gerMortarHint, false, false, 3, false, false, false, false, false, false, true) == SquadCrewClassification.Infantry &&
+                VehicleCrewSeatPolicy.EvaluateSquadVehicleCrewClassification(japMgHint, false, false, 3, false, false, false, false, false, false, true) == SquadCrewClassification.Infantry);
+
+            Assert("258. ShouldReleaseBlindArmorStandoff releases blind or timed-out attacking armor while preserving artillery and active overwatch",
+                VehicleAndTurretPolicy.ShouldReleaseBlindArmorStandoff(false, false, true, false, true, 100f, 0f, 105f) &&
+                VehicleAndTurretPolicy.ShouldReleaseBlindArmorStandoff(false, false, true, true, true, 100f, 0f, 116.5f) &&
+                !VehicleAndTurretPolicy.ShouldReleaseBlindArmorStandoff(false, false, true, true, true, 100f, 105f, 110f) &&
+                !VehicleAndTurretPolicy.ShouldReleaseBlindArmorStandoff(true, false, false, false, true, 100f, 0f, 150f) &&
+                !VehicleAndTurretPolicy.ShouldReleaseBlindArmorStandoff(false, true, true, true, true, 100f, 0f, 150f));
+
+            Assert("259. Explicit tank_crew tolerates onboard MG/radio specialist flags and Easy Red 2 folder path never triggers AmphibiousBeachhead",
+                VehicleCrewSeatPolicy.EvaluateSquadVehicleCrewClassification(1, false, false, 5, true, false, false, true, false, false, true) == SquadCrewClassification.GroundVehicleCrew &&
+                VehicleCrewSeatPolicy.EvaluateSquadVehicleCrewClassification(0, false, false, 5, true, false, false, true, false, false, true) == SquadCrewClassification.Infantry &&
+                CommandAndHqPolicy.ResolveBattleAtmosphere("balaton", "the vienna offensive easy red 2 me_balaton_102r1k64", "Ussr_allies", "Germany_axis", "", "", 1945, false, false, false, false, false) == BattleAtmosphereArchetype.BlitzkriegSchwerpunkt &&
+                CommandAndHqPolicy.ResolveBattleAtmosphere("kwajalein", "hitting red 1", "UnitedStates_allies", "Japan_axis", "", "", 1944, false, true, false, true, false) == BattleAtmosphereArchetype.AmphibiousBeachhead);
         }
 
         Console.WriteLine($"VerifyLogicCore: {_passed} passed, {_failed} failed");

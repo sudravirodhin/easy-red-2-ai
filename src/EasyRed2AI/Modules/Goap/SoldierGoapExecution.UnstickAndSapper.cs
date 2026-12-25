@@ -134,9 +134,17 @@ namespace EasyRed2HumanAI
                                       laggingBehindLeader ||
                                       (hasObjTask && AiCore.VecDistSq(in objPos, in myPos) > 28.0f * 28.0f);
 
-            bool firingHaltedOnSpot = AiCore.GetRawVisibleTargetPtr(ai) != IntPtr.Zero &&
-                                      (IsInCommittedFiringHalt(ptr, now) ||
-                                       (!ai.IsMoving() && (!farFromSquadOrGoal || st.AnchorTime <= 0f || (now - st.AnchorTime) < 5.0f)));
+            float stationarySeconds = (st.AnchorTime > 0f && now >= st.AnchorTime) ? (now - st.AnchorTime) : 0f;
+            bool hasPathOrRequest = AiCore.HasPathFast(ai) || AiCore.HasPathRequestFast(ai);
+            bool firingHaltedOnSpot = CoverAndStancePolicy.EvaluateVisibleTargetStationaryState(
+                AiCore.GetRawVisibleTargetPtr(ai) != IntPtr.Zero,
+                AiCore.HasEnemyAndCanFireAtHimFast(ai),
+                IsInCommittedFiringHalt(ptr, now),
+                ai.IsMoving(),
+                farFromSquadOrGoal,
+                hasPathOrRequest,
+                stationarySeconds,
+                out bool deferUnstickWithoutAnchorReset);
 
             bool intentionallyStationary =
                 !onVehicleHull &&
@@ -171,6 +179,13 @@ namespace EasyRed2HumanAI
                 st.AnchorTime = now;
                 if (intentionallyStationary || !tryingToMove || (roomTrapAge < 6.0f && movedSq > 2.0f * 2.0f))
                     st.ConsecutiveUnsticks = 0;
+                if (stuckH != null)
+                    stuckH.Goap.FootStuck = st;
+                return false;
+            }
+
+            if (!onVehicleHull && deferUnstickWithoutAnchorReset)
+            {
                 if (stuckH != null)
                     stuckH.Goap.FootStuck = st;
                 return false;

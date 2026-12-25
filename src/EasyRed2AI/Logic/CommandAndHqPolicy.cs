@@ -818,11 +818,14 @@ namespace EasyRed2HumanAI.Logic
                 locationLower.Contains("shore") ||
                 locationLower.Contains("anzio") ||
                 locationLower.Contains("d-day") ||
-                locationLower.Contains("red 1") ||
-                locationLower.Contains("red 2") ||
-                locationLower.Contains("blue 1") ||
                 locationLower.Contains("blackest sands") ||
-                (isBeach && (locationLower.Contains("invasion") || locationLower.Contains("harbor") || locationLower.Contains("harbour"))))
+                (isBeach &&
+                 (locationLower.Contains("red 1") ||
+                  (locationLower.Contains("red 2") && !locationLower.Contains("easy red 2")) ||
+                  locationLower.Contains("blue 1") ||
+                  locationLower.Contains("invasion") ||
+                  locationLower.Contains("harbor") ||
+                  locationLower.Contains("harbour"))))
             {
                 return BattleAtmosphereArchetype.AmphibiousBeachhead;
             }

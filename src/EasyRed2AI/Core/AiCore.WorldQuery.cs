@@ -86,7 +86,7 @@ namespace EasyRed2HumanAI
             {
                 var units = sq.units;
                 int uCount = units != null ? units.Count : 0;
-                if (!isPlane && uCount > 5 && codeHint != 2)
+                if (!isPlane && uCount > (codeHint == 1 ? 6 : 5) && codeHint != 2)
                 {
                     _confirmedVehicleCrewSquads.Remove(ptr);
                     _confirmedPlaneCrewSquads.Remove(ptr);
@@ -101,7 +101,7 @@ namespace EasyRed2HumanAI
                     if (ReferenceEquals(u, null) || u == null || u.Pointer == IntPtr.Zero)
                         continue;
 
-                    if (IsCoreInfantrySpecialist(u))
+                    if (codeHint <= 0 && IsCoreInfantrySpecialist(u))
                     {
                         _confirmedVehicleCrewSquads.Remove(ptr);
                         _confirmedPlaneCrewSquads.Remove(ptr);
@@ -211,7 +211,7 @@ namespace EasyRed2HumanAI
             if (wasGroundCrew &&
                 codeHint >= 0 &&
                 !isCharge &&
-                (wasPlaneCrew || uCount <= 5) &&
+                (wasPlaneCrew || uCount <= (codeHint == 1 ? 6 : 5)) &&
                 _confirmedCrewUnitCountByPtr.TryGetValue(ptr, out int validatedCnt) &&
                 validatedCnt == uCount)
             {
@@ -236,7 +236,7 @@ namespace EasyRed2HumanAI
                     if (ReferenceEquals(u, null) || u == null || u.Pointer == IntPtr.Zero)
                         continue;
 
-                    if (IsCoreInfantrySpecialist(u))
+                    if (codeHint <= 0 && IsCoreInfantrySpecialist(u))
                         hasCoreInfantrySpecialist = true;
 
                     Vehicle veh = u.IsOnVehicle() ? u.GetCurrentVehicle() : u.VehicleToOperate();
@@ -442,6 +442,32 @@ namespace EasyRed2HumanAI
                 distToObj,
                 isInIntactCover,
                 isFortifiedOrTrench);
+        }
+
+        internal static bool IsAmphibiousBeachheadInvader(string faction, Vector3 pos)
+        {
+            if (string.IsNullOrEmpty(faction))
+                return false;
+
+            BattleTheaterSnapshot theater = GetBattleTheaterSnapshot();
+            if (string.IsNullOrEmpty(theater.InvadersFactionId) ||
+                !AreSameSideFactions(faction, theater.InvadersFactionId))
+            {
+                return false;
+            }
+
+            if (theater.Atmosphere == Logic.BattleAtmosphereArchetype.AmphibiousBeachhead)
+                return true;
+
+            if (theater.IsAmphibiousBeachMap &&
+                (theater.IsJungleOrAtollMap || theater.Map == Gamemap.Kos) &&
+                TryGetActiveWaterLevel(out float wl) &&
+                pos.y <= wl + 6.5f)
+            {
+                return true;
+            }
+
+            return false;
         }
 
         internal static bool IsLateWarPacificDefenseTheater()

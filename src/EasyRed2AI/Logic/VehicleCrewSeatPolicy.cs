@@ -19,17 +19,30 @@ namespace EasyRed2HumanAI.Logic
         private static readonly string[] AirCrewTokens =
         {
             "pilot_crew",
+            "pilotcrew",
             "air_crew",
             "aircrew",
-            "bomber_crew"
+            "airplane_crew",
+            "airplanecrew",
+            "plane_crew",
+            "planecrew",
+            "bomber_crew",
+            "bombercrew",
+            "luftw_crew"
         };
 
         private static readonly string[] GroundCrewTokens =
         {
             "tank_crew",
+            "tankcrew",
+            "spg_crew",
+            "spgcrew",
             "armor_crew",
+            "armorcrew",
             "armour_crew",
-            "vehicle_crew"
+            "armourcrew",
+            "vehicle_crew",
+            "vehiclecrew"
         };
 
         private static readonly string[] UnambiguousFootInfantryClasses =
@@ -140,8 +153,11 @@ namespace EasyRed2HumanAI.Logic
             "at_gruppe",
             "at_raj",
             "mg_",
+            "mgcrew",
             "mortar_crew",
+            "mortarcrew",
             "artillery_crew",
+            "artillerycrew",
             "mkr_at",
             "mkr_mg",
             "mkr_recon",
@@ -217,17 +233,24 @@ namespace EasyRed2HumanAI.Logic
             bool wasPreviouslyConfirmedPlaneCrew,
             bool fullySpawned)
         {
-            if (squadCodeHint < 0 || isChargeSquad || anyOnTransportVehicle || hasCoreInfantrySpecialist)
+            if (squadCodeHint < 0 || isChargeSquad || anyOnTransportVehicle)
                 return SquadCrewClassification.Infantry;
 
-            if (unitCount > 5 && !anyOnCombatAirVehicle && !wasPreviouslyConfirmedPlaneCrew && squadCodeHint != 2)
-                return SquadCrewClassification.Infantry;
-
-            if (squadCodeHint == 2 || anyOnCombatAirVehicle || wasPreviouslyConfirmedPlaneCrew)
+            if (squadCodeHint == 2)
                 return SquadCrewClassification.AirCrew;
 
-            if (squadCodeHint == 1)
+            if (squadCodeHint == 1 && unitCount <= 6)
                 return SquadCrewClassification.GroundVehicleCrew;
+
+            if (hasCoreInfantrySpecialist)
+                return SquadCrewClassification.Infantry;
+
+            int maxGroundCrewCount = 5;
+            if (unitCount > maxGroundCrewCount && !anyOnCombatAirVehicle && !wasPreviouslyConfirmedPlaneCrew)
+                return SquadCrewClassification.Infantry;
+
+            if (anyOnCombatAirVehicle || wasPreviouslyConfirmedPlaneCrew)
+                return SquadCrewClassification.AirCrew;
 
             if (!isOpenForJoiners && unitCount <= 5 && (anyOnCombatGroundVehicle || wasPreviouslyConfirmedGroundCrew))
                 return SquadCrewClassification.GroundVehicleCrew;

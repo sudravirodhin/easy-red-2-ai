@@ -1878,41 +1878,52 @@ namespace EasyRed2HumanAI
             }
             awayDir = awayDir.sqrMagnitude > 0.001f ? awayDir.normalized : Vector3.back;
             Vector3 threatDir = -awayDir;
+            string myFac = AiCore.GetCachedFaction(soldier);
+            bool isAmphibBeachInvader = AiCore.IsAmphibiousBeachheadInvader(myFac, fromPos);
+
+            if (isAmphibBeachInvader &&
+                TryComputeLateralAdvanceScatterPosition(soldier, excludeSquad, fromPos, threatDir, minDist, maxDist, out fallbackPos, out fallbackCover))
+            {
+                return true;
+            }
 
             // 1. Prefer rallying onto a nearby intact friendly squad or friendly ground vehicle in the rear hemisphere!
-            AiCore.EnsureWorldSnapshot();
-            var squads = AiCore.WorldSquads;
-            int sqCount = AiCore.WorldSquadCount;
-            IntPtr exclPtr = excludeSquad != null ? excludeSquad.Pointer : IntPtr.Zero;
-            float bestAllyScore = float.MaxValue;
-            Vector3 bestAllyRally = Vector3.zero;
+            //    Skip rear rally pulls for amphibious beachhead invaders so seawall squads never retreat onto open surf.
             bool foundAllyRally = false;
-
-            string myFac = AiCore.GetCachedFaction(soldier);
-            for (int i = 0; i < sqCount; i++)
+            Vector3 bestAllyRally = Vector3.zero;
+            if (!isAmphibBeachInvader)
             {
-                ref AiCore.SquadSnapshot fSnap = ref squads[i];
-                if (fSnap.Ptr == exclPtr || fSnap.UnitCount < 2 || fSnap.RefOnPlane || string.IsNullOrEmpty(fSnap.Faction))
-                    continue;
+                AiCore.EnsureWorldSnapshot();
+                var squads = AiCore.WorldSquads;
+                int sqCount = AiCore.WorldSquadCount;
+                IntPtr exclPtr = excludeSquad != null ? excludeSquad.Pointer : IntPtr.Zero;
+                float bestAllyScore = float.MaxValue;
 
-                if (!AiCore.AreSameSideFactions(myFac, fSnap.Faction))
-                    continue;
-
-                Vector3 toAlly = fSnap.RefPos - fromPos;
-                float d = new Vector2(toAlly.x, toAlly.z).magnitude;
-                if (d < minDist * 0.80f || d > 90.0f || Mathf.Abs(toAlly.y) > 12.0f)
-                    continue;
-
-                Vector3 toAllyDir = new Vector3(toAlly.x, 0f, toAlly.z) / d;
-                if (Vector3.Dot(toAllyDir, awayDir) < 0.15f)
-                    continue;
-
-                float score = d - (fSnap.LeaderOnVehicle ? 14.0f : 0f) - Mathf.Min(fSnap.UnitCount, 8) * 1.5f;
-                if (score < bestAllyScore)
+                for (int i = 0; i < sqCount; i++)
                 {
-                    bestAllyScore = score;
-                    bestAllyRally = fSnap.RefPos + awayDir * 4.0f;
-                    foundAllyRally = true;
+                    ref AiCore.SquadSnapshot fSnap = ref squads[i];
+                    if (fSnap.Ptr == exclPtr || fSnap.UnitCount < 2 || fSnap.RefOnPlane || string.IsNullOrEmpty(fSnap.Faction))
+                        continue;
+
+                    if (!AiCore.AreSameSideFactions(myFac, fSnap.Faction))
+                        continue;
+
+                    Vector3 toAlly = fSnap.RefPos - fromPos;
+                    float d = new Vector2(toAlly.x, toAlly.z).magnitude;
+                    if (d < minDist * 0.80f || d > 90.0f || Mathf.Abs(toAlly.y) > 12.0f)
+                        continue;
+
+                    Vector3 toAllyDir = new Vector3(toAlly.x, 0f, toAlly.z) / d;
+                    if (Vector3.Dot(toAllyDir, awayDir) < 0.15f)
+                        continue;
+
+                    float score = d - (fSnap.LeaderOnVehicle ? 14.0f : 0f) - Mathf.Min(fSnap.UnitCount, 8) * 1.5f;
+                    if (score < bestAllyScore)
+                    {
+                        bestAllyScore = score;
+                        bestAllyRally = fSnap.RefPos + awayDir * 4.0f;
+                        foundAllyRally = true;
+                    }
                 }
             }
 
@@ -2035,7 +2046,8 @@ namespace EasyRed2HumanAI
             float anchorFlatDist = new Vector2(searchAnchor.x - fromPos.x, searchAnchor.z - fromPos.z).magnitude;
             float fbLiftY = Mathf.Max(8.0f, anchorFlatDist * 1.50f);
             float maxNonTerrainDy = Mathf.Clamp(anchorFlatDist * 0.08f, 2.0f, 2.4f);
-            if (AiCore.TrySnapWalkableGroundProbe(fromPos, searchAnchor, fbLiftY, fbLiftY * 2.05f, 0.55f, maxNonTerrainDy, hasFbWater, fbWaterLevel, out Vector3 snappedFb))
+            if (AiCore.TrySnapWalkableGroundProbe(fromPos, searchAnchor, fbLiftY, fbLiftY * 2.05f, 0.55f, maxNonTerrainDy, hasFbWater, fbWaterLevel, out Vector3 snappedFb) &&
+                !(isAmphibBeachInvader && nearWaterline && snappedFb.y < fromPos.y - 0.55f))
             {
                 AiCore.EvaluateCoverSpotCrowding(IntPtr.Zero, snappedFb, myFac, soldier.Pointer, AiCore.FastTime, checkLiveSoldiers: true, out _, out bool snapHardOverlap, out _);
                 if (snapHardOverlap)
@@ -2091,6 +2103,157 @@ namespace EasyRed2HumanAI
             return false;
         }
 
+        private static bool TryComputeLateralAdvanceScatterPosition(
+            Soldier soldier,
+            Squad excludeSquad,
+            Vector3 fromPos,
+            Vector3 threatDir,
+            float minDist,
+            float maxDist,
+            out Vector3 scatterPos,
+            out CombatCover scatterCover)
+        {
+            scatterPos = fromPos;
+            scatterCover = null;
+            if (soldier == null || string.IsNullOrEmpty(soldier.faction))
+                return false;
+
+            Vector3 fwdDir = threatDir;
+            fwdDir.y = 0f;
+            if (fwdDir.sqrMagnitude < 0.05f)
+            {
+                fwdDir = soldier.transform != null ? soldier.transform.forward : Vector3.forward;
+                fwdDir.y = 0f;
+            }
+            fwdDir = fwdDir.sqrMagnitude > 0.001f ? fwdDir.normalized : Vector3.forward;
+            Vector3 rightDir = new Vector3(fwdDir.z, 0f, -fwdDir.x);
+
+            float sideFirst = ((AiCore.GetDeterministicHash(soldier.Pointer, 37) & 1) == 0) ? 1f : -1f;
+            float probeDist = Mathf.Lerp(minDist, maxDist, 0.55f);
+            bool hasWater = AiCore.TryGetActiveWaterLevel(out float waterY);
+            bool nearWater = hasWater && fromPos.y <= waterY + 4.5f;
+            string myFac = AiCore.GetCachedFaction(soldier);
+            float nowLat = AiCore.FastTime;
+
+            // 4 lateral / forward-lateral probe directions along seawall or flank
+            float[] cosVals = { 0.20f, 0.20f, 0.0f, 0.0f };
+            float[] sinVals = { 0.98f * sideFirst, -0.98f * sideFirst, 1.0f * sideFirst, -1.0f * sideFirst };
+
+            var octree = CoverManager.staticCovers;
+            if (octree != null)
+            {
+                float bestCovScore = float.MaxValue;
+                CombatCover bestCov = null;
+                Vector3 bestCovPos = fromPos;
+                IntPtr prevQuery = AiCore.BeginCoverQueryForSoldier(soldier.Pointer);
+                try
+                {
+                    IntPtr coverCls = AiCore.CombatCoverClassPtr;
+                    for (int p = 0; p < 4; p++)
+                    {
+                        Vector3 probeAnchor = fromPos + (fwdDir * cosVals[p] + rightDir * sinVals[p]) * probeDist;
+                        var nearby = AiCore.GetNearbyCoversNonAlloc(octree, probeAnchor, 4.0f);
+                        if (nearby == null || nearby.Count == 0)
+                            continue;
+                        int nearbyCount = nearby.Count;
+                        int stride = AiCore.GetCoverScanParams(nearbyCount, 24, soldier.Pointer, out int startOff);
+                        for (int i = startOff; i < nearbyCount; i += stride)
+                        {
+                            AiDestination d = nearby[i];
+                            if (d == null || d.Pointer == IntPtr.Zero)
+                                continue;
+                            IntPtr dPtr = d.Pointer;
+                            if (TryGetCachedStaticCoverMeta(dPtr, out StaticCoverMeta preMeta))
+                            {
+                                if (Mathf.Abs(preMeta.Pos.y - fromPos.y) > 3.5f)
+                                    continue;
+                                if (nearWater && (preMeta.Pos.y < fromPos.y - 0.45f || preMeta.Pos.y <= waterY + 0.55f))
+                                    continue;
+                                Vector3 preStep = preMeta.Pos - fromPos;
+                                preStep.y = 0f;
+                                float preLen = preStep.magnitude;
+                                if (preLen < minDist * 0.5f || Vector3.Dot(preStep / preLen, fwdDir) < -0.15f)
+                                    continue;
+                            }
+                            else if (!AiCore.IsNativePtrAssignableTo(dPtr, coverCls))
+                            {
+                                continue;
+                            }
+
+                            CombatCover cc = d.TryCast<CombatCover>();
+                            if (!AiCore.IsCombatCoverIntact(cc))
+                                continue;
+
+                            StaticCoverMeta meta = GetOrCacheStaticCoverMeta(cc, dPtr);
+                            Vector3 cPos = meta.Pos;
+                            if (Mathf.Abs(cPos.y - fromPos.y) > 3.5f)
+                                continue;
+                            if (nearWater && (cPos.y < fromPos.y - 0.45f || cPos.y <= waterY + 0.55f))
+                                continue;
+                            Vector3 step = cPos - fromPos;
+                            step.y = 0f;
+                            float stepLen = step.magnitude;
+                            if (stepLen < minDist * 0.5f || Vector3.Dot(step / stepLen, fwdDir) < -0.15f)
+                                continue;
+                            if (!cc.IsCoverAvailable(fwdDir, myFac))
+                                continue;
+
+                            AiCore.EvaluateCoverSpotCrowding(
+                                dPtr,
+                                cPos,
+                                myFac,
+                                soldier.Pointer,
+                                nowLat,
+                                checkLiveSoldiers: true,
+                                out bool exactResv,
+                                out bool hardOverlap,
+                                out float nearestFriendlySq);
+                            if (exactResv || hardOverlap)
+                                continue;
+
+                            CoverAndStancePolicy.ComputeCoverCrowdingPenalty(false, nearestFriendlySq, out float crowdMult, out float crowdAdd);
+                            float score = (cPos - probeAnchor).sqrMagnitude * crowdMult + crowdAdd + p * 6.0f;
+                            if (score < bestCovScore)
+                            {
+                                bestCovScore = score;
+                                bestCov = cc;
+                                bestCovPos = cPos;
+                            }
+                        }
+                    }
+                }
+                finally
+                {
+                    AiCore.EndCoverQueryForSoldier(prevQuery);
+                }
+
+                if (bestCov != null)
+                {
+                    scatterPos = bestCovPos;
+                    scatterCover = bestCov;
+                    return true;
+                }
+            }
+
+            float liftY = Mathf.Max(6.0f, probeDist * 1.40f);
+            float maxNonTerrainDy = Mathf.Clamp(probeDist * 0.12f, 2.0f, 2.4f);
+            for (int p = 0; p < 4; p++)
+            {
+                Vector3 probe = fromPos + (fwdDir * cosVals[p] + rightDir * sinVals[p]) * probeDist;
+                if (!AiCore.TrySnapWalkableGroundProbe(fromPos, probe, liftY, liftY * 2.05f, 0.55f, maxNonTerrainDy, hasWater, waterY, out Vector3 snapped))
+                    continue;
+                if (nearWater && snapped.y < fromPos.y - 0.50f)
+                    continue;
+                AiCore.EvaluateCoverSpotCrowding(IntPtr.Zero, snapped, myFac, soldier.Pointer, nowLat, checkLiveSoldiers: true, out _, out bool hardOverlap, out _);
+                if (hardOverlap)
+                    continue;
+                scatterPos = snapped;
+                return true;
+            }
+
+            return false;
+        }
+
         internal static bool TryTriggerImmediateIndividualFallback(Soldier soldier, Vector3 myPos)
         {
             if (soldier == null || soldier.Pointer == IntPtr.Zero || soldier.aiController == null || !AiCore.CanBotMoveAutonomously(soldier))
@@ -2098,6 +2261,15 @@ namespace EasyRed2HumanAI
 
             if (AiCore.IsOnBridgeOrNarrowCrossing(myPos))
                 return false;
+
+            bool retreatsEnabled = ModCompat.IsEnabled(VisionConfig.EnableTacticalRetreatsAndRegroup, CompatYieldFlags.TacticalRetreatsAndRegroup);
+            if (CoverAndStancePolicy.ShouldSuppressRearwardFallback(
+                    retreatsEnabled,
+                    AiCore.IsAmphibiousBeachheadInvader(AiCore.GetCachedFaction(soldier), myPos),
+                    uncounterableArmorClose: false))
+            {
+                return false;
+            }
 
             AiCore.SoldierFastHandles fbHandles = AiCore.GetOrCreateSoldierHandles(soldier);
             float now = Time.time;
@@ -4698,7 +4870,9 @@ namespace EasyRed2HumanAI
                     !board.SquadHasAntiTank &&
                     distToThreat <= 42.0f &&
                     (!AiCore.IsUnityAlive(closeThreatTank) || IsTankThreateningPosition(closeThreatTank, leaderPos, 52.0f));
-                bool fanaticalNoRetreat = isTrueGyokusai && !noAtAgainstCloseTank;
+                bool isAmphibBeachInv = !board.IsDefendingObjective && AiCore.IsAmphibiousBeachheadInvader(AiCore.GetCachedFaction(leader), leaderPos);
+                bool suppressBeachWithdrawal = CoverAndStancePolicy.ShouldSuppressRearwardFallback(true, isAmphibBeachInv, noAtAgainstCloseTank);
+                bool fanaticalNoRetreat = (isTrueGyokusai && !noAtAgainstCloseTank) || suppressBeachWithdrawal;
 
                 if (!fanaticalNoRetreat)
                 {

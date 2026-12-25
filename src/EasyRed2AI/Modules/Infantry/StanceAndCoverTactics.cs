@@ -1949,23 +1949,83 @@ namespace EasyRed2HumanAI
             AiCore.CachedDestKind coverDk = AiCore.ResolveTargetDestination(h);
             bool hasNoCoverDest = coverDk == AiCore.CachedDestKind.DestinationWithoutCover && !ReferenceEquals(h.CachedNoCoverDest, null) && h.CachedNoCoverDest.Pointer != IntPtr.Zero;
             bool hasIntactCombatCover = coverDk == AiCore.CachedDestKind.CombatCover && AiCore.IsCombatCoverIntact(h.CachedCover);
+            Vector3 committedDestPos = AiCore.VecZero;
             float destDistSq = float.MaxValue;
             if (hasNoCoverDest)
-                destDistSq = AiCore.VecDistSq(h.CachedNoCoverDest.GetCoverPosition(), in myPos);
+            {
+                committedDestPos = h.CachedNoCoverDest.GetCoverPosition();
+                destDistSq = AiCore.VecDistSq(in committedDestPos, in myPos);
+            }
             else if (hasIntactCombatCover)
-                destDistSq = AiCore.VecDistSq(h.CachedCover.GetCoverPosition(), in myPos);
+            {
+                committedDestPos = h.CachedCover.GetCoverPosition();
+                destDistSq = AiCore.VecDistSq(in committedDestPos, in myPos);
+            }
+
+            bool isOnCoverNow = soldier.IsOnCover();
+            bool isRearwardAttackerCover = false;
+            if (!isOnCoverNow && (hasNoCoverDest || hasIntactCombatCover) && destDistSq > 2.5f * 2.5f && destDistSq <= 22.0f * 22.0f)
+            {
+                string commitFac = AiCore.GetCachedFaction(h, now);
+                Squad commitSq = AiCore.GetCachedSquad(h, now);
+                bool hasCommitSq = !ReferenceEquals(commitSq, null) && commitSq.Pointer != IntPtr.Zero;
+                bool commitDefending = hasCommitSq && IsSquadActivelyDefendingHeldObjective(commitSq, commitFac);
+                if (!commitDefending && hasCommitSq)
+                {
+                    SquadBlackboard commitBoard = default;
+                    _squadBlackboards.TryGetValue(commitSq.Pointer, out commitBoard);
+                    SquadTask commitTask = commitSq.currentTask;
+                    Vector3 commitObjPos = commitBoard.HasActiveObjectiveTask
+                        ? commitBoard.ObjectivePosition
+                        : (!ReferenceEquals(commitTask, null) && commitTask.Pointer != IntPtr.Zero ? commitTask.GetTaskDestination() : AiCore.VecZero);
+                    if (AiCore.VecSqrMag(in commitObjPos) > 0.001f)
+                    {
+                        float toObjX = commitObjPos.x - myPos.x;
+                        float toObjZ = commitObjPos.z - myPos.z;
+                        float toObjSq = toObjX * toObjX + toObjZ * toObjZ;
+                        if (toObjSq > 6.0f * 6.0f)
+                        {
+                            float invObj = 1f / AiCore.Sqrt(toObjSq);
+                            float advX = toObjX * invObj;
+                            float advZ = toObjZ * invObj;
+                            float toDestX = committedDestPos.x - myPos.x;
+                            float toDestZ = committedDestPos.z - myPos.z;
+                            float toDestFlatSq = toDestX * toDestX + toDestZ * toDestZ;
+                            if (toDestFlatSq > 2.5f * 2.5f)
+                            {
+                                float toDestFlat = AiCore.Sqrt(toDestFlatSq);
+                                float dotTowardAdvance = (toDestX * advX + toDestZ * advZ) / toDestFlat;
+                                AiCore.EnsureWorldSnapshot();
+                                bool isAmphibInv = AiCore.IsAmphibiousBeachheadInvader(commitFac, myPos);
+                                isRearwardAttackerCover = CoverAndStancePolicy.IsCommittedCoverRearwardForAttacker(
+                                    true,
+                                    isAmphibInv,
+                                    dotTowardAdvance,
+                                    toDestFlat);
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (isRearwardAttackerCover)
+            {
+                h.Stance.LocalCoverProtectedUntil = 0f;
+                h.Stance.NextLocalCoverSeekTime = 0f;
+            }
 
             bool isMovingOrPathingCover = AiCore.IsMovingFast(h, ai, now) || AiCore.HasPathFast(ai) || AiCore.HasPathRequestFast(ai);
             bool underFireOrSupp = now < h.Vision.UnderFireUntil || soldier.GetSuppressionValue() >= 12.0f || soldier.isBleeding;
             if (CoverAndStancePolicy.HasCommittedOrSettledCoverDestination(
-                    soldier.IsOnCover(),
+                    isOnCoverNow,
                     hasNoCoverDest,
                     hasIntactCombatCover,
                     now < h.Stance.LocalCoverProtectedUntil,
                     destDistSq,
                     isMovingOrPathingCover,
                     isBareGroundOpenBound: hasNoCoverDest && !h.Stance.NoCoverDestIsSheltered,
-                    underFireOrSuppressed: underFireOrSupp))
+                    underFireOrSuppressed: underFireOrSupp,
+                    isRearwardAttackerCover: isRearwardAttackerCover))
             {
                 return true;
             }
@@ -2089,13 +2149,54 @@ namespace EasyRed2HumanAI
                 }
 
                 AiCore.EnsureWorldSnapshot();
+                bool isAmphibBeachInvader = !isDefenderSpread && AiCore.IsAmphibiousBeachheadInvader(myFaction, myPos);
+                Vector3 advanceDir = threatDir;
+                advanceDir.y = 0f;
+                bool hasObjectiveAdvanceDir = false;
+                if (!isDefenderSpread && hasCovSqInit)
+                {
+                    Vector3 objDest = bldgBoard.HasActiveObjectiveTask
+                        ? bldgBoard.ObjectivePosition
+                        : (!ReferenceEquals(initTask, null) && initTask.Pointer != IntPtr.Zero ? initTask.GetTaskDestination() : AiCore.VecZero);
+                    if (AiCore.VecSqrMag(in objDest) > 0.001f)
+                    {
+                        Vector3 toObj = AiCore.VecSub(in objDest, in myPos);
+                        toObj.y = 0f;
+                        float toObjSq = toObj.x * toObj.x + toObj.z * toObj.z;
+                        if (toObjSq > 6.0f * 6.0f)
+                        {
+                            advanceDir = AiCore.VecScale(in toObj, 1f / AiCore.Sqrt(toObjSq));
+                            hasObjectiveAdvanceDir = true;
+                        }
+                    }
+                }
+                float advFlatSq = advanceDir.x * advanceDir.x + advanceDir.z * advanceDir.z;
+                bool hasValidAdvanceDir = advFlatSq > 0.001f;
+                if (hasValidAdvanceDir && !hasObjectiveAdvanceDir)
+                    advanceDir = AiCore.VecScale(in advanceDir, 1f / AiCore.Sqrt(advFlatSq));
+
+                bool isAttackerForward = hasValidAdvanceDir &&
+                                         !isDefenderSpread &&
+                                         (isAmphibBeachInvader || hasObjectiveAdvanceDir || (hasCovSqInit && bldgBoard.IsInvaderFaction));
+                bool urgentSelfPreservation = soldier.isBleeding ||
+                                              curSupp >= 55.0f ||
+                                              (now < h.Combat.LastSeenEnemyArmorUntil && !HasUsableAntiTankCapability(soldier));
+                if (isAttackerForward)
+                    earlyPruneScoreMult = AiCore.Min(earlyPruneScoreMult, isAmphibBeachInvader ? 0.06f : 0.10f);
+
                 var octree = CoverManager.staticCovers;
                 if (octree != null)
                 {
-                    Vector3 coverSearchOrigin = inObjExposedDefender ? AiCore.VecAddScaled(in myPos, in threatDir, 6.0f) : myPos;
+                    Vector3 coverSearchOrigin = inObjExposedDefender
+                        ? AiCore.VecAddScaled(in myPos, in threatDir, 6.0f)
+                        : ((isAttackerForward && !urgentSelfPreservation)
+                            ? AiCore.VecAddScaled(in myPos, in advanceDir, isAmphibBeachInvader ? 5.0f : 3.5f)
+                            : myPos);
                     float coverSearchRadius = inObjExposedDefender
                         ? AiCore.Max(26.0f, baseSeekRadius + 6.0f)
-                        : (wantsVantage ? AiCore.Max(18.5f, baseSeekRadius + 2.5f) : baseSeekRadius);
+                        : (wantsVantage
+                            ? AiCore.Max(18.5f, baseSeekRadius + 2.5f)
+                            : ((isAttackerForward && !urgentSelfPreservation) ? AiCore.Max(baseSeekRadius + 2.0f, 16.0f) : baseSeekRadius));
                     var nearby = AiCore.GetNearbyCoversNonAlloc(octree, coverSearchOrigin, coverSearchRadius);
                     if (nearby != null && nearby.Count > 0)
                     {
@@ -2137,6 +2238,24 @@ namespace EasyRed2HumanAI
                                         continue;
                                     if (preDSq * earlyPruneScoreMult >= bestCovScore2)
                                         continue;
+                                    if (isAttackerForward)
+                                    {
+                                        float psdx = preMeta.Pos.x - myPos.x;
+                                        float psdz = preMeta.Pos.z - myPos.z;
+                                        float pStepDist = AiCore.Sqrt(psdx * psdx + psdz * psdz);
+                                        float pDotAdv = pStepDist > 0.05f ? (psdx * advanceDir.x + psdz * advanceDir.z) / pStepDist : 1f;
+                                        CoverAndStancePolicy.ComputeAttackerCoverDirectionPenalty(
+                                            true,
+                                            isAmphibBeachInvader,
+                                            urgentSelfPreservation,
+                                            pDotAdv,
+                                            pStepDist,
+                                            out bool preRejectBackward,
+                                            out _,
+                                            out _);
+                                        if (preRejectBackward)
+                                            continue;
+                                    }
                                 }
                                 else if (!AiCore.IsNativePtrAssignableTo(destPtr, coverCls))
                                 {
@@ -2167,6 +2286,28 @@ namespace EasyRed2HumanAI
 
                                 if (dSq * earlyPruneScoreMult >= bestCovScore2)
                                     continue;
+
+                                float dirScoreMult = 1.0f;
+                                float dirScoreAdd = 0f;
+                                if (isAttackerForward)
+                                {
+                                    float sdx = covPos.x - myPos.x;
+                                    float sdz = covPos.z - myPos.z;
+                                    float stepFlatSq = sdx * sdx + sdz * sdz;
+                                    float stepFlatDist = AiCore.Sqrt(stepFlatSq);
+                                    float dotAdv = stepFlatDist > 0.05f ? (sdx * advanceDir.x + sdz * advanceDir.z) / stepFlatDist : 1f;
+                                    CoverAndStancePolicy.ComputeAttackerCoverDirectionPenalty(
+                                        true,
+                                        isAmphibBeachInvader,
+                                        urgentSelfPreservation,
+                                        dotAdv,
+                                        stepFlatDist,
+                                        out bool rejectBackwardCover,
+                                        out dirScoreMult,
+                                        out dirScoreAdd);
+                                    if (rejectBackwardCover)
+                                        continue;
+                                }
 
                                 if (isOnBridge && !AiCore.IsSafeBridgeDeckStep(myPos, covPos, out _))
                                     continue;
@@ -2290,6 +2431,8 @@ namespace EasyRed2HumanAI
                                 }
 
                                 float scoreSq = dSq * scoreMult;
+                                if (isAttackerForward)
+                                    scoreSq = scoreSq * dirScoreMult + dirScoreAdd;
                                 if (hasSlTether)
                                 {
                                     float candSlDistSq = AiCore.VecDistSq(in covPos, in slAnchorPos);
@@ -2426,7 +2569,26 @@ namespace EasyRed2HumanAI
                     (!isOnBridge || AiCore.IsSafeBridgeDeckStep(myPos, tankCoverPos, out tankCoverPos)))
                 {
                     float tankDistSq = AiCore.VecDistSq(in tankCoverPos, in myPos);
-                    if (tankDistSq * 0.55f < bestScoreSq)
+                    float tankScoreSq = tankDistSq * 0.55f;
+                    bool rejectTankCover = false;
+                    if (isAttackerForward)
+                    {
+                        float tdx = tankCoverPos.x - myPos.x;
+                        float tdz = tankCoverPos.z - myPos.z;
+                        float tStepDist = AiCore.Sqrt(tdx * tdx + tdz * tdz);
+                        float tDotAdv = tStepDist > 0.05f ? (tdx * advanceDir.x + tdz * advanceDir.z) / tStepDist : 1f;
+                        CoverAndStancePolicy.ComputeAttackerCoverDirectionPenalty(
+                            true,
+                            isAmphibBeachInvader,
+                            urgentSelfPreservation,
+                            tDotAdv,
+                            tStepDist,
+                            out rejectTankCover,
+                            out float tankDirMult,
+                            out float tankDirAdd);
+                        tankScoreSq = tankDistSq * (0.55f * tankDirMult) + tankDirAdd;
+                    }
+                    if (!rejectTankCover && tankScoreSq < bestScoreSq)
                     {
                         DestinationWithoutCover tankDest = new DestinationWithoutCover(tankCoverPos, SoldierPose.Crouch);
                         h.Stance.NoLocalCoverUntil = 0f;

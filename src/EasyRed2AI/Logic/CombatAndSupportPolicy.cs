@@ -535,7 +535,7 @@ namespace EasyRed2HumanAI.Logic
 
             if (!hasPath && !pathCalcLocked)
             {
-                return (priorRecoveries >= 1 && hasDestinationAssigned)
+                return (hasDestinationAssigned && (priorRecoveries >= 1 || stationarySeconds >= 15.0f))
                     ? ZombieRecoveryAction.ClearTargetAndRepathTask
                     : ZombieRecoveryAction.RepathCurrentDest;
             }

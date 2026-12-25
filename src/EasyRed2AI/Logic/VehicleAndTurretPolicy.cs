@@ -736,6 +736,36 @@ namespace EasyRed2HumanAI.Logic
             return !isDefendingObj && !hasFriendlyInfantryScreen && hasApproachingFriendlyInfantry;
         }
 
+        /// <summary>
+        /// Releases direct-fire armor from objective standoff when no overwatch slot on the standoff ring
+        /// has clear LOS to the objective, or when an attacking tank has held standoff without seeing any
+        /// target for >= 16s (preventing tanks from milling around blindly outside the cap).
+        /// </summary>
+        public static bool ShouldReleaseBlindArmorStandoff(
+            bool isIndirectArty,
+            bool isDefendingObj,
+            bool requireDirectLos,
+            bool anyCandidateHasClearLos,
+            bool standoffActive,
+            float standoffStartedAt,
+            float lastEngagedTargetSeenTime,
+            float now)
+        {
+            if (isIndirectArty)
+                return false;
+            if (requireDirectLos && !anyCandidateHasClearLos)
+                return true;
+            if (!isDefendingObj && standoffActive && standoffStartedAt > 0f)
+            {
+                float blindStart = lastEngagedTargetSeenTime > standoffStartedAt
+                    ? lastEngagedTargetSeenTime
+                    : standoffStartedAt;
+                if ((now - blindStart) >= 16.0f)
+                    return true;
+            }
+            return false;
+        }
+
         public static float ScoreTurretShellAgainstArmor(
             ArmorShellKind st,
             float effPen,

@@ -2071,6 +2071,7 @@ namespace EasyRed2HumanAI
             {
                 vh.ObjectiveStandoffActive = false;
                 vh.ObjectiveStandoffHoldUntil = 0f;
+                vh.ObjectiveStandoffStartedAt = 0f;
             }
 
             Vector3 fromFocusToTank = AiCore.VecSub(in vehPos, in bestFocusPos);
@@ -2178,6 +2179,7 @@ namespace EasyRed2HumanAI
 
             vh.ObjectiveStandoffActive = false;
             vh.ObjectiveStandoffHoldUntil = 0f;
+            vh.ObjectiveStandoffStartedAt = 0f;
             vh.StandoffReverseStartTime = 0f;
             VehicleMotionArbiter.Release(ref vh.MotionLease, VehicleMotionPriority.StandoffHold);
             if (crewSq != null && !AiCore.HasAnyHumanPlayerInSquad(crewSq))
@@ -2752,18 +2754,37 @@ namespace EasyRed2HumanAI
             if (vh != null && now < vh.StandoffReverseCooldownUntil)
                 return;
 
-            if (vh != null &&
-                vh.ObjectiveStandoffActive &&
-                now < vh.ObjectiveStandoffHoldUntil &&
-                Vector3.Distance(vh.ObjectiveStandoffAnchor, objCenter) >= (minStandoff - 6.0f))
+            if (vh != null && vh.ObjectiveStandoffActive)
             {
-                crewSq.timed_order_end = Mathf.Max(crewSq.timed_order_end, vh.ObjectiveStandoffHoldUntil);
-                if ((aiVeh.setVehicleDestination - vh.ObjectiveStandoffAnchor).sqrMagnitude > 6.0f * 6.0f)
+                if (VehicleAndTurretPolicy.ShouldReleaseBlindArmorStandoff(
+                        isIndirectArty,
+                        isDefendingObj,
+                        requireDirectLos,
+                        anyCandidateHasClearLos: true,
+                        standoffActive: true,
+                        vh.ObjectiveStandoffStartedAt,
+                        vh.LastEngagedTargetSeenTime,
+                        now))
                 {
-                    aiVeh.setVehicleDestination = vh.ObjectiveStandoffAnchor;
-                    aiVeh.rerollDestination = false;
+                    ClearObjectiveStandoffState(aiVeh, vh, crewSq);
+                    vh.StandoffReverseCooldownUntil = now + 18.0f;
+                    return;
                 }
-                return;
+
+                float anchorDistToObj = Vector3.Distance(vh.ObjectiveStandoffAnchor, objCenter);
+                bool anchorInValidBand = anchorDistToObj >= (minStandoff - 10.0f) && anchorDistToObj <= (maxStandoff + 15.0f);
+                bool parkedAtAnchor = (vehPos - vh.ObjectiveStandoffAnchor).sqrMagnitude <= 14.0f * 14.0f;
+                if (anchorInValidBand && (now < vh.ObjectiveStandoffHoldUntil || parkedAtAnchor))
+                {
+                    vh.ObjectiveStandoffHoldUntil = Mathf.Max(vh.ObjectiveStandoffHoldUntil, now + 4.0f);
+                    crewSq.timed_order_end = Mathf.Max(crewSq.timed_order_end, vh.ObjectiveStandoffHoldUntil);
+                    if ((aiVeh.setVehicleDestination - vh.ObjectiveStandoffAnchor).sqrMagnitude > 6.0f * 6.0f)
+                    {
+                        aiVeh.setVehicleDestination = vh.ObjectiveStandoffAnchor;
+                        aiVeh.rerollDestination = false;
+                    }
+                    return;
+                }
             }
 
             Vector3 baseOut = Vector3.zero;
@@ -2794,6 +2815,7 @@ namespace EasyRed2HumanAI
             Vector3 bestOverwatch = Vector3.zero;
             float bestOverwatchScore = -9999f;
             bool foundOverwatch = false;
+            bool anyCandidateHasClearLos = false;
 
             for (int a = 0; a < candidateAngles.Length; a++)
             {
@@ -2835,6 +2857,8 @@ namespace EasyRed2HumanAI
                     float losDist = toCap.magnitude;
                     hasClearLos = losDist <= 4.0f ||
                                   !AiCore.RaycastEnvironment(gunEye, toCap / losDist, Mathf.Min(losDist - 3.0f, 85.0f), rootTr, out _);
+                    if (hasClearLos)
+                        anyCandidateHasClearLos = true;
                 }
 
                 float minLiveVehicleSep = 999f;
@@ -2885,12 +2909,29 @@ namespace EasyRed2HumanAI
                 }
             }
 
-            if (!foundOverwatch)
+            if (!foundOverwatch ||
+                VehicleAndTurretPolicy.ShouldReleaseBlindArmorStandoff(
+                    isIndirectArty,
+                    isDefendingObj,
+                    requireDirectLos,
+                    anyCandidateHasClearLos,
+                    vh != null && vh.ObjectiveStandoffActive,
+                    vh != null ? vh.ObjectiveStandoffStartedAt : 0f,
+                    vh != null ? vh.LastEngagedTargetSeenTime : 0f,
+                    now))
+            {
+                ClearObjectiveStandoffState(aiVeh, vh, crewSq);
+                if (vh != null)
+                    vh.StandoffReverseCooldownUntil = now + 12.0f;
                 return;
+            }
 
-            bool anchorChanged = vh == null || !vh.ObjectiveStandoffActive || (vh.ObjectiveStandoffAnchor - bestOverwatch).sqrMagnitude > 14.0f * 14.0f;
+            bool wasStandoffActive = vh != null && vh.ObjectiveStandoffActive;
+            bool anchorChanged = !wasStandoffActive || (vh.ObjectiveStandoffAnchor - bestOverwatch).sqrMagnitude > 14.0f * 14.0f;
             if (vh != null)
             {
+                if (!wasStandoffActive || vh.ObjectiveStandoffStartedAt <= 0f)
+                    vh.ObjectiveStandoffStartedAt = now;
                 vh.ObjectiveStandoffActive = true;
                 vh.ObjectiveStandoffHoldUntil = now + 8.0f;
                 vh.ObjectiveStandoffAnchor = bestOverwatch;
@@ -3869,6 +3910,7 @@ namespace EasyRed2HumanAI
                         VehicleMotionArbiter.Release(ref vh.MotionLease, VehicleMotionPriority.StandoffHold);
                         vh.ObjectiveStandoffActive = false;
                         vh.ObjectiveStandoffHoldUntil = 0f;
+                        vh.ObjectiveStandoffStartedAt = 0f;
                         vh.StandoffReverseStartTime = 0f;
                         vh.StandoffReverseCooldownUntil = now + 6.0f;
                     }

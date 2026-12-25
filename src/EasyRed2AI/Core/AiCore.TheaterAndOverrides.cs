@@ -885,7 +885,13 @@ namespace EasyRed2HumanAI
                 string safeSaveId = string.Empty;
                 try { safeSaveId = bd.SaveDataId ?? string.Empty; } catch { }
                 string safeFolder = string.Empty;
-                try { safeFolder = bd.battle_folder ?? string.Empty; } catch { }
+                try
+                {
+                    string rawFolder = bd.battle_folder ?? string.Empty;
+                    if (!string.IsNullOrEmpty(rawFolder))
+                        safeFolder = Path.GetFileName(rawFolder.TrimEnd('\\', '/')) ?? string.Empty;
+                }
+                catch { }
                 string battleIdLower = ((bd.battle_id ?? string.Empty) + " " + safeSaveId + " " + safeFolder).Trim().ToLowerInvariant();
                 string locLower = (locDisplay + " " + (bd.location_name ?? string.Empty) + " " + (bd.location_name_id ?? string.Empty) + " " + battleIdLower).Trim().ToLowerInvariant();
                 string mapLower = map.ToString().ToLowerInvariant();

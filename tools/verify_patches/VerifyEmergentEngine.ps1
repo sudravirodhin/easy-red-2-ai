@@ -1876,6 +1876,131 @@ $partB
                     decOuterDefRth.Reason == "hold_angle_overwatch" &&
                     (decOuterDefStd.Step0 != EmergentEngine.EmergentActionId.HoldAndFight || decOuterDefRth.Score > decOuterDefStd.Score),
                     $"std={decOuterDefStd.Step0}({decOuterDefStd.Reason},{decOuterDefStd.Score:F3}) rth={decOuterDefRth.Step0}({decOuterDefRth.Reason},{decOuterDefRth.Score:F3})");
+
+                // [Group 36] SuppressTacticalRetreats Parity (Tier 1 FallbackRegroup & Tier 2 Infantry LocalFallback vs Tank Bailout)
+                var supT1Base = new EmergentEngine.EmergentInput
+                {
+                    Now = 225f,
+                    Overwhelmed = true,
+                    OutnumberedWithoutSupport = true,
+                    SquadDirective = EmergentEngine.Tier2SquadDirective.LocalFallback,
+                    RawHarmNow = 0.72f,
+                    SmoothedHarmNow = 0.72f,
+                    InCover = false,
+                    CoverAvailable = false,
+                    HasObjectiveTask = false,
+                    HasVisibleEnemy = false,
+                    HasLastKnownThreat = true,
+                    LastKnownThreatDist = 30f,
+                    SuppressTacticalRetreats = false
+                };
+                var supT1On = EmergentEngine.EvaluateDeliberative(in supT1Base, in wDefault, default, 225f);
+                var supT1OffInp = supT1Base;
+                supT1OffInp.SuppressTacticalRetreats = true;
+                var supT1Off = EmergentEngine.EvaluateDeliberative(in supT1OffInp, in wDefault, default, 225f);
+                Check("36a. SuppressTacticalRetreats blocks Tier 1 FallbackRegroup even when overwhelmed without cover",
+                    supT1On.Step0 == EmergentEngine.EmergentActionId.FallbackRegroup &&
+                    supT1Off.Step0 != EmergentEngine.EmergentActionId.FallbackRegroup,
+                    $"retreatsOn={supT1On.Step0}({supT1On.Reason}), suppressed={supT1Off.Step0}({supT1Off.Reason})");
+
+                var supT2Prof = VeteranAndTacticsPatches.GetFactionCommandProfile("UnitedStates_allies");
+                var supT2Inf = new EmergentEngine.Tier2SquadInput
+                {
+                    Now = 226f,
+                    AliveMembers = 2,
+                    DecayedRecentDeaths = 3.2f,
+                    AvgSquadHarm = 0.78f,
+                    ProjectedLaneHarm = 0.78f,
+                    HasActiveThreat = true,
+                    ThreatDist = 35f,
+                    SquadHasSmoke = false,
+                    IsVehicleCrew = false,
+                    SuppressTacticalRetreats = false
+                };
+                var supT2InfOn = EmergentEngine.EvaluateTier2Squad(in supT2Inf, in supT2Prof);
+                var supT2InfOffInp = supT2Inf;
+                supT2InfOffInp.SuppressTacticalRetreats = true;
+                var supT2InfOff = EmergentEngine.EvaluateTier2Squad(in supT2InfOffInp, in supT2Prof);
+                var supT2CrewInp = new EmergentEngine.Tier2SquadInput
+                {
+                    Now = 227f,
+                    AliveMembers = 2,
+                    AvgSquadHarm = 0.90f,
+                    ProjectedLaneHarm = 0.90f,
+                    HasActiveThreat = true,
+                    ThreatDist = 25f,
+                    ThreatIsArmor = true,
+                    IsVehicleCrew = true,
+                    VehicleCanFight = false,
+                    SuppressTacticalRetreats = true
+                };
+                var supT2Crew = EmergentEngine.EvaluateTier2Squad(in supT2CrewInp, in supT2Prof);
+                Check("36b. SuppressTacticalRetreats downgrades infantry Tier 2 LocalFallback to BalkNeedSupport while preserving disabled vehicle crew bailout",
+                    supT2InfOn.Directive == EmergentEngine.Tier2SquadDirective.LocalFallback &&
+                    supT2InfOff.Directive == EmergentEngine.Tier2SquadDirective.BalkNeedSupport &&
+                    supT2Crew.Directive == EmergentEngine.Tier2SquadDirective.LocalFallback,
+                    $"infOn={supT2InfOn.Directive}, infOff={supT2InfOff.Directive}, crewOff={supT2Crew.Directive}");
+
+                var noRepairVehInp = new EmergentEngine.EmergentInput
+                {
+                    Now = 365f,
+                    IsVehicle = true,
+                    IsHeavyArmor = true,
+                    HasRadioLink = true,
+                    HasVisibleEnemy = false,
+                    HasObjectiveTask = true,
+                    RawHarmNow = 0.25f,
+                    SmoothedHarmNow = 0.25f,
+                    ProjectedHarm = 0.05f,
+                    HullBurningOrDoomed = false,
+                    NeedsTrackOrEngineRepair = false,
+                    CanHarmTarget = 0.45f
+                };
+                var noRepairVehDec = EmergentEngine.EvaluateDeliberative(in noRepairVehInp, in wDefault, default, 365f);
+                var noRadioDriftInp = new EmergentEngine.EmergentInput
+                {
+                    Now = 366f,
+                    IsRadioman = true,
+                    RadioLinkDrifting = false,
+                    HasObjectiveTask = true,
+                    ObjectiveDist = 80f,
+                    InCover = false,
+                    HasVisibleEnemy = false,
+                    SmoothedHarmNow = 0.05f,
+                    ProjectedHarm = 0.02f
+                };
+                var noRadioDriftDec = EmergentEngine.EvaluateDeliberative(in noRadioDriftInp, in wDefault, default, 366f);
+                Check("36c. Gated F6 flags (NeedsTrackOrEngineRepair=false / RadioLinkDrifting=false) never select VehicleFieldRepair or MaintainRadioLink",
+                    noRepairVehDec.Step0 != EmergentEngine.EmergentActionId.VehicleFieldRepair &&
+                    noRadioDriftDec.Step0 != EmergentEngine.EmergentActionId.MaintainRadioLink,
+                    $"veh={noRepairVehDec.Step0}, rad={noRadioDriftDec.Step0}");
+
+                var crewExitInp = new EmergentEngine.Tier2SquadInput
+                {
+                    Now = 370f,
+                    AliveMembers = 4,
+                    HasActiveThreat = true,
+                    ThreatDist = 35f,
+                    ThreatIsArmor = true,
+                    AvgSquadHarm = 0.70f,
+                    ProjectedLaneHarm = 0.70f,
+                    IsVehicleCrew = true,
+                    VehicleCanFight = true
+                };
+                var crewExitCand = EmergentEngine.EvaluateTier2Squad(in crewExitInp, in supT2Prof);
+                var crewExitHyst = EmergentEngine.ApplyTier2DirectiveHysteresis(
+                    EmergentEngine.Tier2SquadDirective.LocalFallback,
+                    390f,
+                    hadRecentThreat: true,
+                    in crewExitCand,
+                    in crewExitInp,
+                    in supT2Prof,
+                    370f,
+                    out _);
+                Check("36d. Fighting intact vehicle crew exits LocalFallback immediately despite active threat and hysteresis commit window",
+                    crewExitCand.Directive == EmergentEngine.Tier2SquadDirective.AdvanceBound &&
+                    crewExitHyst.Directive == EmergentEngine.Tier2SquadDirective.AdvanceBound,
+                    $"cand={crewExitCand.Directive}, hyst={crewExitHyst.Directive}({crewExitHyst.Reason})");
             }
             finally
             {

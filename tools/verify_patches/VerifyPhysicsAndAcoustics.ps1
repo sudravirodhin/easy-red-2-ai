@@ -4264,7 +4264,9 @@ $mcRulesPart
                         $"11AK-J Iwo Jima Japanese defender profile must enforce Kuribayashi defense (banzai={jpnIwoDef.AllowGyokusaiDesperation}, gar={jpnIwoDef.GarrisonSquadRatio})!");
 
                     Assert(CombatAndSupportPolicy.EvaluateZombieStallRecovery(false, true, false, 0, true, 18f) == ZombieRecoveryAction.None &&
-                           CombatAndSupportPolicy.EvaluateZombieStallRecovery(false, false, false, 0, true, 16f) == ZombieRecoveryAction.RepathCurrentDest &&
+                           CombatAndSupportPolicy.EvaluateZombieStallRecovery(false, false, false, 0, true, 10f) == ZombieRecoveryAction.RepathCurrentDest &&
+                           CombatAndSupportPolicy.EvaluateZombieStallRecovery(false, false, false, 0, false, 16f) == ZombieRecoveryAction.RepathCurrentDest &&
+                           CombatAndSupportPolicy.EvaluateZombieStallRecovery(false, false, false, 0, true, 16f) == ZombieRecoveryAction.ClearTargetAndRepathTask &&
                            CombatAndSupportPolicy.EvaluateZombieStallRecovery(false, false, false, 1, true, 30f) == ZombieRecoveryAction.ClearTargetAndRepathTask &&
                            CombatAndSupportPolicy.EvaluateZombieStallRecovery(true, false, false, 0, true, 15.5f) == ZombieRecoveryAction.None &&
                            CombatAndSupportPolicy.EvaluateZombieStallRecovery(true, false, false, 0, true, 16.5f) == ZombieRecoveryAction.ForceStopAndClearStalePath &&

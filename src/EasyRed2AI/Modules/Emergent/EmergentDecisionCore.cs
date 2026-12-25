@@ -744,6 +744,7 @@ namespace EasyRed2HumanAI
             public bool TargetBehindCover;
             public bool Overwhelmed;
             public bool UncounterableArmorClose;
+            public bool SuppressTacticalRetreats;
 
             public bool HasObjectiveTask;
             public bool InsideObjectiveZone;
@@ -897,6 +898,7 @@ namespace EasyRed2HumanAI
             public bool IsDefendingObjective;
             public bool LeaderIsSpearhead;
             public bool IsGyokusaiOrFinalStand;
+            public bool SuppressTacticalRetreats;
             public float SectorDesperationBias;
         }
 
@@ -1814,10 +1816,11 @@ namespace EasyRed2HumanAI
             }
 
             // 13. FallbackRegroup (Impossible Harm / Uncounterable Armor)
-            if (inp.Overwhelmed ||
-                (inp.OutnumberedWithoutSupport && !inp.InsideObjectiveZone && curHarm >= 0.22f) ||
-                (inp.UncounterableArmorClose && !inp.IsAtCapable && (curHarm >= 0.15f || !safeInCover)) ||
-                (inp.SquadDirective == Tier2SquadDirective.LocalFallback && curHarm >= 0.35f))
+            if (!inp.SuppressTacticalRetreats &&
+                (inp.Overwhelmed ||
+                 (inp.OutnumberedWithoutSupport && !inp.InsideObjectiveZone && curHarm >= 0.22f) ||
+                 (inp.UncounterableArmorClose && !inp.IsAtCapable && (curHarm >= 0.15f || !safeInCover)) ||
+                 (inp.SquadDirective == Tier2SquadDirective.LocalFallback && curHarm >= 0.35f)))
             {
                 ConsiderCandidate(
                     ref s,
@@ -2521,9 +2524,10 @@ namespace EasyRed2HumanAI
             if (prevIsSurvival && !candIsSurvival)
             {
                 ComputeTier2HarmAndTolerance(in inp, in prof, out float harmTotal, out float tolerance);
-                bool allowExitNow = now < prevCommitUntil
-                    ? (!hadRecentThreat && !inp.SquadOutOfAmmo)
-                    : (!inp.HasActiveThreat || harmTotal < tolerance - 0.10f);
+                bool allowExitNow = (inp.IsVehicleCrew && inp.VehicleCanFight && inp.AliveMembers > 0) ||
+                                    (now < prevCommitUntil
+                                        ? (!hadRecentThreat && !inp.SquadOutOfAmmo)
+                                        : (!inp.HasActiveThreat || harmTotal < tolerance - 0.10f));
 
                 if (!allowExitNow)
                 {
@@ -2627,7 +2631,7 @@ namespace EasyRed2HumanAI
                 !inp.IsGyokusaiOrFinalStand &&
                 (inp.ThreatDist <= 62f || (inp.ThreatDist <= 90f && harmTotal >= 0.35f)))
             {
-                bool severeCloseArmor = inp.ThreatDist <= 48f && harmTotal > tolerance && inp.ObjectiveDist > 26f;
+                bool severeCloseArmor = !inp.SuppressTacticalRetreats && inp.ThreatDist <= 48f && harmTotal > tolerance && inp.ObjectiveDist > 26f;
                 return new Tier2SquadDecision
                 {
                     Directive = severeCloseArmor ? Tier2SquadDirective.LocalFallback : Tier2SquadDirective.BalkNeedSupport,
@@ -2660,7 +2664,7 @@ namespace EasyRed2HumanAI
                 }
                 return new Tier2SquadDecision
                 {
-                    Directive = (inp.AliveMembers <= 2 || inp.DecayedRecentDeaths >= 2.8f) ? Tier2SquadDirective.LocalFallback : Tier2SquadDirective.BalkNeedSupport,
+                    Directive = (!inp.SuppressTacticalRetreats && (inp.AliveMembers <= 2 || inp.DecayedRecentDeaths >= 2.8f)) ? Tier2SquadDirective.LocalFallback : Tier2SquadDirective.BalkNeedSupport,
                     BalkReason = bReason,
                     SurviveUtility = harmTotal,
                     WinUtility = 0.15f,
