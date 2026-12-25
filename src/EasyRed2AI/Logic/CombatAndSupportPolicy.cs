@@ -121,6 +121,26 @@ namespace EasyRed2HumanAI.Logic
             return KneeMortarFireSafety.Safe;
         }
 
+        public static float ResolveKneeMortarPredictedRange(
+            float targetDistance,
+            float currentRange,
+            float rangeMeters,
+            float minRange,
+            float maxRange)
+        {
+            if (targetDistance > 1.0f && targetDistance < 9999.0f)
+            {
+                if (maxRange > minRange && minRange > 0f)
+                    return LogicMath.Clamp(targetDistance, minRange, maxRange);
+                return targetDistance;
+            }
+            if (rangeMeters > 1.0f)
+                return rangeMeters;
+            if (currentRange > 1.0f)
+                return currentRange;
+            return minRange > 1.0f ? minRange : 20.0f;
+        }
+
         public static GrenadeReevalDecision EvaluateAbortedGrenadeReeval(
             bool hasPendingAbortedTarget,
             float now,

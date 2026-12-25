@@ -3726,7 +3726,7 @@ namespace EasyRed2HumanAI
                         return;
 
                     Vector3 targetPos = __result.GetCenterOfUnit();
-                    if (!AiCore.IsIndirectFireImpactDangerClose(myFaction, targetPos, sh.Ptr, 29.0f, 35.0f))
+                    if (!AiCore.IsIndirectFireImpactDangerClose(myFaction, targetPos, sh.Ptr, 14.0f, 18.0f))
                         return;
 
                     FriendlyFirePrevented++;
@@ -3759,7 +3759,7 @@ namespace EasyRed2HumanAI
                                 if (!mortar.InRange(soldier, d))
                                     continue;
 
-                                if (AiCore.IsIndirectFireImpactDangerClose(myFaction, candPos, sh.Ptr, 29.0f, 35.0f))
+                                if (AiCore.IsIndirectFireImpactDangerClose(myFaction, candPos, sh.Ptr, 14.0f, 18.0f))
                                     continue;
 
                                 float score = cluster.BasePriority - d * 0.15f;
@@ -3829,45 +3829,49 @@ namespace EasyRed2HumanAI
                 return false;
 
             Vector3 shooterPos = shooter.transform.position;
-            Vector3 flatFwd = shooter.transform.forward;
-            flatFwd.y = 0f;
-            flatFwd = flatFwd.sqrMagnitude > 0.001f ? flatFwd.normalized : Vector3.forward;
-
-            float range = mortar.CurrentRange;
-            if (range <= 1.0f)
-                range = mortar.rangeMeters;
-            if (range <= 1.0f)
+            Vector3 aimDir = Vector3.zero;
+            Spottable vis = shooter.aiController != null ? shooter.aiController.visibleTarget : null;
+            if (vis != null && AiCore.IsValidAliveSpottable(vis) && !vis.IsAirVehicle())
             {
-                try { range = KneeMortar.TargetDistance(shooter); }
-                catch { }
+                Vector3 toVis = vis.GetCenterOfUnit() - shooterPos;
+                toVis.y = 0f;
+                if (toVis.sqrMagnitude > 0.001f)
+                    aimDir = toVis.normalized;
             }
-            if (range <= 1.0f)
-                range = 20.0f;
+            if (aimDir.sqrMagnitude <= 0.001f)
+            {
+                Vector3 flatFwd = shooter.transform.forward;
+                flatFwd.y = 0f;
+                aimDir = flatFwd.sqrMagnitude > 0.001f ? flatFwd.normalized : Vector3.forward;
+            }
+
+            float targetDist = -1f;
+            try
+            {
+                float td = KneeMortar.TargetDistance(shooter);
+                if (td > 1.0f && td < 9999.0f)
+                    targetDist = td;
+            }
+            catch { }
+
+            float range = CombatAndSupportPolicy.ResolveKneeMortarPredictedRange(
+                targetDist,
+                mortar.CurrentRange,
+                mortar.rangeMeters,
+                mortar.minRange,
+                mortar.maxRange);
 
             string myFac = shooter.faction;
             IntPtr shooterPtr = shooter.Pointer;
 
             for (int s = 0; s < 3; s++)
             {
-                float mult = s == 0 ? 0.90f : (s == 1 ? 1.0f : 1.10f);
+                float mult = s == 0 ? 0.92f : (s == 1 ? 1.0f : 1.08f);
                 float sampleDist = range * mult;
-                Vector3 predictedImpact = shooterPos + flatFwd * sampleDist;
+                Vector3 predictedImpact = shooterPos + aimDir * sampleDist;
                 float closestFriend = FindClosestFriendlyDistToPointForMortar(myFac, shooterPtr, predictedImpact);
-                if (CombatAndSupportPolicy.EvaluateKneeMortarFollowUpSafety(sampleDist, closestFriend) != KneeMortarFireSafety.Safe ||
-                    AiCore.IsIndirectFireImpactDangerClose(myFac, predictedImpact, shooterPtr, 27.0f, 34.0f))
-                {
-                    return true;
-                }
-            }
-
-            Spottable vis = shooter.aiController != null ? shooter.aiController.visibleTarget : null;
-            if (vis != null && AiCore.IsValidAliveSpottable(vis) && !vis.IsAirVehicle())
-            {
-                Vector3 visPos = vis.GetCenterOfUnit();
-                float visDist = Vector3.Distance(shooterPos, visPos);
-                float visClosestFriend = FindClosestFriendlyDistToPointForMortar(myFac, shooterPtr, visPos);
-                if (CombatAndSupportPolicy.EvaluateKneeMortarFollowUpSafety(visDist, visClosestFriend) != KneeMortarFireSafety.Safe ||
-                    AiCore.IsIndirectFireImpactDangerClose(myFac, visPos, shooterPtr, 27.0f, 34.0f))
+                if (CombatAndSupportPolicy.EvaluateKneeMortarFollowUpSafety(sampleDist, closestFriend, 18.0f, 13.0f) != KneeMortarFireSafety.Safe ||
+                    AiCore.IsIndirectFireImpactDangerClose(myFac, predictedImpact, shooterPtr, 13.0f, 17.0f))
                 {
                     return true;
                 }

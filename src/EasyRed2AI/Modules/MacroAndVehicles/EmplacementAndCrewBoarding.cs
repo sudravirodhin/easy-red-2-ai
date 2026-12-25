@@ -10,6 +10,64 @@ namespace EasyRed2HumanAI
 {
     public static partial class VeteranAndTacticsPatches
     {
+        private static bool IsShelteredStaticBunker(Vehicle veh, Vector3 vehPos)
+        {
+            if (AiCore.HasLowCeilingOverhead(vehPos, 3.8f))
+                return true;
+            if (veh == null)
+                return false;
+            var seats = veh.seats;
+            if (seats != null && seats.Length > 0)
+            {
+                Seats primarySeat = veh.MainTurretSeat ?? seats[0];
+                if (primarySeat != null && !primarySeat.showUnitSet)
+                    return true;
+            }
+            string vName = veh.name;
+            if (!string.IsNullOrEmpty(vName) &&
+                (vName.IndexOf("Bunker", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 vName.IndexOf("Pillbox", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 vName.IndexOf("Casemate", StringComparison.OrdinalIgnoreCase) >= 0))
+            {
+                return true;
+            }
+            return false;
+        }
+
+        private static bool IsSoldierOnStaticEmplacement(Soldier soldier)
+        {
+            if (soldier == null || !soldier.IsOnVehicle())
+                return false;
+            Vehicle curVeh = soldier.GetCurrentVehicle();
+            if (curVeh == null || curVeh.Pointer == IntPtr.Zero)
+                return false;
+            AiCore.VehicleFastHandles curVh = AiCore.GetOrCreateVehicleHandles(curVeh);
+            return curVh != null && curVh.IsStaticEmplacement && !curVh.IsAir && !curVh.IsParachute;
+        }
+
+        private static void PrepareBotForEmplacementBoarding(Soldier bot)
+        {
+            if (bot == null || bot.Pointer == IntPtr.Zero)
+                return;
+            if (AiCore.TryGetSoldierHandles(bot.Pointer, out AiCore.SoldierFastHandles h))
+            {
+                h.Stance.CombatCrouchLockUntil = 0f;
+                h.Stance.LocalCoverProtectedUntil = 0f;
+                h.Stance.CoverSettledUntil = 0f;
+                h.Stance.SettledCoverPtr = IntPtr.Zero;
+                h.Goap.Plan.HasMoveOverride = false;
+                h.Goap.Plan.LockUnitCoverChange = false;
+                h.Goap.Plan.PlanExpireTime = 0f;
+                if (h.MoveOverride.Kind != AiCore.BotMoveOverrideKind.None &&
+                    h.MoveOverride.Kind != AiCore.BotMoveOverrideKind.GrenadeReflex &&
+                    h.MoveOverride.Kind != AiCore.BotMoveOverrideKind.VehicleEvade)
+                {
+                    AiCore.ClearBotMoveOverride(h, h.MoveOverride.Kind);
+                }
+            }
+            CoverAndStancePolicy.CoverReservations.ReleaseForSoldier(bot.Pointer);
+        }
+
         private static void RunProactiveEmplacementStaffing(float now)
         {
             var allVehicles = Vehicle.allVehicles;
@@ -30,9 +88,9 @@ namespace EasyRed2HumanAI
             var squads = AiCore.WorldSquads;
             var soldiers = AiCore.WorldSoldiers;
 
-            // Incremental round-robin scan: inspect at most 10 vehicles AND cap full squad-matching candidate evaluations
-            // at 3 open static guns per director slice so maps with 50+ bunker MGs / flak guns NEVER spike a single frame!
-            int maxInspect = Mathf.Min(vCount, 10);
+            // Incremental round-robin scan: inspect at most 28 vehicles AND cap full squad-matching candidate evaluations
+            // at 6 nearby open static guns per director slice so 60+ vehicle maps scan in ~2-3 slices without spiking a frame!
+            int maxInspect = Mathf.Min(vCount, 28);
             if (_emplacementScanCursor < 0 || _emplacementScanCursor >= vCount)
                 _emplacementScanCursor = 0;
 
@@ -552,13 +610,14 @@ namespace EasyRed2HumanAI
                 if (inboundBotsCount >= openStaticSeats)
                     continue;
 
-                staticEvaluations++;
+                bool countedEval = false;
                 ClassifyStaticEmplacementWeapon(veh, mainTurret, out bool isAntiTankGun, out bool atGunHasApOrHeat, out bool isMgGun);
                 Soldier bestCandidate = null;
                 float bestScoreDistSq = isAntiTankGun ? (85.0f * 85.0f) : (65.0f * 65.0f);
                 float bestRealDistSq = 0f;
                 bool canShoot360 = mainTurret.CanShoot360;
                 Vector3 vehFwd = veh.transform.forward;
+                bool staticInBunker = IsShelteredStaticBunker(veh, vehPos);
                 bool playerOnThisStaticGun = isStaticGun && AiCore.IsAnyHumanPlayerInsideVehicle(veh);
                 Squad staticSquadInside = playerOnThisStaticGun ? veh.GetSquadInside() : null;
 
@@ -600,7 +659,9 @@ namespace EasyRed2HumanAI
                             continue;
                         isPlayerJoiningEmplacement = true;
                     }
-                    else if (sqSnap.LeaderOnVehicle)
+                    else if (sqSnap.RefOnPlane ||
+                             sqSnap.LeaderOnGroundVehicle ||
+                             (sqSnap.LeaderOnVehicle && !IsSoldierOnStaticEmplacement(sqSnap.Leader)))
                     {
                         continue;
                     }
@@ -618,8 +679,10 @@ namespace EasyRed2HumanAI
                     if (!isBailedCrew && (sq.InChargeTime() || IsSquadActivelyRetreating(sq.Pointer, now)))
                         continue;
 
-                    bool isDefendingSquad = _garrisonAssignedObjectiveBySquad.ContainsKey(sqSnap.Ptr) ||
-                                            (_squadBlackboards.TryGetValue(sqSnap.Ptr, out SquadBlackboard defBb) && defBb.IsDefendingObjective);
+                    bool isDefendingSquad = sq.order == Order.defend ||
+                                            _garrisonAssignedObjectiveBySquad.ContainsKey(sqSnap.Ptr) ||
+                                            (_squadBlackboards.TryGetValue(sqSnap.Ptr, out SquadBlackboard defBb) && defBb.IsDefendingObjective) ||
+                                            IsSquadActivelyDefendingHeldObjective(sq, sqSnap.Faction);
                     bool emergencyAtGunCall = isAntiTankGun &&
                                               atGunHasApOrHeat &&
                                               !isPlayerJoiningEmplacement &&
@@ -647,12 +710,15 @@ namespace EasyRed2HumanAI
                             continue;
                     }
 
-                    // Check pure C# enemy-cluster overrun (< 22m) and symmetric close-flanker/blast hazard BEFORE computing threat direction!
-                    if (HasKnownEnemyClusterWithinRadius(vehPos, sqSnap.Faction, 22.0f))
-                        continue;
+                    if (!countedEval)
+                    {
+                        countedEval = true;
+                        staticEvaluations++;
+                    }
 
+                    // Check symmetric close-flanker/blast hazard BEFORE computing threat direction!
                     EvaluateEmplacementImmediateThreat(veh, mainTurret, vehPos, sqSnap.Faction, out bool empFlanked, out bool empNearBlast, out _, out bool empCloseOverrun);
-                    if (empFlanked || empCloseOverrun || empNearBlast)
+                    if (empFlanked || empCloseOverrun || (!staticInBunker && empNearBlast))
                         continue;
 
                     _squadBlackboards.TryGetValue(sqSnap.Ptr, out SquadBlackboard bb);
@@ -665,8 +731,24 @@ namespace EasyRed2HumanAI
                             ? bb.ThreatDirection
                             : GetEffectiveThreatDirection(leader, sq, vehPos, vehFwd);
 
-                        if (threatDir.sqrMagnitude > 0.01f && !mainTurret.IsPositionInDirection(threatDir))
-                            continue;
+                        if (threatDir.sqrMagnitude > 0.01f)
+                        {
+                            Vector3 turretFwd = mainTurret.transform != null ? mainTurret.transform.forward : vehFwd;
+                            Vector3 flatVehFwd = new Vector3(turretFwd.x, 0f, turretFwd.z);
+                            Vector3 flatThreatDir = new Vector3(threatDir.x, 0f, threatDir.z);
+                            float dotFwd = (flatVehFwd.sqrMagnitude > 0.001f && flatThreatDir.sqrMagnitude > 0.001f)
+                                ? Vector3.Dot(flatVehFwd.normalized, flatThreatDir.normalized)
+                                : 1.0f;
+                            bool isDefBunkerMg = isMgGun && staticInBunker && isDefendingSquad;
+                            if (!VehicleAndTurretPolicy.ShouldAcceptLimitedArcStaticEmplacement(
+                                    isDefBunkerMg,
+                                    dotFwd,
+                                    !isDefBunkerMg && mainTurret.CanShootInDirection(threatDir, 1.8f),
+                                    !isDefBunkerMg && mainTurret.IsPositionInDirection(threatDir)))
+                            {
+                                continue;
+                            }
+                        }
                     }
 
                     CountSquadEmplacementRoles(soldiers, in sqSnap, out int sqAliveEmp, out int sqAtEmp);
@@ -684,6 +766,7 @@ namespace EasyRed2HumanAI
                         : ((isPlayerJoiningEmplacement || !isDefendingSquad)
                             ? (isBailedCrew ? (65.0f * 65.0f) : (32.0f * 32.0f))
                             : (50.0f * 50.0f));
+                    float boardSuppCeiling = VehicleAndTurretPolicy.ComputeEmplacementBoardSuppressionCeiling(staticInBunker, isDefendingSquad, false);
                     for (int uIdx = sqSnap.UnitStartIndex; uIdx < uEnd; uIdx++)
                     {
                         ref AiCore.SoldierSnapshot uSnap = ref soldiers[uIdx];
@@ -753,7 +836,7 @@ namespace EasyRed2HumanAI
                         if (u.hasSyringe || u.IsRadioman() || u.isBleeding || u.dontLeaveVehicle)
                             continue;
 
-                        if (u.GetSuppressionValue() >= 30f ||
+                        if (u.GetSuppressionValue() >= boardSuppCeiling ||
                             (u.aiController != null && u.aiController.HasEnemyAndCanFireAtHim && u.aiController.distFromTarget < 28f))
                         {
                             continue;
@@ -770,25 +853,27 @@ namespace EasyRed2HumanAI
 
                 if (bestCandidate != null)
                 {
-                    _assignedEmplacementUntil[bestCandidate.Pointer] = now + 18.0f;
-                    _assignedEmplacementVehicle[bestCandidate.Pointer] = vehPtr;
-                    if (AiCore.TryGetSoldierHandles(bestCandidate.Pointer, out var candHandles))
-                        candHandles.Stance.CombatCrouchLockUntil = 0f;
-                    if (bestCandidate.aiController != null)
-                    {
-                        SetBotPose(bestCandidate.aiController, bestCandidate, SoldierPose.Idle, true, priority: SoldierStancePriority.MovementOverrideOrVault);
-                    }
+                    PrepareBotForEmplacementBoarding(bestCandidate);
                     AiDestination vehDest = veh.Cast<AiDestination>();
-                    AiCore.AssignBotCoverOrDestination(bestCandidate.aiController, bestCandidate, vehDest);
-                    StaticGunsStaffedCount++;
-                    TrySayTacticalVoice(bestCandidate, bestCandidate.joinedSquad, VoiceManager.VoiceClip.illTakeHisSeat, 0.2f);
-                    if (VisionConfig.DebugLogging.Value)
+                    if (AiCore.AssignBotCoverOrDestination(bestCandidate.aiController, bestCandidate, vehDest))
                     {
-                        AiCore.LogDebug("Emplacement", $"{AiCore.GetCachedFaction(bestCandidate)} soldier assigned to crew emplacement seat ({Mathf.Sqrt(bestRealDistSq):F0}m away, openSeats:{openStaticSeats}).");
+                        float realDist = Mathf.Sqrt(bestRealDistSq);
+                        _assignedEmplacementUntil[bestCandidate.Pointer] = now + Mathf.Clamp(16.0f + realDist * 0.25f, 18.0f, 28.0f);
+                        _assignedEmplacementVehicle[bestCandidate.Pointer] = vehPtr;
+                        if (bestCandidate.aiController != null)
+                        {
+                            SetBotPose(bestCandidate.aiController, bestCandidate, SoldierPose.Idle, true, priority: SoldierStancePriority.MovementOverrideOrVault);
+                        }
+                        StaticGunsStaffedCount++;
+                        TrySayTacticalVoice(bestCandidate, bestCandidate.joinedSquad, VoiceManager.VoiceClip.illTakeHisSeat, 0.2f);
+                        if (VisionConfig.DebugLogging.Value)
+                        {
+                            AiCore.LogDebug("Emplacement", $"{AiCore.GetCachedFaction(bestCandidate)} soldier assigned to crew emplacement seat ({realDist:F0}m away, openSeats:{openStaticSeats}).");
+                        }
                     }
                 }
 
-                if (staticEvaluations >= 3)
+                if (staticEvaluations >= 6)
                     break;
             }
 
@@ -869,7 +954,36 @@ namespace EasyRed2HumanAI
 
             IntPtr ptr = soldier.Pointer;
             if (!_assignedEmplacementUntil.TryGetValue(ptr, out float empUntil))
+            {
+                if (!soldier.IsOnVehicle() &&
+                    !soldier.isBleeding &&
+                    soldier.HasDestinationAssigned &&
+                    soldier.targetDestination != null)
+                {
+                    Vehicle vanDestVeh = soldier.targetDestination.TryCast<Vehicle>();
+                    if (AiCore.IsUnityAlive(vanDestVeh) &&
+                        !vanDestVeh.IsLocked() &&
+                        !vanDestVeh.IsCoverDestroyed() &&
+                        !vanDestVeh.IsDisabled() &&
+                        !vanDestVeh.CanBeRepaired() &&
+                        vanDestVeh.HasSpace() &&
+                        vanDestVeh.TryCast<MovableVehicle>() == null)
+                    {
+                        AiCore.VehicleFastHandles vanVh = AiCore.GetOrCreateVehicleHandles(vanDestVeh);
+                        bool isStaticEmp = vanVh != null ? vanVh.IsStaticEmplacement : vanDestVeh.IsStatic();
+                        string myFac = AiCore.TryGetSoldierHandles(ptr, out var vanSh)
+                            ? AiCore.GetCachedFaction(vanSh, now)
+                            : soldier.faction;
+                        if (isStaticEmp &&
+                            TryGetAvailableEmplacementOrTurretSeatIndex(vanDestVeh, out _, out _) &&
+                            !HasHostileVehicleOccupant(vanDestVeh, myFac))
+                        {
+                            return true;
+                        }
+                    }
+                }
                 return false;
+            }
 
             if (soldier.IsOnVehicle())
             {
@@ -1279,11 +1393,11 @@ namespace EasyRed2HumanAI
             bool gunReachableAndSafe = false;
             if (gunEmpty &&
                 Mathf.Abs(vehPos.y - myPos.y) <= 4.5f &&
-                HasAnyEmplacementTurretAmmo(veh, mainTurret) &&
-                !HasKnownEnemyClusterWithinRadius(vehPos, myFac, 22.0f))
+                HasAnyEmplacementTurretAmmo(veh, mainTurret))
             {
+                bool resumeInBunker = IsShelteredStaticBunker(veh, vehPos);
                 EvaluateEmplacementImmediateThreat(veh, mainTurret, vehPos, myFac, out bool empFlanked, out bool empNearBlast, out _, out bool empCloseOverrun);
-                gunReachableAndSafe = !empFlanked && !empCloseOverrun && !empNearBlast;
+                gunReachableAndSafe = !empFlanked && !empCloseOverrun && (resumeInBunker || !empNearBlast);
             }
 
             if (!VehicleAndTurretPolicy.ShouldResumePendingEmplacement(
@@ -1300,14 +1414,16 @@ namespace EasyRed2HumanAI
                 return false;
             }
 
-            _assignedEmplacementUntil[h.Ptr] = now + 18.0f;
-            _assignedEmplacementVehicle[h.Ptr] = empPtr;
-            h.Stance.CombatCrouchLockUntil = 0f;
-            if (h.Ai != null)
-                SetBotPose(h.Ai, soldier, SoldierPose.Idle, true, priority: SoldierStancePriority.MovementOverrideOrVault);
-            AiCore.AssignBotCoverOrDestination(h.Ai, soldier, veh.Cast<AiDestination>());
+            PrepareBotForEmplacementBoarding(soldier);
+            bool assignedResume = AiCore.AssignBotCoverOrDestination(h.Ai, soldier, veh.Cast<AiDestination>());
             h.PendingEmplacementPtr = IntPtr.Zero;
             h.PendingEmplacementUntil = 0f;
+            if (!assignedResume)
+                return false;
+            _assignedEmplacementUntil[h.Ptr] = now + 18.0f;
+            _assignedEmplacementVehicle[h.Ptr] = empPtr;
+            if (h.Ai != null)
+                SetBotPose(h.Ai, soldier, SoldierPose.Idle, true, priority: SoldierStancePriority.MovementOverrideOrVault);
             StaticGunsStaffedCount++;
             return true;
         }
@@ -1462,7 +1578,7 @@ namespace EasyRed2HumanAI
                 }
             }
 
-            bool inConcreteBunker = AiCore.HasLowCeilingOverhead(vehPos, 3.8f);
+            bool inConcreteBunker = IsShelteredStaticBunker(veh, vehPos);
             nearBlast = VisionPatches.TryGetNearestRecentExplosion(vehPos, inConcreteBunker ? 6.5f : 13.5f, 2.5f, out _, out _);
         }
 
@@ -1613,7 +1729,7 @@ namespace EasyRed2HumanAI
                 }
             }
 
-            bool inConcreteBunker = AiCore.HasLowCeilingOverhead(vehPos, 3.8f);
+            bool inConcreteBunker = IsShelteredStaticBunker(veh, vehPos);
 
             for (int i = 0; i < seatCount; i++)
             {
@@ -1629,7 +1745,7 @@ namespace EasyRed2HumanAI
 
                 float occSupp = occ.GetSuppressionValue();
                 bool selfPreservationBail = occ.isBleeding ||
-                                            nearBlast ||
+                                            (!inConcreteBunker && nearBlast) ||
                                             (!inConcreteBunker && s.showUnitSet && (occSupp >= 62f || (occSupp >= 45f && !hasLiveTarget)));
 
                 bool soldierSquadMovedOn = false;
@@ -1693,9 +1809,13 @@ namespace EasyRed2HumanAI
                     {
                         if (flankedBlindSpot || closeOverrunOutOfReach)
                         {
-                            AiCore.VehicleFastHandles vehH = AiCore.GetOrCreateVehicleHandles(veh);
-                            if (vehH != null && vehH.EmplacementHazardCooldownUntil < now + 28.0f)
-                                vehH.EmplacementHazardCooldownUntil = now + 28.0f;
+                            float hazardCd = VehicleAndTurretPolicy.ComputeEmplacementHazardCooldownSeconds(true, nearBlast, inConcreteBunker);
+                            if (hazardCd > 0f)
+                            {
+                                AiCore.VehicleFastHandles vehH = AiCore.GetOrCreateVehicleHandles(veh);
+                                if (vehH != null && vehH.EmplacementHazardCooldownUntil < now + hazardCd)
+                                    vehH.EmplacementHazardCooldownUntil = now + hazardCd;
+                            }
                         }
 
                         ClearEmplacementAssignment(occ.Pointer, markUnreachable: false);
@@ -1723,9 +1843,16 @@ namespace EasyRed2HumanAI
 
                     if (selfPreservationBail || flankedBlindSpot || closeOverrunOutOfReach)
                     {
-                        AiCore.VehicleFastHandles vehH = AiCore.GetOrCreateVehicleHandles(veh);
-                        if (vehH != null && vehH.EmplacementHazardCooldownUntil < now + 28.0f)
-                            vehH.EmplacementHazardCooldownUntil = now + 28.0f;
+                        float hazardCd = VehicleAndTurretPolicy.ComputeEmplacementHazardCooldownSeconds(
+                            flankedBlindSpot || closeOverrunOutOfReach,
+                            nearBlast,
+                            inConcreteBunker);
+                        if (hazardCd > 0f)
+                        {
+                            AiCore.VehicleFastHandles vehH = AiCore.GetOrCreateVehicleHandles(veh);
+                            if (vehH != null && vehH.EmplacementHazardCooldownUntil < now + hazardCd)
+                                vehH.EmplacementHazardCooldownUntil = now + hazardCd;
+                        }
                     }
 
                     string reason = weaponDisabledOrDestroyed
@@ -3684,7 +3811,11 @@ namespace EasyRed2HumanAI
                     }
 
                     // 2. Never climb onto an exposed static gun while bleeding or heavily suppressed (prevents immediate re-bail loops)
-                    if (!isMovable && (__0.isBleeding || __0.GetSuppressionValue() >= 40f))
+                    bool reachInBunker = !isMovable &&
+                                         __instance.transform != null &&
+                                         IsShelteredStaticBunker(__instance, __instance.transform.position);
+                    float reachSuppCeiling = VehicleAndTurretPolicy.ComputeEmplacementBoardSuppressionCeiling(reachInBunker, false, true);
+                    if (!isMovable && (__0.isBleeding || __0.GetSuppressionValue() >= reachSuppCeiling))
                     {
                         if (!__0.isBleeding && AiCore.TryGetSoldierHandles(__0.Pointer, out var pauseSh))
                         {

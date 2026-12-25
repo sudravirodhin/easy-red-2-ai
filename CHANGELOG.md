@@ -5,6 +5,32 @@ For pre-compiled downloads, see **[GitHub Releases](https://github.com/sudraviro
 
 ---
 
+## `v1.3.9` — Type 89 Grenade Discharger Firing & Defending Static MG Bunker Staffing
+
+> **TL;DR:** Japanese Type 89 grenade dischargers now fire reliably at real target distances instead of getting falsely held back, and defending infantry staff and hold concrete MG bunkers properly on Operation Flintlock and other defense maps.
+> - Fixed Type 89 grenade discharger troops rarely firing because pre-fire safety checked the mortar's 40m minimum range instead of the real target distance with oversized artillery blast radii (thanks to PanzerDragon45)
+> - Fixed defending squads getting locked out of staffing nearby static MG bunkers whenever their squad leader manned a gun, and expanded defender perimeter cover beyond 1945 maps so Kwajalein beach bunkers stay in reach (thanks to PanzerDragon45)
+> - Concrete pillbox MG gunners now stay inside their bunkers during exterior shell blasts instead of bailing onto open ground, and soldiers heading to man static guns stay upright and finish boarding without getting pulled back into ordinary cover
+
+### 1. Type 89 Knee Mortar Range & Danger-Close Fix (`Logic/CombatAndSupportPolicy.cs`, `Modules/Infantry/CloseCombatAndSupport.cs`)
+* **Predicted-range resolution:** Vanilla `KneeMortar.Fire` (`0x1808C7254`) only sets `rangeMeters` inside `Fire()`; beforehand `CurrentRange` falls back to `minRange` (`40m`). Added `ResolveKneeMortarPredictedRange` to prefer clamped `KneeMortar.TargetDistance(shooter)` over `CurrentRange`/`minRange`, and projected the 3-sample danger-close fan (`0.92x / 1.0x / 1.08x`) along the horizontal target vector instead of facing forward.
+* **50mm grenade-discharger safety scale:** Tuned danger-close radii from 105mm artillery values down to 50mm scale (`14m/18m` in `SoldierAI_MortarTarget_Patch`; `18m/13m` & `13m/17m` in `IsKneeMortarAimDangerCloseForBot`, dropping the redundant duplicate target check).
+
+### 2. Defending AI Static MG Bunker Staffing & Concrete Shelter Retention (`Logic/VehicleAndTurretPolicy.cs`, `Modules/MacroAndVehicles/EmplacementAndCrewBoarding.cs`, `Modules/Infantry/StanceAndCoverTactics.FireAndAim.cs`, `Modules/Infantry/StanceAndCoverTactics.cs`, `Modules/Infantry/StanceAndCoverTactics.SequentialUpdate.CoverAndSentry.cs`)
+* **Concrete bunker shelter & blast retention:** Added `IsShelteredStaticBunker` (checking `HasLowCeilingOverhead(3.8f)`, `!showUnitSet` turret seats, and `Bunker`/`Pillbox`/`Casemate` names because self-contained `Type 92 HMG Bunker` roofs live on the `Vehicle` layer), updated `EvaluateStaticEmplacementDismount` and `TryReleaseStaleStaticEmplacementCrew` so volunteer gunners stay inside concrete bunkers during exterior shell blasts (still bailing on bleeding, flank, or overrun), added `ComputeEmplacementHazardCooldownSeconds` (`20s` flank, `6s/10s` blast, `0s/8s` suppression), and added `ComputeEmplacementBoardSuppressionCeiling` (`65` bunker, `45` AT-reach, `42` defender, `30` exposed).
+* **Defender perimeter, scan budget & leader-on-bunker fix:** Generalized `preserveDefenderPerimeterCover` in `Squad_SendUnitsToCovers_Patch` beyond 1945 Pacific maps (fixing 1944 Kwajalein), expanded `isDefendingSquad` (`Order.defend` + `IsSquadActivelyDefendingHeldObjective`), removed the blind `22m` cluster rejection before `EvaluateEmplacementImmediateThreat`, raised scan budget to `28` vehicles / `6` in-range static evaluations per slice, allowed squads whose leader is on a static emplacement (`IsSoldierOnStaticEmplacement`), switched arc dot checks to `mainTurret.transform.forward` with `ShouldAcceptLimitedArcStaticEmplacement` (`dot >= -0.25f` for defending bunker MGs), and guarded `_assignedEmplacementUntil`/`StaticGunsStaffedCount` behind `AssignBotCoverOrDestination(...)` returning `true`.
+* **Uninterrupted upright boarding:** Protected vanilla-assigned static `Vehicle` destinations in `IsActivelyHeadingToEmplacement` and `TrySeekNearbyCover`, cleared stale GOAP/cover locks via `PrepareBotForEmplacementBoarding`, and excluded `ctx.IsStaffingEmplacement` from `wantSafetyProne` so bots sprint upright to man guns instead of crawling prone.
+
+### 3. Tests (`tools/verify_patches/VerifyLogicCore.ps1`)
+* Added Pure Logic Core Assertions `248`–`251` (`249 -> 253` passed) covering `ResolveKneeMortarPredictedRange`, `ComputeEmplacementHazardCooldownSeconds`, `ComputeEmplacementBoardSuppressionCeiling`, concrete bunker blast retention, and `ShouldAcceptLimitedArcStaticEmplacement`.
+
+### Verification (`v1.3.9`)
+* **Automated Dual-Branch (`.\build.ps1 -Test`):** `253` HarmonyPatch signatures, `23` native `INativeDetour` targets (`shared=1`), `390` imported TypeRefs & `2,189` MemberRefs verified with `0` mismatches on both `stable_interop` and `beta_interop`; `253/253` Logic Core, Path Audit `CRITICAL:0 HIGH:0 MEDIUM:0 INFO:0`.
+* **Live 90s Kwajalein A/B (`sp_ME_Kwajalein_181al3mz`, `1920x1080`, `Seed 1337`, `PatchErrs:0`, `0` BH exceptions):**
+  * Post-fix runs (`20261224-223240`, `20261224-224147`, `20261224-225028`): Type 89 knee mortar fired `2` shots in all 3 post-fix runs (vs `0` in `v1.3.8` `ON`, `6`/`1` in Vanilla `OFF`); `4/18` MG bunkers staffed by `T=30s` (vs `3/17` Vanilla, `0/18` `v1.3.8`), peak `12/36` static guns (matching Vanilla's peak `12/36`), `Stuck >=10s` `20.8% -> 10.7%`, `0.00` AI FF hits/min (vs `2.59` Vanilla), `0.32–0.43 ms/f` Mod CPU.
+
+---
+
 ## `v1.3.8` — Close-Range Gunfire Reflexes, Wall-Block Escape, AT Aggression & Map Declutter
 
 > **TL;DR:** Infantry now react faster to near-miss shots, upper-floor window fire, close flankers, and stalled wall-block or melee fights, while AT troops push to use launchers and scavenge behind cover, tanks stop firing coax MGs at planes or falsely withdrawing, and the M map is much cleaner.

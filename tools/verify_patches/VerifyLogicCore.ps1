@@ -2392,6 +2392,41 @@ internal static class VerifyLogicCoreProgram
                 CommandAndHqPolicy.ShouldShowZoomedHqSquadBadge(HqMapNetRoleCode.Flank, false, 4) &&
                 CommandAndHqPolicy.ShouldShowZoomedHqSquadBadge(HqMapNetRoleCode.Withdraw, false, 4) &&
                 System.Math.Abs(shiftedY - 100f) >= 18.0f);
+
+            Assert("248. ResolveKneeMortarPredictedRange prefers clamped targetDistance over minRange fallback",
+                System.Math.Abs(CombatAndSupportPolicy.ResolveKneeMortarPredictedRange(77.3f, 40f, -1f, 40f, 190f) - 77.3f) < 0.01f &&
+                System.Math.Abs(CombatAndSupportPolicy.ResolveKneeMortarPredictedRange(25f, 40f, -1f, 40f, 190f) - 40f) < 0.01f &&
+                System.Math.Abs(CombatAndSupportPolicy.ResolveKneeMortarPredictedRange(250f, 40f, -1f, 40f, 190f) - 190f) < 0.01f &&
+                System.Math.Abs(CombatAndSupportPolicy.ResolveKneeMortarPredictedRange(-1f, 40f, 72.6f, 40f, 190f) - 72.6f) < 0.01f &&
+                System.Math.Abs(CombatAndSupportPolicy.ResolveKneeMortarPredictedRange(9999f, 65f, -1f, 40f, 190f) - 65f) < 0.01f &&
+                System.Math.Abs(CombatAndSupportPolicy.ResolveKneeMortarPredictedRange(-1f, -1f, -1f, 40f, 190f) - 40f) < 0.01f &&
+                System.Math.Abs(CombatAndSupportPolicy.ResolveKneeMortarPredictedRange(-1f, -1f, -1f, 0f, 0f) - 20f) < 0.01f);
+
+            Assert("249. ComputeEmplacementHazardCooldownSeconds differentiates flank, blast, and bunker suppression",
+                System.Math.Abs(VehicleAndTurretPolicy.ComputeEmplacementHazardCooldownSeconds(true, false, true) - 20.0f) < 0.01f &&
+                System.Math.Abs(VehicleAndTurretPolicy.ComputeEmplacementHazardCooldownSeconds(true, true, false) - 20.0f) < 0.01f &&
+                System.Math.Abs(VehicleAndTurretPolicy.ComputeEmplacementHazardCooldownSeconds(false, true, true) - 6.0f) < 0.01f &&
+                System.Math.Abs(VehicleAndTurretPolicy.ComputeEmplacementHazardCooldownSeconds(false, true, false) - 10.0f) < 0.01f &&
+                System.Math.Abs(VehicleAndTurretPolicy.ComputeEmplacementHazardCooldownSeconds(false, false, true) - 0.0f) < 0.01f &&
+                System.Math.Abs(VehicleAndTurretPolicy.ComputeEmplacementHazardCooldownSeconds(false, false, false) - 8.0f) < 0.01f);
+
+            Assert("250. ComputeEmplacementBoardSuppressionCeiling relaxes bunker, AT-reach, and defender ceilings",
+                System.Math.Abs(VehicleAndTurretPolicy.ComputeEmplacementBoardSuppressionCeiling(true, false, false) - 65.0f) < 0.01f &&
+                System.Math.Abs(VehicleAndTurretPolicy.ComputeEmplacementBoardSuppressionCeiling(true, true, true) - 65.0f) < 0.01f &&
+                System.Math.Abs(VehicleAndTurretPolicy.ComputeEmplacementBoardSuppressionCeiling(false, false, true) - 45.0f) < 0.01f &&
+                System.Math.Abs(VehicleAndTurretPolicy.ComputeEmplacementBoardSuppressionCeiling(false, true, false) - 42.0f) < 0.01f &&
+                System.Math.Abs(VehicleAndTurretPolicy.ComputeEmplacementBoardSuppressionCeiling(false, false, false) - 30.0f) < 0.01f);
+
+            Assert("251. Concrete bunker blast retention and limited-arc static emplacement acceptance",
+                VehicleAndTurretPolicy.EvaluateStaticEmplacementDismount(false, false, true, false, false, false, true, true, false, 20f, false, false, false, true, true, false) == StaticEmplacementDismountAction.Stay &&
+                VehicleAndTurretPolicy.EvaluateStaticEmplacementDismount(false, false, true, false, false, true, true, true, false, 20f, false, false, false, true, true, false) == StaticEmplacementDismountAction.PermanentRelease &&
+                VehicleAndTurretPolicy.EvaluateStaticEmplacementDismount(false, false, true, false, false, false, true, true, false, 20f, false, true, false, false, true, false) == StaticEmplacementDismountAction.PermanentRelease &&
+                VehicleAndTurretPolicy.ShouldAcceptLimitedArcStaticEmplacement(true, 0.2f, false, false) &&
+                VehicleAndTurretPolicy.ShouldAcceptLimitedArcStaticEmplacement(true, -0.25f, false, false) &&
+                !VehicleAndTurretPolicy.ShouldAcceptLimitedArcStaticEmplacement(true, -0.5f, true, true) &&
+                VehicleAndTurretPolicy.ShouldAcceptLimitedArcStaticEmplacement(false, -0.5f, true, false) &&
+                VehicleAndTurretPolicy.ShouldAcceptLimitedArcStaticEmplacement(false, -0.5f, false, true) &&
+                !VehicleAndTurretPolicy.ShouldAcceptLimitedArcStaticEmplacement(false, 0.5f, false, false));
         }
 
         Console.WriteLine($"VerifyLogicCore: {_passed} passed, {_failed} failed");

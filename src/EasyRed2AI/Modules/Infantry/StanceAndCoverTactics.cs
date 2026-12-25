@@ -1927,10 +1927,12 @@ namespace EasyRed2HumanAI
             if (sParams != null && (!sParams.canMove || !sParams.findCoverWhenSuppressed))
                 return false;
 
-            if (AiCore.IsSoldierHoldingOperativeStaticEmplacement(soldier))
-                return false;
-
             float now = AiCore.FastTime;
+            if (AiCore.IsSoldierHoldingOperativeStaticEmplacement(soldier) ||
+                IsActivelyHeadingToEmplacement(soldier, now))
+            {
+                return false;
+            }
             if (!soldier.isBleeding)
             {
                 AiCore.CachedDestKind dk = AiCore.ResolveTargetDestination(h);

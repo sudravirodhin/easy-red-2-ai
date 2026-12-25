@@ -1244,7 +1244,7 @@ namespace EasyRed2HumanAI.Logic
 
             bool selfPreservationBail =
                 isBleeding ||
-                nearBlast ||
+                (!inConcreteBunker && nearBlast) ||
                 (!inConcreteBunker && exposedSeat && (suppression >= 62f || (suppression >= 45f && !hasLiveTarget)));
 
             if (selfPreservationBail || flankedBlindSpot || closeOverrunOutOfReach || outOfAmmo || weaponDisabledOrDestroyed)
@@ -1337,6 +1337,41 @@ namespace EasyRed2HumanAI.Logic
             bool threatIsArmor)
         {
             return aliveMembers <= 0 || (!vehicleCanFight && harmTotal > tolerance && threatIsArmor);
+        }
+
+        public static float ComputeEmplacementHazardCooldownSeconds(
+            bool flankedOrOverrun,
+            bool nearBlast,
+            bool inConcreteBunker)
+        {
+            if (flankedOrOverrun)
+                return 20.0f;
+            if (nearBlast)
+                return inConcreteBunker ? 6.0f : 10.0f;
+            return inConcreteBunker ? 0.0f : 8.0f;
+        }
+
+        public static float ComputeEmplacementBoardSuppressionCeiling(
+            bool inConcreteBunker,
+            bool isDefenderSquad,
+            bool isAtGunReach)
+        {
+            if (inConcreteBunker)
+                return 65.0f;
+            if (isAtGunReach)
+                return 45.0f;
+            return isDefenderSquad ? 42.0f : 30.0f;
+        }
+
+        public static bool ShouldAcceptLimitedArcStaticEmplacement(
+            bool isDefendingBunkerMg,
+            float dotForwardThreat,
+            bool canShootVanillaArc,
+            bool inBroad80DegArc)
+        {
+            if (isDefendingBunkerMg)
+                return dotForwardThreat >= -0.25f;
+            return canShootVanillaArc || inBroad80DegArc;
         }
     }
 

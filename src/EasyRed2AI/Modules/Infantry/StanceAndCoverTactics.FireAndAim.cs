@@ -2300,15 +2300,14 @@ namespace EasyRed2HumanAI
                         MissionTask curMt = __instance.currentTask.TryCast<MissionTask>();
                         bool isBoxTask = curMt != null && curMt.shape == ObjectiveShape.Box;
 
-                        bool preservePacificPerimeterCover =
-                            AiCore.IsLateWarPacificDefenseTheater() &&
-                            (__instance.order == Order.defend ||
-                             IsSquadActivelyDefendingHeldObjective(__instance, __instance.Leader != null ? AiCore.GetCachedFaction(__instance.Leader) : null));
+                        bool preserveDefenderPerimeterCover =
+                            __instance.order == Order.defend ||
+                            IsSquadActivelyDefendingHeldObjective(__instance, __instance.Leader != null ? AiCore.GetCachedFaction(__instance.Leader) : null);
 
-                        if (preservePacificPerimeterCover)
+                        if (preserveDefenderPerimeterCover)
                         {
-                            float maxPacSpread = taskRadius * 1.15f;
-                            __1 = Mathf.Min(Mathf.Max(__1, taskRadius), maxPacSpread);
+                            float maxDefSpread = taskRadius * 1.15f;
+                            __1 = Mathf.Min(Mathf.Max(__1, taskRadius), maxDefSpread);
                         }
                         else if (dTaskSqXZ <= 8.0f * 8.0f)
                         {

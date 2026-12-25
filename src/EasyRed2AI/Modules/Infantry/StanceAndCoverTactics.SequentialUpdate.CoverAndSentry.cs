@@ -720,7 +720,7 @@ namespace EasyRed2HumanAI
                         if (suppressSprintStand)
                             SetBotPose(__instance, soldier, SoldierPose.Crouch, soldier.m_pose == SoldierPose.Prone, priority: SoldierStancePriority.TacticalCoverOrCombat);
                         else
-                            SetBotPose(__instance, soldier, SoldierPose.Idle, forceImmediate: soldier.m_pose == SoldierPose.Prone || seqIsCharging, priority: SoldierStancePriority.OutOfCombatStand);
+                            SetBotPose(__instance, soldier, SoldierPose.Idle, forceImmediate: soldier.m_pose == SoldierPose.Prone || seqIsCharging || ctx.IsStaffingEmplacement, priority: ctx.IsStaffingEmplacement ? SoldierStancePriority.MovementOverrideOrVault : SoldierStancePriority.OutOfCombatStand);
                     }
                     else
                     {
@@ -995,6 +995,7 @@ namespace EasyRed2HumanAI
 
                         bool inCoverOrWall = onActualCombatCover || isShelteredByWall;
                         bool wantSafetyProne = !hasMortar &&
+                                               !ctx.IsStaffingEmplacement &&
                                                (!soldier.isBleeding || (!inCoverOrWall && suppression >= 24f)) &&
                                                !soldier.IsTowardWall() &&
                                                now >= h.Stance.NoProneUntil &&
