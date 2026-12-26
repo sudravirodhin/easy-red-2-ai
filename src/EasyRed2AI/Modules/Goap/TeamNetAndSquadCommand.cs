@@ -4334,9 +4334,9 @@ namespace EasyRed2HumanAI
             }
 
             // B3b. Radio Relay Cohesion & Reconnect:
-            //      Squads without an alive intrinsic Radioman proactively stay within friendly relay range
-            //      (or shift back into range when disconnected), unless recovering a radio pack, contesting
-            //      an objective, fighting in CQB, or pinned/retreating.
+            //      Squads without an alive intrinsic Radioman stay within friendly relay range
+            //      without leashing attacking squads backward toward rear/garrison relays.
+            bool isGarrisonedNow = _garrisonAssignedObjectiveBySquad.ContainsKey(sqPtr);
             if (VisionConfig.EnableRadiomanIntelNet.Value &&
                 !issuedSquadCoverOrderThisTick &&
                 !board.PreviouslyHadAliveRadioman &&
@@ -4359,43 +4359,209 @@ namespace EasyRed2HumanAI
                 {
                     FactionCommandProfile relayProfile = GetFactionCommandProfile(leaderFac);
                     float relayR = relayProfile.RadioRelayRadius;
+                    bool excludeGarrisonedRelays = !board.IsDefendingObjective && !isGarrisonedNow;
                     if (relayR > 1.0f &&
                         !(relayProfile.PreferAmbushWhenAlone && board.HasActiveThreat) &&
-                        TryFindNearestFriendlyRelaySquad(sqPtr, leaderFac, leaderPos, relayR * 2.5f, out Vector3 relayPos, out float relayDist) &&
-                        relayDist > relayR * 0.78f)
+                        TryFindNearestFriendlyRelaySquad(sqPtr, leaderFac, leaderPos, relayR * 2.5f, out Vector3 relayPos, out float relayDist, excludeGarrisonedRelays))
                     {
-                        Vector3 axis = board.HasActiveObjectiveTask ? AiCore.VecSub(in board.ObjectivePosition, in relayPos) : AiCore.VecSub(in leaderPos, in relayPos);
-                        axis.y = 0f;
-                        float axisSq = AiCore.VecSqrMag(in axis);
-                        Vector3 linkSpot;
-                        if (axisSq > 1.0f)
+                        float selfDistToObjSq = board.HasActiveObjectiveTask ? AiCore.VecDistSq(in leaderPos, in board.ObjectivePosition) : 0f;
+                        float relayDistToObjSq = board.HasActiveObjectiveTask ? AiCore.VecDistSq(in relayPos, in board.ObjectivePosition) : 0f;
+                        if (CommandAndHqPolicy.ShouldAllowRelayCohesionLeash(
+                                board.IsConnectedToRadioNet,
+                                board.IsDefendingObjective,
+                                isGarrisonedNow,
+                                board.HasActiveObjectiveTask,
+                                selfDistToObjSq,
+                                relayDistToObjSq,
+                                relayDist,
+                                relayR))
                         {
-                            float axisDist = AiCore.Sqrt(axisSq);
-                            float offset = AiCore.Min(relayR * 0.65f, board.HasActiveObjectiveTask ? axisDist * 0.60f : relayR * 0.65f);
-                            linkSpot = AiCore.VecAddScaled(in relayPos, in axis, offset / axisDist);
-                        }
-                        else
-                        {
-                            linkSpot = relayPos;
-                        }
-
-                        if (AiCore.TrySnapWalkableGroundProbe(leaderPos, linkSpot, 8.0f, 16.0f, 0.55f, 3.0f, false, 0f, out Vector3 snappedLink))
-                            linkSpot = snappedLink;
-
-                        Vector3 sqMovePos = sq.moveOrderPosition;
-                        if (AiCore.VecDistSq(in sqMovePos, in linkSpot) > 10.0f * 10.0f &&
-                            (!syncOnline || AiCore.TryConsumeBotRpcBudget(0.45f)))
-                        {
-                            try
+                            Vector3 axis = board.HasActiveObjectiveTask ? AiCore.VecSub(in board.ObjectivePosition, in relayPos) : AiCore.VecSub(in leaderPos, in relayPos);
+                            axis.y = 0f;
+                            float axisSq = AiCore.VecSqrMag(in axis);
+                            Vector3 linkSpot;
+                            if (axisSq > 1.0f)
                             {
-                                sq.HoldArea(linkSpot, 12.0f, false);
-                                sq.timed_order_end = Mathf.Max(sq.timed_order_end, now + 10.0f);
-                                board.NextRelayCohesionOrderTime = now + 10.0f;
-                                issuedSquadCoverOrderThisTick = true;
-                                AiCore.LogDebug("RadioNet", $"[RadioRelay] {leader.name} {(board.IsConnectedToRadioNet ? "leashing" : "reconnecting")} to relay ({relayDist:F0}m / {relayR:F0}m)");
+                                float axisDist = AiCore.Sqrt(axisSq);
+                                float offset = AiCore.Min(relayR * 0.65f, board.HasActiveObjectiveTask ? axisDist * 0.60f : relayR * 0.65f);
+                                linkSpot = AiCore.VecAddScaled(in relayPos, in axis, offset / axisDist);
                             }
-                            catch { }
+                            else
+                            {
+                                linkSpot = relayPos;
+                            }
+
+                            if (AiCore.TrySnapWalkableGroundProbe(leaderPos, linkSpot, 8.0f, 16.0f, 0.55f, 3.0f, false, 0f, out Vector3 snappedLink))
+                                linkSpot = snappedLink;
+
+                            Vector3 sqMovePos = sq.moveOrderPosition;
+                            if (AiCore.VecDistSq(in sqMovePos, in linkSpot) > 10.0f * 10.0f &&
+                                (!syncOnline || AiCore.TryConsumeBotRpcBudget(0.45f)))
+                            {
+                                try
+                                {
+                                    sq.HoldArea(linkSpot, 12.0f, false);
+                                    sq.timed_order_end = Mathf.Max(sq.timed_order_end, now + 8.0f);
+                                    board.NextRelayCohesionOrderTime = now + 16.0f;
+                                    issuedSquadCoverOrderThisTick = true;
+                                    AiCore.LogDebug("RadioNet", $"[RadioRelay] {leader.name} {(board.IsConnectedToRadioNet ? "leashing" : "reconnecting")} to relay ({relayDist:F0}m / {relayR:F0}m)");
+                                }
+                                catch { }
+                            }
                         }
+                    }
+                }
+            }
+
+            // B3b2. Cut-Off Attacker Link-Up & March-to-the-Sound-of-the-Guns Failsafe (Auftragstaktik):
+            //       Isolated attacking squads behind a moving front organically link up with forward advancing
+            //       friendlies (restoring radio relay) or march toward dominant nearby gunfire.
+            if (VisionConfig.EnableRadiomanIntelNet.Value &&
+                !issuedSquadCoverOrderThisTick &&
+                !board.IsConnectedToRadioNet &&
+                !board.IsDefendingObjective &&
+                !isGarrisonedNow &&
+                now >= board.NextCutoffFailsafeOrderTime &&
+                !AiCore.IsSoldierInVehicleOrTransition(leader) &&
+                !leader.HasSurrended() &&
+                !leader.IsInjured &&
+                !AiCore.HasAnyHumanPlayerInSquad(sq) &&
+                leaderSupp < 35.0f &&
+                !IsSquadOnRetreatTask(sq) &&
+                !IsSquadActivelyRetreating(sqPtr, now) &&
+                !_squadOrderedToVehicle.ContainsKey(sqPtr))
+            {
+                bool hasFwdFriendly = false;
+                Vector3 fwdFriendlyPos = AiCore.VecZero;
+                float bestFwdScoreSq = float.MaxValue;
+                float bestFwdDist = 0f;
+                float myDistToObj = board.HasActiveObjectiveTask ? AiCore.VecDist(in leaderPos, in board.ObjectivePosition) : float.MaxValue;
+
+                AiCore.EnsureWorldSnapshot();
+                var wSquads = AiCore.WorldSquads;
+                int wSqCount = AiCore.WorldSquadCount;
+                for (int i = 0; i < wSqCount; i++)
+                {
+                    ref AiCore.SquadSnapshot candSnap = ref wSquads[i];
+                    if (candSnap.Ptr == IntPtr.Zero || candSnap.Ptr == sqPtr || !candSnap.LeaderIsAlive || candSnap.UnitCount <= 0 || candSnap.RefOnPlane || candSnap.IsVehicleCrew)
+                        continue;
+                    if (!AiCore.AreSameSideFactions(leaderFac, candSnap.Faction))
+                        continue;
+                    if (_garrisonAssignedObjectiveBySquad.ContainsKey(candSnap.Ptr) || IsSquadActivelyRetreating(candSnap.Ptr, now))
+                        continue;
+
+                    float dSq = AiCore.VecDistSq(in candSnap.RefPos, in leaderPos);
+                    if (dSq < 28.0f * 28.0f || dSq > 220.0f * 220.0f)
+                        continue;
+
+                    bool candCloserToObj = !board.HasActiveObjectiveTask ||
+                                           AiCore.VecDistSq(in candSnap.RefPos, in board.ObjectivePosition) <= (myDistToObj - 15.0f) * (myDistToObj - 15.0f);
+                    bool candActiveOrRadio = candSnap.HasRadioOrRelay ||
+                                             (_squadBlackboards.TryGetValue(candSnap.Ptr, out SquadBlackboard cb) && cb.HasActiveThreat);
+                    if (!candCloserToObj && !candActiveOrRadio)
+                        continue;
+
+                    float scoreSq = candCloserToObj ? dSq * 0.55f : dSq;
+                    if (scoreSq < bestFwdScoreSq)
+                    {
+                        bestFwdScoreSq = scoreSq;
+                        fwdFriendlyPos = candSnap.RefPos;
+                        bestFwdDist = AiCore.Sqrt(dSq);
+                        hasFwdFriendly = true;
+                    }
+                }
+
+                bool hasGunfire = false;
+                Vector3 gfDir = AiCore.VecZero;
+                float gfDist = -1f;
+                if (!hasFwdFriendly)
+                {
+                    hasGunfire = VisionPatches.TryGetDominantEnemyGunfireDirection(leaderPos, leaderFac, 340.0f, 12.0f, out gfDir, out gfDist) && gfDist > 0f;
+                    if (hasGunfire)
+                    {
+                        gfDir.y = 0f;
+                        if (AiCore.VecSqrMag(in gfDir) > 0.01f)
+                            gfDir = AiCore.VecNorm(in gfDir);
+                        else
+                            hasGunfire = false;
+                    }
+                }
+
+                CommandAndHqPolicy.CutoffAttackerAction cutoffAct = CommandAndHqPolicy.EvaluateCutoffAttackerFailsafe(
+                    board.IsConnectedToRadioNet,
+                    board.IsDefendingObjective,
+                    isGarrisonedNow,
+                    board.HasActiveThreat,
+                    IsSquadActivelyRetreating(sqPtr, now),
+                    AiCore.IsSoldierInVehicleOrTransition(leader),
+                    board.HasActiveObjectiveTask,
+                    distToObj,
+                    hasFwdFriendly,
+                    bestFwdDist,
+                    hasGunfire,
+                    gfDist);
+
+                if (cutoffAct != CommandAndHqPolicy.CutoffAttackerAction.None && (!syncOnline || AiCore.TryConsumeBotRpcBudget(0.45f)))
+                {
+                    board.NextCutoffFailsafeOrderTime = now + 15.0f;
+                    if (cutoffAct == CommandAndHqPolicy.CutoffAttackerAction.LinkUpForwardFriendly)
+                    {
+                        Vector3 toFwd = AiCore.VecSub(in fwdFriendlyPos, in leaderPos);
+                        toFwd.y = 0f;
+                        Vector3 fDir = AiCore.VecSqrMag(in toFwd) > 0.01f ? AiCore.VecNorm(in toFwd) : leader.transform.forward;
+                        Vector3 rawDest = board.HasActiveObjectiveTask
+                            ? AiCore.VecAddScaled(in fwdFriendlyPos, in fDir, 10.0f)
+                            : fwdFriendlyPos;
+                        bool hasW = AiCore.TryGetActiveWaterLevel(out float wY);
+                        Vector3 destPt = AiCore.TrySnapWalkableGroundProbe(leaderPos, rawDest, 8.0f, 16.0f, 0.55f, 3.0f, hasW, wY, out Vector3 snappedDest)
+                            ? snappedDest
+                            : fwdFriendlyPos;
+                        try
+                        {
+                            AllowExplicitSquadUnstallRelease = true;
+                            try { sq.OrderLeaveAllVehiclesAndCovers(false, true, false); }
+                            finally { AllowExplicitSquadUnstallRelease = false; }
+                            sq.formationDirection = fDir;
+                            sq.HoldArea(destPt, 16.0f, false);
+                            sq.timed_order_end = Mathf.Max(sq.timed_order_end, now + 12.0f);
+                            issuedSquadCoverOrderThisTick = true;
+                            AiCore.LogDebug("RadioNet", $"[CutoffFailsafe] {leader.name} linking up with forward friendly squad ({bestFwdDist:F0}m).", 4.0f);
+                        }
+                        catch { }
+                    }
+                    else if (cutoffAct == CommandAndHqPolicy.CutoffAttackerAction.MarchToGunfire)
+                    {
+                        float stepDist = Mathf.Clamp(gfDist * 0.65f, 45.0f, 105.0f);
+                        Vector3 rawDest = AiCore.VecAddScaled(in leaderPos, in gfDir, stepDist);
+                        bool hasW = AiCore.TryGetActiveWaterLevel(out float wY);
+                        Vector3 destPt = AiCore.TrySnapWalkableGroundProbe(leaderPos, rawDest, 10.0f, 18.0f, 0.55f, 3.0f, hasW, wY, out Vector3 snappedDest)
+                            ? snappedDest
+                            : rawDest;
+                        try
+                        {
+                            AllowExplicitSquadUnstallRelease = true;
+                            try { sq.OrderLeaveAllVehiclesAndCovers(false, true, false); }
+                            finally { AllowExplicitSquadUnstallRelease = false; }
+                            sq.formationDirection = gfDir;
+                            sq.HoldArea(destPt, 18.0f, false);
+                            sq.timed_order_end = Mathf.Max(sq.timed_order_end, now + 12.0f);
+                            issuedSquadCoverOrderThisTick = true;
+                            AiCore.LogDebug("RadioNet", $"[CutoffFailsafe] {leader.name} marching to sound of gunfire ({gfDist:F0}m, step {stepDist:F0}m).", 4.0f);
+                        }
+                        catch { }
+                    }
+                    else if (cutoffAct == CommandAndHqPolicy.CutoffAttackerAction.AdvanceToObjective && hasSqCurTask)
+                    {
+                        try
+                        {
+                            AllowExplicitSquadUnstallRelease = true;
+                            try { sq.OrderLeaveAllVehiclesAndCovers(false, true, false); }
+                            finally { AllowExplicitSquadUnstallRelease = false; }
+                            sq.Leader_OrderAttackCurrentTask(leader);
+                            issuedSquadCoverOrderThisTick = true;
+                            AiCore.LogDebug("RadioNet", $"[CutoffFailsafe] {leader.name} resuming push to objective ({distToObj:F0}m).", 4.0f);
+                        }
+                        catch { }
                     }
                 }
             }
@@ -5491,7 +5657,8 @@ namespace EasyRed2HumanAI
             Vector3 fromPos,
             float maxDist,
             out Vector3 relayPos,
-            out float relayDist)
+            out float relayDist,
+            bool excludeGarrisoned = false)
         {
             relayPos = Vector3.zero;
             relayDist = float.MaxValue;
@@ -5505,6 +5672,8 @@ namespace EasyRed2HumanAI
             {
                 ref AiCore.SquadSnapshot snap = ref squads[i];
                 if (snap.Ptr == IntPtr.Zero || snap.Ptr == selfSqPtr || !snap.LeaderIsAlive || snap.RefOnPlane)
+                    continue;
+                if (excludeGarrisoned && _garrisonAssignedObjectiveBySquad.ContainsKey(snap.Ptr))
                     continue;
                 if (!(snap.HasIntrinsicRadio || snap.LeaderOnGroundVehicle))
                     continue;
@@ -5543,8 +5712,47 @@ namespace EasyRed2HumanAI
                     return false;
                 }
 
-                if (!VisionConfig.EnableMod.Value ||
-                    !ModCompat.IsEnabled(VisionConfig.EnableCoordinatedChargeDiscipline, CompatYieldFlags.TacticalRetreatsAndRegroup))
+                if (!VisionConfig.EnableMod.Value)
+                {
+                    return true;
+                }
+
+                // Keep AI SL move order aligned with active Battle Hardened HQ flank corridor or garrison hold
+                // instead of letting vanilla Leader_OrderAttackCurrentTask roll a conflicting random +-45 deg flank.
+                if (!AiCore.IsAnyHumanPlayerSoldier(__0) &&
+                    !AiCore.IsSoldierInVehicleOrTransition(__0) &&
+                    AiCore.IsLocallyOwnedBot(__0))
+                {
+                    if (AiCore.HasAnyHumanPlayerInSquad(__instance) &&
+                        _garrisonAssignedObjectiveBySquad.TryGetValue(__instance.Pointer, out IntPtr gPtr) &&
+                        gPtr == __instance.currentTask.Pointer)
+                    {
+                        __instance.HoldArea(__instance.currentTask.GetTaskDestination(), Mathf.Max(10.0f, __instance.currentTask.GetTaskAreaRadius()), false);
+                        return false;
+                    }
+
+                    if (_squadBlackboards.TryGetValue(__instance.Pointer, out SquadBlackboard bFlk) &&
+                        bFlk.HasPersistentFlankCorridor &&
+                        Time.time < bFlk.FlankCorridorExpireTime &&
+                        bFlk.FlankCorridorTaskPtr == __instance.currentTask.Pointer)
+                    {
+                        Vector3 toTgt = bFlk.FlankCorridorTargetPos - __0.transform.position;
+                        toTgt.y = 0f;
+                        if (toTgt.sqrMagnitude > 24.0f * 24.0f)
+                        {
+                            Vector3 axisDir = toTgt.normalized;
+                            Vector3 perpRight = new Vector3(axisDir.z, 0f, -axisDir.x);
+                            float fBias = GetFactionCommandProfile(AiCore.GetCachedFaction(__0)).FlankLateralBias;
+                            float fFwd = Mathf.Sqrt(Mathf.Max(0.1f, 1f - fBias * fBias));
+                            float fLat = bFlk.FlankCorridorSideSign * fBias;
+                            Vector3 alignedDir = (axisDir * fFwd + perpRight * fLat).normalized;
+                            __instance.AttackFromSide(alignedDir, bFlk.FlankCorridorTargetPos, 20.0f);
+                            return false;
+                        }
+                    }
+                }
+
+                if (!ModCompat.IsEnabled(VisionConfig.EnableCoordinatedChargeDiscipline, CompatYieldFlags.TacticalRetreatsAndRegroup))
                 {
                     return true;
                 }

@@ -303,6 +303,11 @@ namespace EasyRed2HumanAI
                     return;
 
                 _richTextEnabledObjectiveGuiPtr = objGui.Pointer;
+                if (ModCompat.HasModernUiOverhaul)
+                {
+                    Vector2 ap = objGui.anchoredPosition;
+                    objGui.anchoredPosition = new Vector2(ap.x, ap.y - 110f);
+                }
                 int childCount = objGui.childCount;
                 for (int i = 0; i < childCount; i++)
                 {

@@ -24,6 +24,7 @@ namespace EasyRed2HumanAI
     [BepInDependency("com.stixsworldhd.easyred2.ungodlyai", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("drax.ER2_GunplayOverhaul", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("ER2_TankAIOverhaul", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("ER2_BloodWorks", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("ER2_ImpactFX", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("ER2_FleshWounds", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("ER2_Gore", BepInDependency.DependencyFlags.SoftDependency)]
@@ -120,7 +121,7 @@ namespace EasyRed2HumanAI
     {
         public const string PluginGuid = "com.antigravity.easyred2.humanai";
         public const string PluginName = "Easy Red 2 - Battle Hardened";
-        public const string PluginVersion = "1.3.11";
+        public const string PluginVersion = "1.3.12";
         public const string DisplayVersion = PluginVersion;
 
         internal static Plugin Instance;
@@ -414,6 +415,7 @@ namespace EasyRed2HumanAI
             SafePatch(typeof(VeteranAndTacticsPatches.PlayerGUI_LayoutSquadEntries_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.PlayerGUI_UpdateSquadGUI_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.PlayerGUI_GetSquadOrderPosition_Patch));
+            SafePatch(typeof(VeteranAndTacticsPatches.Squad_GetSquadOrderDataForMiniMap_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.SquadSoldierLabel_BeginSpawnOnUnit_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.SyncSoldier_SetControlledByPlayer_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.PlayerController_SetPlayer_Patch));

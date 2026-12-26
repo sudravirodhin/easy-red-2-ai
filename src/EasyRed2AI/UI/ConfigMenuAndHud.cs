@@ -2900,6 +2900,23 @@ namespace EasyRed2HumanAI
                         });
                         break;
                     }
+                    case "RadioMapOverlayMode":
+                    {
+                        int mapMode = VisionConfig.RadioMapOverlayMode != null ? Mathf.Clamp(VisionConfig.RadioMapOverlayMode.Value, 0, 1) : 0;
+                        string mapModeLabel = mapMode == 1
+                            ? "[SET] M-Map HQ Overlay: Minimal (My Squad + Arty) [Click]"
+                            : "[SET] M-Map HQ Overlay: Full Tactical Net [Click]";
+                        Color mapModeTint = mapMode == 1
+                            ? new Color(0.55f, 0.88f, 1.0f, 1.0f)
+                            : new Color(0.55f, 0.96f, 0.72f, 1.0f);
+                        DrawCycleButton(colX, ref y, colW, rowH, mapModeLabel, mapModeTint, () =>
+                        {
+                            if (VisionConfig.RadioMapOverlayMode == null) return;
+                            int cur = Mathf.Clamp(VisionConfig.RadioMapOverlayMode.Value, 0, 1);
+                            VisionConfig.RadioMapOverlayMode.Value = (cur + 1) % 2;
+                        });
+                        break;
+                    }
                     case "OrderNotificationMode":
                     {
                         int notifMode = VisionConfig.OrderNotificationMode != null ? Mathf.Clamp(VisionConfig.OrderNotificationMode.Value, 0, 2) : 0;

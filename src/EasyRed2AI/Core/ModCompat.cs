@@ -27,6 +27,8 @@ namespace EasyRed2HumanAI
         private const string UnitDynamicsGuid = "er2.unitdynamics";
         private const string AcmGuid = "AdvancedCombatMovement";
         private const string ReduxModConfiguratorGuid = "er2.reduxconfigurator";
+        private const string BloodWorksManagerGuid = "ER2_BloodWorks";
+        private const string ModernUiOverhaulGuid = "com.er2.modernuioverhaul";
         private static bool _acmDetected;
 
         private readonly struct ModRule
@@ -206,6 +208,7 @@ namespace EasyRed2HumanAI
 
             // Clean Companions (0 functional hook yield required; HarmonyX chains cleanly)
             new ModRule("drax.ER2_GunplayOverhaul", "Gunplay Overhaul", CompatModTier.CleanCompanion, CompatYieldFlags.None),
+            new ModRule(BloodWorksManagerGuid, "BloodWorks Manager", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "BloodWorks Manager"),
             new ModRule("ER2_ImpactFX", "ImpactFX", CompatModTier.CleanCompanion, CompatYieldFlags.None),
             new ModRule("ER2_FleshWounds", "Flesh Wounds", CompatModTier.CleanCompanion, CompatYieldFlags.None),
             new ModRule("ER2_Gore", "BloodWorks Gore", CompatModTier.CleanCompanion, CompatYieldFlags.None),
@@ -222,6 +225,7 @@ namespace EasyRed2HumanAI
             new ModRule("easyred2.customaudio", "CustomAudio", CompatModTier.CleanCompanion, CompatYieldFlags.None),
             new ModRule("liam.easyred2.audio.workbench", "Audio Workbench", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, sharedHotkeys: new[] { (KeyCode)292 /* F11 */, (KeyCode)293 /* F12 */ }),
             new ModRule("local.ssm.asyncoptimizer", "SSM Async Optimizer", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "SSM v2 Async Optimizer"),
+            new ModRule("local.bloodworks.optimizer", "BloodWorks Optimizer", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "BloodWorks 2.1.0 Optimizer"),
             new ModRule(DeathScreenEffectGuid, "Lights-Out Death", CompatModTier.CleanCompanion, CompatYieldFlags.None, "F8 (Master Toggle)", sharedHotkeys: new[] { KeyCode.F8 }),
             new ModRule("com.er2.modmanager", "ER2 Mod Manager", CompatModTier.CleanCompanion, CompatYieldFlags.None),
             new ModRule("er2.modmanager", "ER2 Mod Manager", CompatModTier.CleanCompanion, CompatYieldFlags.None),
@@ -490,12 +494,15 @@ namespace EasyRed2HumanAI
         private static AccessTools.FieldRef<UnityEngine.CanvasGroup> _ihFullMapViewGroupRef;
         private static Func<UnityEngine.Vector4> _ihGetMapRectFn;
 
-        // Live BloodWorks v2.0.0 bridge (ER2_ImpactFXBW + ER2_GoreBW occlusion & queue sorting)
+        // Live BloodWorks v2.x bridge (ER2_ImpactFXBW + ER2_GoreBW occlusion & queue sorting)
         private static PluginInfo _impactFxPluginInfo;
         private static PluginInfo _gorePluginInfo;
         private static bool _bloodWorksV2Attempted;
         private static int _bloodWorksV2HooksArmed;
         private static FieldInfo _bwSprayMatField;
+        private static FieldInfo _bwSpraySurfaceMatField;
+        private static FieldInfo _bwSprayDropMatField;
+        private static FieldInfo _bwCrawlTrailMatField;
         private static FieldInfo _bwDriverFluidsField;
         private static FieldInfo _bwDriverDecalsField;
         private static FieldInfo _bwPluginEntrySprayField;
@@ -514,6 +521,7 @@ namespace EasyRed2HumanAI
 
         public static bool HasHeavyOverhaul { get; private set; }
         public static bool HasUnknownThirdPartyMod { get; private set; }
+        public static bool HasModernUiOverhaul { get; private set; }
         public static bool LegacyBepInExBlockedNativeDetours { get; private set; }
         public static bool HasBloodWorksV2 => _impactFxPluginInfo != null || _gorePluginInfo != null;
         public static int BloodWorksV2HooksArmed => _bloodWorksV2HooksArmed;
@@ -541,6 +549,7 @@ namespace EasyRed2HumanAI
             _nativeDetoursYieldedAtStartup = false;
             HasHeavyOverhaul = false;
             HasUnknownThirdPartyMod = false;
+            HasModernUiOverhaul = false;
             _acmDetected = false;
             LegacyBepInExBlockedNativeDetours = isLegacyBepInEx6;
             DetectedOtherModCount = 0;
@@ -625,6 +634,16 @@ namespace EasyRed2HumanAI
                                     ? $"{resolvedRcKey} (Configurator)"
                                     : null;
                             }
+                            if (string.Equals(rule.Guid, BloodWorksManagerGuid, StringComparison.OrdinalIgnoreCase) &&
+                                TryReadExternalConfigKeyCode("ER2_BloodWorks.cfg", "Panel", "Panel Key", out KeyCode bwPanelKey) &&
+                                (bwPanelKey == KeyCode.F5 || bwPanelKey == KeyCode.F6 ||
+                                 bwPanelKey == KeyCode.F7 || bwPanelKey == KeyCode.F8 ||
+                                 bwPanelKey == KeyCode.F9 || bwPanelKey == KeyCode.F10 ||
+                                 bwPanelKey == KeyCode.M))
+                            {
+                                effectiveSharedHotkeys = new[] { bwPanelKey };
+                                effectiveHotkeyNote = $"{bwPanelKey} (BloodWorks)";
+                            }
                             if (string.Equals(rule.Guid, UnitDynamicsGuid, StringComparison.OrdinalIgnoreCase))
                             {
                                 bool animEnabled = !TryReadExternalConfigBool("er2.unitdynamics.cfg", "Animation", "Enabled", out bool parsedAnimEn) || parsedAnimEn;
@@ -654,6 +673,8 @@ namespace EasyRed2HumanAI
                                     _gorePluginInfo = pInfo;
                                 else if (string.Equals(rule.Guid, AcmGuid, StringComparison.OrdinalIgnoreCase))
                                     _acmDetected = true;
+                                else if (string.Equals(rule.Guid, ModernUiOverhaulGuid, StringComparison.OrdinalIgnoreCase))
+                                    HasModernUiOverhaul = true;
                             }
                         }
                         else if (NativeDetourPolicy.IsUserTrustedCompanionGuid(
@@ -1244,6 +1265,9 @@ namespace EasyRed2HumanAI
             _bloodWorksV2Attempted = false;
             _bloodWorksV2HooksArmed = 0;
             _bwSprayMatField = null;
+            _bwSpraySurfaceMatField = null;
+            _bwSprayDropMatField = null;
+            _bwCrawlTrailMatField = null;
             _bwDriverFluidsField = null;
             _bwDriverDecalsField = null;
             _bwPluginEntrySprayField = null;
@@ -1331,13 +1355,15 @@ namespace EasyRed2HumanAI
                 {
                     Type sprayPatches = impactAsm.GetType("ER2_ImpactFX.SprayPatches", false);
                     _bwSprayMatField = sprayPatches?.GetField("_material", anyStatic);
+                    _bwSpraySurfaceMatField = sprayPatches?.GetField("_surfaceMaterial", anyStatic);
+                    _bwSprayDropMatField = sprayPatches?.GetField("_dropMaterial", anyStatic);
                     MethodInfo mOnHit = sprayPatches?.GetMethod("OnSoldierHit", anyStatic);
                     if (mOnHit != null)
                     {
                         harmony.Patch(mOnHit, prefix: new HarmonyMethod(typeof(ModCompat), nameof(BwSprayOnSoldierHitPrefix)));
                         armed++;
                     }
-                    MethodInfo mApplyTuning = sprayPatches?.GetMethod("ApplyMaterialTuning", anyStatic);
+                    MethodInfo mApplyTuning = sprayPatches?.GetMethod("ApplyMaterialTuning", anyStatic, null, Type.EmptyTypes, null);
                     if (mApplyTuning != null)
                     {
                         harmony.Patch(mApplyTuning, postfix: new HarmonyMethod(typeof(ModCompat), nameof(BwApplyMaterialTuningPostfix)));
@@ -1349,10 +1375,37 @@ namespace EasyRed2HumanAI
                         harmony.Patch(mSetTemplate, postfix: new HarmonyMethod(typeof(ModCompat), nameof(BwApplyMaterialTuningPostfix)));
                         armed++;
                     }
-                    if (_bwSprayMatField != null)
+                    MethodInfo mSetSurfaceTemplate = sprayPatches?.GetMethod("SetSurfaceTemplate", anyStatic);
+                    if (mSetSurfaceTemplate != null)
+                    {
+                        harmony.Patch(mSetSurfaceTemplate, postfix: new HarmonyMethod(typeof(ModCompat), nameof(BwApplyMaterialTuningPostfix)));
+                        armed++;
+                    }
+                    MethodInfo mSetDropTemplate = sprayPatches?.GetMethod("SetDropTemplate", anyStatic);
+                    if (mSetDropTemplate != null)
+                    {
+                        harmony.Patch(mSetDropTemplate, postfix: new HarmonyMethod(typeof(ModCompat), nameof(BwApplyMaterialTuningPostfix)));
+                        armed++;
+                    }
+                    if (_bwSprayMatField != null || _bwSpraySurfaceMatField != null || _bwSprayDropMatField != null)
                         BwApplyMaterialTuningPostfix();
                 }
                 catch (Exception ex) { log?.LogWarning($"[ModCompat] BloodWorks SprayPatches patch skipped: {ex.Message}"); }
+
+                try
+                {
+                    Type crawlTrail = impactAsm.GetType("ER2_ImpactFX.CrawlTrail", false);
+                    _bwCrawlTrailMatField = crawlTrail?.GetField("_material", anyStatic);
+                    MethodInfo mCrawlSetTemplate = crawlTrail?.GetMethod("SetTemplate", anyStatic);
+                    if (mCrawlSetTemplate != null)
+                    {
+                        harmony.Patch(mCrawlSetTemplate, postfix: new HarmonyMethod(typeof(ModCompat), nameof(BwApplyMaterialTuningPostfix)));
+                        armed++;
+                    }
+                    if (_bwCrawlTrailMatField != null)
+                        BwNormalizeStaticMaterialField(_bwCrawlTrailMatField, "CrawlTrail");
+                }
+                catch (Exception ex) { log?.LogWarning($"[ModCompat] BloodWorks CrawlTrail patch skipped: {ex.Message}"); }
 
                 try
                 {
@@ -1458,7 +1511,7 @@ namespace EasyRed2HumanAI
 
             _bloodWorksV2HooksArmed = armed;
             if (armed > 0)
-                log?.LogInfo($"[ModCompat] BloodWorks v2.0.0 detected: armed {armed} blood smoke/water occlusion bridge hook(s).");
+                log?.LogInfo($"[ModCompat] BloodWorks v2.x detected: armed {armed} blood smoke/water occlusion bridge hook(s).");
         }
 
         private static bool BwNormalizePrefabIfNew(UnityEngine.GameObject go, int defaultTargetQueue, bool boostSortingFudge)
@@ -1576,24 +1629,35 @@ namespace EasyRed2HumanAI
             try { EnsureBwImpactPrefabsNormalized(); } catch { }
         }
 
+        private static void BwNormalizeStaticMaterialField(FieldInfo field, string label)
+        {
+            if (field == null)
+                return;
+
+            UnityEngine.Material mat = field.GetValue(null) as UnityEngine.Material;
+            if (mat == null || mat.Pointer == IntPtr.Zero)
+                return;
+
+            int origQ = mat.renderQueue;
+            VeteranAndTacticsPatches.NormalizeSingleBloodMaterial(mat, targetQueue: 2910, trackForRestore: false);
+            if (!_bwLoggedSprayMatNorm && origQ > 2910)
+            {
+                _bwLoggedSprayMatNorm = true;
+                AiCore.LogDebug("BloodVfx", $"Normalized BloodWorks {label} '{mat.name}': queue {origQ}->{mat.renderQueue}", 10.0f);
+            }
+        }
+
         private static void BwApplyMaterialTuningPostfix()
         {
             try
             {
-                if (!VisionConfig.EnableMod.Value || !VisionConfig.EnableBloodSmokeWaterOcclusion.Value || _bwSprayMatField == null)
+                if (!VisionConfig.EnableMod.Value || !VisionConfig.EnableBloodSmokeWaterOcclusion.Value)
                     return;
 
-                UnityEngine.Material mat = _bwSprayMatField.GetValue(null) as UnityEngine.Material;
-                if (mat != null && mat.Pointer != IntPtr.Zero)
-                {
-                    int origQ = mat.renderQueue;
-                    VeteranAndTacticsPatches.NormalizeSingleBloodMaterial(mat, targetQueue: 2910, trackForRestore: false);
-                    if (!_bwLoggedSprayMatNorm && origQ > 2910)
-                    {
-                        _bwLoggedSprayMatNorm = true;
-                        AiCore.LogDebug("BloodVfx", $"Normalized BloodWorks SprayPatches '{mat.name}': queue {origQ}->{mat.renderQueue}", 10.0f);
-                    }
-                }
+                BwNormalizeStaticMaterialField(_bwSprayMatField, "SprayPatches");
+                BwNormalizeStaticMaterialField(_bwSpraySurfaceMatField, "SpraySurface");
+                BwNormalizeStaticMaterialField(_bwSprayDropMatField, "SprayDrop");
+                BwNormalizeStaticMaterialField(_bwCrawlTrailMatField, "CrawlTrail");
             }
             catch { }
         }

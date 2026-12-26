@@ -170,6 +170,8 @@ namespace EasyRed2HumanAI
         public static ConfigEntry<bool> EnableInWorldSquadMemberNames;
         public static ConfigEntry<bool> EnableMapSquadLabels;
         public static ConfigEntry<bool> EnableRadioMapHqOverlay;
+        public static ConfigEntry<int> RadioMapOverlayMode;
+        public static ConfigEntry<bool> HideVanillaMapOrderWhenRadioLinked;
         public static ConfigEntry<bool> EnableCoopVanillaHqRadioChat;
         public static ConfigEntry<int> OrderNotificationMode;
         public static ConfigEntry<bool> EnableVanillaPvpMode;

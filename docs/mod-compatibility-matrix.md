@@ -51,11 +51,11 @@ Battle Hardened automatically inspects loaded BepInEx 6 IL2CPP plugins at startu
 All plugins below are binary-verified `BepInEx 6 IL2CPP` plugins with clean HarmonyX chaining (`CompatYieldFlags.None`):
 
 ### Gore, Wounds, Ragdolls & Visual FX
-* **BloodWorks v2.0** (`#59`, `ER2_Gore`) + **Live Bridge** for smoke/water decal occlusion & body settle pooling
-* **BloodWorks Legacy Suite**: `ER2_ImpactFX`, `ER2_FleshWounds`, `ER2_DeathAnimations`, `ER2_ReactiveRagdoll`, `ER2_RemoveStains`, `ER2_RealisticEffects`
+* **BloodWorks v2.1.0** (`#59`, `ER2_BloodWorks` Manager `1.0.0` [default `Home`, live `ER2_BloodWorks.cfg` hotkey check], `ER2_Gore`, `ER2_ImpactFX`, `ER2_FleshWounds`, `ER2_DeathAnimations`, `ER2_ReactiveRagdoll`, `ER2_RemoveStains`) + **Live Bridge** for smoke/water decal occlusion & body settle pooling (`SprayPatches` surface/drop, `CrawlTrail`, and `ER2_Gore`)
+* **BloodWorks Legacy Addon**: `ER2_RealisticEffects`
 * **Cinematic Warfare FX (`Cinematic Bleedout` v1.2)** (`#163`, `0.1.8`, `er2.community.cinematicbleedout`) + optional **Cinematic Bleedout – Lights-Out Compat Patch** (`#163`, `0.1.0`, `er2.community.cinematicbleedout.lightsoutcompat`, `F8` checkbox auto-shifts BH `F8` to `Ctrl+F8`, `23/23 NativeDetours`)
 * **Gore Enhanced** (`#128`, `1.4.1`, `er2.gore`)
-* **Lights-Out Death Effect** (`#40`, `1.6.4`, `er2.deathscreen.effect`, `F8` toggle) + **Live Bridge** preserving blackout state
+* **Lights-Out Death Effect** (`#40`, `2.0.2`, `er2.deathscreen.effect`, `F8` toggle) + **Live Bridge** preserving blackout state
 * **Realistic Limb Injuries & Dismemberment** (`#81`, `2.13.101`, `er2.limbtweaks`)
 * **ER2 Death Throes** (`#118`, `2.5.1`, `er2.deaththroes`)
 * **ER2 Ragdoll Down** (`#117`, `1.0.0`, `er2.ragdolldown`)
@@ -172,8 +172,8 @@ Verified live alongside `local.er2.battlehud` (`347` deferred hooks active, `0` 
 * **ER2 Historical IR** (`0.5.0`, `er2.historicalir`, `F7`/`F8` ZG 1229 IR probe keys in `RuntimeTick` auto-shift BH `F8` to `Ctrl+F8` and flag `F7`, `23/23 NativeDetours`)
 * **FieldKit QoL (`ER2_PersonalModpack_QoL`)** (`0.1.20`, `er2.personalmodpack.qol`, Smart NativeDetours auto-chains `TurretAI.CanSee` via HarmonyX while keeping `22/23` Win64 `NativeDetours`, 0 BH yields needed across Infantry/Rockfix/Vehicle MG)
 * **ER2 Redux CombatFeed** (`0.2.2`, `er2.reduxcombatfeed`, 13 read-only HarmonyX observers, `23/23 NativeDetours`)
-* **ER2 Redux Minimap** (`0.1.20`, `er2.reduxminimap`, standalone `ER2_ReduxMinimap_Canvas` overlay, `23/23 NativeDetours`)
-* **Redux Mod Configurator** (`0.3.0`, `er2.reduxconfigurator`, default `F11`, live `.cfg`-aware hotkey lookup in `er2.reduxconfigurator.cfg`, `23/23 NativeDetours`)
+* **ER2 Redux Minimap** (`0.6.1`, `er2.reduxminimap`, standalone `ER2_ReduxMinimap_Canvas` overlay with optional Battle Hardened HQ tactical overlay mirroring, `23/23 NativeDetours`)
+* **Redux Mod Configurator** (`0.6.2`, `er2.reduxconfigurator`, *GobbyLab – Universal Mod Configuration & Control Center*, default `F11`, live `.cfg`-aware hotkey lookup in `er2.reduxconfigurator.cfg`, `23/23 NativeDetours`)
 
 ---
 

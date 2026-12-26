@@ -2529,6 +2529,39 @@ internal static class VerifyLogicCoreProgram
                 !CommandAndHqPolicy.ShouldRejectRetiredMissionTaskInCanStillAttract(true, true, true, true, true) &&
                 !CommandAndHqPolicy.ShouldRejectRetiredMissionTaskInCanStillAttract(true, true, true, false, false) &&
                 !CommandAndHqPolicy.ShouldRejectRetiredMissionTaskInCanStillAttract(false, false, false, false, false));
+
+            Assert("261. ShouldAllowRelayCohesionLeash blocks connected attackers and backward rear relays while allowing forward cut-off link and defenders",
+                !CommandAndHqPolicy.ShouldAllowRelayCohesionLeash(true, false, false, true, 100f * 100f, 90f * 90f, 95f, 80f) &&
+                !CommandAndHqPolicy.ShouldAllowRelayCohesionLeash(false, false, false, true, 100f * 100f, 130f * 130f, 95f, 80f) &&
+                CommandAndHqPolicy.ShouldAllowRelayCohesionLeash(false, false, false, true, 150f * 150f, 90f * 90f, 95f, 80f) &&
+                CommandAndHqPolicy.ShouldAllowRelayCohesionLeash(true, true, false, true, 50f * 50f, 90f * 90f, 95f, 80f) &&
+                !CommandAndHqPolicy.ShouldAllowRelayCohesionLeash(false, true, false, true, 50f * 50f, 90f * 90f, 60f, 80f));
+
+            Assert("262. EvaluateCutoffAttackerFailsafe orders LinkUp > MarchToGunfire > AdvanceToObjective and guards ineligible states",
+                CommandAndHqPolicy.EvaluateCutoffAttackerFailsafe(false, false, false, false, false, false, true, 120f, true, 90f, true, 180f) == CommandAndHqPolicy.CutoffAttackerAction.LinkUpForwardFriendly &&
+                CommandAndHqPolicy.EvaluateCutoffAttackerFailsafe(false, false, false, false, false, false, true, 120f, false, 0f, true, 180f) == CommandAndHqPolicy.CutoffAttackerAction.MarchToGunfire &&
+                CommandAndHqPolicy.EvaluateCutoffAttackerFailsafe(false, false, false, false, false, false, true, 120f, false, 0f, false, 0f) == CommandAndHqPolicy.CutoffAttackerAction.AdvanceToObjective &&
+                CommandAndHqPolicy.EvaluateCutoffAttackerFailsafe(true, false, false, false, false, false, true, 120f, true, 90f, true, 180f) == CommandAndHqPolicy.CutoffAttackerAction.None &&
+                CommandAndHqPolicy.EvaluateCutoffAttackerFailsafe(false, true, false, false, false, false, true, 120f, true, 90f, true, 180f) == CommandAndHqPolicy.CutoffAttackerAction.None &&
+                CommandAndHqPolicy.EvaluateCutoffAttackerFailsafe(false, false, true, false, false, false, true, 120f, true, 90f, true, 180f) == CommandAndHqPolicy.CutoffAttackerAction.None &&
+                CommandAndHqPolicy.EvaluateCutoffAttackerFailsafe(false, false, false, true, false, false, true, 120f, true, 90f, true, 180f) == CommandAndHqPolicy.CutoffAttackerAction.None &&
+                CommandAndHqPolicy.EvaluateCutoffAttackerFailsafe(false, false, false, false, true, false, true, 120f, true, 90f, true, 180f) == CommandAndHqPolicy.CutoffAttackerAction.None &&
+                CommandAndHqPolicy.EvaluateCutoffAttackerFailsafe(false, false, false, false, false, false, true, 25f, true, 90f, true, 180f) == CommandAndHqPolicy.CutoffAttackerAction.None);
+
+            Assert("263. ShouldHideVanillaMiniMapOrderIcon hides only radio-linked non-SL local player squad icons",
+                CommandAndHqPolicy.ShouldHideVanillaMiniMapOrderIcon(true, true, true, true, false, PlayerHqMapLinkMode.Linked) &&
+                CommandAndHqPolicy.ShouldHideVanillaMiniMapOrderIcon(true, true, true, true, false, PlayerHqMapLinkMode.Relayed) &&
+                !CommandAndHqPolicy.ShouldHideVanillaMiniMapOrderIcon(true, true, true, true, false, PlayerHqMapLinkMode.NoSignal) &&
+                !CommandAndHqPolicy.ShouldHideVanillaMiniMapOrderIcon(true, true, true, true, true, PlayerHqMapLinkMode.Linked) &&
+                !CommandAndHqPolicy.ShouldHideVanillaMiniMapOrderIcon(true, true, false, true, false, PlayerHqMapLinkMode.Linked) &&
+                !CommandAndHqPolicy.ShouldHideVanillaMiniMapOrderIcon(true, true, true, false, false, PlayerHqMapLinkMode.Linked));
+
+            string minLineOk = CommandAndHqPolicy.FormatMinimalPlayerSquadOrderLine("Able", HqMapNetRoleCode.Flank, "Objective B", true);
+            string minLineFallback = CommandAndHqPolicy.FormatMinimalPlayerSquadOrderLine("Able", HqMapNetRoleCode.Advance, "", false);
+            Assert("264. FormatMinimalPlayerSquadOrderLine formats active role/target and awaiting fallback",
+                minLineOk == "YOUR SQUAD (Able): FLANK -> Objective B" &&
+                minLineFallback == "YOUR SQUAD (Able): Awaiting HQ Task",
+                $"ok='{minLineOk}' fb='{minLineFallback}'");
         }
 
         Console.WriteLine($"VerifyLogicCore: {_passed} passed, {_failed} failed");

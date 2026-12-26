@@ -5,6 +5,41 @@ For pre-compiled downloads, see **[GitHub Releases](https://github.com/sudraviro
 
 ---
 
+## `v1.3.12` — Cut-Off Attacker Failsafe, Modern UI Banner Offset, Minimal M-Map Mode & Compat Updates
+
+> **TL;DR:** Cut-off attacking squads that lose their radioman now link up with forward friendlies or march toward nearby gunfire instead of looping in rear areas, HQ banners no longer overlap Modern UI Overhaul's objective display, AI squad lead move orders match HQ flank/garrison directives, and the M map adds a Minimal (My Squad + Arty) mode with a gold highlight for your own squad.
+> - Cut-off attacking squads that lose their radioman no longer get looped behind the front or stuck guarding quiet rear flags, and now link up with advancing friendlies or march toward nearby gunfire (thanks to KasamatsuNoFatty)
+> - Fixed HQ and squad radio banners overlapping Modern UI Overhaul's top-center objective display while keeping vanilla UI untouched (thanks to KasamatsuNoFatty)
+> - Added a Minimal (My Squad + Arty) mode for the M map overlay, highlighted your own squad in gold across both map modes, aligned AI squad lead move orders with active HQ flank/garrison directives, and hid duplicate vanilla M-map order icons while connected to HQ radio (reappearing if cut off) (thanks to KasamatsuNoFatty)
+> - Updated startup compatibility for BloodWorks 2.1.0, Lights-Out Death Effect 2.0.2, Redux Minimap 0.6.1 / Configurator 0.6.2, and BloodWorks Optimizer
+
+### 1. Cut-Off Attacker Failsafe & Radio Relay Cohesion (`Logic/CommandAndHqPolicy.cs`, `Modules/Goap/GoapDefinitionsAndPlanner.cs`, `Modules/Goap/TeamNetAndSquadCommand.cs`, `Modules/MacroAndVehicles/MacroObjectiveDirector.cs`)
+* **No backward relay leashing:** Added `ShouldAllowRelayCohesionLeash` and updated `B3b` (`excludeGarrisoned` on `TryFindNearestFriendlyRelaySquad`) so radio-connected attacking squads are no longer re-leashed into `HoldArea` circles and cut-off attackers never pull back toward rear/garrison relays.
+* **Auftragstaktik isolated-attacker failsafe (`B3b2`):** Added `CutoffAttackerAction` and `EvaluateCutoffAttackerFailsafe` plus `NextCutoffFailsafeOrderTime` on `SquadBlackboard` so isolated attacking squads out of combat link up with forward advancing friendlies (`28m..220m`), otherwise march toward dominant nearby gunfire (`<= 340m`, `12s` acoustic window), otherwise resume pushing their objective.
+* **Phase sweep & quiet invader garrison release:** Extended phase-transition stale-lock cleanup in `MacroObjectiveDirector.cs` to cut-off squads and released invader-side cut-off garrisons once their held flag has no enemies within `140m` and another unheld objective is open.
+
+### 2. `ModernUIOverhaul` Banner Offset (`Core/ModCompat.cs`, `Core/AiCore.TheaterAndOverrides.cs`)
+* Added `ModCompat.HasModernUiOverhaul` (`com.er2.modernuioverhaul`) and shifted `PlayerGUI.objectiveGUI.anchoredPosition` down by `110px` once per scene instance inside `EnsureObjectiveGuiRichTextEnabled()` when `ModernUIOverhaul` is installed, keeping vanilla UI completely untouched.
+
+### 3. Aligned AI SL Move Orders, Minimal M-Map Mode & Own-Squad Highlight (`Core/VisionConfig.cs`, `Core/FeatureDescriptor.cs`, `UI/ConfigMenuAndHud.cs`, `UI/SquadMapAndWorldMarkers.cs`, `Plugin.cs`)
+* **F6 options (`149 -> 151`):** Added `RadioMapOverlayMode` (`Full Tactical Net` / `Minimal (My Squad + Arty)`) and `HideVanillaMapOrderWhenRadioLinked` (default `true`) while preserving `EnableRadioMapHqOverlay` (bool) for `ER2.ReduxMinimap` reflection.
+* **Aligned AI SL move orders:** Updated `Squad_Leader_OrderAttackCurrentTask_Patch` to keep persistent HQ flank corridors and player-squad garrison holds instead of letting vanilla roll conflicting random `±45°` flanks.
+* **Duplicate vanilla M-map order suppression & gold highlight:** Registered `Squad_GetSquadOrderDataForMiniMap_Patch` (`ShouldHideVanillaMiniMapOrderIcon`) to hide the redundant vanilla order icon only for radio-linked non-SL local player squads (reappearing automatically if cut off or player is SL), and added Minimal 3-line card + own-squad-and-arty-only mode plus a distinct bright gold own-squad highlight in both Full and Minimal modes.
+
+### 4. Companion Compatibility Updates (`Core/ModCompat.cs`, `UI/SquadMapAndWorldMarkers.cs`, `docs/mod-compatibility-matrix.md`)
+* Updated compatibility support for `BloodWorks 2.1.0`, `Lights-Out Death Effect 2.0.2`, `Redux Minimap 0.6.1` / `Configurator 0.6.2`, and registered `local.bloodworks.optimizer` as `CleanCompanion`.
+
+### 5. Tests (`tools/verify_patches/VerifyLogicCore.ps1`)
+* Added Pure Logic Core Assertions `261`–`264` (`262 -> 266` passed) covering `ShouldAllowRelayCohesionLeash`, `EvaluateCutoffAttackerFailsafe`, `ShouldHideVanillaMiniMapOrderIcon`, and `FormatMinimalPlayerSquadOrderLine`.
+
+### Verification (`v1.3.12`)
+* **Automated Dual-Branch (`.\build.ps1 -Test`):** `254` HarmonyPatch signatures, `23` native `INativeDetour` targets (`shared=1`), `390` imported TypeRefs & `2,189` MemberRefs verified with `0` mismatches on both `stable_interop` and `beta_interop`; `151` `FeatureDescriptor` bindings, `266/266` Logic Core, `107/107` Emergent Engine, `1,190/1,190` Physics & Acoustics, `0` BattleLossModel events, Path Audit `CRITICAL:0 HIGH:0 MEDIUM:0 INFO:0`.
+* **Live Stalingrad Smokes (`sp_ME_Stalingrad Rework_8f8v084u`, `1920x1080`, `Seed 1337`, `Patches: 231/231`, `NativeDetours: 23`, `PatchErrs:0`):**
+  * BloodWorks `2.1.0` + `BloodWorksOptimizer 1.0.1` (`20261226-021019`, `35s`): `255.2 FPS`, `0.29 ms/f` Mod CPU, `BWMANAGER 6/6 OK`, `17` occlusion hooks armed, `726` pre-JIT methods, `5/5` menu warm-up steps.
+  * Audio Workbench `0.1.17` + `SSMAsyncOptimizer 1.0.1` (`20261226-021209`, `15s`): `271 FPS`, `ResolvePatch=True, ReloadPatch=True`, `522/522` clips prewarmed in `4.56s`.
+
+---
+
 ## `v1.3.11` — Retired-Objective Phase Transition Fix for Surviving Tanks & Squads
 
 > **TL;DR:** Surviving tanks and cut-off squads from an earlier phase no longer stay stuck pushing an already-captured objective after the sector moves forward, and tank standoffs clear cleanly whenever a task ends or switches.

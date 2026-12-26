@@ -3277,5 +3277,110 @@ namespace EasyRed2HumanAI.Logic
 
             return clampedDesired;
         }
+
+        public enum CutoffAttackerAction : byte
+        {
+            None = 0,
+            LinkUpForwardFriendly = 1,
+            MarchToGunfire = 2,
+            AdvanceToObjective = 3
+        }
+
+        public static bool ShouldAllowRelayCohesionLeash(
+            bool isConnectedToRadioNet,
+            bool isDefendingObjective,
+            bool isGarrisoned,
+            bool hasActiveTask,
+            float selfDistToTaskSq,
+            float relayDistToTaskSq,
+            float relayDist,
+            float relayRadius)
+        {
+            if (relayRadius <= 1f || relayDist <= relayRadius * 0.85f)
+                return false;
+
+            if (!isDefendingObjective && !isGarrisoned)
+            {
+                if (isConnectedToRadioNet)
+                    return false;
+                if (hasActiveTask && relayDistToTaskSq > selfDistToTaskSq + (20f * 20f))
+                    return false;
+            }
+
+            return true;
+        }
+
+        public static CutoffAttackerAction EvaluateCutoffAttackerFailsafe(
+            bool isConnectedToRadioNet,
+            bool isDefendingObjective,
+            bool isGarrisoned,
+            bool hasActiveThreat,
+            bool isRetreating,
+            bool isInVehicle,
+            bool hasActiveTask,
+            float distToTask,
+            bool hasForwardFriendlySquad,
+            float forwardFriendlyDist,
+            bool hasGunfireDirection,
+            float gunfireDist)
+        {
+            if (isConnectedToRadioNet || isDefendingObjective || isGarrisoned || hasActiveThreat || isRetreating || isInVehicle)
+                return CutoffAttackerAction.None;
+
+            if (hasActiveTask && distToTask <= 30f)
+                return CutoffAttackerAction.None;
+
+            if (hasForwardFriendlySquad && forwardFriendlyDist >= 28f && forwardFriendlyDist <= 220f)
+                return CutoffAttackerAction.LinkUpForwardFriendly;
+
+            if (hasGunfireDirection && gunfireDist >= 40f && gunfireDist <= 340f)
+                return CutoffAttackerAction.MarchToGunfire;
+
+            if (hasActiveTask && distToTask > 35f)
+                return CutoffAttackerAction.AdvanceToObjective;
+
+            return CutoffAttackerAction.None;
+        }
+
+        public static bool ShouldHideVanillaMiniMapOrderIcon(
+            bool modEnabled,
+            bool hqOverlayEnabled,
+            bool hideSettingEnabled,
+            bool isLocalPlayerSquad,
+            bool isLocalPlayerLeader,
+            PlayerHqMapLinkMode linkMode)
+        {
+            return modEnabled &&
+                   hqOverlayEnabled &&
+                   hideSettingEnabled &&
+                   isLocalPlayerSquad &&
+                   !isLocalPlayerLeader &&
+                   linkMode != PlayerHqMapLinkMode.NoSignal;
+        }
+
+        public static string FormatMinimalPlayerSquadOrderLine(
+            string callsign,
+            HqMapNetRoleCode role,
+            string targetLabel,
+            bool hasEntry)
+        {
+            string cleanCallsign = string.IsNullOrWhiteSpace(callsign) ? "Squad" : callsign.Trim();
+            if (!hasEntry)
+                return $"YOUR SQUAD ({cleanCallsign}): Awaiting HQ Task";
+
+            string roleWord;
+            switch (role)
+            {
+                case HqMapNetRoleCode.Anvil: roleWord = "ANVIL"; break;
+                case HqMapNetRoleCode.Flank: roleWord = "FLANK"; break;
+                case HqMapNetRoleCode.Garrison: roleWord = "GARR"; break;
+                case HqMapNetRoleCode.Building: roleWord = "BLDG"; break;
+                case HqMapNetRoleCode.Withdraw: roleWord = "WDRW"; break;
+                default: roleWord = "PUSH"; break;
+            }
+
+            string cleanTarget = string.IsNullOrWhiteSpace(targetLabel) ? "Current Objective" : targetLabel.Trim();
+            return $"YOUR SQUAD ({cleanCallsign}): {roleWord} -> {cleanTarget}";
+        }
     }
 }

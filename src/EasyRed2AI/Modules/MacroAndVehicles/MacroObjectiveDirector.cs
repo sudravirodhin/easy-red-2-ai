@@ -1805,8 +1805,7 @@ namespace EasyRed2HumanAI
 
                     if (ss.Ref.currentTask != null &&
                         ss.Ref.currentTask.Pointer != IntPtr.Zero &&
-                        CommandAndHqPolicy.IsTaskPtrRetiredFromPhase(ss.Ref.currentTask.Pointer, _reusableActiveTaskArray, _reusableActiveTaskCount) &&
-                        IsSquadConnectedToRadioNet(ss.Ref))
+                        CommandAndHqPolicy.IsTaskPtrRetiredFromPhase(ss.Ref.currentTask.Pointer, _reusableActiveTaskArray, _reusableActiveTaskCount))
                     {
                         _squadTaskCommittedUntil.Remove(ss.Ptr);
                         ReleaseStaleSectorCoverLocksForSquad(ss.Ref, ss.RefPos, 0f);
@@ -1895,7 +1894,50 @@ namespace EasyRed2HumanAI
                             sq.currentTask != null &&
                             sq.currentTask.Pointer == cutGarPtr)
                         {
-                            _reusableCutoffGarrisonEntries.Add(new KeyValuePair<string, IntPtr>(sqSnap.Faction, cutGarPtr));
+                            BattleData bdCut = BattleManager.GetCurrentBattleData();
+                            bool isDefCut = bdCut != null && bdCut.IsDefenderFaction(sqSnap.Faction);
+                            bool releaseQuietInvaderGarrison = false;
+                            if (!isDefCut)
+                            {
+                                MissionObjective garObj = null;
+                                bool hasOtherUnheld = false;
+                                for (int oIdx = 0; oIdx < activeObjectives.Count; oIdx++)
+                                {
+                                    MissionObjective ao = activeObjectives[oIdx];
+                                    if (ao == null || ao.missionTask == null || ao.missionTask.Pointer == IntPtr.Zero)
+                                        continue;
+                                    if (ao.missionTask.Pointer == cutGarPtr)
+                                        garObj = ao;
+                                    else if (AiCore.ClassifyMissionObjectiveForFaction(ao, sqSnap.Faction, bdCut, out bool aoHeld, out bool aoAttract, out _) && !aoHeld && aoAttract)
+                                        hasOtherUnheld = true;
+                                }
+                                if (garObj != null && hasOtherUnheld)
+                                {
+                                    Vector3 garPos = garObj.GetTaskPosition();
+                                    bool enemyNear = false;
+                                    for (int eIdx = 0; eIdx < sqCount; eIdx++)
+                                    {
+                                        ref AiCore.SquadSnapshot es = ref worldSquads[eIdx];
+                                        if (!es.LeaderIsAlive || es.UnitCount <= 0 || string.IsNullOrEmpty(es.Faction))
+                                            continue;
+                                        if (!AiCore.AreEnemyFactions(sqSnap.Faction, es.Faction))
+                                            continue;
+                                        if ((es.RefPos - garPos).sqrMagnitude <= 140f * 140f)
+                                        {
+                                            enemyNear = true;
+                                            break;
+                                        }
+                                    }
+                                    if (!enemyNear)
+                                        releaseQuietInvaderGarrison = true;
+                                }
+                            }
+                            if (!releaseQuietInvaderGarrison)
+                            {
+                                _reusableCutoffGarrisonEntries.Add(new KeyValuePair<string, IntPtr>(sqSnap.Faction, cutGarPtr));
+                                continue;
+                            }
+                            _garrisonAssignedObjectiveBySquad.Remove(sqSnap.Ptr);
                             continue;
                         }
                         _garrisonAssignedObjectiveBySquad.Remove(sqSnap.Ptr);
