@@ -41,6 +41,12 @@ There are no aimbots, no 360-degree vision, and no HP bloat. Both teams deal wit
 
 **Community Gameplay:** [Suribachi Fortress - Easy Red 2 w/mods (Iwo Jima) — Tomofdahook17](https://www.youtube.com/watch?v=4HCUNgHW-y4)
 
+**Community Showcase:** [Easy Red 2: Redux Modpack + Battle Hardened Mod — AFisShortOnWater](https://www.youtube.com/watch?v=iqPvUJ8VRoI)
+
+**Community Showcase:** [Easy Red 2: Redux Modpack + Battle Hardened - Clip 2 — AFisShortOnWater](https://www.youtube.com/watch?v=LuvlalgQZUc)
+
+**Community Gameplay:** ["The Meat Grinder" - Easy Red 2 w/mods — Tomofdahook17](https://www.youtube.com/watch?v=Hct4JUGx5Jo)
+
 | Live `F8` Performance & Mod CPU Proof | Ground H.A.R.M. Inspector (Hard Cover + Smoke) |
 | :---: | :---: |
 | ![Live F8 Perf Proof](docs/images/perf-ab-proof.jpg) | ![Ground H.A.R.M. Inspector](docs/images/ground-harm-inspector.jpg) |
