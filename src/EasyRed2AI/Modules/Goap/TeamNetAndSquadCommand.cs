@@ -4504,6 +4504,27 @@ namespace EasyRed2HumanAI
                 if (cutoffAct != CommandAndHqPolicy.CutoffAttackerAction.None && (!syncOnline || AiCore.TryConsumeBotRpcBudget(0.45f)))
                 {
                     board.NextCutoffFailsafeOrderTime = now + 15.0f;
+                    board.CutoffLinkUpUntil = now + 22.0f;
+                    if (board.IsAiCovertHoldFireActive)
+                    {
+                        board.IsAiCovertHoldFireActive = false;
+                        board.AiCovertHoldFireExpireTime = 0f;
+                        try { sq.SetHoldFireOrder(false, false, false, syncOnline); } catch { }
+                    }
+                    var linkUnits = sq.units;
+                    if (linkUnits != null)
+                    {
+                        int uCount = linkUnits.Count;
+                        for (int ui = 0; ui < uCount; ui++)
+                        {
+                            Soldier u = linkUnits[ui];
+                            if (u != null && u.IsAlive && u.Pointer != IntPtr.Zero &&
+                                AiCore.TryGetSoldierHandles(u.Pointer, out var uh))
+                            {
+                                uh.Stance.StealthCrouchUntil = 0f;
+                            }
+                        }
+                    }
                     if (cutoffAct == CommandAndHqPolicy.CutoffAttackerAction.LinkUpForwardFriendly)
                     {
                         Vector3 toFwd = AiCore.VecSub(in fwdFriendlyPos, in leaderPos);
@@ -4977,9 +4998,15 @@ namespace EasyRed2HumanAI
                 bool wantStealthFlank = t2Directive == EmergentEngine.Tier2SquadDirective.HammerFlank ||
                                         board.NetDirective == SquadNetDirective.Hammer_WideFlankEnvelopment;
                 bool wantTacticianInfil = leaderPers == SoldierPersonality.Leader_Tactician && !board.IsDefendingObjective;
-                bool wantDoctrineAmbush = profile.PreferAmbushWhenAlone && !board.IsConnectedToRadioNet;
+                bool wantDoctrineAmbush = profile.PreferAmbushWhenAlone && !board.IsConnectedToRadioNet && board.IsDefendingObjective;
 
-                if (wantStealthFlank || wantTacticianInfil || wantDoctrineAmbush)
+                if (CommandAndHqPolicy.ShouldAllowAiCovertHoldFire(
+                        board.IsConnectedToRadioNet,
+                        board.IsDefendingObjective,
+                        now < board.CutoffLinkUpUntil,
+                        wantStealthFlank,
+                        wantTacticianInfil,
+                        profile.PreferAmbushWhenAlone))
                 {
                     float covertCost = 1.26f * profile.FlankMoveCostMult;
                     if (wantStealthFlank) covertCost *= 0.72f;

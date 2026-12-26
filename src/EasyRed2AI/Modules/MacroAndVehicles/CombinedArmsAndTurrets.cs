@@ -2449,6 +2449,39 @@ namespace EasyRed2HumanAI
                         ? IntPtr.Zero
                         : AiCore.GetRawVisibleTargetPtr(coverHandles.Ai);
 
+                    if (!__0.IsSquadLeader() && coverHandles != null && coverHandles.Tr != null)
+                    {
+                        Squad followSq = AiCore.GetCachedSquad(coverHandles, now) ?? __0.joinedSquad;
+                        if (followSq != null &&
+                            followSq.order == Order.follow &&
+                            followSq.Leader != null &&
+                            followSq.Leader.IsAlive &&
+                            AiCore.IsAnyHumanPlayerSoldier(followSq.Leader) &&
+                            followSq.Leader.transform != null)
+                        {
+                            Vector3 myPos = coverHandles.Tr.position;
+                            Vector3 ldrPos = followSq.Leader.transform.position;
+                            float distSq = AiCore.VecDistSq(in myPos, in ldrPos);
+                            if (CoverAndStancePolicy.ShouldReleaseCoverForHumanFollowLeader(
+                                    true,
+                                    AiCore.IsHumanSoldierAfk(followSq.Leader, now, 25.0f),
+                                    distSq,
+                                    __0.isBleeding,
+                                    AiCore.IsReloadingFast(__0),
+                                    supp))
+                            {
+                                coverHandles.Stance.LocalCoverProtectedUntil = 0f;
+                                coverHandles.Stance.CoverSettledUntil = 0f;
+                                coverHandles.Stance.CoverArrivedTime = 0f;
+                                coverHandles.Stance.SettledCoverPtr = IntPtr.Zero;
+                                coverHandles.Goap.Plan.LockUnitCoverChange = false;
+                                coverHandles.Stance.NoLocalCoverUntil = AiCore.Max(coverHandles.Stance.NoLocalCoverUntil, now + 3.0f);
+                                coverHandles.Stance.NextLocalCoverSeekTime = AiCore.Max(coverHandles.Stance.NextLocalCoverSeekTime, now + 3.0f);
+                                return;
+                            }
+                        }
+                    }
+
                     // Release stale post-combat cover locks immediately when an unengaged attacker falls
                     // outside their squad's move order area (even during squad-level combat) or when a calm
                     // non-defender squad re-orients > 105 deg!

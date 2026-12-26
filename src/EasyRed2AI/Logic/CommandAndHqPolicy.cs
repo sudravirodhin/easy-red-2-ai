@@ -3342,6 +3342,21 @@ namespace EasyRed2HumanAI.Logic
             return CutoffAttackerAction.None;
         }
 
+        public static bool ShouldAllowAiCovertHoldFire(
+            bool isConnectedToRadioNet,
+            bool isDefendingObjective,
+            bool isInCutoffLinkUpWindow,
+            bool wantStealthFlank,
+            bool wantTacticianInfil,
+            bool preferAmbushWhenAlone)
+        {
+            if (!isDefendingObjective && isInCutoffLinkUpWindow)
+                return false;
+
+            bool allowDoctrineAmbush = preferAmbushWhenAlone && !isConnectedToRadioNet && isDefendingObjective;
+            return wantStealthFlank || wantTacticianInfil || allowDoctrineAmbush;
+        }
+
         public static bool ShouldHideVanillaMiniMapOrderIcon(
             bool modEnabled,
             bool hqOverlayEnabled,

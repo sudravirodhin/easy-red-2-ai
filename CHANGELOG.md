@@ -5,6 +5,31 @@ For pre-compiled downloads, see **[GitHub Releases](https://github.com/sudraviro
 
 ---
 
+## `v1.3.13` — Cut-Off Link-Up Pacing, Human SL Follow Responsiveness & Exposed Vehicle Gunner Suppression
+
+> **TL;DR:** Cut-off attacking squads now sprint upright instead of crouch-walking when marching to link up, AI squadmates on Follow stop lagging behind in cover once a human Squad Leader pulls ahead, and exposed mobile vehicle gunners duck earlier and hesitate briefly under heavy fire without weakening static emplacements or enclosed tanks.
+> - Cut-off attacking squads marching to link up with friendlies or gunfire now clear covert hold-fire and stealth crouch so they hustle upright to rejoin the fight, while doctrine ambush stays focused on defenders (thanks to KasamatsuNoFatty)
+> - AI squadmates following an active human Squad Leader now release cover locks once you pull over 22m ahead (unless bleeding, reloading, or heavily pinned) so they keep up cleanly on Follow with full vanilla Co-op parity (thanks to TheLiberator)
+> - Exposed mobile ground-vehicle gunners (jeeps, halftracks, open-top armor, roof MGs) now duck earlier under suppression when the seat allows and briefly hesitate under heavy fire or hits on non-crouching mounts, leaving enclosed tanks and static defending emplacements unchanged (thanks to Zhaashi)
+
+### 1. Cut-Off Attacker Link-Up Pace (`Logic/CommandAndHqPolicy.cs`, `Modules/Goap/GoapDefinitionsAndPlanner.cs`, `Modules/Goap/TeamNetAndSquadCommand.cs`, `Modules/Infantry/StanceAndCoverTactics.SequentialUpdate.CoverAndSentry.cs`)
+- Added `CommandAndHqPolicy.ShouldAllowAiCovertHoldFire` and `SquadBlackboard.CutoffLinkUpUntil` (`+22s` on `B3b2` link-up / march-to-gunfire / advance-to-objective orders).
+- Cleared Battle Hardened's `IsAiCovertHoldFireActive` (`SetHoldFireOrder(false)`) and member `StealthCrouchUntil` when `B3b2` triggers, skipped refreshing `StealthCrouchUntil` during active cut-off attacker link-up marches, and scoped `PreferAmbushWhenAlone` covert hold-fire to defending/stationary ambush squads.
+
+### 2. Human Squad Leader `Order.follow` Cover-Lock Release (`Logic/CoverAndStancePolicy.cs`, `Modules/Infantry/StanceAndCoverTactics.FireAndAim.cs`, `Modules/MacroAndVehicles/CombinedArmsAndTurrets.cs`, `Modules/Emergent/EmergentRuntimeBridge.cs`)
+- Added `CoverAndStancePolicy.ShouldReleaseCoverForHumanFollowLeader` (`22m` pull threshold; stays locked when human SL is AFK, or when the follower is bleeding, reloading, or pinned at `supp >= 42`).
+- Wired across `SoldierAI_CalculateMoveOrderDestination_Patch`, `Squad_UnitCanChangeCover_Patch`, and `EmergentRuntimeBridge` (`inOrderArea` checks distance to the active human SL on `Order.follow` rather than stale `moveOrderPosition`). Zero custom UI/input changes; 100% host-only vanilla Co-op compatible.
+
+### 3. Exposed Mobile Ground-Vehicle Gunner Suppression (`Core/AiCore.Handles.cs`, `Logic/VehicleAndTurretPolicy.cs`, `Modules/ImmersionAndQoL/VeterancyAndPersonalities.cs`, `Modules/Infantry/StanceAndCoverTactics.SequentialUpdate.CoverAndSentry.cs`)
+- Lowered `EvaluateOpenMountGunnerDuckPose` trigger thresholds from `58 / 42` to `46 / 36` when `seat.canCrouch` is true.
+- Added `VehicleAndTurretPolicy.EvaluateExposedVehicleGunnerSuppressionHesitation` plus `ExposedGunnerSuppressHoldUntil` / `NextExposedGunnerSuppressTime` on `SoldierFastHandles`, called inside the existing `TurretAI.AutoPilot` NativeDetour (zero new Harmony patches). Strictly scoped to exposed (`seat.showUnitSet && !IsSoldierInEnclosedVehicleSeat`) AI gunners on movable ground vehicles (`!IsAir && !IsStaticEmplacement && !veh.IsStatic()`), pausing fire for `0.40–0.90s` on a `3.0–4.5s` cooldown under heavy suppression (`supp >= 46` or `supp >= 32` while taking close fire).
+
+### Verification (`v1.3.13`)
+- `.\build.ps1 -Test`: `254` HarmonyPatch signatures verified across `stable_interop` & `beta_interop` (`0` mismatches), `23` `INativeDetour` targets, `390` TypeRefs / `2,189` MemberRefs, `151` `FeatureDescriptor` bindings, `VerifyLogicCore 269/269` (new assertions `265–267`), `VerifyEmergentEngine 107/107`, `VerifyPhysicsAndAcoustics` PASS, `Run-BattleLossModel 0 Loss Events`, `Run-EmergentPathAudit CRITICAL:0 HIGH:0 MEDIUM:0 INFO:0`.
+- Live `1920x1080` Stalingrad smoke (`sp_ME_Stalingrad Rework_8f8v084u`, `Seed 1337`, `35s`, `20261226-171031`): `6,024` frames, **`203.7 FPS`** report / **`200.9 FPS`** HitchSummary (`4.98ms` avg, P99 `113 FPS` / `8.9ms`, steady-state 2nd window **`224 FPS`** / `0.25 ms/f`), **`0.29 ms/f`** Mod CPU, `IL2CPP 24.8 KB/f`, `Net6 3.36 KB/f`, `Patches: 231/231 OK`, `NativeDetours: 23`, `fastOffsets=16/16`, `PatchErrs: 0`, `0` BH exceptions.
+
+---
+
 ## `v1.3.12` — Cut-Off Attacker Failsafe, Modern UI Banner Offset, Minimal M-Map Mode & Compat Updates
 
 > **TL;DR:** Cut-off attacking squads that lose their radioman now link up with forward friendlies or march toward nearby gunfire instead of looping in rear areas, HQ banners no longer overlap Modern UI Overhaul's objective display, AI squad lead move orders match HQ flank/garrison directives, and the M map adds a Minimal (My Squad + Arty) mode with a gold highlight for your own squad.

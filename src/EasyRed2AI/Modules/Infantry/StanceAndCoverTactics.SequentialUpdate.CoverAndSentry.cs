@@ -438,43 +438,53 @@ namespace EasyRed2HumanAI
                                        seqBoard.IsAiCovertHoldFireActive &&
                                        now < seqBoard.AiCovertHoldFireExpireTime &&
                                        (!hasSqSeq || !sqSeq.IsEnemyAwareOfThisSquad);
+                    bool inCutoffAttackerLinkUp = hasSeqBoard &&
+                                                  !seqBoard.IsDefendingObjective &&
+                                                  now < seqBoard.CutoffLinkUpUntil;
 
-                    bool closeOrNightApproach = false;
-                    bool stealthEnemyFire = AiCore.HasEnemyAndCanFireAtHimFast(__instance);
-                    if (!stealthEnemyFire && (!hasSqSeq || !sqSeq.IsEnemyAwareOfThisSquad))
+                    if (inCutoffAttackerLinkUp)
                     {
-                        bool hasThreatPos = hasSeqBoard && seqBoard.HasActiveThreat;
-                        Vector3 threatPos = hasThreatPos
-                            ? seqBoard.ThreatPosition
-                            : (h.Vision.LastKnownTarget.LastSeenTime > 0f && now - h.Vision.LastKnownTarget.LastSeenTime <= 12.0f
-                                ? h.Vision.LastKnownTarget.LastSeenPos
-                                : default);
-                        if (hasThreatPos || (h.Vision.LastKnownTarget.LastSeenTime > 0f && now - h.Vision.LastKnownTarget.LastSeenTime <= 12.0f))
-                        {
-                            float threatDistSq = AiCore.VecDistSq(in threatPos, in myPos);
-                            float night01 = AiCore.IsHotEnabled(AiCore.HotFlag.EnableRealisticNightDarkness)
-                                ? AiCore.NightDarkness01
-                                : 0f;
-                            float stealthRadius = night01 >= 0.35f ? 52.0f : 24.0f;
-                            closeOrNightApproach = threatDistSq <= stealthRadius * stealthRadius;
-                        }
+                        h.Stance.StealthCrouchUntil = 0f;
                     }
-
-                    if (AiCore.WorldAirSquadCount > 0 &&
-                        !stealthEnemyFire &&
-                        (!hasSqSeq || (!sqSeq.IsEnemyAwareOfThisSquad && !sqSeq.isMarked && !sqSeq.isHalfMarked && !sqSeq.isMarkedPinPoint)))
+                    else
                     {
-                        string myFac = AiCore.GetCachedFaction(h, now);
-                        if (AiCore.IsEnemyAircraftOverhead(myPos, myFac, 260f, 12f) &&
-                            !AiCore.HasLowCeilingOverhead(myPos, 5.5f))
+                        bool closeOrNightApproach = false;
+                        bool stealthEnemyFire = AiCore.HasEnemyAndCanFireAtHimFast(__instance);
+                        if (!stealthEnemyFire && (!hasSqSeq || !sqSeq.IsEnemyAwareOfThisSquad))
                         {
-                            enemyPlaneOverhead = true;
+                            bool hasThreatPos = hasSeqBoard && seqBoard.HasActiveThreat;
+                            Vector3 threatPos = hasThreatPos
+                                ? seqBoard.ThreatPosition
+                                : (h.Vision.LastKnownTarget.LastSeenTime > 0f && now - h.Vision.LastKnownTarget.LastSeenTime <= 12.0f
+                                    ? h.Vision.LastKnownTarget.LastSeenPos
+                                    : default);
+                            if (hasThreatPos || (h.Vision.LastKnownTarget.LastSeenTime > 0f && now - h.Vision.LastKnownTarget.LastSeenTime <= 12.0f))
+                            {
+                                float threatDistSq = AiCore.VecDistSq(in threatPos, in myPos);
+                                float night01 = AiCore.IsHotEnabled(AiCore.HotFlag.EnableRealisticNightDarkness)
+                                    ? AiCore.NightDarkness01
+                                    : 0f;
+                                float stealthRadius = night01 >= 0.35f ? 52.0f : 24.0f;
+                                closeOrNightApproach = threatDistSq <= stealthRadius * stealthRadius;
+                            }
                         }
-                    }
 
-                    if (CoverAndStancePolicy.EvaluateTacticalStealthCrouch(false, covertOrder, false, closeOrNightApproach, enemyPlaneOverhead, false, false, false))
-                    {
-                        h.Stance.StealthCrouchUntil = AiCore.Max(h.Stance.StealthCrouchUntil, now + 2.5f);
+                        if (AiCore.WorldAirSquadCount > 0 &&
+                            !stealthEnemyFire &&
+                            (!hasSqSeq || (!sqSeq.IsEnemyAwareOfThisSquad && !sqSeq.isMarked && !sqSeq.isHalfMarked && !sqSeq.isMarkedPinPoint)))
+                        {
+                            string myFac = AiCore.GetCachedFaction(h, now);
+                            if (AiCore.IsEnemyAircraftOverhead(myPos, myFac, 260f, 12f) &&
+                                !AiCore.HasLowCeilingOverhead(myPos, 5.5f))
+                            {
+                                enemyPlaneOverhead = true;
+                            }
+                        }
+
+                        if (CoverAndStancePolicy.EvaluateTacticalStealthCrouch(false, covertOrder, false, closeOrNightApproach, enemyPlaneOverhead, false, false, false))
+                        {
+                            h.Stance.StealthCrouchUntil = AiCore.Max(h.Stance.StealthCrouchUntil, now + 2.5f);
+                        }
                     }
                 }
 
@@ -482,6 +492,8 @@ namespace EasyRed2HumanAI
                 {
                     if (h.VehicleCrouchDwellUntil > 0f)
                         h.VehicleCrouchDwellUntil = 0f;
+                    if (h.ExposedGunnerSuppressHoldUntil > 0f)
+                        h.ExposedGunnerSuppressHoldUntil = 0f;
                     if (h.PendingEmplacementPtr != IntPtr.Zero)
                         TryResumePendingEmplacement(soldier, h, now);
 

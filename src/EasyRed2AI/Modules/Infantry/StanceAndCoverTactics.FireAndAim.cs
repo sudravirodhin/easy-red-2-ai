@@ -1770,6 +1770,38 @@ namespace EasyRed2HumanAI
                         return true;
                     }
 
+                    if (!soldier.IsSquadLeader() && covH != null)
+                    {
+                        Squad followSq = AiCore.GetCachedSquad(covH, now) ?? soldier.joinedSquad;
+                        if (followSq != null &&
+                            followSq.order == Order.follow &&
+                            followSq.Leader != null &&
+                            followSq.Leader.IsAlive &&
+                            AiCore.IsAnyHumanPlayerSoldier(followSq.Leader) &&
+                            covH.Tr != null &&
+                            followSq.Leader.transform != null)
+                        {
+                            Vector3 myFollowPos = covH.Tr.position;
+                            Vector3 ldrFollowPos = followSq.Leader.transform.position;
+                            float distSqToLeader = AiCore.VecDistSq(in myFollowPos, in ldrFollowPos);
+                            if (CoverAndStancePolicy.ShouldReleaseCoverForHumanFollowLeader(
+                                    true,
+                                    AiCore.IsHumanSoldierAfk(followSq.Leader, now, 25.0f),
+                                    distSqToLeader,
+                                    soldier.isBleeding,
+                                    AiCore.IsReloadingFast(soldier),
+                                    AiCore.GetSuppressionFast(soldier)))
+                            {
+                                covH.Stance.CoverSettledUntil = 0f;
+                                covH.Stance.LocalCoverProtectedUntil = 0f;
+                                covH.Stance.CoverArrivedTime = 0f;
+                                covH.Stance.SettledCoverPtr = IntPtr.Zero;
+                                covH.Goap.Plan.LockUnitCoverChange = false;
+                                return true;
+                            }
+                        }
+                    }
+
                     bool settledCoverLocked = false;
                     bool attackerLeftBehind = false;
                     if (covH != null && soldier.IsOnCover())

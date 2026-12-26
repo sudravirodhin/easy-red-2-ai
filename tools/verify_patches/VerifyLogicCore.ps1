@@ -2562,6 +2562,61 @@ internal static class VerifyLogicCoreProgram
                 minLineOk == "YOUR SQUAD (Able): FLANK -> Objective B" &&
                 minLineFallback == "YOUR SQUAD (Able): Awaiting HQ Task",
                 $"ok='{minLineOk}' fb='{minLineFallback}'");
+
+            Assert("265. ShouldAllowAiCovertHoldFire blocks cut-off link-up marches and scopes doctrine ambush to defenders",
+                !CommandAndHqPolicy.ShouldAllowAiCovertHoldFire(false, false, true, true, true, true) &&
+                !CommandAndHqPolicy.ShouldAllowAiCovertHoldFire(false, false, false, false, false, true) &&
+                CommandAndHqPolicy.ShouldAllowAiCovertHoldFire(false, true, false, false, false, true) &&
+                !CommandAndHqPolicy.ShouldAllowAiCovertHoldFire(true, true, false, false, false, true) &&
+                CommandAndHqPolicy.ShouldAllowAiCovertHoldFire(false, false, false, true, false, false) &&
+                CommandAndHqPolicy.ShouldAllowAiCovertHoldFire(true, false, false, false, true, false));
+
+            Assert("266. ShouldReleaseCoverForHumanFollowLeader pulls followers >22m unless AFK, bleeding, reloading, or pinned",
+                CoverAndStancePolicy.ShouldReleaseCoverForHumanFollowLeader(true, false, 23f * 23f, false, false, 15f) &&
+                !CoverAndStancePolicy.ShouldReleaseCoverForHumanFollowLeader(true, false, 22f * 22f, false, false, 15f) &&
+                !CoverAndStancePolicy.ShouldReleaseCoverForHumanFollowLeader(false, false, 40f * 40f, false, false, 0f) &&
+                !CoverAndStancePolicy.ShouldReleaseCoverForHumanFollowLeader(true, true, 40f * 40f, false, false, 0f) &&
+                !CoverAndStancePolicy.ShouldReleaseCoverForHumanFollowLeader(true, false, 40f * 40f, true, false, 0f) &&
+                !CoverAndStancePolicy.ShouldReleaseCoverForHumanFollowLeader(true, false, 40f * 40f, false, true, 0f) &&
+                !CoverAndStancePolicy.ShouldReleaseCoverForHumanFollowLeader(true, false, 40f * 40f, false, false, 42f));
+
+            {
+                bool duck46 = VehicleAndTurretPolicy.EvaluateOpenMountGunnerDuckPose(
+                    true, false, true, false, 46f, false, 10f, 0f, 0.5f, out bool wantStand46, out _);
+                bool noDuck45 = !VehicleAndTurretPolicy.EvaluateOpenMountGunnerDuckPose(
+                    true, false, true, false, 45f, false, 10f, 0f, 0.5f, out _, out _);
+                bool duck36UnderFire = VehicleAndTurretPolicy.EvaluateOpenMountGunnerDuckPose(
+                    true, false, true, false, 36f, true, 10f, 0f, 0.5f, out bool wantStand36, out _);
+                bool noDuck35UnderFire = !VehicleAndTurretPolicy.EvaluateOpenMountGunnerDuckPose(
+                    true, false, true, false, 35f, true, 10f, 0f, 0.5f, out _, out _);
+
+                bool hesStart = VehicleAndTurretPolicy.EvaluateExposedVehicleGunnerSuppressionHesitation(
+                    true, true, false, false, 46f, false, 10f, 0f, 0f, 0.5f,
+                    out bool pStart, out float holdEnd, out float nextOk);
+                bool hesHold = !VehicleAndTurretPolicy.EvaluateExposedVehicleGunnerSuppressionHesitation(
+                    true, true, false, false, 10f, false, holdEnd - 0.1f, holdEnd, nextOk, 0.5f,
+                    out bool pHold, out _, out _);
+                bool hesCooldown = !VehicleAndTurretPolicy.EvaluateExposedVehicleGunnerSuppressionHesitation(
+                    true, true, false, false, 60f, true, nextOk - 0.5f, holdEnd, nextOk, 0.5f,
+                    out bool pCooldown, out _, out _);
+                bool hesUnderFire32 = VehicleAndTurretPolicy.EvaluateExposedVehicleGunnerSuppressionHesitation(
+                    true, true, false, false, 32f, true, nextOk + 0.1f, holdEnd, nextOk, 0.0f,
+                    out bool pUf32, out float ufHold, out float ufNext);
+                bool exclStatic = !VehicleAndTurretPolicy.EvaluateExposedVehicleGunnerSuppressionHesitation(
+                    false, true, false, false, 80f, true, 50f, 0f, 0f, 0.5f, out bool pStatic, out _, out _);
+                bool exclEnclosed = !VehicleAndTurretPolicy.EvaluateExposedVehicleGunnerSuppressionHesitation(
+                    true, true, true, false, 80f, true, 50f, 0f, 0f, 0.5f, out bool pEnc, out _, out _);
+                bool exclCrouched = !VehicleAndTurretPolicy.EvaluateExposedVehicleGunnerSuppressionHesitation(
+                    true, true, false, true, 80f, true, 50f, 0f, 0f, 0.5f, out bool pCr, out _, out _);
+
+                Assert("267. VehicleAndTurretPolicy lowers open-mount ducking to 46/36 and pauses exposed mobile gunners only",
+                    duck46 && !wantStand46 && noDuck45 && duck36UnderFire && !wantStand36 && noDuck35UnderFire &&
+                    hesStart && pStart && holdEnd >= 10.40f && holdEnd <= 10.90f && nextOk >= holdEnd + 3.0f && nextOk <= holdEnd + 4.5f &&
+                    hesHold && pHold &&
+                    hesCooldown && !pCooldown &&
+                    hesUnderFire32 && pUf32 && ufHold >= nextOk + 0.49f && ufNext >= ufHold + 2.99f &&
+                    exclStatic && !pStatic && exclEnclosed && !pEnc && exclCrouched && !pCr);
+            }
         }
 
         Console.WriteLine($"VerifyLogicCore: {_passed} passed, {_failed} failed");

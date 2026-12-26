@@ -1444,6 +1444,50 @@ namespace EasyRed2HumanAI
                 }
             }
 
+            // Suppression hesitation for exposed AI gunners on mobile ground vehicles (never enclosed tanks,
+            // aircraft, or static defending MG/AT emplacements).
+            if (owned &&
+                !traits.IsCommanderTurret &&
+                AiCore.IsUnityAlive(gunner) &&
+                !AiCore.IsAnyHumanPlayerSoldier(gunner) &&
+                AiCore.IsUnityAlive(veh))
+            {
+                bool isAirVeh = traits.VehHandles != null ? traits.VehHandles.IsAir : veh.IsAirVehicle();
+                bool isStaticEmp = (traits.VehHandles != null && traits.VehHandles.IsStaticEmplacement) || veh.IsStatic();
+                bool isMobileGround = !isAirVeh && !isStaticEmp;
+                if (isMobileGround)
+                {
+                    Seats gSeat = gunner.currentVehicleSeat;
+                    bool isOpenExposed = gSeat != null && gSeat.showUnitSet;
+                    bool isEnclosed = IsSoldierInEnclosedVehicleSeat(veh, gunner);
+                    AiCore.SoldierFastHandles gh = AiCore.GetOrCreateSoldierHandles(gunner);
+                    float jitter01 = (AiCore.GetDeterministicHash(gh.Ptr, 107) & 63) / 63.0f;
+                    if (VehicleAndTurretPolicy.EvaluateExposedVehicleGunnerSuppressionHesitation(
+                            true,
+                            isOpenExposed,
+                            isEnclosed,
+                            gunner.m_pose == SoldierPose.Crouch,
+                            AiCore.GetSuppressionFast(gunner),
+                            now < gh.Vision.UnderFireUntil,
+                            now,
+                            gh.ExposedGunnerSuppressHoldUntil,
+                            gh.NextExposedGunnerSuppressTime,
+                            jitter01,
+                            out bool pauseExposedFire,
+                            out float newExpHold,
+                            out float newExpNext))
+                    {
+                        gh.ExposedGunnerSuppressHoldUntil = newExpHold;
+                        gh.NextExposedGunnerSuppressTime = newExpNext;
+                    }
+                    if (pauseExposedFire)
+                    {
+                        turret.SetGunTriggerPressed(false, gunner);
+                        ai.nextFireCheckTime = AiCore.Max(ai.nextFireCheckTime, gh.ExposedGunnerSuppressHoldUntil);
+                    }
+                }
+            }
+
             // Pre-empt friendly-fire BEFORE AutoPilot calls SetGunTriggerPressed(true) (which otherwise queues
             // TurretGun.FireOnReloadDone even if Postfix sets triggerPressed = false!).
             bool isAirTurret = traits.VehHandles != null ? traits.VehHandles.IsAir : (AiCore.IsUnityAlive(veh) && veh.IsAirVehicle());
@@ -1518,7 +1562,6 @@ namespace EasyRed2HumanAI
         private static void RunTurretAutoPilotPostfix(TurretAI ai, Soldier gunner, Turret resolvedTurret)
         {
             if (!VisionConfig.EnableMod.Value ||
-                VisionConfig.FriendlyFireConeDegrees.Value <= 0.1f ||
                 !AiCore.IsUnityAlive(ai))
             {
                 return;
@@ -1526,6 +1569,20 @@ namespace EasyRed2HumanAI
 
             Turret turret = AiCore.IsUnityAlive(resolvedTurret) ? resolvedTurret : AiCore.GetCachedTurretForAi(ai);
             if (!AiCore.IsUnityAlive(turret) || !turret.IsFiring())
+                return;
+
+            float now = AiCore.FastTime;
+            if (AiCore.IsUnityAlive(gunner) &&
+                !AiCore.IsAnyHumanPlayerSoldier(gunner) &&
+                AiCore.TryGetSoldierHandles(gunner.Pointer, out var postGh) &&
+                now < postGh.ExposedGunnerSuppressHoldUntil &&
+                now >= postGh.ExposedGunnerSuppressHoldUntil - 3.0f)
+            {
+                turret.SetGunTriggerPressed(false, gunner);
+                return;
+            }
+
+            if (VisionConfig.FriendlyFireConeDegrees.Value <= 0.1f)
                 return;
 
             if (ShouldBlockTurretFriendlyFire(ai, turret, gunner))

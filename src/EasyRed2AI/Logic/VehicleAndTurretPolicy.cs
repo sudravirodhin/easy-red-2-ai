@@ -1046,7 +1046,7 @@ namespace EasyRed2HumanAI.Logic
 
             if (!isCurrentlyCrouched)
             {
-                if (suppression >= 58.0f || (suppression >= 42.0f && takingCloseFireWithoutReturnShot))
+                if (suppression >= 46.0f || (suppression >= 36.0f && takingCloseFireWithoutReturnShot))
                 {
                     desiredStanding = false;
                     nextDwellDuration = LogicMath.Clamp(3.5f + LogicMath.Clamp01(jitter01) * 1.5f, 3.5f, 5.0f);
@@ -1078,6 +1078,51 @@ namespace EasyRed2HumanAI.Logic
             if (now < crouchDwellUntil && now >= crouchDwellUntil - 10.0f)
                 return true;
             return suppression >= 28.0f;
+        }
+
+        public static bool EvaluateExposedVehicleGunnerSuppressionHesitation(
+            bool isMobileGroundVehicle,
+            bool isOpenExposedSeat,
+            bool isEnclosedSeat,
+            bool isCurrentlyCrouched,
+            float suppression,
+            bool underCloseFireRecently,
+            float now,
+            float holdUntil,
+            float nextAllowedTime,
+            float jitter01,
+            out bool shouldPauseFire,
+            out float newHoldUntil,
+            out float newNextAllowedTime)
+        {
+            shouldPauseFire = false;
+            newHoldUntil = holdUntil;
+            newNextAllowedTime = nextAllowedTime;
+
+            if (!isMobileGroundVehicle || !isOpenExposedSeat || isEnclosedSeat || isCurrentlyCrouched)
+                return false;
+
+            if (now < holdUntil && now >= holdUntil - 3.0f)
+            {
+                shouldPauseFire = true;
+                return false;
+            }
+
+            if (now < nextAllowedTime && now >= nextAllowedTime - 10.0f)
+                return false;
+
+            if (suppression >= 46.0f || (underCloseFireRecently && suppression >= 32.0f))
+            {
+                float j = LogicMath.Clamp01(jitter01);
+                float pauseDur = LogicMath.Clamp(0.40f + j * 0.50f, 0.40f, 0.90f);
+                float cooldown = LogicMath.Clamp(3.0f + j * 1.5f, 3.0f, 4.5f);
+                shouldPauseFire = true;
+                newHoldUntil = now + pauseDur;
+                newNextAllowedTime = now + pauseDur + cooldown;
+                return true;
+            }
+
+            return false;
         }
 
         public static float ComputeEmplacementThreatScoreMultiplier(

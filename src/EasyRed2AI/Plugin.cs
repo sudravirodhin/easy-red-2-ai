@@ -121,7 +121,7 @@ namespace EasyRed2HumanAI
     {
         public const string PluginGuid = "com.antigravity.easyred2.humanai";
         public const string PluginName = "Easy Red 2 - Battle Hardened";
-        public const string PluginVersion = "1.3.12";
+        public const string PluginVersion = "1.3.13";
         public const string DisplayVersion = PluginVersion;
 
         internal static Plugin Instance;

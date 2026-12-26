@@ -1883,6 +1883,23 @@ namespace EasyRed2HumanAI.Logic
             return !isInsideMoveOrderArea && !isInsideObjectiveZone && !engagedOrUnderFire;
         }
 
+        public static bool ShouldReleaseCoverForHumanFollowLeader(
+            bool hasActiveHumanFollowLeader,
+            bool isHumanLeaderAfk,
+            float distToHumanLeaderSq,
+            bool isBleeding,
+            bool isReloading,
+            float suppression,
+            float pullRadiusMeters = 22.0f)
+        {
+            if (!hasActiveHumanFollowLeader || isHumanLeaderAfk)
+                return false;
+            if (isBleeding || isReloading || suppression >= 42.0f)
+                return false;
+            float pull = LogicMath.Clamp(pullRadiusMeters, 10.0f, 40.0f);
+            return distToHumanLeaderSq > pull * pull;
+        }
+
         public static void ComputeCoverSeekSearchParams(
             float coverSeekRadiusMeters,
             out float probeRadius,

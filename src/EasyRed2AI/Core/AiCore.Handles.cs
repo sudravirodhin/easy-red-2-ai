@@ -209,6 +209,8 @@ namespace EasyRed2HumanAI
             public IntPtr DisplacedFromVehiclePtr;
             public float VehicleCrouchDwellUntil;
             public float NextVehicleCrouchEvalTime;
+            public float ExposedGunnerSuppressHoldUntil;
+            public float NextExposedGunnerSuppressTime;
             public IntPtr PendingEmplacementPtr;
             public float PendingEmplacementUntil;
 

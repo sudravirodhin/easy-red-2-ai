@@ -2011,7 +2011,7 @@ namespace EasyRed2HumanAI
                                          !exposedWall &&
                                          h.Stance.LastCoverEngageTime > 0f &&
                                          (now - h.Stance.LastCoverEngageTime) <= postKillWindow;
-            bool inOrderArea = !ctx.HasSq || sq.IsInsideMoveOrderArea(myPos);
+            bool inOrderArea = !ctx.HasSq || ((hasActiveHumanLeader && sq.order == Order.follow) ? (effObjDist <= 22.0f) : sq.IsInsideMoveOrderArea(myPos));
             bool coverSettledHold = isOnCover && !exposedWall && inOrderArea && now < h.Stance.CoverSettledUntil;
 
             int otherFriendlies25m = 0;

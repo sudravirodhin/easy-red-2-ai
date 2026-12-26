@@ -103,6 +103,7 @@ namespace EasyRed2HumanAI
             public int ConsecutiveStallCount;
             public float NextRelayCohesionOrderTime;
             public float NextCutoffFailsafeOrderTime;
+            public float CutoffLinkUpUntil;
             public float NextKillzoneAvoidTime;
             public float NextKillzoneSmokeTime;
             public float NextSquadUnstallTime;
