@@ -2519,6 +2519,16 @@ internal static class VerifyLogicCoreProgram
                 VehicleCrewSeatPolicy.EvaluateSquadVehicleCrewClassification(0, false, false, 5, true, false, false, true, false, false, true) == SquadCrewClassification.Infantry &&
                 CommandAndHqPolicy.ResolveBattleAtmosphere("balaton", "the vienna offensive easy red 2 me_balaton_102r1k64", "Ussr_allies", "Germany_axis", "", "", 1945, false, false, false, false, false) == BattleAtmosphereArchetype.BlitzkriegSchwerpunkt &&
                 CommandAndHqPolicy.ResolveBattleAtmosphere("kwajalein", "hitting red 1", "UnitedStates_allies", "Japan_axis", "", "", 1944, false, true, false, true, false) == BattleAtmosphereArchetype.AmphibiousBeachhead);
+
+            Assert("260. Retired/disabled Classic Op MissionTasks are rejected in CanStillAttract and LeaderRoutine while active tasks and retreats stay valid",
+                !CommandAndHqPolicy.ShouldKeepClassicOpConquerTaskInLeaderRoutine(false, true, true, 1.0f, true, false, isTaskEnabled: false, isTaskInActivePhase: true) &&
+                !CommandAndHqPolicy.ShouldKeepClassicOpConquerTaskInLeaderRoutine(false, true, true, 1.0f, true, false, isTaskEnabled: true, isTaskInActivePhase: false) &&
+                CommandAndHqPolicy.ShouldKeepClassicOpConquerTaskInLeaderRoutine(false, true, true, 1.0f, true, false, isTaskEnabled: true, isTaskInActivePhase: true) &&
+                CommandAndHqPolicy.ShouldRejectRetiredMissionTaskInCanStillAttract(true, false, false, false, false) &&
+                CommandAndHqPolicy.ShouldRejectRetiredMissionTaskInCanStillAttract(true, true, true, true, false) &&
+                !CommandAndHqPolicy.ShouldRejectRetiredMissionTaskInCanStillAttract(true, true, true, true, true) &&
+                !CommandAndHqPolicy.ShouldRejectRetiredMissionTaskInCanStillAttract(true, true, true, false, false) &&
+                !CommandAndHqPolicy.ShouldRejectRetiredMissionTaskInCanStillAttract(false, false, false, false, false));
         }
 
         Console.WriteLine($"VerifyLogicCore: {_passed} passed, {_failed} failed");

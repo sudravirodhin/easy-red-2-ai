@@ -2605,6 +2605,34 @@ namespace EasyRed2HumanAI
             }
         }
 
+        private static bool IsTaskPtrInCurrentPhaseObjectives(IntPtr taskPtr, out bool hasActivePhaseObjectives)
+        {
+            hasActivePhaseObjectives = false;
+            if (taskPtr == IntPtr.Zero)
+                return false;
+
+            BattleManager bm = BattleManager.instance;
+            BattlePhase phase = AiCore.TryGetCurrentBattlePhase(bm);
+            var phaseObjs = phase != null ? phase.objectives : null;
+            if (phaseObjs == null)
+                return false;
+
+            int pLen = phaseObjs.Length;
+            for (int i = 0; i < pLen; i++)
+            {
+                MissionObjective o = phaseObjs[i];
+                if (o == null || o.Pointer == IntPtr.Zero)
+                    continue;
+                MissionTask ot = o.missionTask;
+                if (ot == null || ot.Pointer == IntPtr.Zero)
+                    continue;
+                hasActivePhaseObjectives = true;
+                if (ot.Pointer == taskPtr)
+                    return true;
+            }
+            return false;
+        }
+
         [HarmonyPatch(typeof(Squad), nameof(Squad.SquadLeaderRoutine))]
         public static class Squad_SquadLeaderRoutine_Patch
         {
@@ -2624,11 +2652,30 @@ namespace EasyRed2HumanAI
                     {
                         float now = Time.time;
                         IntPtr sqPtr = __instance.Pointer;
+                        SquadTask curTask = __instance.currentTask;
+                        MissionTask curMt = (curTask != null && curTask.Pointer != IntPtr.Zero) ? curTask.TryCast<MissionTask>() : null;
+                        bool isConquerTask = curMt != null && curTask.TryCast<MissionTaskConquerArea>() != null;
+                        bool isFrontlineTask = !isConquerTask && curMt != null && curTask.TryCast<MissionTaskPushFrontline>() != null;
+                        bool curTaskEnabled = curMt == null || curMt.IsTaskEnabled();
+                        bool hasActivePhaseObjs = false;
+                        bool curTaskInActivePhase = !(isConquerTask || isFrontlineTask) || IsTaskPtrInCurrentPhaseObjectives(curTask.Pointer, out hasActivePhaseObjs);
+                        bool isRetiredMissionTask = CommandAndHqPolicy.ShouldRejectRetiredMissionTaskInCanStillAttract(
+                            curMt != null,
+                            curTaskEnabled,
+                            isConquerTask || isFrontlineTask,
+                            hasActivePhaseObjs,
+                            curTaskInActivePhase);
+
+                        if (isRetiredMissionTask)
+                        {
+                            __instance.timed_order_end = 0f;
+                            _garrisonAssignedObjectiveBySquad.Remove(sqPtr);
+                        }
 
                         // Prevent native Leader_OrderAttackCurrentTask (which ignores timed_order_end and Order.follow!)
                         // from overwriting active mod Fighting Withdrawals, Follow Columns, Hillside Detours, Hammer Pincers,
                         // or properly stationed Conquest garrisons every ~0.8s!
-                        if (__1)
+                        if (__1 && !isRetiredMissionTask)
                         {
                             bool holdingHammerFlank =
                                 __instance.order == Order.attackFromSide &&
@@ -2658,37 +2705,35 @@ namespace EasyRed2HumanAI
                         // Vanilla Squad.SquadLeaderRoutine checks GetTaskCompletationPercentage() >= 1.0f BEFORE
                         // TaskCanStillAttract(), which immediately calls CalculateSquadTask() on captured A while
                         // another phase objective B is open — wiping defender retake orders and looping "attackThere"!
-                        if (__0 != null &&
+                        if (!isRetiredMissionTask &&
+                            isConquerTask &&
+                            __0 != null &&
                             __0.Pointer != IntPtr.Zero &&
                             __0.joinedSquad != null &&
                             !__0.IsCharging())
                         {
-                            SquadTask curTask = __instance.currentTask;
-                            if (curTask != null &&
-                                curTask.Pointer != IntPtr.Zero &&
-                                curTask.TryCast<MissionTaskConquerArea>() != null)
+                            float compPct = curTask.GetTaskCompletationPercentage();
+                            if (compPct >= 0.9999f)
                             {
-                                float compPct = curTask.GetTaskCompletationPercentage();
-                                if (compPct >= 0.9999f)
+                                bool stillAttracts = __instance.TaskCanStillAttract(__0.faction);
+                                if (CommandAndHqPolicy.ShouldKeepClassicOpConquerTaskInLeaderRoutine(
+                                        isCharging: false,
+                                        hasCurrentTask: true,
+                                        isConquerAreaTask: true,
+                                        completionPct: compPct,
+                                        taskCanStillAttract: stillAttracts,
+                                        leaderIsHumanPlayer: false,
+                                        isTaskEnabled: curTaskEnabled,
+                                        isTaskInActivePhase: !hasActivePhaseObjs || curTaskInActivePhase))
                                 {
-                                    bool stillAttracts = __instance.TaskCanStillAttract(__0.faction);
-                                    if (CommandAndHqPolicy.ShouldKeepClassicOpConquerTaskInLeaderRoutine(
-                                            isCharging: false,
-                                            hasCurrentTask: true,
-                                            isConquerAreaTask: true,
-                                            completionPct: compPct,
-                                            taskCanStillAttract: stillAttracts,
-                                            leaderIsHumanPlayer: false))
-                                    {
-                                        __0.joinedSquad.UpdateSquadData();
-                                        if (__1)
-                                            __instance.Leader_OrderAttackCurrentTask(__0);
-                                        __instance.OrderLeaveAllVehiclesAndCovers(false, true, false);
-                                        Spottable bestEnemy = __0.GetCurrentBestVisibleEnemy();
-                                        if (bestEnemy != null && bestEnemy.Pointer != IntPtr.Zero)
-                                            ResourcesManager.TrySpotSquad(bestEnemy, __0);
-                                        return false;
-                                    }
+                                    __0.joinedSquad.UpdateSquadData();
+                                    if (__1)
+                                        __instance.Leader_OrderAttackCurrentTask(__0);
+                                    __instance.OrderLeaveAllVehiclesAndCovers(false, true, false);
+                                    Spottable bestEnemy = __0.GetCurrentBestVisibleEnemy();
+                                    if (bestEnemy != null && bestEnemy.Pointer != IntPtr.Zero)
+                                        ResourcesManager.TrySpotSquad(bestEnemy, __0);
+                                    return false;
                                 }
                             }
                         }
@@ -2916,6 +2961,27 @@ namespace EasyRed2HumanAI
                                 }
                                 return;
                             }
+                        }
+                    }
+
+                    SquadTask rawCurTask = __instance.currentTask;
+                    MissionTask curMt = (rawCurTask != null && rawCurTask.Pointer != IntPtr.Zero) ? rawCurTask.TryCast<MissionTask>() : null;
+                    if (curMt != null && curMt.Pointer != IntPtr.Zero)
+                    {
+                        bool mtEnabled = curMt.IsTaskEnabled();
+                        bool isPhaseBacked = curMt.TryCast<MissionTaskConquerArea>() != null || curMt.TryCast<MissionTaskPushFrontline>() != null;
+                        bool hasActivePhaseObjs = false;
+                        bool inActivePhase = !isPhaseBacked || IsTaskPtrInCurrentPhaseObjectives(taskPtr, out hasActivePhaseObjs);
+                        if (CommandAndHqPolicy.ShouldRejectRetiredMissionTaskInCanStillAttract(
+                                true,
+                                mtEnabled,
+                                isPhaseBacked,
+                                hasActivePhaseObjs,
+                                inActivePhase))
+                        {
+                            _garrisonAssignedObjectiveBySquad.Remove(__instance.Pointer);
+                            __result = false;
+                            return;
                         }
                     }
 

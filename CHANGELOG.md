@@ -5,6 +5,30 @@ For pre-compiled downloads, see **[GitHub Releases](https://github.com/sudraviro
 
 ---
 
+## `v1.3.11` — Retired-Objective Phase Transition Fix for Surviving Tanks & Squads
+
+> **TL;DR:** Surviving tanks and cut-off squads from an earlier phase no longer stay stuck pushing an already-captured objective after the sector moves forward, and tank standoffs clear cleanly whenever a task ends or switches.
+> - Fixed surviving tanks and radio-disconnected squads staying locked onto finished previous-phase objectives after a capture in Classic Operations like The Vienna Offensive, so they immediately advance to the next sector alongside newly spawned units (thanks to Dxdd❀xy)
+> - Tank objective standoffs now drop their old anchor and wait timer right away whenever a task is disabled or replaced by a new objective
+
+### 1. Classic Operation Phase-Transition Retired-Objective Fix (`Logic/CommandAndHqPolicy.cs`, `Modules/MacroAndVehicles/CombinedArmsAndTurrets.cs`)
+* **Disabled / retired `MissionTask` rejection:** Extended `CommandAndHqPolicy.ShouldKeepClassicOpConquerTaskInLeaderRoutine` with `isTaskEnabled` and `isTaskInActivePhase` (defaulting to `true`) and added `ShouldRejectRetiredMissionTaskInCanStillAttract`. Added zero-allocation `IsTaskPtrInCurrentPhaseObjectives` in `CombinedArmsAndTurrets.cs`.
+* **Immediate `CalculateSquadTask()` fall-through:** In `Squad_SquadLeaderRoutine_Patch`, disabled or retired phase-backed `MissionTask`s (`MissionTaskConquerArea` / `MissionTaskPushFrontline`) clear `timed_order_end = 0f` and `_garrisonAssignedObjectiveBySquad`, skip `holdTimedOrder` and the `compPct >= 0.9999f` hold, and let vanilla `Squad.SquadLeaderRoutine` immediately pick the next phase objective. In `Squad_TaskCanStillAttract_Patch`, those same retired/disabled tasks return `false` instead of vanilla's fall-through `true`.
+
+### 2. Tank Standoff Task-Pointer Reset (`Core/AiCore.Handles.cs`, `Modules/MacroAndVehicles/GroundVehicleTactics.cs`)
+* **Task-scoped standoff anchors:** Added `ObjectiveStandoffTaskPtr` on `VehicleFastHandles`, cleared it across all standoff reset paths, recorded it when standoff activates, and called `ClearObjectiveStandoffState` (clearing `timed_order_end` and setting `rerollDestination = true`) immediately whenever `curTask` is disabled or changes pointer.
+
+### 3. Tests (`tools/verify_patches/VerifyLogicCore.ps1`)
+* Added Pure Logic Core Assertion `260` (`261 -> 262` passed) covering disabled, retired-phase, active-enabled, and non-`MissionTask` (`MissionTaskRetreat`) handling in `ShouldKeepClassicOpConquerTaskInLeaderRoutine` and `ShouldRejectRetiredMissionTaskInCanStillAttract`.
+
+### Verification (`v1.3.11`)
+* **Automated Dual-Branch (`.\build.ps1 -Test`):** `253` HarmonyPatch signatures, `23` native `INativeDetour` targets (`shared=1`), `390` imported TypeRefs & `2,189` MemberRefs verified with `0` mismatches on both `stable_interop` and `beta_interop` (`12/23 publicbeta`, `buildid 27624712`); `262/262` Logic Core, `107/107` Emergent Engine, `1,190/1,190` Physics & Acoustics, `0` BattleLossModel events (`8/8` determinism), Path Audit `CRITICAL:0 HIGH:0 MEDIUM:0 INFO:0`.
+* **Live `12/23 publicbeta` (`buildid 27624712`, `GameAssembly.dll` SHA `13D54F1D...`) Smokes (`Patches: 230/230`, `NativeDetours: 23`, `fastOffsets=16/16`, `PatchErrs:0`, `0` BH exceptions):**
+  * *Anzio: Breakout: Clearing Cisterna* (`sp_ME_Anzio Rework_3kmpq470`, `240s ON`, `20261225-232717`): `42,462` frames, `201.8 FPS` (`0.35 ms/f` Mod CPU, `30.7 KB/f` IL2CPP), Phase `0 -> 1` cleanly at `t=235.2s` (`t_tgt=1`, `t_mute5=0`, `t_frz_ang=0`), Pass 5 `CRITICAL:0 HIGH:0 MEDIUM:0 INFO:1`.
+  * *The Vienna Offensive* (`sp_ME_Balaton_102r1k64`, `120s ON`, `20261225-233152`): `21,834` frames, `217.6 FPS` (`0.37 ms/f` Mod CPU, `12.3 KB/f` IL2CPP), `BlitzkriegSchwerpunkt (Balaton)`, `turret_fire=272`, `soldier_shot=131`, `soldier_killed=34`, `t_tgt=2->8`, `t_frz_ang=0`, `0` false `WDRW` on intact tanks, Pass 5 `CRITICAL:0 HIGH:0 MEDIUM:0 INFO:0`.
+
+---
+
 ## `v1.3.10` — Beachhead Forward Momentum, Tank Crew & False Withdraw Fixes, Stuck Recovery & F6 Toggle Parity
 
 > **TL;DR:** Attackers on Omaha Beach and other amphibious landings keep pushing forward instead of running back onto the sand, intact tanks stop falsely withdrawing or hovering blind off objectives, stalled infantry break out of stuck loops much faster, and three F6 toggles now control every matching AI behavior.

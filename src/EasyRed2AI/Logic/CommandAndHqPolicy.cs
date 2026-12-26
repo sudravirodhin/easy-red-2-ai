@@ -2523,14 +2523,39 @@ namespace EasyRed2HumanAI.Logic
             bool isConquerAreaTask,
             float completionPct,
             bool taskCanStillAttract,
-            bool leaderIsHumanPlayer)
+            bool leaderIsHumanPlayer,
+            bool isTaskEnabled = true,
+            bool isTaskInActivePhase = true)
         {
             return !isCharging &&
                    hasCurrentTask &&
                    isConquerAreaTask &&
                    completionPct >= 0.9999f &&
                    taskCanStillAttract &&
-                   !leaderIsHumanPlayer;
+                   !leaderIsHumanPlayer &&
+                   isTaskEnabled &&
+                   isTaskInActivePhase;
+        }
+
+        /// <summary>
+        /// Rejects stale Classic Operation <c>MissionTask</c> assignments inside
+        /// <c>Squad.TaskCanStillAttract</c> and <c>Squad.SquadLeaderRoutine</c> when vanilla
+        /// falls through returning <c>true</c> for disabled or retired-phase objectives.
+        /// </summary>
+        public static bool ShouldRejectRetiredMissionTaskInCanStillAttract(
+            bool isMissionTask,
+            bool isTaskEnabled,
+            bool isPhaseBackedObjectiveTask,
+            bool hasActivePhaseObjectives,
+            bool foundInActivePhaseObjectives)
+        {
+            if (!isMissionTask)
+                return false;
+            if (!isTaskEnabled)
+                return true;
+            if (isPhaseBackedObjectiveTask && hasActivePhaseObjectives && !foundInActivePhaseObjectives)
+                return true;
+            return false;
         }
 
         /// <summary>

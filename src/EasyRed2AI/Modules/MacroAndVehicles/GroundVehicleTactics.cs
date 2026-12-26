@@ -2072,6 +2072,7 @@ namespace EasyRed2HumanAI
                 vh.ObjectiveStandoffActive = false;
                 vh.ObjectiveStandoffHoldUntil = 0f;
                 vh.ObjectiveStandoffStartedAt = 0f;
+                vh.ObjectiveStandoffTaskPtr = IntPtr.Zero;
             }
 
             Vector3 fromFocusToTank = AiCore.VecSub(in vehPos, in bestFocusPos);
@@ -2180,6 +2181,7 @@ namespace EasyRed2HumanAI
             vh.ObjectiveStandoffActive = false;
             vh.ObjectiveStandoffHoldUntil = 0f;
             vh.ObjectiveStandoffStartedAt = 0f;
+            vh.ObjectiveStandoffTaskPtr = IntPtr.Zero;
             vh.StandoffReverseStartTime = 0f;
             VehicleMotionArbiter.Release(ref vh.MotionLease, VehicleMotionPriority.StandoffHold);
             if (crewSq != null && !AiCore.HasAnyHumanPlayerInSquad(crewSq))
@@ -2577,6 +2579,25 @@ namespace EasyRed2HumanAI
                 return;
             }
 
+            MissionTask curMt = curTask.TryCast<MissionTask>();
+            if (curMt != null && curMt.Pointer != IntPtr.Zero && !curMt.IsTaskEnabled())
+            {
+                ClearObjectiveStandoffState(aiVeh, vh, crewSq);
+                if (!AiCore.HasAnyHumanPlayerInSquad(crewSq))
+                    crewSq.timed_order_end = 0f;
+                if (aiVeh != null)
+                    aiVeh.rerollDestination = true;
+                return;
+            }
+
+            if (vh != null &&
+                vh.ObjectiveStandoffActive &&
+                vh.ObjectiveStandoffTaskPtr != IntPtr.Zero &&
+                vh.ObjectiveStandoffTaskPtr != curTask.Pointer)
+            {
+                ClearObjectiveStandoffState(aiVeh, vh, crewSq);
+            }
+
             Vector3 objCenter = curTask.GetTaskDestination();
             float objRadius = Mathf.Clamp(curTask.GetTaskAreaRadius(), 14.0f, 45.0f);
             BattleData bd = null;
@@ -2934,6 +2955,7 @@ namespace EasyRed2HumanAI
                     vh.ObjectiveStandoffStartedAt = now;
                 vh.ObjectiveStandoffActive = true;
                 vh.ObjectiveStandoffHoldUntil = now + 8.0f;
+                vh.ObjectiveStandoffTaskPtr = curTask.Pointer;
                 vh.ObjectiveStandoffAnchor = bestOverwatch;
                 VehicleMotionArbiter.TryAcquire(ref vh.MotionLease, VehicleMotionPriority.StandoffHold, now, 2.0f);
             }
@@ -3911,6 +3933,7 @@ namespace EasyRed2HumanAI
                         vh.ObjectiveStandoffActive = false;
                         vh.ObjectiveStandoffHoldUntil = 0f;
                         vh.ObjectiveStandoffStartedAt = 0f;
+                        vh.ObjectiveStandoffTaskPtr = IntPtr.Zero;
                         vh.StandoffReverseStartTime = 0f;
                         vh.StandoffReverseCooldownUntil = now + 6.0f;
                     }

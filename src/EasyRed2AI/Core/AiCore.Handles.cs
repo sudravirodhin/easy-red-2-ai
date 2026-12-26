@@ -685,6 +685,7 @@ namespace EasyRed2HumanAI
             public bool ObjectiveStandoffActive;
             public float ObjectiveStandoffHoldUntil;
             public float ObjectiveStandoffStartedAt;
+            public IntPtr ObjectiveStandoffTaskPtr;
             public Vector3 ObjectiveStandoffAnchor;
             public float NextStandoffCountTime;
             public Vector3 LastTrackedWorldPos;
