@@ -2785,7 +2785,8 @@ namespace EasyRed2HumanAI
                         standoffActive: true,
                         vh.ObjectiveStandoffStartedAt,
                         vh.LastEngagedTargetSeenTime,
-                        now))
+                        now,
+                        defendingObjectiveContested: isDefendingObj && (objCapProg >= 0.20f || hasEnemyNearCap)))
                 {
                     ClearObjectiveStandoffState(aiVeh, vh, crewSq);
                     vh.StandoffReverseCooldownUntil = now + 18.0f;
@@ -2809,7 +2810,7 @@ namespace EasyRed2HumanAI
             }
 
             Vector3 baseOut = Vector3.zero;
-            if (isIndirectArty && AiCore.TryGetEnemySpawnDirection(myFaction, objCenter, out Vector3 toEnemySpawn))
+            if ((isIndirectArty || isDefendingObj) && AiCore.TryGetEnemySpawnDirection(myFaction, objCenter, out Vector3 toEnemySpawn))
             {
                 baseOut = -toEnemySpawn;
             }
@@ -2939,7 +2940,8 @@ namespace EasyRed2HumanAI
                     vh != null && vh.ObjectiveStandoffActive,
                     vh != null ? vh.ObjectiveStandoffStartedAt : 0f,
                     vh != null ? vh.LastEngagedTargetSeenTime : 0f,
-                    now))
+                    now,
+                    defendingObjectiveContested: isDefendingObj && (objCapProg >= 0.20f || hasEnemyNearCap)))
             {
                 ClearObjectiveStandoffState(aiVeh, vh, crewSq);
                 if (vh != null)

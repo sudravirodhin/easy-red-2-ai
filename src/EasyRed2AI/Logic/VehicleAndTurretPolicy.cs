@@ -749,18 +749,21 @@ namespace EasyRed2HumanAI.Logic
             bool standoffActive,
             float standoffStartedAt,
             float lastEngagedTargetSeenTime,
-            float now)
+            float now,
+            bool defendingObjectiveContested = false)
         {
             if (isIndirectArty)
                 return false;
             if (requireDirectLos && !anyCandidateHasClearLos)
                 return true;
-            if (!isDefendingObj && standoffActive && standoffStartedAt > 0f)
+            if (standoffActive && standoffStartedAt > 0f)
             {
                 float blindStart = lastEngagedTargetSeenTime > standoffStartedAt
                     ? lastEngagedTargetSeenTime
                     : standoffStartedAt;
-                if ((now - blindStart) >= 16.0f)
+                if (!isDefendingObj && (now - blindStart) >= 16.0f)
+                    return true;
+                if (isDefendingObj && defendingObjectiveContested && (now - blindStart) >= 22.0f)
                     return true;
             }
             return false;

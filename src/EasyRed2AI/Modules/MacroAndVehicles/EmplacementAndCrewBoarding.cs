@@ -766,7 +766,7 @@ namespace EasyRed2HumanAI
                         : ((isPlayerJoiningEmplacement || !isDefendingSquad)
                             ? (isBailedCrew ? (65.0f * 65.0f) : (32.0f * 32.0f))
                             : (50.0f * 50.0f));
-                    float boardSuppCeiling = VehicleAndTurretPolicy.ComputeEmplacementBoardSuppressionCeiling(staticInBunker, isDefendingSquad, false);
+                    float boardSuppCeiling = VehicleAndTurretPolicy.ComputeEmplacementBoardSuppressionCeiling(staticInBunker, isDefendingSquad, emergencyAtGunCall);
                     for (int uIdx = sqSnap.UnitStartIndex; uIdx < uEnd; uIdx++)
                     {
                         ref AiCore.SoldierSnapshot uSnap = ref soldiers[uIdx];

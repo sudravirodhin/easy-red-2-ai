@@ -896,6 +896,7 @@ namespace EasyRed2HumanAI
             public bool IsVehicleCrew;
             public bool VehicleCanFight;
             public bool IsDefendingObjective;
+            public bool ObjectiveTickingAgainstUs;
             public bool LeaderIsSpearhead;
             public bool IsGyokusaiOrFinalStand;
             public bool SuppressTacticalRetreats;
@@ -1815,12 +1816,21 @@ namespace EasyRed2HumanAI
                     "pop_smoke");
             }
 
+            bool defenderOnObjOrTicking = inp.IsHomeGroundDefender &&
+                                          (inp.InsideObjectiveZone || inp.AnchoredOverlookingBeach || inp.ObjectiveTickingAgainstUs);
+            bool defenderHoldingObjective = defenderOnObjOrTicking ||
+                                            (inp.IsHomeGroundDefender && safeInCover && inp.ObjectiveDist <= 30.0f);
+            bool allowArmorEvade = inp.UncounterableArmorClose && !inp.IsAtCapable &&
+                                   (curHarm >= 0.15f || !safeInCover) &&
+                                   !(defenderHoldingObjective && safeInCover);
+            bool allowOverwhelmedOrLocalFb = !defenderOnObjOrTicking &&
+                                             (inp.Overwhelmed || (inp.SquadDirective == Tier2SquadDirective.LocalFallback && curHarm >= 0.35f));
+
             // 13. FallbackRegroup (Impossible Harm / Uncounterable Armor)
             if (!inp.SuppressTacticalRetreats &&
-                (inp.Overwhelmed ||
+                (allowOverwhelmedOrLocalFb ||
                  (inp.OutnumberedWithoutSupport && !inp.InsideObjectiveZone && curHarm >= 0.22f) ||
-                 (inp.UncounterableArmorClose && !inp.IsAtCapable && (curHarm >= 0.15f || !safeInCover)) ||
-                 (inp.SquadDirective == Tier2SquadDirective.LocalFallback && curHarm >= 0.35f)))
+                 allowArmorEvade))
             {
                 ConsiderCandidate(
                     ref s,
@@ -2330,10 +2340,10 @@ namespace EasyRed2HumanAI
 
             // 12. AdvanceObjective (Bounded by Safe/Harm, or Sweep Contesters when objective is ticking against us)
             float effObjUrgency = inp.ObjectiveTickingAgainstUs ? Mathf.Max(inp.ObjectiveUrgency, 0.85f) : inp.ObjectiveUrgency;
+            bool inCapSweepAllowed = inp.InsideObjectiveZone && inp.ObjectiveTickingAgainstUs && !inp.HasVisibleEnemy && !cqbImmediate;
             if (inp.HasObjectiveTask &&
                 !inp.AnchoredOverlookingBeach &&
-                (!inp.InsideObjectiveZone || (inp.ObjectiveTickingAgainstUs && !inp.HasVisibleEnemy && !cqbImmediate)) &&
-                inp.SquadDirective != Tier2SquadDirective.BalkNeedSupport)
+                (inCapSweepAllowed || (!inp.InsideObjectiveZone && inp.SquadDirective != Tier2SquadDirective.BalkNeedSupport)))
             {
                 float coverFactor = (inp.SmokeActive || inp.AllyPinningThreat) ? 0.45f : 0.92f;
                 if (inp.InsideObjectiveZone && inp.ObjectiveTickingAgainstUs)
@@ -2631,7 +2641,8 @@ namespace EasyRed2HumanAI
                 !inp.IsGyokusaiOrFinalStand &&
                 (inp.ThreatDist <= 62f || (inp.ThreatDist <= 90f && harmTotal >= 0.35f)))
             {
-                bool severeCloseArmor = !inp.SuppressTacticalRetreats && inp.ThreatDist <= 48f && harmTotal > tolerance && inp.ObjectiveDist > 26f;
+                bool holdObjDefense = inp.IsDefendingObjective && (inp.ObjectiveDist <= 32f || inp.ObjectiveTickingAgainstUs);
+                bool severeCloseArmor = !inp.SuppressTacticalRetreats && !holdObjDefense && inp.ThreatDist <= 48f && harmTotal > tolerance && inp.ObjectiveDist > 26f;
                 return new Tier2SquadDecision
                 {
                     Directive = severeCloseArmor ? Tier2SquadDirective.LocalFallback : Tier2SquadDirective.BalkNeedSupport,
@@ -2662,9 +2673,10 @@ namespace EasyRed2HumanAI
                         Reason = "sl_smoke_counter_balk"
                     };
                 }
+                bool holdObjDefense = inp.IsDefendingObjective && (inp.ObjectiveDist <= 32f || inp.ObjectiveTickingAgainstUs);
                 return new Tier2SquadDecision
                 {
-                    Directive = (!inp.SuppressTacticalRetreats && (inp.AliveMembers <= 2 || inp.DecayedRecentDeaths >= 2.8f)) ? Tier2SquadDirective.LocalFallback : Tier2SquadDirective.BalkNeedSupport,
+                    Directive = (!inp.SuppressTacticalRetreats && !holdObjDefense && (inp.AliveMembers <= 2 || inp.DecayedRecentDeaths >= 2.8f)) ? Tier2SquadDirective.LocalFallback : Tier2SquadDirective.BalkNeedSupport,
                     BalkReason = bReason,
                     SurviveUtility = harmTotal,
                     WinUtility = 0.15f,

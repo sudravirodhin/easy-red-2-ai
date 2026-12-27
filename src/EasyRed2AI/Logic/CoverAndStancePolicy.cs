@@ -1872,7 +1872,7 @@ namespace EasyRed2HumanAI.Logic
             if (isFortifiedDefenderPosition)
             {
                 if (objectiveTickingAgainst && !isInsideObjectiveZone)
-                    return isCriticalContest && !engagedOrUnderFire;
+                    return isCriticalContest;
 
                 return false;
             }

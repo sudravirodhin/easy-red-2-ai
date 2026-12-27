@@ -5,6 +5,42 @@ For pre-compiled downloads, see **[GitHub Releases](https://github.com/sudraviro
 
 ---
 
+## `v1.3.14` — Defender Integrity Pass (Cover-Lock Contests, Hold-First Splits, Tank Standoff & Command Fixes)
+
+> **TL;DR:** Fixed six bugs handicapping defending AI, with zero stat, HP, ticket, or accuracy cheats. Inland defenders now break cover to contest bleeding flags under fire, garrisons keep their last flag staffed instead of stripping it to counterattack, defenders stay on caps around enemy tanks, defending tanks stop parking out front or holding blind, and defensive reserves can call artillery.
+> - Unblocked inland fortified and elevated defenders from permanent cover locks when objectives tick past 20% enemy capture (allowing immediate in-cap sweeps while keeping Omaha and Iwo Jima beachhead bluffs anchored)
+> - Switched multi-flag defenders to hold-first garrison splits (keeping at least 60% / 2–3 squads on held flags, capping counterattack reserves to 1–2 squads, sending zero counterattackers when the last flag is bleeding, and guaranteeing at least 1 radio-connected squad on every held flag)
+> - Stopped flanking logic from yanking pure-defense squads off bunkers and held objectives, and stopped non-AT defenders from losing anti-infantry lethality or abandoning contested objectives whenever an enemy tank comes close
+> - Oriented defending tank standoff positions toward friendly rear instead of forward toward attackers, released blind defending tank standoffs after 22s on contested objectives, stopped backward relay leashing on defending reinforcements, held open-trench defenders on actively contested flags during shelling, allowed emergency reserve and anti-tank squads to call defensive artillery, and fixed emergency AT-gun crewing under suppression
+
+### 1. Inland Fortified Cover-Lock & Cap-Sweep Release (`Modules/Emergent/EmergentRuntimeBridge.cs`, `Modules/Emergent/EmergentDecisionCore.cs`, `Logic/CoverAndStancePolicy.cs`, `Modules/Infantry/StanceAndCoverTactics.FireAndAim.cs`, `Modules/MacroAndVehicles/CombinedArmsAndTurrets.cs`)
+- Switched `ctx.AnchoredOverlookingBeach` to `AiCore.IsDefenderAnchoredOverlookingActiveBeach(...)` so only true beachhead bluffs suppress `AdvanceObjective` / `sweep_cap_contesters`.
+- Allowed in-cap `sweep_cap_contesters` even when Tier 2 sets `BalkNeedSupport`.
+- Lowered inland defender critical-contest release from `45%` to `20%` capture, dropped the `!engagedOrUnderFire` / `curVisPtr == null` blockers, raised contest suppression hold from `22` to `48`, and cleared/gated `HasActiveGoapCoverLock` when releasing to contest.
+
+### 2. Hold-First Multi-Flag Splits & Hammer-Yank Guard (`Logic/CommandAndHqPolicy.cs`, `Modules/MacroAndVehicles/MacroObjectiveDirector.cs`, `Modules/Goap/TeamNetAndSquadCommand.cs`)
+- Reworked defender `ComputeTargetGarrisonCount` to keep `>= 60%` (`min 2–3` squads on a single held flag, `100%` when down to 1 contested flag) and cap mobile counterattack reserves at `1–2` squads.
+- Ensured slot 0 of every held flag receives a radio-connected squad regardless of `cutoffCountOnObj`.
+- Excluded `candBoard.IsDefendingObjective` and `IsSquadActivelyDefendingHeldObjective` from `FindBestAvailableHammerSquad`.
+
+### 3. Anti-Panic Armor Defense (`Modules/Emergent/EmergentRuntimeBridge.cs`, `Modules/Emergent/EmergentDecisionCore.cs`, `Modules/Goap/TeamNetAndSquadCommand.cs`)
+- Clamped `canHarm <= 0.10f` under `IsEvadingArmor` only when targeting heavy armor (`visTargetIsHeavyArmor`), preserving full anti-infantry fire.
+- Guarded `FallbackRegroup`, Tier 2 `LocalFallback` (adding `Tier2SquadInput.ObjectiveTickingAgainstUs`), and Squad Action 4 withdrawals so defending squads inside/holding an objective (`<= 30–32m` or ticking against them) hold cover and call support instead of retreating off the flag.
+
+### 4. Defending Tank Standoff, Command & Support Fixes (`Logic/VehicleAndTurretPolicy.cs`, `Modules/MacroAndVehicles/GroundVehicleTactics.cs`, `Logic/CommandAndHqPolicy.cs`, `Logic/CombatAndSupportPolicy.cs`, `Modules/Goap/TeamNetAndSquadCommand.cs`, `Modules/MacroAndVehicles/EmplacementAndCrewBoarding.cs`)
+- Oriented defending tank standoff `baseOut` strictly toward `-toEnemySpawn` and released blind defending tank standoffs after `>= 22s` when the objective is contested (`>= 20%` or enemy near cap).
+- Applied `ShouldAllowRelayCohesionLeash` connected-squad and no-backward-leash checks to defenders too; prevented `DefenderShiftedForShelling` from pulling open-trench defenders off actively contested objectives; enabled `TryTriggerSquadRadioSupport` during Tier 3 `FireBrigade` / `AtCounterRoute` crises; and passed `emergencyAtGunCall` instead of hardcoded `false` into `ComputeEmplacementBoardSuppressionCeiling`.
+
+### Verification (`v1.3.14`)
+- `.\build.ps1 -Test`: `254` HarmonyPatch signatures verified across `stable_interop` & `beta_interop` (`0` mismatches), `23` `INativeDetour` targets, `390` TypeRefs / `2,189` MemberRefs, `151` `FeatureDescriptor` bindings, `VerifyLogicCore 272/272` (updated `134/177/203/261`, added `268–270`), `VerifyEmergentEngine 110/110` (added `37a–37c`), `VerifyPhysicsAndAcoustics 1,192/1,192`, `Run-EmergentPathAudit CRITICAL:0 HIGH:0 MEDIUM:0 INFO:0`.
+- **756-battle `BattleLossModel` (`v1.3.13 -> v1.3.14`):** `0` across all `8` zero-tolerance loss counters, `8/8` determinism; `Fallback 129,390 -> 87,440` (`-32%`), `NcoBalks 74,067 -> 92,814` (`+25%`), `Engage 2.71M -> 2.77M`, `ContestedStalemates 84 (11.1%) -> 76 (10.1%)`, outcomes `Inv/Def/Stale 453/219/84 -> 462/218/76` (`MultiPhase 431/157/84 -> 441/155/76`, `WaveDefense 7/38/0 -> 6/39/0`).
+- **3×180s live traced anti-stall verification (`1920x1080`, `Seed 1337`, `20261226-192303`, `Patches: 231/231 OK`, `NativeDetours: 23`, `fastOffsets=16/16`, `PatchErrs: 0`, `0` BH exceptions, Pass 5 `CRITICAL:0 HIGH:0 MEDIUM:0 INFO:1` on all 3):**
+  - *Omaha Beach* (`sp_ME_Normandy_10eh0538`): `30,816` frames, **`196.4 FPS`** report / `186.9 FPS` HitchSummary (`0.33 ms/f`), `59 US / 15 Ger` deaths (vs `56/12` `v1.3.10`), `s0Tkt 1.0 -> 0.85`, active beach assault (zero stall).
+  - *Stalingrad* (`sp_ME_Stalingrad Rework_8f8v084u`): `39,264` frames, **`247.1 FPS`** report / `238.1 FPS` HitchSummary (`0.30 ms/f`), **`sweep_cap_contesters=98`**, `25 Axis / 24 USSR` deaths, `t3_fire_brigade` fired at `146.2s`, Objective A captured & B contested.
+  - *The Vienna Offensive* (`sp_ME_Balaton_102r1k64`): `31,242` frames, **`214.0 FPS`** report / `189.5 FPS` HitchSummary (`0.35 ms/f`), `sweep_cap_contesters=8`, `67 Axis / 18 USSR` deaths, `s1Lev FireBrigade` at `139.9s`, `T:302` turret fires.
+
+---
+
 ## `v1.3.13` — Cut-Off Link-Up Pacing, Human SL Follow Responsiveness & Exposed Vehicle Gunner Suppression
 
 > **TL;DR:** Cut-off attacking squads now sprint upright instead of crouch-walking when marching to link up, AI squadmates on Follow stop lagging behind in cover once a human Squad Leader pulls ahead, and exposed mobile vehicle gunners duck earlier and hesitate briefly under heavy fire without weakening static emplacements or enclosed tanks.

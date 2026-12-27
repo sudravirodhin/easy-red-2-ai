@@ -1305,8 +1305,8 @@ namespace EasyRed2HumanAI
             if (hasVisible && canHarm <= 0.05f && visTargetIsHeavyArmor && ctx.Dist <= 45f) rawHarmNow = AiCore.Max(rawHarmNow, 0.65f);
             if (ctx.IsEvadingArmor && !hasAtCap)
             {
-                rawHarmNow = AiCore.Max(rawHarmNow, 0.65f);
-                if (!(hasVisible && !visTargetIsHeavyArmor && ctx.Dist <= 12.0f))
+                rawHarmNow = AiCore.Max(rawHarmNow, (visTargetIsHeavyArmor || !hasVisible) ? 0.65f : 0.42f);
+                if (visTargetIsHeavyArmor)
                     canHarm = AiCore.Min(canHarm, 0.10f);
             }
             h.Emergent.SmoothedHarmNow = EmergentEngine.SmoothHarmEnvelope(h.Emergent.SmoothedHarmNow, rawHarmNow, dt);
@@ -2113,7 +2113,7 @@ namespace EasyRed2HumanAI
                                     h.CachedCover != null &&
                                     h.CachedCover.Pointer != IntPtr.Zero &&
                                     VeteranAndTacticsPatches.GetOrCacheStaticCoverMeta(h.CachedCover, h.CachedCover.Pointer).IsFortifiedOrTrench;
-            ctx.AnchoredOverlookingBeach = AiCore.IsDefenderAnchoredInFortifiedPosition(
+            ctx.AnchoredOverlookingBeach = AiCore.IsDefenderAnchoredOverlookingActiveBeach(
                 sq, myPos, effIsHomeGroundDef, inIntactCombatCover, isFortifiedCover);
 
             float gfDist = -1f;
@@ -3564,6 +3564,7 @@ namespace EasyRed2HumanAI
                     IsVehicleCrew = effectiveIsVehicleCrew,
                     VehicleCanFight = vehCanFight,
                     IsDefendingObjective = board.IsDefendingObjective,
+                    ObjectiveTickingAgainstUs = board.IsObjectiveTickingAgainstUs(now),
                     LeaderIsSpearhead = pers == VeteranAndTacticsPatches.SoldierPersonality.Leader_Spearhead,
                     IsGyokusaiOrFinalStand = VeteranAndTacticsPatches.IsTrueCoordinatedGyokusaiOrBanzaiCondition(in prof, sq, in board),
                     SuppressTacticalRetreats = Logic.CoverAndStancePolicy.ShouldSuppressRearwardFallback(

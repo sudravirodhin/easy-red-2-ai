@@ -1828,7 +1828,7 @@ namespace EasyRed2HumanAI
                         bool objTickingAgainst = lockSq != null &&
                                                  _squadBlackboards.TryGetValue(lockSq.Pointer, out lockBoard) &&
                                                  lockBoard.IsObjectiveTickingAgainstUs(now);
-                        bool criticalContest = objTickingAgainst && lockBoard.ObjectiveCaptureProgress >= 0.45f;
+                        bool criticalContest = objTickingAgainst && lockBoard.ObjectiveCaptureProgress >= 0.20f;
                         bool isFortifiedBeachCover = intactCover &&
                                                      covH.CachedCover != null &&
                                                      covH.CachedCover.Pointer != IntPtr.Zero &&
@@ -1840,6 +1840,7 @@ namespace EasyRed2HumanAI
                                                  (covH.Tr != null &&
                                                   AiCore.IsDefenderAnchoredInFortifiedPosition(
                                                       lockSq, covH.Tr.position, isDefLock, intactCover, isFortifiedBeachCover));
+                        float contestSuppCap = (isDefLock && objTickingAgainst) ? 48.0f : 22.0f;
                         attackerLeftBehind = CoverAndStancePolicy.ShouldReleaseDefenderCoverLockToContest(
                             isDefLock,
                             inMoveArea,
@@ -1847,10 +1848,14 @@ namespace EasyRed2HumanAI
                             objTickingAgainst,
                             engagedRecently,
                             inAttackerMinDwell,
-                            keepSpecialTask: soldier.isBleeding || soldier.GetSuppressionValue() >= 22.0f,
+                            keepSpecialTask: soldier.isBleeding || soldier.GetSuppressionValue() >= contestSuppCap,
                             anchoredOverlookingBeach: anchoredBeach,
                             isFortifiedDefenderPosition: anchoredFortified,
                             isCriticalContest: criticalContest);
+                        if (attackerLeftBehind)
+                        {
+                            covH.Goap.Plan.LockUnitCoverChange = false;
+                        }
                         if (inAttackerMinDwell)
                         {
                             settledCoverLocked = true;
@@ -1865,7 +1870,7 @@ namespace EasyRed2HumanAI
                     }
 
                     bool protectedCover =
-                        (AiCore.IsHotEnabled(AiCore.HotFlag.EnableEmergentDecisionEngine) && HasActiveGoapCoverLock(ptr, now)) ||
+                        (!attackerLeftBehind && AiCore.IsHotEnabled(AiCore.HotFlag.EnableEmergentDecisionEngine) && HasActiveGoapCoverLock(ptr, now)) ||
                         (covH != null && !attackerLeftBehind && now < covH.Stance.LocalCoverProtectedUntil) ||
                         settledCoverLocked ||
                         IsActivelyHeadingToEmplacement(soldier, now);

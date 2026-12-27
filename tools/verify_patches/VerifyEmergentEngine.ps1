@@ -2001,6 +2001,74 @@ $partB
                     crewExitCand.Directive == EmergentEngine.Tier2SquadDirective.AdvanceBound &&
                     crewExitHyst.Directive == EmergentEngine.Tier2SquadDirective.AdvanceBound,
                     $"cand={crewExitCand.Directive}, hyst={crewExitHyst.Directive}({crewExitHyst.Reason})");
+
+                // 37. v1.3.14 Defender Integrity guards (armor-panic hold, in-cap sweep under BalkNeedSupport, Tier 2 objective defense)
+                var defArmorCovInp = new EmergentEngine.EmergentInput
+                {
+                    Now = 400f,
+                    InCover = true,
+                    CoverSettledHold = true,
+                    CoverAvailable = true,
+                    IsHomeGroundDefender = true,
+                    AnchoredOverlookingBeach = false,
+                    HasObjectiveTask = true,
+                    InsideObjectiveZone = true,
+                    ObjectiveDist = 8f,
+                    ObjectiveUrgency = 0.85f,
+                    ObjectiveTickingAgainstUs = true,
+                    HasVisibleEnemy = true,
+                    VisibleEnemyDist = 28f,
+                    CanHarmTarget = 0.65f,
+                    UncounterableArmorClose = true,
+                    IsAtCapable = false,
+                    SmoothedHarmNow = 0.42f,
+                    RawHarmNow = 0.42f
+                };
+                var decDefArmorCov = EmergentEngine.EvaluateDeliberative(in defArmorCovInp, in wDefault, default, 400f);
+                Check("37a. Non-AT defender in cover inside bleeding objective engages infantry instead of FallbackRegroup when tank is close",
+                    decDefArmorCov.Step0 == EmergentEngine.EmergentActionId.HoldAndFight,
+                    $"{decDefArmorCov.Step0} ({decDefArmorCov.Reason})");
+
+                var defSweepBalkInp = new EmergentEngine.EmergentInput
+                {
+                    Now = 402f,
+                    InCover = true,
+                    CoverSettledHold = false,
+                    IsHomeGroundDefender = true,
+                    AnchoredOverlookingBeach = false,
+                    HasObjectiveTask = true,
+                    InsideObjectiveZone = true,
+                    ObjectiveDist = 10f,
+                    ObjectiveUrgency = 0.90f,
+                    ObjectiveTickingAgainstUs = true,
+                    HasVisibleEnemy = false,
+                    SquadDirective = EmergentEngine.Tier2SquadDirective.BalkNeedSupport,
+                    SmoothedHarmNow = 0.25f,
+                    RawHarmNow = 0.25f
+                };
+                var decDefSweep = EmergentEngine.EvaluateDeliberative(in defSweepBalkInp, in wDefault, default, 402f);
+                Check("37b. In-cap defender sweeps hidden contesters even when Tier 2 sets BalkNeedSupport",
+                    decDefSweep.Step0 == EmergentEngine.EmergentActionId.AdvanceObjective && decDefSweep.Reason == "sweep_cap_contesters",
+                    $"{decDefSweep.Step0} ({decDefSweep.Reason})");
+
+                var t2DefHoldInp = new EmergentEngine.Tier2SquadInput
+                {
+                    HasActiveThreat = true,
+                    ThreatDist = 35f,
+                    ThreatIsArmor = true,
+                    SquadHasAT = false,
+                    AvgSquadHarm = 0.72f,
+                    AliveMembers = 2,
+                    DecayedRecentDeaths = 3.0f,
+                    IsDefendingObjective = true,
+                    ObjectiveDist = 18f,
+                    ObjectiveTickingAgainstUs = true,
+                    ObjectiveUrgency = 0.85f
+                };
+                var t2DefHold = EmergentEngine.EvaluateTier2Squad(in t2DefHoldInp, in supT2Prof);
+                Check("37c. Tier 2 defending squad on contested objective requests support (BalkNeedSupport) instead of LocalFallback",
+                    t2DefHold.Directive == EmergentEngine.Tier2SquadDirective.BalkNeedSupport,
+                    $"{t2DefHold.Directive} ({t2DefHold.Reason})");
             }
             finally
             {

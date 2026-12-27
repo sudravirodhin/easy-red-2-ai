@@ -471,9 +471,10 @@ namespace EasyRed2HumanAI.Logic
             bool isDefendingObjective,
             bool hasLowCeilingOverhead,
             int pocketHitCount,
-            bool insidePocket)
+            bool insidePocket,
+            bool objectiveTickingAgainstUs = false)
         {
-            if (!isDefendingObjective || hasLowCeilingOverhead || !insidePocket)
+            if (!isDefendingObjective || hasLowCeilingOverhead || !insidePocket || objectiveTickingAgainstUs)
                 return false;
             return pocketHitCount >= 2;
         }

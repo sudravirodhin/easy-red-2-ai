@@ -2283,11 +2283,20 @@ namespace EasyRed2HumanAI.Logic
 
             if (isDefenderFaction)
             {
-                int baseHold = LogicMath.MaxInt(heldObjectivesCount, LogicMath.RoundToInt(eligibleSquadCount * 0.35f));
-                if (contestedHeldCount > 0 && eligibleSquadCount >= 4)
-                    baseHold = LogicMath.MaxInt(baseHold, LogicMath.MinInt(eligibleSquadCount - 1, contestedHeldCount + 1));
-                int maxDefenderHold = LogicMath.MinInt(eligibleSquadCount - 1, LogicMath.MaxInt(heldObjectivesCount, contestedHeldCount + heldObjectivesCount));
-                return LogicMath.ClampInt(baseHold, 1, LogicMath.MaxInt(1, maxDefenderHold));
+                if (heldObjectivesCount == 1 && contestedHeldCount > 0)
+                    return eligibleSquadCount;
+
+                int holdFloor = LogicMath.MaxInt(heldObjectivesCount, LogicMath.RoundToInt(eligibleSquadCount * 0.60f));
+                if (heldObjectivesCount == 1 && eligibleSquadCount >= 3)
+                    holdFloor = LogicMath.MaxInt(holdFloor, eligibleSquadCount >= 4 ? 3 : 2);
+                else if (contestedHeldCount > 0 && eligibleSquadCount >= 4)
+                    holdFloor = LogicMath.MaxInt(holdFloor, heldObjectivesCount + contestedHeldCount);
+
+                int maxCounterReserve = (contestedHeldCount > 0 || eligibleSquadCount <= 4) ? 1 : 2;
+                int minHoldFromCap = eligibleSquadCount - maxCounterReserve;
+                int defDesired = LogicMath.MaxInt(holdFloor, minHoldFromCap);
+                int minAllowed = heldObjectivesCount < eligibleSquadCount ? heldObjectivesCount : (eligibleSquadCount - 1);
+                return LogicMath.ClampInt(defDesired, LogicMath.MaxInt(1, minAllowed), eligibleSquadCount);
             }
 
             if (invaderF6GarrisonMode == 0)
@@ -3299,13 +3308,11 @@ namespace EasyRed2HumanAI.Logic
             if (relayRadius <= 1f || relayDist <= relayRadius * 0.85f)
                 return false;
 
-            if (!isDefendingObjective && !isGarrisoned)
-            {
-                if (isConnectedToRadioNet)
-                    return false;
-                if (hasActiveTask && relayDistToTaskSq > selfDistToTaskSq + (20f * 20f))
-                    return false;
-            }
+            if (isConnectedToRadioNet)
+                return false;
+
+            if (hasActiveTask && relayDistToTaskSq > selfDistToTaskSq + (20f * 20f))
+                return false;
 
             return true;
         }

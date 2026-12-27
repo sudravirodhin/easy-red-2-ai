@@ -2482,17 +2482,26 @@ namespace EasyRed2HumanAI
                         }
                     }
 
+                    Squad sqPeek = (coverHandles != null && coverHandles.Tr != null)
+                        ? (AiCore.GetCachedSquad(coverHandles, now) ?? __0.joinedSquad)
+                        : null;
+                    bool hasSqPeek = sqPeek != null && sqPeek.Pointer != IntPtr.Zero;
+                    bool allowDefenderContestCheck = false;
+                    if (!__0.isBleeding && supp < 48.0f && hasSqPeek && _squadBlackboards.TryGetValue(sqPeek.Pointer, out SquadBlackboard peekBoard))
+                    {
+                        allowDefenderContestCheck = peekBoard.IsDefendingObjective && peekBoard.IsObjectiveTickingAgainstUs(now);
+                    }
+
                     // Release stale post-combat cover locks immediately when an unengaged attacker falls
                     // outside their squad's move order area (even during squad-level combat) or when a calm
                     // non-defender squad re-orients > 105 deg!
                     if (!__0.isBleeding &&
-                        supp < 22.0f &&
-                        curVisPtr == IntPtr.Zero &&
+                        ((supp < 22.0f && curVisPtr == IntPtr.Zero) || allowDefenderContestCheck) &&
                         coverHandles != null &&
                         coverHandles.Tr != null)
                     {
-                        Squad sq = AiCore.GetCachedSquad(coverHandles, now) ?? __0.joinedSquad;
-                        if (sq != null && sq.Pointer != IntPtr.Zero)
+                        Squad sq = sqPeek;
+                        if (hasSqPeek)
                         {
                             bool engagedOrUnderFire =
                                 now < coverHandles.Vision.UnderFireUntil ||
@@ -2533,7 +2542,7 @@ namespace EasyRed2HumanAI
                             bool inObjZone = (sqCurTask == null || sqCurTask.Pointer == IntPtr.Zero)
                                 ? inOrderArea
                                 : sqCurTask.IsInsideTaskArea(coverHandles.Tr.position, objZoneMargin);
-                            bool criticalContest = objTickingAgainst && cb.ObjectiveCaptureProgress >= 0.45f;
+                            bool criticalContest = objTickingAgainst && cb.ObjectiveCaptureProgress >= 0.20f;
 
                             bool isFortifiedCover = intactCover &&
                                                     coverHandles.CachedCover != null &&
@@ -2552,7 +2561,7 @@ namespace EasyRed2HumanAI
                                     objTickingAgainst,
                                     engagedOrUnderFire,
                                     holdingMinAttackerDwell,
-                                    keepSpecialTask,
+                                    keepSpecialTask || (isTrueDefender && objTickingAgainst && supp >= 48.0f),
                                     anchoredBeach,
                                     anchoredFortified,
                                     criticalContest))

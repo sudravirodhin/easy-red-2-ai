@@ -1131,13 +1131,13 @@ internal static class VerifyLogicCoreProgram
             !GrenadeAvoidancePolicy.ShouldBraceProneAtEscapeDestination(8.0f, 7.5f, 0.45f, false, false, false, true, canContinueFleeing: false) &&
             !GrenadeAvoidancePolicy.ShouldBraceProneAtEscapeDestination(18.0f, 7.5f, 0.45f, true, false, false, true, canContinueFleeing: false));
 
-        Assert("134. CommandAndHqPolicy ComputeTargetGarrisonCount balances lean defender hold/retake and honors invader F6 garrison modes",
+        Assert("134. CommandAndHqPolicy ComputeTargetGarrisonCount enforces hold-first defender garrisons and honors invader F6 garrison modes",
             CommandAndHqPolicy.ComputeTargetGarrisonCount(true, 2, 1, 0, 1, true, 0.22f, -1f, -1) == 1 &&
-            CommandAndHqPolicy.ComputeTargetGarrisonCount(true, 3, 1, 0, 1, true, 0.22f, -1f, -1) == 1 &&
-            CommandAndHqPolicy.ComputeTargetGarrisonCount(true, 3, 1, 1, 2, true, 0.22f, -1f, -1) == 1 &&
-            CommandAndHqPolicy.ComputeTargetGarrisonCount(true, 4, 1, 0, 1, true, 0.22f, -1f, -1) == 1 &&
-            CommandAndHqPolicy.ComputeTargetGarrisonCount(true, 4, 1, 1, 2, true, 0.22f, -1f, -1) == 2 &&
-            CommandAndHqPolicy.ComputeTargetGarrisonCount(true, 6, 1, 1, 2, true, 0.22f, -1f, -1) == 2 &&
+            CommandAndHqPolicy.ComputeTargetGarrisonCount(true, 3, 1, 0, 1, true, 0.22f, -1f, -1) == 2 &&
+            CommandAndHqPolicy.ComputeTargetGarrisonCount(true, 3, 1, 1, 2, true, 0.22f, -1f, -1) == 3 &&
+            CommandAndHqPolicy.ComputeTargetGarrisonCount(true, 4, 1, 0, 1, true, 0.22f, -1f, -1) == 3 &&
+            CommandAndHqPolicy.ComputeTargetGarrisonCount(true, 4, 1, 1, 2, true, 0.22f, -1f, -1) == 4 &&
+            CommandAndHqPolicy.ComputeTargetGarrisonCount(true, 6, 1, 1, 2, true, 0.22f, -1f, -1) == 6 &&
             CommandAndHqPolicy.ComputeTargetGarrisonCount(false, 4, 1, 0, 2, true, 0.22f, -1f, 0) == 0 &&
             CommandAndHqPolicy.ComputeTargetGarrisonCount(false, 4, 1, 0, 2, true, 0.22f, -1f, 1) == 1 &&
             CommandAndHqPolicy.ComputeTargetGarrisonCount(false, 4, 1, 0, 2, true, 0.22f, -1f, 2) == 2 &&
@@ -1528,12 +1528,12 @@ internal static class VerifyLogicCoreProgram
             CommandAndHqPolicy.ShouldAllowDefenderRetakeOnSecuredConquerArea(true, true, false, false, BattleAtmosphereArchetype.AmphibiousBeachhead, true, "p4_obj2", "Suribachi Road") &&
             CommandAndHqPolicy.ShouldAllowDefenderRetakeOnSecuredConquerArea(true, true, false, false, BattleAtmosphereArchetype.UrbanFortress, false, "p2_obj1", "Church Square"));
 
-        Assert("177. CommandAndHqPolicy ComputeTargetGarrisonCount enforces multi-flag defender hold floor so intact held flags stay manned",
-            CommandAndHqPolicy.ComputeTargetGarrisonCount(true, 6, 3, 0, 1, true, 0.22f, -1f, -1) == 3 &&
+        Assert("177. CommandAndHqPolicy ComputeTargetGarrisonCount enforces hold-first multi-flag defender floor and caps counterattack reserve",
+            CommandAndHqPolicy.ComputeTargetGarrisonCount(true, 6, 3, 0, 1, true, 0.22f, -1f, -1) == 4 &&
             CommandAndHqPolicy.ComputeTargetGarrisonCount(true, 4, 3, 0, 1, true, 0.22f, -1f, -1) == 3 &&
-            CommandAndHqPolicy.ComputeTargetGarrisonCount(true, 3, 3, 0, 1, true, 0.22f, -1f, -1) == 2 &&
-            CommandAndHqPolicy.ComputeTargetGarrisonCount(true, 8, 2, 0, 1, true, 0.22f, -1f, -1) == 2 &&
-            CommandAndHqPolicy.ComputeTargetGarrisonCount(true, 8, 2, 1, 1, true, 0.22f, -1f, -1) == 3);
+            CommandAndHqPolicy.ComputeTargetGarrisonCount(true, 3, 3, 0, 1, true, 0.22f, -1f, -1) == 3 &&
+            CommandAndHqPolicy.ComputeTargetGarrisonCount(true, 8, 2, 0, 1, true, 0.22f, -1f, -1) == 6 &&
+            CommandAndHqPolicy.ComputeTargetGarrisonCount(true, 8, 2, 1, 1, true, 0.22f, -1f, -1) == 7);
 
         Assert("178. CommandAndHqPolicy ShouldDefenderSquadCommitToRetake redirects 1-2 man stragglers back to held flags unless already inside unheld flag",
             !CommandAndHqPolicy.ShouldDefenderSquadCommitToRetake(0, false) &&
@@ -1832,10 +1832,10 @@ internal static class VerifyLogicCoreProgram
             !CoverAndStancePolicy.IsDefenderAnchoredInFortifiedPosition(true, false, BattleAtmosphereArchetype.UrbanFortress, false, false, 0f, 10f, 10f, 95f, true, true) &&
             !CoverAndStancePolicy.IsDefenderAnchoredInFortifiedPosition(true, false, BattleAtmosphereArchetype.PacificBunkerAndNightGyokusai, true, false, 0f, 50f, 50f, 140f, true, true));
 
-        Assert("203. CoverAndStancePolicy ShouldReleaseDefenderCoverLockToContest holds fortified defenders except critical unengaged contests",
+        Assert("203. CoverAndStancePolicy ShouldReleaseDefenderCoverLockToContest releases inland fortified defenders on critical contests even under fire",
             !CoverAndStancePolicy.ShouldReleaseDefenderCoverLockToContest(true, false, false, false, false, false, false, false, true, false) &&
             !CoverAndStancePolicy.ShouldReleaseDefenderCoverLockToContest(true, true, false, true, false, false, false, false, true, false) &&
-            !CoverAndStancePolicy.ShouldReleaseDefenderCoverLockToContest(true, true, false, true, true, false, false, false, true, true) &&
+            CoverAndStancePolicy.ShouldReleaseDefenderCoverLockToContest(true, true, false, true, true, false, false, false, true, true) &&
             CoverAndStancePolicy.ShouldReleaseDefenderCoverLockToContest(true, true, false, true, false, false, false, false, true, true));
 
         Assert("204. CommandAndHqPolicy ShouldDeploySurplusDefenseScreen blocks Kuribayashi/Pacific defenders and allows European defenders",
@@ -2530,11 +2530,13 @@ internal static class VerifyLogicCoreProgram
                 !CommandAndHqPolicy.ShouldRejectRetiredMissionTaskInCanStillAttract(true, true, true, false, false) &&
                 !CommandAndHqPolicy.ShouldRejectRetiredMissionTaskInCanStillAttract(false, false, false, false, false));
 
-            Assert("261. ShouldAllowRelayCohesionLeash blocks connected attackers and backward rear relays while allowing forward cut-off link and defenders",
+            Assert("261. ShouldAllowRelayCohesionLeash blocks connected squads and backward rear relays for both attackers and defenders",
                 !CommandAndHqPolicy.ShouldAllowRelayCohesionLeash(true, false, false, true, 100f * 100f, 90f * 90f, 95f, 80f) &&
                 !CommandAndHqPolicy.ShouldAllowRelayCohesionLeash(false, false, false, true, 100f * 100f, 130f * 130f, 95f, 80f) &&
                 CommandAndHqPolicy.ShouldAllowRelayCohesionLeash(false, false, false, true, 150f * 150f, 90f * 90f, 95f, 80f) &&
-                CommandAndHqPolicy.ShouldAllowRelayCohesionLeash(true, true, false, true, 50f * 50f, 90f * 90f, 95f, 80f) &&
+                !CommandAndHqPolicy.ShouldAllowRelayCohesionLeash(true, true, false, true, 50f * 50f, 90f * 90f, 95f, 80f) &&
+                !CommandAndHqPolicy.ShouldAllowRelayCohesionLeash(false, true, false, true, 50f * 50f, 90f * 90f, 95f, 80f) &&
+                CommandAndHqPolicy.ShouldAllowRelayCohesionLeash(false, true, false, true, 150f * 150f, 90f * 90f, 95f, 80f) &&
                 !CommandAndHqPolicy.ShouldAllowRelayCohesionLeash(false, true, false, true, 50f * 50f, 90f * 90f, 60f, 80f));
 
             Assert("262. EvaluateCutoffAttackerFailsafe orders LinkUp > MarchToGunfire > AdvanceToObjective and guards ineligible states",
@@ -2617,6 +2619,22 @@ internal static class VerifyLogicCoreProgram
                     hesUnderFire32 && pUf32 && ufHold >= nextOk + 0.49f && ufNext >= ufHold + 2.99f &&
                     exclStatic && !pStatic && exclEnclosed && !pEnc && exclCrouched && !pCr);
             }
+
+            Assert("268. ShouldReleaseDefenderCoverLockToContest keeps beach overlooks anchored while releasing inland fortified defenders under fire",
+                !CoverAndStancePolicy.ShouldReleaseDefenderCoverLockToContest(true, true, false, true, true, false, false, true, true, true) &&
+                CoverAndStancePolicy.ShouldReleaseDefenderCoverLockToContest(true, true, false, true, true, false, false, false, true, true) &&
+                !CoverAndStancePolicy.ShouldReleaseDefenderCoverLockToContest(true, true, false, true, true, false, true, false, true, true));
+
+            Assert("269. ShouldReleaseBlindArmorStandoff releases defending tanks blind >=22s only when objective is contested",
+                !VehicleAndTurretPolicy.ShouldReleaseBlindArmorStandoff(false, true, true, true, true, 100f, 0f, 150f, false) &&
+                !VehicleAndTurretPolicy.ShouldReleaseBlindArmorStandoff(false, true, true, true, true, 100f, 0f, 121.5f, true) &&
+                VehicleAndTurretPolicy.ShouldReleaseBlindArmorStandoff(false, true, true, true, true, 100f, 0f, 122.5f, true) &&
+                !VehicleAndTurretPolicy.ShouldReleaseBlindArmorStandoff(false, true, true, true, true, 100f, 110f, 125f, true));
+
+            Assert("270. ShouldDefendingSquadShiftFromShelling holds open-trench defenders on actively contested objectives",
+                CombatAndSupportPolicy.ShouldDefendingSquadShiftFromShelling(true, false, 2, true, false) &&
+                !CombatAndSupportPolicy.ShouldDefendingSquadShiftFromShelling(true, false, 3, true, true) &&
+                !CombatAndSupportPolicy.ShouldDefendingSquadShiftFromShelling(true, true, 3, true, false));
         }
 
         Console.WriteLine($"VerifyLogicCore: {_passed} passed, {_failed} failed");

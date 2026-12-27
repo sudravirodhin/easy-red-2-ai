@@ -3707,11 +3707,15 @@ namespace EasyRed2HumanAI
 
                 if (_squadBlackboards.TryGetValue(candSq.Pointer, out SquadBlackboard candBoard))
                 {
+                    if (candBoard.IsDefendingObjective)
+                        continue;
                     if (now < candBoard.NextHammerOrderTime || now < candBoard.AiSquadRetreatUntil)
                         continue;
                     if (candBoard.AliveMemberCount <= 2 && (candBoard.HasActiveThreat || candLeader.GetSuppressionValue() >= 12.0f))
                         continue;
                 }
+                if (IsSquadActivelyDefendingHeldObjective(candSq, faction))
+                    continue;
 
                 float dToThreatSq = (candLeader.transform.position - threatPos).sqrMagnitude;
                 if (dToThreatSq >= bestHammerDistSq || dToThreatSq <= 15f * 15f)
@@ -4284,7 +4288,7 @@ namespace EasyRed2HumanAI
                 else
                 {
                     bool indoorDef = AiCore.HasLowCeilingOverhead(leaderPos, 4.2f);
-                    if (CombatAndSupportPolicy.ShouldDefendingSquadShiftFromShelling(true, indoorDef, shellHits, inShellPocket))
+                    if (CombatAndSupportPolicy.ShouldDefendingSquadShiftFromShelling(true, indoorDef, shellHits, inShellPocket, board.IsObjectiveTickingAgainstUs(now)))
                     {
                         if (!board.DefenderShiftedForShelling)
                         {
@@ -5051,7 +5055,7 @@ namespace EasyRed2HumanAI
                 board.HasActiveThreat &&
                 distToThreat <= 68.0f &&
                 !AiCore.IsOnBridgeOrNarrowCrossing(leaderPos) &&
-                !(board.IsDefendingObjective && board.ObjectiveCaptureProgress >= 0.55f) &&
+                !(board.IsDefendingObjective && (distToObj <= 32.0f || board.IsObjectiveTickingAgainstUs(now) || board.ObjectiveCaptureProgress >= 0.15f)) &&
                 !(board.IsInvaderFaction && board.TicketRatio01 <= 0.18f) &&
                 now >= board.NextAiSquadRetreatTime)
             {
@@ -5425,7 +5429,10 @@ namespace EasyRed2HumanAI
             for (int sideIdx = 0; sideIdx < 2; sideIdx++)
             {
                 EmergentEngine.Tier3NetLever lev = sideIdx == 0 ? side0Lever : side1Lever;
-                if (lev != EmergentEngine.Tier3NetLever.ArtilleryHE && lev != EmergentEngine.Tier3NetLever.SmokeBarrage)
+                if (lev != EmergentEngine.Tier3NetLever.ArtilleryHE &&
+                    lev != EmergentEngine.Tier3NetLever.SmokeBarrage &&
+                    lev != EmergentEngine.Tier3NetLever.FireBrigade &&
+                    lev != EmergentEngine.Tier3NetLever.AtCounterRoute)
                     continue;
 
                 for (int i = 0; i < infCount; i++)

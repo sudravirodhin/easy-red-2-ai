@@ -2100,7 +2100,7 @@ namespace EasyRed2HumanAI
                             if (ce.Value == heldTaskPtr && AiCore.AreSameSideFactions(faction, ce.Key))
                                 cutoffCountOnObj++;
                         }
-                        if ((g / heldObjectives.Count) < cutoffCountOnObj)
+                        if (g >= heldObjectives.Count && (g / heldObjectives.Count) < cutoffCountOnObj)
                             continue;
 
                         Vector3 objPos = heldObj.GetTaskPosition();
