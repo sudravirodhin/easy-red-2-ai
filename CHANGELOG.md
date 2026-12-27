@@ -5,6 +5,33 @@ For pre-compiled downloads, see **[GitHub Releases](https://github.com/sudraviro
 
 ---
 
+## `v1.3.16` — Tank Crew Post-Repair Reboarding, Flank Waypoint Obedience & Two-Leg Map Arrows
+
+> **TL;DR:** Fixed dismounted tank crews failing to get back into their tank or scrambling for rifles after repairs, made squads actually follow "move here first" flank waypoints before attacking, and added two-leg "here then there" arrows on the M-map so flanking routes make sense at a glance.
+> - Fixed dismounted tank crews failing to climb back into their tank or running off to grab infantry rifles after field repairs, while keeping static guns on their normal hazard cooldown (thanks to Dxdd❀xy)
+> - Fixed squads ignoring "move here first" staging waypoints on flank orders so bots actually bound to the staging point first (with a brief rally hold in player squads) before pivoting onto the objective
+> - Updated the M-map tactical overlay to draw two-leg "here then there" dogleg flank arrows with a staging pip, including for your own squad when cut off from radio signal
+
+### 1. Tank Crew Post-Repair Reboarding & Rifle-Scavenge Suppression (`Logic/VehicleAndTurretPolicy.cs`, `Logic/VehicleCrewSeatPolicy.cs`, `Core/AiCore.Handles.cs`, `Modules/MacroAndVehicles/GroundVehicleTactics.cs`, `Modules/MacroAndVehicles/EmplacementAndCrewBoarding.cs`, `Modules/Goap/SoldierGoapExecution.ScavengeAndCrew.cs`, `Modules/Goap/BattlefieldScavengingAndWeight.cs`, `Modules/Emergent/EmergentRuntimeBridge.cs`, `Modules/Infantry/StanceAndCoverTactics.SequentialUpdate.cs`, `Modules/Infantry/StanceAndCoverTactics.SequentialUpdate.CoverAndSentry.cs`)
+- Added hull-OBB-aware proximity checks (`IsSoldierNearVehicleHullObb`), immediate reboarding (`TryImmediateCrewReboard` -> `GetOnVehicle` / `GetOnVehicleBestPos`), and sheltered-perimeter steering (`2.35–5.2m`) when `VehicleRepairTask` finishes or while remounting an operable squad tank.
+- Persisted `LastRepairVehiclePtr` / `LastRepairReboardUntil` on `GoapState`, wired `getOnVehicleAfter = true` and `VehicleRepairOrReboard` leases across repair/exit orders, exempted non-retreated movable-vehicle crews from `EmplacementHazardCooldownUntil`, and suppressed crew rifle scavenging while an operable squad tank is present (`ShouldSuppressCrewPrimaryScavengeForOperableVehicle`).
+- Restricted the immediate hull-OBB reboard shortcut to movable ground vehicles (`rvh.Movable != null && !rvh.IsAir`) and respected `ShouldBlockVehicleBoardOnHazardCooldown` so static emplacements stay on normal hazard cooldown with zero reboard ping-pong. Added `[Diag:CrewReboard]` logging.
+
+### 2. First-Class Flank Staging Waypoint Obedience & Brief Player-Squad Rally Hold (`Logic/CoverAndStancePolicy.cs`, `Core/AiCore.Handles.cs`, `Core/AiCore.cs`, `Modules/Emergent/EmergentRuntimeBridge.cs`, `Modules/Infantry/StanceAndCoverTactics.cs`, `Modules/Infantry/StanceAndCoverTactics.FireAndAim.cs`, `Modules/Goap/GoapDefinitionsAndPlanner.cs`, `Modules/MacroAndVehicles/CombinedArmsAndTurrets.cs`, `Modules/Goap/TeamNetAndSquadCommand.cs`)
+- Added `CachedDestKind.DestinationWaypoint` (checked before subclass `DestinationWithoutCover`) and per-soldier staging-waypoint memory on `SoldierStanceState`, replacing the sticky squad-wide `PlayerFlankWaypointReached` flag.
+- Routed all squads (player-led, AI-led with a player member, and pure-AI) to the staging waypoint first, suppressing final-objective sector anchors and secondary flank splits en route, preserving waypoint memory across temporary cover hops, and breaking distant-fire cover stalls after `~4.5s` while allowing close-contact (`<35m`), bleeding, or pinned (`>=25`) fights.
+- Added a brief `~9s` rally hold at the staging waypoint for player squads (releasing early if you arrive `<=18m`, push closer to the objective than the waypoint, die, or are `>60m` away); pure-AI squads pivot directly onto `nextCover` / the final objective. Protected active waypoints from `Leader_OrderAttackCurrentTask` and `FollowLeader` cancellation.
+
+### 3. Two-Leg Tactical Map Flank Arrows (`Logic/CommandAndHqPolicy.cs`, `UI/SquadMapAndWorldMarkers.cs`)
+- Added additive `HasWaypoint`, `WaypointX`, `WaypointZ` fields to `HqMapNetSquadEntry` (and matching cluster fields in `BuildMacroCommanderClusters`, keeping existing fields intact for `ER2.ReduxMinimap`).
+- Added `DrawTwoLegWaypointRoute` and `ComputeActiveMapClipRect` to render **Squad -> Staging Pip -> Arrowhead at Objective** dogleg arrows across macro clusters, zoomed squads, the player squad highlight, and the player's own squad even under `NO SIGNAL`.
+
+### Verification (`v1.3.16`)
+- `.\build.ps1 -Test`: `254` HarmonyPatch signatures verified across `stable_interop` & `beta_interop` (`0` mismatches), `23` `INativeDetour` targets, `391` TypeRefs / `2,191` MemberRefs, `151` `FeatureDescriptor` bindings, `VerifyLogicCore 281/281` (added assertions `272–279`), `VerifyEmergentEngine 110/110`, `VerifyPhysicsAndAcoustics` passed, `BattleLossModel PASSED (0 Loss Events | 100% Determinism)`, `EmergentPathAudit CRITICAL:0 HIGH:0 MEDIUM:0 INFO:0`.
+- **Live Steam verification (Iwo Jima):** Verified Sherman field-repair immediate reboard + `39.9m` perimeter remount approach (`[Diag:CrewReboard]`), zero static-gun reboard ping-pong (`Emplace: 12`), and crisp yellow two-leg `NO SIGNAL` dogleg flank arrow with AI-led Jig Squad rallying onto the staging pip before pivoting toward Objective A.
+
+---
+
 ## `v1.3.15` — Open-Field Advance Pace & Accidental Hold-Fire Fix
 
 > **TL;DR:** Fixed attacking squads getting trapped in slow crouch-walks and holding fire across open fields. Disabled vanilla's random hold-fire roll on AI-only squads, scoped flanking hold-fire to night, heavy fog, or close-in approaches (breaking immediately on daylight contact within 95m), and stopped overhead planes from slowing moving troops to a crouch.

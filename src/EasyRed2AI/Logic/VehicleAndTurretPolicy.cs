@@ -1451,6 +1451,54 @@ namespace EasyRed2HumanAI.Logic
                 return dotForwardThreat >= -0.25f;
             return canShootVanillaArc || inBroad80DegArc;
         }
+
+        public static PostRepairReboardAction EvaluatePostRepairReboardAction(
+            bool vehicleValidAndHasSpace,
+            bool vehicleCrewRetreated,
+            bool isNearHullObb)
+        {
+            if (!vehicleValidAndHasSpace || vehicleCrewRetreated)
+                return PostRepairReboardAction.Release;
+
+            return isNearHullObb
+                ? PostRepairReboardAction.BoardImmediately
+                : PostRepairReboardAction.MoveToReboard;
+        }
+
+        public static bool ShouldBlockVehicleBoardOnHazardCooldown(
+            bool isExplicitBoardOrder,
+            bool isVehicleCrew,
+            bool isMovableVehicle,
+            bool hazardCooldownActive,
+            bool crewRetreatedFrom)
+        {
+            return hazardCooldownActive &&
+                   !isExplicitBoardOrder &&
+                   (!(isVehicleCrew && isMovableVehicle) || crewRetreatedFrom);
+        }
+
+        public static bool ShouldCrewRemountDamagedVehicle(
+            bool canBeRepaired,
+            bool squadHasLiveMechanicWithTools,
+            bool isHullDoomed,
+            bool isMobilityDead,
+            bool hasUsableTurretWeapon)
+        {
+            if (isHullDoomed)
+                return false;
+
+            if (!canBeRepaired || squadHasLiveMechanicWithTools)
+                return true;
+
+            return !isMobilityDead || hasUsableTurretWeapon;
+        }
+    }
+
+    public enum PostRepairReboardAction : byte
+    {
+        Release = 0,
+        BoardImmediately = 1,
+        MoveToReboard = 2
     }
 
     public enum StaticEmplacementDismountAction : byte

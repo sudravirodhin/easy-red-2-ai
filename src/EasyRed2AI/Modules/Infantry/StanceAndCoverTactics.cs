@@ -1946,6 +1946,14 @@ namespace EasyRed2HumanAI
 
             Vector3 myPos = AiCore.FastGetPosition(h.Tr);
 
+            // Persist any active DestinationWaypoint onto SoldierFastHandles BEFORE a cover hop can replace targetDestination.
+            Squad wpCheckSq = AiCore.GetCachedSquad(h, now);
+            bool hasStagingWp = AiCore.TrySyncAndGetActiveFlankWaypoint(h, soldier, wpCheckSq, myPos, now, out _, out _, out bool stArrived);
+            if (hasStagingWp && !stArrived && !soldier.isBleeding && now >= h.Vision.UnderFireUntil && soldier.GetSuppressionValue() < 12.0f)
+            {
+                return false;
+            }
+
             AiCore.CachedDestKind coverDk = AiCore.ResolveTargetDestination(h);
             bool hasNoCoverDest = coverDk == AiCore.CachedDestKind.DestinationWithoutCover && !ReferenceEquals(h.CachedNoCoverDest, null) && h.CachedNoCoverDest.Pointer != IntPtr.Zero;
             bool hasIntactCombatCover = coverDk == AiCore.CachedDestKind.CombatCover && AiCore.IsCombatCoverIntact(h.CachedCover);

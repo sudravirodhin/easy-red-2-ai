@@ -1484,7 +1484,18 @@ namespace EasyRed2HumanAI
                 }
 
                 Vector3 candTgt = Vector3.zero;
-                if (hasBoard &&
+                Vector3 sqWpPos = Vector3.zero;
+                Vector3 sqWpFinalPos = Vector3.zero;
+                bool hasFlankWp = sqSnap.Ref != null &&
+                                  sqSnap.Ref.order == Order.attackFromSide &&
+                                  AiCore.TryResolveSquadActiveFlankWaypoint(sqSnap.Ref, now, out sqWpPos, out sqWpFinalPos);
+                if (hasFlankWp)
+                {
+                    role = HqMapNetRoleCode.Flank;
+                    if (AiCore.VecSqrMag(in sqWpFinalPos) > 1f)
+                        candTgt = sqWpFinalPos;
+                }
+                else if (hasBoard &&
                     b.NetDirective != SquadNetDirective.Disconnected_Autonomous &&
                     b.NetDirective != SquadNetDirective.Connected_StandardObjective &&
                     now < b.NetDirectiveExpireTime &&
@@ -1547,7 +1558,10 @@ namespace EasyRed2HumanAI
                     Z = sqSnap.RefPos.z,
                     TargetX = tgt.x,
                     TargetZ = tgt.z,
-                    IsPinned = isPinned
+                    IsPinned = isPinned,
+                    HasWaypoint = hasFlankWp,
+                    WaypointX = hasFlankWp ? sqWpPos.x : 0f,
+                    WaypointZ = hasFlankWp ? sqWpPos.z : 0f
                 };
                 _hqScratchFriendlyPos[sqIdx] = new Vector3(sqSnap.RefPos.x, 0f, sqSnap.RefPos.z);
 
@@ -2158,6 +2172,34 @@ namespace EasyRed2HumanAI
             }
         }
 
+        private static void DrawTwoLegWaypointRoute(
+            Vector2 localFrom,
+            Vector2 localWaypoint,
+            Vector2 localTo,
+            Rect localBounds,
+            float width,
+            Color roleCol)
+        {
+            DrawClippedGreaseLine(localFrom, localWaypoint, localBounds, width, roleCol, dashed: false);
+            if (localBounds.Contains(localWaypoint))
+            {
+                Color pipHalo = new Color(HqColHalo.r, HqColHalo.g, HqColHalo.b, HqColHalo.a * roleCol.a);
+                GUI.color = pipHalo;
+                GUI.DrawTexture(new Rect(localWaypoint.x - 3.5f, localWaypoint.y - 3.5f, 7.0f, 7.0f), Texture2D.whiteTexture);
+                GUI.color = roleCol;
+                GUI.DrawTexture(new Rect(localWaypoint.x - 2.0f, localWaypoint.y - 2.0f, 4.0f, 4.0f), Texture2D.whiteTexture);
+            }
+
+            DrawClippedGreaseLine(localWaypoint, localTo, localBounds, width, roleCol, dashed: false);
+            Vector2 leg2 = localTo - localWaypoint;
+            float leg2Len = leg2.magnitude;
+            if (localBounds.Contains(localTo) && leg2Len >= 8.0f)
+            {
+                float headLen = Mathf.Clamp(leg2Len * 0.22f, 7.5f, 13.0f);
+                DrawMapArrowHead(localTo, leg2 / leg2Len, localBounds, width, headLen, roleCol);
+            }
+        }
+
         private static void DrawMapRouteGraphic(
             Vector2 localFrom,
             Vector2 localTo,
@@ -2234,6 +2276,39 @@ namespace EasyRed2HumanAI
                 float headLen = Mathf.Clamp(cLen * 0.22f, 7.5f, 13.0f);
                 DrawMapArrowHead(cp1, tipDir, localBounds, width, headLen, roleCol);
             }
+        }
+
+        private static Rect ComputeActiveMapClipRect(
+            bool useTopoMap,
+            RectTransform topoViewRt,
+            MiniMapGUI mm,
+            Camera activeCam,
+            float uiScale,
+            float virtualW,
+            float virtualH)
+        {
+            RectTransform viewportRt = useTopoMap ? topoViewRt : ResolveMinimapViewportRectTransform(mm);
+            Rect clipRect = new Rect(0f, 0f, virtualW, virtualH);
+            if (AiCore.IsUnityAlive(viewportRt))
+            {
+                if (_hqMapCorners == null || _hqMapCorners.Length < 4)
+                    _hqMapCorners = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<Vector3>(4);
+                viewportRt.GetWorldCorners(_hqMapCorners);
+                float invS = uiScale > 0.001f ? (1f / uiScale) : 1f;
+                Vector2 s0 = RectTransformUtility.WorldToScreenPoint(activeCam, _hqMapCorners[0]);
+                Vector2 s2 = RectTransformUtility.WorldToScreenPoint(activeCam, _hqMapCorners[2]);
+                float gx0 = s0.x * invS;
+                float gy0 = (Screen.height - s2.y) * invS;
+                float gx1 = s2.x * invS;
+                float gy1 = (Screen.height - s0.y) * invS;
+                float minX = Mathf.Max(0f, Mathf.Min(gx0, gx1) + 4f);
+                float maxX = Mathf.Min(virtualW, Mathf.Max(gx0, gx1) - 4f);
+                float minY = Mathf.Max(0f, Mathf.Min(gy0, gy1) + 4f);
+                float maxY = Mathf.Min(virtualH, Mathf.Max(gy0, gy1) - 4f);
+                if ((maxX - minX) >= 40f && (maxY - minY) >= 40f)
+                    clipRect = Rect.MinMaxRect(minX, minY, maxX, maxY);
+            }
+            return clipRect;
         }
 
         private static RectTransform ResolveMinimapViewportRectTransform(MiniMapGUI mm)
@@ -2868,6 +2943,41 @@ namespace EasyRed2HumanAI
                     GUI.Box(noSigRect, "");
                     GUI.color = new Color(1.0f, 0.45f, 0.40f, 1.0f);
                     GUI.Label(new Rect(noSigRect.x + 10f, noSigRect.y + 7f, noSigW - 20f, 22f), "HQ RADIO NET: NO SIGNAL — Radioman down / out of range");
+
+                    if (playerAlive &&
+                        lpSq != null &&
+                        AiCore.IsUnityAlive(lpSol.transform) &&
+                        AiCore.TryResolveSquadActiveFlankWaypoint(lpSq, AiCore.FastTime, out Vector3 noSigWp, out Vector3 noSigFinal) &&
+                        AiCore.VecSqrMag(in noSigFinal) > 1f)
+                    {
+                        Vector3 noSigFrom = lpSol.transform.position;
+                        if (TryProjectWorldPosToActiveMap(useTopoMap, mm, topoContentRt, topoUiCam, topoMapRect, noSigFrom, uiScale, out Vector2 nsFromGui) &&
+                            TryProjectWorldPosToActiveMap(useTopoMap, mm, topoContentRt, topoUiCam, topoMapRect, noSigWp, uiScale, out Vector2 nsWpGui) &&
+                            TryProjectWorldPosToActiveMap(useTopoMap, mm, topoContentRt, topoUiCam, topoMapRect, noSigFinal, uiScale, out Vector2 nsToGui))
+                        {
+                            Rect nsClipRect = ComputeActiveMapClipRect(useTopoMap, topoViewRt, mm, activeCam, uiScale, virtualW, virtualH);
+                            Rect nsLocalBounds = new Rect(0f, 0f, nsClipRect.width, nsClipRect.height);
+                            Vector2 nsClipOrigin = new Vector2(nsClipRect.x, nsClipRect.y);
+                            _activeGuiClipOrigin = nsClipOrigin;
+                            _activeGuiScale = uiScale;
+                            GUI.BeginClip(nsClipRect);
+                            try
+                            {
+                                DrawTwoLegWaypointRoute(
+                                    nsFromGui - nsClipOrigin,
+                                    nsWpGui - nsClipOrigin,
+                                    nsToGui - nsClipOrigin,
+                                    nsLocalBounds,
+                                    3.0f,
+                                    HqColPlayerHighlight);
+                            }
+                            finally
+                            {
+                                GUI.EndClip();
+                            }
+                        }
+                    }
+
                     GUI.color = Color.white;
                     return;
                 }
@@ -3080,28 +3190,7 @@ namespace EasyRed2HumanAI
                     return;
                 }
 
-                RectTransform viewportRt = useTopoMap ? topoViewRt : ResolveMinimapViewportRectTransform(mm);
-
-                Rect clipRect = new Rect(0f, 0f, virtualW, virtualH);
-                if (AiCore.IsUnityAlive(viewportRt))
-                {
-                    if (_hqMapCorners == null || _hqMapCorners.Length < 4)
-                        _hqMapCorners = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<Vector3>(4);
-                    viewportRt.GetWorldCorners(_hqMapCorners);
-                    float invS = uiScale > 0.001f ? (1f / uiScale) : 1f;
-                    Vector2 s0 = RectTransformUtility.WorldToScreenPoint(activeCam, _hqMapCorners[0]);
-                    Vector2 s2 = RectTransformUtility.WorldToScreenPoint(activeCam, _hqMapCorners[2]);
-                    float gx0 = s0.x * invS;
-                    float gy0 = (Screen.height - s2.y) * invS;
-                    float gx1 = s2.x * invS;
-                    float gy1 = (Screen.height - s0.y) * invS;
-                    float minX = Mathf.Max(0f, Mathf.Min(gx0, gx1) + 4f);
-                    float maxX = Mathf.Min(virtualW, Mathf.Max(gx0, gx1) - 4f);
-                    float minY = Mathf.Max(0f, Mathf.Min(gy0, gy1) + 4f);
-                    float maxY = Mathf.Min(virtualH, Mathf.Max(gy0, gy1) - 4f);
-                    if ((maxX - minX) >= 40f && (maxY - minY) >= 40f)
-                        clipRect = Rect.MinMaxRect(minX, minY, maxX, maxY);
-                }
+                Rect clipRect = ComputeActiveMapClipRect(useTopoMap, topoViewRt, mm, activeCam, uiScale, virtualW, virtualH);
 
                 Texture2D[] iconTexs = EnsureMapIconTextures();
                 Rect localBounds = new Rect(0f, 0f, clipRect.width, clipRect.height);
@@ -3285,7 +3374,13 @@ namespace EasyRed2HumanAI
                             if (hasRoute)
                             {
                                 Vector2 localTo = toGui - clipOrigin;
-                                DrawMapRouteGraphic(localFrom, localTo, localBounds, mc.MemberCount >= 2 ? 2.6f : 2.1f, mc.Role, roleCol, iconTexs, 24f);
+                                Vector2 wpGui = default;
+                                bool hasWpLocal = mc.HasWaypoint &&
+                                    TryProjectWorldPosToActiveMap(useTopoMap, mm, topoContentRt, topoUiCam, topoMapRect, new Vector3(mc.AvgWaypointX, 0f, mc.AvgWaypointZ), uiScale, out wpGui);
+                                if (hasWpLocal)
+                                    DrawTwoLegWaypointRoute(localFrom, wpGui - clipOrigin, localTo, localBounds, mc.MemberCount >= 2 ? 2.6f : 2.1f, roleCol);
+                                else
+                                    DrawMapRouteGraphic(localFrom, localTo, localBounds, mc.MemberCount >= 2 ? 2.6f : 2.1f, mc.Role, roleCol, iconTexs, 24f);
                             }
 
                             if (localBounds.Contains(localFrom))
@@ -3374,7 +3469,13 @@ namespace EasyRed2HumanAI
                             if (hasRoute)
                             {
                                 Vector2 localTo = toGui - clipOrigin;
-                                DrawMapRouteGraphic(localFrom, localTo, localBounds, 2.0f, e.Role, roleCol, iconTexs, 21f);
+                                Vector2 wpGui = default;
+                                bool hasWpLocal = e.HasWaypoint &&
+                                    TryProjectWorldPosToActiveMap(useTopoMap, mm, topoContentRt, topoUiCam, topoMapRect, new Vector3(e.WaypointX, 0f, e.WaypointZ), uiScale, out wpGui);
+                                if (hasWpLocal)
+                                    DrawTwoLegWaypointRoute(localFrom, wpGui - clipOrigin, localTo, localBounds, 2.0f, roleCol);
+                                else
+                                    DrawMapRouteGraphic(localFrom, localTo, localBounds, 2.0f, e.Role, roleCol, iconTexs, 21f);
                             }
 
                             if (localBounds.Contains(localFrom))
@@ -3455,7 +3556,13 @@ namespace EasyRed2HumanAI
                         if (pHasRoute)
                         {
                             Vector2 pSqLocalTo = pSqToGui - clipOrigin;
-                            DrawMapRouteGraphic(pSqLocalFrom, pSqLocalTo, localBounds, 3.0f, pe.Role, HqColPlayerHighlight, iconTexs, 24f);
+                            Vector2 pWpGui = default;
+                            bool pHasWpLocal = pe.HasWaypoint &&
+                                TryProjectWorldPosToActiveMap(useTopoMap, mm, topoContentRt, topoUiCam, topoMapRect, new Vector3(pe.WaypointX, 0f, pe.WaypointZ), uiScale, out pWpGui);
+                            if (pHasWpLocal)
+                                DrawTwoLegWaypointRoute(pSqLocalFrom, pWpGui - clipOrigin, pSqLocalTo, localBounds, 3.0f, HqColPlayerHighlight);
+                            else
+                                DrawMapRouteGraphic(pSqLocalFrom, pSqLocalTo, localBounds, 3.0f, pe.Role, HqColPlayerHighlight, iconTexs, 24f);
                         }
 
                         if (localBounds.Contains(pSqLocalFrom))

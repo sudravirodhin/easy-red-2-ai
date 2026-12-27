@@ -421,7 +421,13 @@ namespace EasyRed2HumanAI
                     {
                         h.Combat.WasInVehicleOrTransition = true;
                         if (AiCore.IsOnVehicleFast(soldier))
+                        {
                             SoldierOrderArbiter.Release(ref h.OrderLease, SoldierOrderPriority.VehicleRepairOrReboard);
+                            h.Goap.LastRepairVehiclePtr = IntPtr.Zero;
+                            h.Goap.LastRepairReboardUntil = 0f;
+                            h.Goap.RemountCooldownUntil = 0f;
+                            h.Goap.RemountTargetVehiclePtr = IntPtr.Zero;
+                        }
                         return;
                     }
 

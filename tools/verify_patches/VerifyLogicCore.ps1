@@ -2652,6 +2652,72 @@ internal static class VerifyLogicCoreProgram
                 CommandAndHqPolicy.ShouldReleaseAiCovertHoldFire(false, false, 0f, true, 150f, 150f, false, true, 0f, true, false) &&
                 CommandAndHqPolicy.ShouldReleaseAiCovertHoldFire(false, true, 0f, false, 150f, 150f, false, true, 0f, true, false) &&
                 CommandAndHqPolicy.ShouldReleaseAiCovertHoldFire(false, false, 0f, false, 150f, 150f, true, true, 0f, true, false));
+
+            Assert("272. EvaluatePostRepairReboardAction boards immediately near hull OBB, moves if far, and releases if retreated/full",
+                VehicleAndTurretPolicy.EvaluatePostRepairReboardAction(true, false, true) == PostRepairReboardAction.BoardImmediately &&
+                VehicleAndTurretPolicy.EvaluatePostRepairReboardAction(true, false, false) == PostRepairReboardAction.MoveToReboard &&
+                VehicleAndTurretPolicy.EvaluatePostRepairReboardAction(false, false, true) == PostRepairReboardAction.Release &&
+                VehicleAndTurretPolicy.EvaluatePostRepairReboardAction(true, true, true) == PostRepairReboardAction.Release);
+
+            Assert("273. ShouldBlockVehicleBoardOnHazardCooldown exempts vehicle crew on non-retreated movable vehicles and explicit orders",
+                VehicleAndTurretPolicy.ShouldBlockVehicleBoardOnHazardCooldown(false, false, true, true, false) &&
+                VehicleAndTurretPolicy.ShouldBlockVehicleBoardOnHazardCooldown(false, true, false, true, false) &&
+                VehicleAndTurretPolicy.ShouldBlockVehicleBoardOnHazardCooldown(false, true, true, true, true) &&
+                !VehicleAndTurretPolicy.ShouldBlockVehicleBoardOnHazardCooldown(false, true, true, true, false) &&
+                !VehicleAndTurretPolicy.ShouldBlockVehicleBoardOnHazardCooldown(true, false, true, true, false) &&
+                !VehicleAndTurretPolicy.ShouldBlockVehicleBoardOnHazardCooldown(false, false, true, false, false));
+
+            Assert("274. ShouldCrewRemountDamagedVehicle keeps crews remounting minor damage or armed hulls after spending last toolbox",
+                VehicleAndTurretPolicy.ShouldCrewRemountDamagedVehicle(true, false, false, false, false) &&
+                VehicleAndTurretPolicy.ShouldCrewRemountDamagedVehicle(true, false, false, true, true) &&
+                !VehicleAndTurretPolicy.ShouldCrewRemountDamagedVehicle(true, false, false, true, false) &&
+                !VehicleAndTurretPolicy.ShouldCrewRemountDamagedVehicle(true, true, true, false, true) &&
+                VehicleAndTurretPolicy.ShouldCrewRemountDamagedVehicle(false, false, false, true, false) &&
+                VehicleAndTurretPolicy.ShouldCrewRemountDamagedVehicle(true, true, false, true, false));
+
+            Assert("275. ShouldSuppressCrewPrimaryScavengeForOperableVehicle blocks rifle scrambling while operable squad tank is present",
+                VehicleCrewSeatPolicy.ShouldSuppressCrewPrimaryScavengeForOperableVehicle(true, false) &&
+                !VehicleCrewSeatPolicy.ShouldSuppressCrewPrimaryScavengeForOperableVehicle(true, true) &&
+                !VehicleCrewSeatPolicy.ShouldSuppressCrewPrimaryScavengeForOperableVehicle(false, false));
+
+            Assert("276. ShouldReleasePlayerFlankWaypointRallyHold releases for non-player, dead player, arrived/distant player, past-waypoint push, and cap",
+                CoverAndStancePolicy.ShouldReleasePlayerFlankWaypointRallyHold(false, true, 30f, 90f, 80f, 2f, 9f) &&
+                CoverAndStancePolicy.ShouldReleasePlayerFlankWaypointRallyHold(true, false, 30f, 90f, 80f, 2f, 9f) &&
+                CoverAndStancePolicy.ShouldReleasePlayerFlankWaypointRallyHold(true, true, 18f, 90f, 80f, 2f, 9f) &&
+                CoverAndStancePolicy.ShouldReleasePlayerFlankWaypointRallyHold(true, true, 65f, 90f, 80f, 2f, 9f) &&
+                CoverAndStancePolicy.ShouldReleasePlayerFlankWaypointRallyHold(true, true, 30f, 70f, 80f, 2f, 9f) &&
+                CoverAndStancePolicy.ShouldReleasePlayerFlankWaypointRallyHold(true, true, 30f, 90f, 80f, 9f, 9f) &&
+                !CoverAndStancePolicy.ShouldReleasePlayerFlankWaypointRallyHold(true, true, 30f, 90f, 80f, 5f, 9f));
+
+            Assert("277. ShouldStallFlankWaypointEnRouteForCombat stalls for bleeding, high suppression, close enemy, or short <4.5s bound only",
+                CoverAndStancePolicy.ShouldStallFlankWaypointEnRouteForCombat(true, 0f, 100f, 6f) &&
+                CoverAndStancePolicy.ShouldStallFlankWaypointEnRouteForCombat(false, 25f, 100f, 6f) &&
+                CoverAndStancePolicy.ShouldStallFlankWaypointEnRouteForCombat(false, 0f, 34f, 6f) &&
+                CoverAndStancePolicy.ShouldStallFlankWaypointEnRouteForCombat(false, 0f, 100f, 4.0f) &&
+                !CoverAndStancePolicy.ShouldStallFlankWaypointEnRouteForCombat(false, 20f, 50f, 4.6f));
+
+            Assert("278. IsDistinctFlankWaypointPosition distinguishes waypoints >= minDeltaMeters horizontally",
+                CoverAndStancePolicy.IsDistinctFlankWaypointPosition(0f, 0f, 8f, 0f, 8f) &&
+                CoverAndStancePolicy.IsDistinctFlankWaypointPosition(10f, 10f, 16f, 16f, 8f) &&
+                !CoverAndStancePolicy.IsDistinctFlankWaypointPosition(0f, 0f, 5f, 5f, 8f));
+
+            var wpSquads = new[]
+            {
+                new HqMapNetSquadEntry { Callsign = "A", Role = HqMapNetRoleCode.Flank, X = 10f, Z = 10f, TargetX = 200f, TargetZ = 200f, HasWaypoint = true, WaypointX = 100f, WaypointZ = 20f },
+                new HqMapNetSquadEntry { Callsign = "B", Role = HqMapNetRoleCode.Flank, X = 20f, Z = 10f, TargetX = 210f, TargetZ = 200f, HasWaypoint = true, WaypointX = 110f, WaypointZ = 30f },
+                new HqMapNetSquadEntry { Callsign = "C", Role = HqMapNetRoleCode.Flank, X = 15f, Z = 10f, TargetX = 205f, TargetZ = 200f, HasWaypoint = false, WaypointX = 0f, WaypointZ = 0f },
+                new HqMapNetSquadEntry { Callsign = "D", Role = HqMapNetRoleCode.Flank, X = 15f, Z = 10f, TargetX = 205f, TargetZ = 200f, HasWaypoint = true, WaypointX = 100f, WaypointZ = 180f }
+            };
+            var wpClusters = new HqMacroCluster[8];
+            int wpClusterCount = CommandAndHqPolicy.BuildMacroCommanderClusters(wpSquads, wpSquads.Length, wpClusters);
+            Assert("279. BuildMacroCommanderClusters averages matching waypoints and never merges waypoint vs non-waypoint or divergent waypoints",
+                wpClusterCount == 3 &&
+                wpClusters[0].HasWaypoint && wpClusters[0].MemberCount == 2 &&
+                Math.Abs(wpClusters[0].AvgWaypointX - 105f) < 0.01f &&
+                Math.Abs(wpClusters[0].AvgWaypointZ - 25f) < 0.01f &&
+                !wpClusters[1].HasWaypoint && wpClusters[1].MemberCount == 1 &&
+                wpClusters[2].HasWaypoint && wpClusters[2].MemberCount == 1 &&
+                Math.Abs(wpClusters[2].AvgWaypointZ - 180f) < 0.01f);
         }
 
         Console.WriteLine($"VerifyLogicCore: {_passed} passed, {_failed} failed");

@@ -129,15 +129,25 @@ namespace EasyRed2HumanAI
             // Sheltered side is directly opposite the threat so the tank hull acts as solid armor cover
             shelterDir = -threatDir;
 
+            Vector4 hullObb = GetCachedVehicleLocalHullObb(veh);
+            float obbHalfW = Mathf.Max(1.4f, hullObb.x);
+            float obbHalfL = Mathf.Max(2.3f, hullObb.y);
+            float ComputePerimeterOffset(float absDot)
+            {
+                float baseOff = Mathf.Lerp(2.35f, 3.25f, absDot);
+                float obbOff = Mathf.Lerp(obbHalfW, obbHalfL, absDot) + 0.95f;
+                return Mathf.Clamp(Mathf.Max(baseOff, obbOff), 2.35f, 5.2f);
+            }
+
             float absFwdDot = Mathf.Abs(Vector3.Dot(shelterDir, vehFwd));
-            float hullOffset = Mathf.Lerp(2.35f, 3.25f, absFwdDot);
+            float hullOffset = ComputePerimeterOffset(absFwdDot);
 
             Transform vehRoot = veh.transform.root;
             Vector3 rayOrigin = vehPos + Vector3.up * 1.1f;
             if (AiCore.IsDirectionBlockedByEnvironment(rayOrigin, shelterDir, hullOffset + 0.5f, vehRoot))
             {
                 Vector3 altLeft = Quaternion.Euler(0f, 55f, 0f) * shelterDir;
-                float altLeftOffset = Mathf.Lerp(2.35f, 3.25f, Mathf.Abs(Vector3.Dot(altLeft, vehFwd)));
+                float altLeftOffset = ComputePerimeterOffset(Mathf.Abs(Vector3.Dot(altLeft, vehFwd)));
                 if (!AiCore.IsDirectionBlockedByEnvironment(rayOrigin, altLeft, altLeftOffset + 0.5f, vehRoot))
                 {
                     shelterDir = altLeft;
@@ -146,7 +156,7 @@ namespace EasyRed2HumanAI
                 else
                 {
                     Vector3 altRight = Quaternion.Euler(0f, -55f, 0f) * shelterDir;
-                    float altRightOffset = Mathf.Lerp(2.35f, 3.25f, Mathf.Abs(Vector3.Dot(altRight, vehFwd)));
+                    float altRightOffset = ComputePerimeterOffset(Mathf.Abs(Vector3.Dot(altRight, vehFwd)));
                     if (!AiCore.IsDirectionBlockedByEnvironment(rayOrigin, altRight, altRightOffset + 0.5f, vehRoot))
                     {
                         shelterDir = altRight;
@@ -163,7 +173,7 @@ namespace EasyRed2HumanAI
                 if (prevDir.sqrMagnitude > 0.01f)
                 {
                     prevDir.Normalize();
-                    float prevOffset = Mathf.Lerp(2.35f, 3.25f, Mathf.Abs(Vector3.Dot(prevDir, vehFwd)));
+                    float prevOffset = ComputePerimeterOffset(Mathf.Abs(Vector3.Dot(prevDir, vehFwd)));
                     bool prevBlocked = AiCore.IsDirectionBlockedByEnvironment(rayOrigin, prevDir, prevOffset + 0.5f, vehRoot);
                     Vector3 prevPos = vehPos + prevDir * prevOffset;
                     float mechDistSq = (mechanic != null && AiCore.IsUnityAlive(mechanic.transform))
@@ -1317,11 +1327,7 @@ namespace EasyRed2HumanAI
                         return;
                     }
 
-                    Vector4 hullObb = GetCachedVehicleLocalHullObb(veh);
-                    Vector3 localPos = veh.transform.InverseTransformPoint(__0);
-                    float dx = Mathf.Max(0f, Mathf.Abs(localPos.x - hullObb.z) - hullObb.x);
-                    float dz = Mathf.Max(0f, Mathf.Abs(localPos.z - hullObb.w) - hullObb.y);
-                    if ((dx * dx + dz * dz) <= 2.60f * 2.60f && Mathf.Abs(__0.y - vehPos.y) <= 3.2f)
+                    if (IsSoldierNearVehicleHullObb(veh, __0, 2.60f, 3.2f))
                     {
                         __result = true;
                         return;
@@ -1492,35 +1498,139 @@ namespace EasyRed2HumanAI
             }
         }
 
-        private static bool TryReboardVehicleAfterRepair(Vehicle veh, Soldier soldier)
+        internal static bool IsSoldierNearVehicleHullObb(Vehicle veh, Vector3 pos, float extraRadius, float maxVerticalDelta = 3.2f)
         {
-            if (veh == null || veh.Pointer == IntPtr.Zero || soldier == null || soldier.Pointer == IntPtr.Zero ||
-                !soldier.IsAlive || soldier.IsInjured || soldier.IsOnVehicle() ||
-                veh.IsDisabled() || veh.IsLocked() || !veh.HasSpace())
+            if (veh == null || veh.Pointer == IntPtr.Zero || veh.transform == null)
+                return false;
+
+            if (Mathf.Abs(pos.y - veh.transform.position.y) > maxVerticalDelta)
+                return false;
+
+            Vector4 hullObb = GetCachedVehicleLocalHullObb(veh);
+            Vector3 localPos = veh.transform.InverseTransformPoint(pos);
+            float dx = Mathf.Max(0f, Mathf.Abs(localPos.x - hullObb.z) - hullObb.x);
+            float dz = Mathf.Max(0f, Mathf.Abs(localPos.z - hullObb.w) - hullObb.y);
+            return (dx * dx + dz * dz) <= (extraRadius * extraRadius);
+        }
+
+        internal static bool TryImmediateCrewReboard(Vehicle veh, Soldier soldier)
+        {
+            if (veh == null || veh.Pointer == IntPtr.Zero ||
+                soldier == null || soldier.Pointer == IntPtr.Zero ||
+                !soldier.IsAI() || !AiCore.IsLocallyOwnedBot(soldier) ||
+                !soldier.IsAlive || soldier.IsInjured || soldier.HasSurrended() ||
+                soldier.IsOnVehicle() || soldier.IsEnteringVehicle || soldier.isInBodyAnimation ||
+                veh.IsDisabled() || veh.IsLocked() || veh.IsCoverDestroyed() || !veh.HasSpace())
             {
-                if (soldier != null && soldier.Pointer != IntPtr.Zero && AiCore.TryGetSoldierHandles(soldier.Pointer, out AiCore.SoldierFastHandles failSh))
-                    SoldierOrderArbiter.Release(ref failSh.OrderLease, SoldierOrderPriority.VehicleRepairOrReboard);
                 return false;
             }
+
+            AiCore.VehicleFastHandles vh = AiCore.GetOrCreateVehicleHandles(veh);
+            if (vh == null || ReferenceEquals(vh.Movable, null) || vh.IsAir || vh.CrewRetreatedFrom)
+                return false;
 
             float now = Time.time;
-            AiCore.VehicleFastHandles vehH = AiCore.GetOrCreateVehicleHandles(veh);
-            if (vehH != null && vehH.CrewRetreatedFrom)
+            bool hazardCooldownActive = now < vh.EmplacementHazardCooldownUntil;
+            bool justRepairedThisVeh =
+                AiCore.TryGetSoldierHandles(soldier.Pointer, out AiCore.SoldierFastHandles reboardSh) &&
+                reboardSh != null &&
+                reboardSh.Goap.LastRepairVehiclePtr == veh.Pointer &&
+                now < reboardSh.Goap.LastRepairReboardUntil;
+            bool isCrewOrRepairer = justRepairedThisVeh || AiCore.IsTrueVehicleCrewSquad(soldier.joinedSquad);
+            if (VehicleAndTurretPolicy.ShouldBlockVehicleBoardOnHazardCooldown(
+                    isExplicitBoardOrder: false,
+                    isVehicleCrew: isCrewOrRepairer,
+                    isMovableVehicle: true,
+                    hazardCooldownActive: hazardCooldownActive,
+                    crewRetreatedFrom: vh.CrewRetreatedFrom))
             {
-                if (AiCore.TryGetSoldierHandles(soldier.Pointer, out AiCore.SoldierFastHandles retSh))
-                    SoldierOrderArbiter.Release(ref retSh.OrderLease, SoldierOrderPriority.VehicleRepairOrReboard);
                 return false;
             }
 
+            ClearEmplacementAssignment(soldier.Pointer, markUnreachable: false);
+            soldier.CoverPosition(veh.Cast<AiDestination>());
+
+            if (veh.TryCast<AutoTransportVehicle>() == null &&
+                TryGetBestPriorityVehicleSeatIndex(veh, out int seatIdx))
+            {
+                veh.GetOnVehicle(seatIdx, soldier);
+            }
+            else if (TryGetAvailableTurretSeatIndex(veh, out int turretIdx))
+            {
+                veh.GetOnVehicle(turretIdx, soldier);
+            }
+            else
+            {
+                veh.GetOnVehicleBestPos(soldier);
+            }
+
+            if (soldier.IsOnVehicle() || soldier.IsEnteringVehicle)
+            {
+                if (VisionConfig.DebugLogging.Value)
+                    AiCore.LogDebug("CrewReboard", $"{soldier.faction} crewman immediately reboarded '{veh.name}' (entering={soldier.IsEnteringVehicle}, seated={soldier.IsOnVehicle()}).", 1.5f);
+
+                if (AiCore.TryGetSoldierHandles(soldier.Pointer, out AiCore.SoldierFastHandles sh))
+                {
+                    sh.Goap.RemountTargetVehiclePtr = IntPtr.Zero;
+                    sh.Goap.RemountCooldownUntil = 0f;
+                    sh.Goap.LastRepairVehiclePtr = IntPtr.Zero;
+                    sh.Goap.LastRepairReboardUntil = 0f;
+                    SoldierOrderArbiter.Release(ref sh.OrderLease, SoldierOrderPriority.VehicleRepairOrReboard);
+                }
+                return true;
+            }
+
+            return false;
+        }
+
+        private static bool TryReboardVehicleAfterRepair(Vehicle veh, Soldier soldier)
+        {
+            bool vehValidAndHasSpace =
+                veh != null && veh.Pointer != IntPtr.Zero &&
+                soldier != null && soldier.Pointer != IntPtr.Zero &&
+                soldier.IsAlive && !soldier.IsInjured && !soldier.IsOnVehicle() &&
+                !veh.IsDisabled() && !veh.IsLocked() && !veh.IsCoverDestroyed() && veh.HasSpace();
+            AiCore.VehicleFastHandles vehH = (veh != null && veh.Pointer != IntPtr.Zero)
+                ? AiCore.GetOrCreateVehicleHandles(veh)
+                : null;
+            bool vehCrewRetreated = vehH != null && vehH.CrewRetreatedFrom;
+            bool isNearHullObb = vehValidAndHasSpace &&
+                                 soldier.transform != null &&
+                                 IsSoldierNearVehicleHullObb(veh, soldier.transform.position, 3.6f, 3.2f);
+
+            PostRepairReboardAction action = VehicleAndTurretPolicy.EvaluatePostRepairReboardAction(
+                vehValidAndHasSpace,
+                vehCrewRetreated,
+                isNearHullObb);
+
+            if (action == PostRepairReboardAction.Release)
+            {
+                if (soldier != null && soldier.Pointer != IntPtr.Zero && AiCore.TryGetSoldierHandles(soldier.Pointer, out AiCore.SoldierFastHandles failSh))
+                {
+                    failSh.Goap.LastRepairVehiclePtr = IntPtr.Zero;
+                    failSh.Goap.LastRepairReboardUntil = 0f;
+                    SoldierOrderArbiter.Release(ref failSh.OrderLease, SoldierOrderPriority.VehicleRepairOrReboard);
+                }
+                return false;
+            }
+
+            if (action == PostRepairReboardAction.BoardImmediately && TryImmediateCrewReboard(veh, soldier))
+                return true;
+
+            float now = Time.time;
             AiCore.SoldierFastHandles sh = AiCore.GetOrCreateSoldierHandles(soldier);
             if (sh != null)
             {
                 if (vehH != null)
                 {
-                    if (vehH.BoardingWaitUntil < now + 4.5f)
-                        vehH.BoardingWaitUntil = now + 4.5f;
-                    VehicleMotionArbiter.TryAcquire(ref vehH.MotionLease, VehicleMotionPriority.BoardingWait, now, 4.5f);
+                    if (vehH.BoardingWaitUntil < now + 8.0f)
+                        vehH.BoardingWaitUntil = now + 8.0f;
+                    VehicleMotionArbiter.TryAcquire(ref vehH.MotionLease, VehicleMotionPriority.BoardingWait, now, 8.0f);
                 }
+
+                sh.Goap.LastRepairVehiclePtr = veh.Pointer;
+                sh.Goap.LastRepairReboardUntil = now + 35.0f;
+                sh.Goap.RemountCooldownUntil = 0f;
 
                 return SoldierOrderArbiter.TryIssueCoverOrder(
                     soldier,
@@ -1529,7 +1639,7 @@ namespace EasyRed2HumanAI
                     SoldierOrderPriority.VehicleRepairOrReboard,
                     "tank_reboard",
                     now,
-                    12.0f);
+                    18.0f);
             }
 
             soldier.CoverPosition(veh.Cast<AiDestination>());
@@ -1588,11 +1698,17 @@ namespace EasyRed2HumanAI
 
                     if (AiCore.TryGetSoldierHandles(__0.Pointer, out AiCore.SoldierFastHandles rsh))
                     {
+                        float nowRep = Time.time;
+                        if (targetVeh != null && targetVeh.Pointer != IntPtr.Zero)
+                        {
+                            rsh.Goap.LastRepairVehiclePtr = targetVeh.Pointer;
+                            rsh.Goap.LastRepairReboardUntil = nowRep + 40.0f;
+                        }
                         SoldierOrderArbiter.TryAcquire(
                             ref rsh.OrderLease,
                             SoldierOrderPriority.VehicleRepairOrReboard,
                             "tank_repair_active",
-                            Time.time,
+                            nowRep,
                             18.0f);
                     }
 

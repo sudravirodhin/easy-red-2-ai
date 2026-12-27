@@ -2728,9 +2728,14 @@ namespace EasyRed2HumanAI
                                  !AiCore.IsUnityAlive(__instance.Leader.transform) ||
                                  (__instance.Leader.transform.position - flkB.NetDirectiveTargetPos).sqrMagnitude > 22.0f * 22.0f);
 
+                            bool holdingActiveFlankWaypoint =
+                                __instance.order == Order.attackFromSide &&
+                                AiCore.TryResolveSquadActiveFlankWaypoint(__instance, now, out _, out _);
+
                             bool holdTimedOrder =
                                 __instance.timed_order_end > now ||
                                 holdingHammerFlank ||
+                                holdingActiveFlankWaypoint ||
                                 IsSquadVehicleSeekingRepairStation(__instance) ||
                                 IsSquadVehicleAnsweringTankSupport(__instance) ||
                                 (_garrisonAssignedObjectiveBySquad.TryGetValue(sqPtr, out IntPtr garPtr) &&

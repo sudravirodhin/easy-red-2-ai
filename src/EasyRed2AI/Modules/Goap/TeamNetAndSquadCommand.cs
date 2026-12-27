@@ -5047,7 +5047,9 @@ namespace EasyRed2HumanAI
 
             // 3. Evaluate Follow Column (sq.FollowLeader) — Fast Unengaged Rear-Echelon Approach (> 115m Out of Contact)
             if ((sq.order == Order.defend ||
-                 (sq.order == Order.attackFromSide && board.NetDirective != SquadNetDirective.Hammer_WideFlankEnvelopment)) &&
+                 (sq.order == Order.attackFromSide &&
+                  board.NetDirective != SquadNetDirective.Hammer_WideFlankEnvelopment &&
+                  !AiCore.TryResolveSquadActiveFlankWaypoint(sq, now, out _, out _))) &&
                 !sq.InChargeTime() &&
                 !board.HasActiveThreat &&
                 !sq.IsEnemyAwareOfThisSquad &&

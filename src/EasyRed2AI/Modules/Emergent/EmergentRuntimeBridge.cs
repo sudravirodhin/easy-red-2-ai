@@ -1053,6 +1053,9 @@ namespace EasyRed2HumanAI
             public bool EffInsideObjZone;
             public bool EffCapTickingAgainst;
             public bool EffIsHomeGroundDef;
+            public bool EffIsStagingWaypoint;
+            public bool EffHoldingWaypointRally;
+            public bool EffStagingCombatStall;
             public float EffObjUrgency;
             public bool EffAllowFlank;
             public float FragDist;
@@ -1554,7 +1557,29 @@ namespace EasyRed2HumanAI
                                            pVehH != null))) ||
                                       (ctx.HasVisible && (ctx.VisVehH != null || (ctx.VisSolH == null && ctx.VisTarget.IsWheeledVehicleOrTank())));
             bool safeLullForGear = !ctx.HasVisible && ctx.RawHarmNow < 0.20f && ctx.ProjHarm < 0.20f && suppression < 5.0f && !exposedWall && !ctx.IsOnBridge;
-            bool allowUrgentPrimary = !ctx.InPointBlankMelee &&
+            Vehicle operableCrewVeh = null;
+            bool hasOperableCrewVehToReboard =
+                !ctx.InPointBlankMelee &&
+                !soldier.isBleeding &&
+                !hasLiveGrenade &&
+                VeteranAndTacticsPatches.TryFindOperableSquadVehicleToReboard(soldier, sq, h, myPos, 42.0f, now, out operableCrewVeh);
+            if (hasOperableCrewVehToReboard &&
+                now >= h.Goap.RemountCooldownUntil &&
+                VeteranAndTacticsPatches.TryRemountSpecificCrewVehicle(ai, soldier, sq, operableCrewVeh, myPos))
+            {
+                ref var reboardPlan = ref h.Goap.Plan;
+                reboardPlan.PlanExpireTime = now + 2.5f;
+                reboardPlan.LockUnitCoverChange = true;
+                reboardPlan.HasMoveOverride = false;
+                reboardPlan.IsEvacuatingBailedCrew = false;
+                AiCore.ClearBotMoveOverride(h, AiCore.BotMoveOverrideKind.GoapAction);
+                if (mySqPtr != IntPtr.Zero)
+                    VeteranAndTacticsPatches._squadBlackboards[mySqPtr] = ctx.Board;
+                return true;
+            }
+
+            bool allowUrgentPrimary = !hasOperableCrewVehToReboard &&
+                                      !ctx.InPointBlankMelee &&
                                       !soldier.isBleeding &&
                                       suppression < 22.0f &&
                                       !(ctx.HasVisible && dist <= 16.0f) &&
@@ -1750,44 +1775,127 @@ namespace EasyRed2HumanAI
                     }
                     else if ((humanOrder == Order.attackFromSide || humanOrder == Order.charge) && AiCore.VecSqrMag(in moveOrderPos) > 0.1f)
                     {
-                        AiDestination curSolDest = soldier.targetDestination;
-                        bool hasWaypointDest = !ReferenceEquals(curSolDest, null) &&
-                                               curSolDest.Pointer != IntPtr.Zero &&
-                                               curSolDest.TryCast<DestinationWaypoint>() != null;
-                        bool flankReached = humanOrder == Order.attackFromSide &&
-                                            (ctx.Board.PlayerFlankWaypointReached ||
-                                             (AiCore.VecDist(in myPos, in moveOrderPos) <= 10.0f && !hasWaypointDest));
                         effHasObjTask = true;
-                        if (flankReached)
-                        {
-                            if (VeteranAndTacticsPatches.TryResolveNextAttackObjectivePos(fac, myPos, out Vector3 nextObj))
-                                effObjPos = nextObj;
-                            else if (hasSqTask)
-                            {
-                                Vector3 taskDest = sqTask.GetTaskDestination();
-                                effObjPos = AiCore.VecSqrMag(in taskDest) > 0.1f ? taskDest : moveOrderPos;
-                            }
-                            else
-                                effObjPos = moveOrderPos;
-                            effObjDist = AiCore.VecDist(in myPos, in effObjPos);
-                            effInsideObjZone = effObjDist <= 14.0f;
-                        }
-                        else
-                        {
-                            effObjPos = moveOrderPos;
-                            effObjDist = AiCore.VecDist(in myPos, in effObjPos);
-                            float ordRad = AiCore.Max(14.0f, sq.moveOrderRadius);
-                            effInsideObjZone = sq.IsInsideMoveOrderArea(myPos) || effObjDist <= ordRad;
-                        }
+                        effObjPos = moveOrderPos;
+                        effObjDist = AiCore.VecDist(in myPos, in effObjPos);
+                        float ordRad = AiCore.Max(14.0f, sq.moveOrderRadius);
+                        effInsideObjZone = sq.IsInsideMoveOrderArea(myPos) || effObjDist <= ordRad;
                         effCapTickingAgainst = false;
                         if (humanOrder == Order.attackFromSide)
+                        {
+                            if (effObjDist <= 10.0f)
+                            {
+                                if (VeteranAndTacticsPatches.TryResolveNextAttackObjectivePos(fac, myPos, out Vector3 nextObj))
+                                    effObjPos = nextObj;
+                                else if (hasSqTask)
+                                {
+                                    Vector3 taskDest = sqTask.GetTaskDestination();
+                                    effObjPos = AiCore.VecSqrMag(in taskDest) > 0.1f ? taskDest : moveOrderPos;
+                                }
+                                effObjDist = AiCore.VecDist(in myPos, in effObjPos);
+                                effInsideObjZone = effObjDist <= 14.0f;
+                            }
                             sqDir = EmergentEngine.Tier2SquadDirective.HammerFlank;
+                        }
                         else
                         {
                             effObjUrgency = 0.95f;
                             sqDir = EmergentEngine.Tier2SquadDirective.DecisiveBreach;
                         }
                     }
+                }
+            }
+
+            // Route ALL squads (player-led, AI-led with player member, and pure-AI) to active
+            // Order.attackFromSide staging waypoints ("move here first") before the final objective.
+            bool effIsStagingWaypoint = false;
+            bool effHoldingWaypointRally = false;
+            bool effStagingCombatStall = false;
+            if (AiCore.TrySyncAndGetActiveFlankWaypoint(h, soldier, sq, myPos, now, out Vector3 stageWpPos, out Vector3 stageFinalPos, out bool stageArrived))
+            {
+                bool hasHumanInSq = AiCore.TryFindHumanPlayerInSquad(sq, out bool humanAlive, out Vector3 humanPos);
+                if (stageArrived)
+                {
+                    float playerDistToWp = (hasHumanInSq && humanAlive) ? AiCore.VecDist(in humanPos, in stageWpPos) : 999f;
+                    Vector3 finalObjRef = AiCore.VecSqrMag(in stageFinalPos) > 0.1f
+                        ? stageFinalPos
+                        : (ctx.Board.HasActiveObjectiveTask ? ctx.Board.ObjectivePosition : stageWpPos);
+                    float wpDistToObj = AiCore.VecDist(in stageWpPos, in finalObjRef);
+                    float playerDistToObj = (hasHumanInSq && humanAlive) ? AiCore.VecDist(in humanPos, in finalObjRef) : -1f;
+                    float rallyElapsed = h.Stance.PendingFlankRallyStartedAt > 0f ? (now - h.Stance.PendingFlankRallyStartedAt) : 0f;
+
+                    if (CoverAndStancePolicy.ShouldReleasePlayerFlankWaypointRallyHold(
+                            hasHumanInSq,
+                            humanAlive,
+                            playerDistToWp,
+                            playerDistToObj,
+                            wpDistToObj,
+                            rallyElapsed,
+                            9.0f))
+                    {
+                        AiDestination nextCov = h.Stance.PendingFlankNextCover;
+                        AiCore.ClearPendingFlankWaypoint(h);
+                        if (AiCore.ResolveTargetDestination(h) == AiCore.CachedDestKind.DestinationWaypoint)
+                        {
+                            soldier.CoverPosition(null);
+                            AiCore.InvalidateTargetDestinationCache(soldier);
+                            if (!ReferenceEquals(nextCov, null) && nextCov.Pointer != IntPtr.Zero && !nextCov.IsCoverDestroyed())
+                                AiCore.AssignBotCoverOrDestination(ai, soldier, nextCov, requestImmediatePath: true);
+                        }
+                        effHasObjTask = true;
+                        effObjPos = finalObjRef;
+                        effObjDist = AiCore.VecDist(in myPos, in effObjPos);
+                        effInsideObjZone = effObjDist <= 14.0f;
+                    }
+                    else
+                    {
+                        effIsStagingWaypoint = true;
+                        effHoldingWaypointRally = true;
+                        effHasObjTask = true;
+                        effObjPos = stageWpPos;
+                        effObjDist = AiCore.VecDist(in myPos, in stageWpPos);
+                        effInsideObjZone = effObjDist <= 14.0f;
+                        effCapTickingAgainst = false;
+                        effAllowFlank = false;
+                        sqDir = EmergentEngine.Tier2SquadDirective.HammerFlank;
+                    }
+                }
+                else
+                {
+                    if (soldier.IsOnCover())
+                    {
+                        if (h.Stance.PendingFlankEnRouteCoverEnteredAt <= 0f)
+                            h.Stance.PendingFlankEnRouteCoverEnteredAt = now;
+                    }
+                    else
+                    {
+                        h.Stance.PendingFlankEnRouteCoverEnteredAt = 0f;
+                    }
+
+                    float enemyDist = ctx.HasVisible
+                        ? ctx.Dist
+                        : (ctx.Board.HasActiveThreat ? AiCore.VecDist(in myPos, in ctx.Board.ThreatPosition) : 999f);
+                    float holdSec = h.Stance.PendingFlankEnRouteCoverEnteredAt > 0f
+                        ? (now - h.Stance.PendingFlankEnRouteCoverEnteredAt)
+                        : 0f;
+                    bool stallCombat = CoverAndStancePolicy.ShouldStallFlankWaypointEnRouteForCombat(
+                        soldier.isBleeding,
+                        ctx.Suppression,
+                        enemyDist,
+                        holdSec);
+
+                    effIsStagingWaypoint = true;
+                    effHoldingWaypointRally = false;
+                    effStagingCombatStall = stallCombat;
+                    effHasObjTask = true;
+                    effObjPos = stageWpPos;
+                    effObjDist = AiCore.VecDist(in myPos, in stageWpPos);
+                    effInsideObjZone = false;
+                    effCapTickingAgainst = false;
+                    effAllowFlank = false;
+                    sqDir = EmergentEngine.Tier2SquadDirective.HammerFlank;
+                    if (!stallCombat)
+                        effObjUrgency = AiCore.Max(effObjUrgency, 0.85f);
                 }
             }
 
@@ -1953,6 +2061,9 @@ namespace EasyRed2HumanAI
             ctx.EffInsideObjZone = effInsideObjZone;
             ctx.EffCapTickingAgainst = effCapTickingAgainst;
             ctx.EffIsHomeGroundDef = effIsHomeGroundDef;
+            ctx.EffIsStagingWaypoint = effIsStagingWaypoint;
+            ctx.EffHoldingWaypointRally = effHoldingWaypointRally;
+            ctx.EffStagingCombatStall = effStagingCombatStall;
             ctx.EffObjUrgency = effObjUrgency;
             ctx.EffAllowFlank = effAllowFlank;
             ctx.FragDist = fragDist;
@@ -2514,6 +2625,7 @@ namespace EasyRed2HumanAI
                 ai, soldier, h, ctx.Sq, ref ctx.Board, ctx.SideIdx, in dec,
                 ctx.InjuredTargetKey, ctx.InjuredTargetPos, ctx.InjuredTargetSoldier, ctx.DragTargetSoldier, ctx.IsMedicCoverDrag, ctx.PrisonerTarget,
                 ctx.EffHasObjTask, ctx.EffObjPos, ctx.EffInsideObjZone, ctx.HasActiveHumanLeader, strandedInvaderRemnant,
+                ctx.EffIsStagingWaypoint, ctx.EffHoldingWaypointRally, ctx.EffStagingCombatStall,
                 ctx.Suppression, ctx.Dist, ctx.MyPos, ctx.IsOnBridge, acousticBusy, ctx.RawHarmNow, ctx.ExposedWall, ctx.WallThreatDir, ctx.WallRearPoint, ctx.StreetHazardActive, ctx.ShelterDir, now);
             if (ctx.MySqPtr != IntPtr.Zero)
                 VeteranAndTacticsPatches._squadBlackboards[ctx.MySqPtr] = ctx.Board;
@@ -2538,6 +2650,9 @@ namespace EasyRed2HumanAI
             bool effInsideObjZone,
             bool hasActiveHumanLeader,
             bool strandedInvaderRemnant,
+            bool effIsStagingWaypoint,
+            bool effHoldingWaypointRally,
+            bool effStagingCombatStall,
             float suppression,
             float dist,
             Vector3 myPos,
@@ -2880,7 +2995,8 @@ namespace EasyRed2HumanAI
                         if (board.HasActiveThreat || (!inCapNow && streetHazardActive))
                         {
                             Vector3 objTarget = effObjPos;
-                            if (!hasActiveHumanLeader &&
+                            if (!effIsStagingWaypoint &&
+                                !hasActiveHumanLeader &&
                                 hasCurTask &&
                                 VeteranAndTacticsPatches.TryComputeSquadObjectiveSectorAnchor(sq, curTask, myPos, out Vector3 sectorTarget, out _, out _))
                             {
@@ -2911,7 +3027,12 @@ namespace EasyRed2HumanAI
                             !ai.HasPathRequest &&
                             !ai.PathCalculationLocked)
                         {
-                            if (!hasActiveHumanLeader && soldier.HasDestinationAssigned && !soldier.IsOnCover())
+                            if (effIsStagingWaypoint && !effHoldingWaypointRally && (!effStagingCombatStall || !soldier.IsOnCover()))
+                            {
+                                h.Stance.NextLocalCoverSeekTime = now + 2.5f;
+                                AiCore.MoveBotTowardPosition(ai, soldier, effObjPos, 1.5f, 2.8f);
+                            }
+                            else if (!hasActiveHumanLeader && soldier.HasDestinationAssigned && !soldier.IsOnCover())
                             {
                                 Vector3 assignedDest = VeteranAndTacticsPatches.GetCachedMoveEndpoint(h, ai, soldier, out _);
                                 if (AiCore.VecDistSq(in assignedDest, in myPos) > 3.5f * 3.5f)
@@ -2949,7 +3070,8 @@ namespace EasyRed2HumanAI
                         SquadTask curTask = (!ReferenceEquals(sq, null) && sq.Pointer != IntPtr.Zero) ? sq.currentTask : null;
                         bool hasCurTask = !ReferenceEquals(curTask, null) && curTask.Pointer != IntPtr.Zero;
                         Vector3 objTarget = effObjPos;
-                        if (!hasActiveHumanLeader &&
+                        if (!effIsStagingWaypoint &&
+                            !hasActiveHumanLeader &&
                             hasCurTask &&
                             VeteranAndTacticsPatches.TryComputeSquadObjectiveSectorAnchor(sq, curTask, myPos, out Vector3 sectorTarget, out _, out _))
                         {
@@ -2997,6 +3119,15 @@ namespace EasyRed2HumanAI
                         AiCore.IsCombatCoverIntact(h.CachedCover))
                     {
                         plan.LockUnitCoverChange = true;
+                    }
+                    if (effIsStagingWaypoint &&
+                        !effHoldingWaypointRally &&
+                        !effStagingCombatStall &&
+                        soldier.IsOnCover() &&
+                        AiCore.VecDistSq(in myPos, in effObjPos) > 9.0f * 9.0f)
+                    {
+                        plan.LockUnitCoverChange = false;
+                        AiCore.MoveBotTowardPosition(ai, soldier, effObjPos, 1.5f, 2.6f);
                     }
                     if (AiCore.TryResolveVisibleTargetFast(ai, out IntPtr hfVisPtr, out _, out AiCore.VehicleFastHandles hfVehH, out _))
                     {

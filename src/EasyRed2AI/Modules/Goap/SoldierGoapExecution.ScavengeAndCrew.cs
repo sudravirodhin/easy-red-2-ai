@@ -851,6 +851,301 @@ namespace EasyRed2HumanAI
             }
         }
 
+        internal static bool CanCrewRemountVehicleNow(
+            Soldier soldier,
+            Squad sq,
+            Vehicle veh,
+            Vector3 myPos,
+            float maxRadiusSq,
+            bool allowUnoccupiedVehicle)
+        {
+            if (soldier == null || soldier.Pointer == IntPtr.Zero ||
+                veh == null || veh.Pointer == IntPtr.Zero || veh.transform == null)
+            {
+                return false;
+            }
+
+            if (veh.IsLocked() ||
+                veh.IsDisabled() ||
+                veh.IsCoverDestroyed() ||
+                veh.IsAirVehicle() ||
+                veh.IsTransportVehicle())
+            {
+                return false;
+            }
+
+            MovableVehicle mov = veh.TryCast<MovableVehicle>();
+            if (mov == null)
+                return false;
+
+            AiCore.VehicleFastHandles candVh = AiCore.GetOrCreateVehicleHandles(veh);
+            if (candVh != null && candVh.CrewRetreatedFrom)
+                return false;
+
+            if (AiCore.IsVehicleHullDoomed(veh, mov))
+                return false;
+
+            if ((veh.transform.position - myPos).sqrMagnitude > maxRadiusSq)
+                return false;
+
+            string myFaction = soldier.faction;
+            string vf = GetVehicleCrewFaction(veh);
+            if (!string.IsNullOrEmpty(vf) && vf != "Civilian" && vf != myFaction)
+                return false;
+
+            Squad insideSq = veh.GetSquadInside();
+            bool hasInsideSq = insideSq != null && insideSq.Pointer != IntPtr.Zero;
+            if (hasInsideSq)
+            {
+                if (sq == null || insideSq.Pointer != sq.Pointer)
+                    return false;
+            }
+            else if (!allowUnoccupiedVehicle)
+            {
+                return false;
+            }
+
+            bool allowAnySeat = hasInsideSq || (sq != null && AiCore.HasAnyHumanPlayerInSquad(sq));
+            bool hasFreeSeat = false;
+            if (veh.seats != null)
+            {
+                int sCount = veh.seats.Length;
+                for (int s = 0; s < sCount; s++)
+                {
+                    Seats seat = veh.seats[s];
+                    if (seat != null && seat.unitSet == null &&
+                        (allowAnySeat || AiCore.IsDriverSeatIndex(veh, s) || seat.hasTurret))
+                    {
+                        hasFreeSeat = true;
+                        break;
+                    }
+                }
+            }
+            if (!hasFreeSeat)
+                return false;
+
+            bool canBeRepaired = veh.CanBeRepaired();
+            if (canBeRepaired)
+            {
+                bool squadHasLiveMechWithTools = false;
+                if (sq != null && sq.units != null)
+                {
+                    var uList = sq.units;
+                    int uCnt = uList.Count;
+                    for (int uIdx = 0; uIdx < uCnt; uIdx++)
+                    {
+                        Soldier mu = uList[uIdx];
+                        if (mu != null && mu.Pointer != IntPtr.Zero && mu.IsAlive && !mu.IsInjured && !mu.HasSurrended() && mu.GetRepairTools() != null)
+                        {
+                            squadHasLiveMechWithTools = true;
+                            break;
+                        }
+                    }
+                }
+
+                bool isMobilityDead = mov.GetPercentageDamageFor(VehicleInternalPart.tracks) <= 0.05f ||
+                                      mov.GetPercentageDamageFor(VehicleInternalPart.engine) <= 0.05f;
+                Turret mt = veh.GetMainTurret(false);
+                bool hasUsableTurretWeapon = mt != null && mt.WeaponsCount() > 0 && HasAnyEmplacementTurretAmmo(veh, mt);
+                if (!VehicleAndTurretPolicy.ShouldCrewRemountDamagedVehicle(
+                        canBeRepaired: true,
+                        squadHasLiveMechWithTools,
+                        isHullDoomed: false,
+                        isMobilityDead,
+                        hasUsableTurretWeapon))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        internal static bool TryFindOperableSquadVehicleToReboard(
+            Soldier soldier,
+            Squad sq,
+            AiCore.SoldierFastHandles h,
+            Vector3 myPos,
+            float maxRadius,
+            float now,
+            out Vehicle operableVeh)
+        {
+            operableVeh = null;
+            if (soldier == null || soldier.Pointer == IntPtr.Zero ||
+                sq == null || sq.Pointer == IntPtr.Zero ||
+                soldier.IsOnVehicle() || IsSquadOnRetreatTask(sq))
+            {
+                return false;
+            }
+
+            float maxRadiusSq = maxRadius * maxRadius;
+
+            // Priority 1: Vehicle this soldier most recently repaired
+            if (h != null && h.Goap.LastRepairVehiclePtr != IntPtr.Zero && now < h.Goap.LastRepairReboardUntil)
+            {
+                if (AiCore.TryGetVehicleHandles(h.Goap.LastRepairVehiclePtr, out AiCore.VehicleFastHandles lvh) &&
+                    lvh != null &&
+                    AiCore.IsUnityAlive(lvh.Ref) &&
+                    CanCrewRemountVehicleNow(soldier, sq, lvh.Ref, myPos, maxRadiusSq, allowUnoccupiedVehicle: true))
+                {
+                    operableVeh = lvh.Ref;
+                    return true;
+                }
+            }
+
+            // Priority 2: Vehicle currently occupied by any living squadmate (including human Tank Commander)
+            var units = sq.units;
+            if (units != null)
+            {
+                int uCount = units.Count;
+                for (int i = 0; i < uCount; i++)
+                {
+                    Soldier mate = units[i];
+                    if (mate == null || mate.Pointer == IntPtr.Zero || mate.Pointer == soldier.Pointer || !mate.IsAlive || !mate.IsOnVehicle())
+                        continue;
+
+                    Vehicle mateVeh = mate.GetCurrentVehicle();
+                    if (AiCore.IsUnityAlive(mateVeh) &&
+                        CanCrewRemountVehicleNow(soldier, sq, mateVeh, myPos, maxRadiusSq, allowUnoccupiedVehicle: false))
+                    {
+                        operableVeh = mateVeh;
+                        return true;
+                    }
+                }
+            }
+
+            // Priority 3: Nearest operable crew vehicle for AI-only vehicle crew squads
+            if (!AiCore.HasAnyHumanPlayerInSquad(sq) && AiCore.IsTrueVehicleCrewSquad(sq))
+            {
+                var allVehicles = Vehicle.allVehicles;
+                if (allVehicles != null)
+                {
+                    float bestDistSq = maxRadiusSq;
+                    Vehicle bestVeh = null;
+                    int vCount = allVehicles.Count;
+                    for (int i = 0; i < vCount; i++)
+                    {
+                        Vehicle veh = allVehicles[i];
+                        if (veh == null || veh.Pointer == IntPtr.Zero || veh.transform == null)
+                            continue;
+                        if (AiCore.IsAnyHumanPlayerInsideVehicle(veh))
+                            continue;
+                        if (!CanCrewRemountVehicleNow(soldier, sq, veh, myPos, bestDistSq, allowUnoccupiedVehicle: true))
+                            continue;
+
+                        float dSq = (veh.transform.position - myPos).sqrMagnitude;
+                        if (dSq < bestDistSq)
+                        {
+                            bestDistSq = dSq;
+                            bestVeh = veh;
+                        }
+                    }
+
+                    if (bestVeh != null)
+                    {
+                        operableVeh = bestVeh;
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        internal static bool TryRemountSpecificCrewVehicle(
+            SoldierAI ai,
+            Soldier soldier,
+            Squad sq,
+            Vehicle targetVeh,
+            Vector3 myPos)
+        {
+            if (ai == null || soldier == null || soldier.Pointer == IntPtr.Zero ||
+                targetVeh == null || targetVeh.Pointer == IntPtr.Zero || targetVeh.transform == null ||
+                soldier.IsOnVehicle())
+            {
+                return false;
+            }
+
+            if (soldier.targetDestination != null && soldier.targetDestination.TryCast<VehicleRepairTask>() != null)
+                return false;
+
+            float now = Time.time;
+            AiCore.SoldierFastHandles h = AiCore.GetOrCreateSoldierHandles(soldier);
+            bool locallyOwned = AiCore.IsLocallyOwnedBot(soldier);
+            if (h != null && now < h.Goap.RemountCooldownUntil)
+            {
+                if (locallyOwned && (soldier.VehicleToOperate() != null || soldier.IsReachingVehicleToMount()))
+                {
+                    soldier.CoverPosition(null);
+                    AiCore.InvalidateTargetDestinationCache(soldier);
+                }
+                return false;
+            }
+
+            if (h != null)
+            {
+                bool justRepaired = h.Goap.LastRepairVehiclePtr == targetVeh.Pointer && now < h.Goap.LastRepairReboardUntil;
+                bool isNewRemountTarget = h.Goap.RemountTargetVehiclePtr != targetVeh.Pointer;
+                if (isNewRemountTarget ||
+                    (justRepaired && now - h.Goap.RemountAttemptStartedAt > 12.0f) ||
+                    now - h.Goap.RemountAttemptStartedAt > 20.0f)
+                {
+                    if (isNewRemountTarget && VisionConfig.DebugLogging.Value)
+                    {
+                        Vector3 tvPos = targetVeh.transform.position;
+                        AiCore.LogDebug("CrewReboard", $"{soldier.faction} crewman approaching '{targetVeh.name}' perimeter to remount ({AiCore.VecDist(in myPos, in tvPos):F1}m).", 2.0f);
+                    }
+                    h.Goap.RemountTargetVehiclePtr = targetVeh.Pointer;
+                    h.Goap.RemountAttemptStartedAt = now;
+                }
+                else if (now - h.Goap.RemountAttemptStartedAt > 14.0f)
+                {
+                    h.Goap.RemountCooldownUntil = now + 12.0f;
+                    h.Goap.RemountTargetVehiclePtr = IntPtr.Zero;
+                    if (locallyOwned)
+                    {
+                        soldier.CoverPosition(null);
+                        AiCore.InvalidateTargetDestinationCache(soldier);
+                    }
+                    return false;
+                }
+            }
+
+            if (locallyOwned && IsSoldierNearVehicleHullObb(targetVeh, myPos, 3.6f, 3.2f))
+            {
+                if (TryImmediateCrewReboard(targetVeh, soldier))
+                    return true;
+            }
+
+            AiCore.VehicleFastHandles vehH = AiCore.GetOrCreateVehicleHandles(targetVeh);
+            if (vehH != null)
+            {
+                if (vehH.BoardingWaitUntil < now + 6.0f)
+                    vehH.BoardingWaitUntil = now + 6.0f;
+                VehicleMotionArbiter.TryAcquire(ref vehH.MotionLease, VehicleMotionPriority.BoardingWait, now, 6.0f);
+            }
+
+            if (h != null)
+            {
+                SoldierOrderArbiter.TryAcquire(
+                    ref h.OrderLease,
+                    SoldierOrderPriority.VehicleRepairOrReboard,
+                    "tank_reboard",
+                    now,
+                    14.0f);
+            }
+
+            if (soldier.targetDestination == null || soldier.targetDestination.Pointer != targetVeh.Pointer)
+                AiCore.AssignBotCoverOrDestination(ai, soldier, targetVeh.Cast<AiDestination>());
+
+            Vector3 approachPos = GetShelteredRepairPosition(targetVeh, soldier, out _);
+            if (AiCore.TryNormalizeFootSpawnPoint(approachPos, out Vector3 groundedApproach))
+                approachPos = groundedApproach;
+
+            AiCore.MoveBotTowardPosition(ai, soldier, approachPos, 0f, 1.0f);
+            return true;
+        }
+
         private static bool TryRemountNearbyOperableCrewVehicle(
             SoldierAI ai,
             Soldier soldier,
@@ -877,135 +1172,10 @@ namespace EasyRed2HumanAI
                 return false;
             }
 
-            var allVehicles = Vehicle.allVehicles;
-            if (allVehicles == null)
+            if (!TryFindOperableSquadVehicleToReboard(soldier, sq, h, myPos, maxRadius, now, out Vehicle bestVeh))
                 return false;
 
-            int vCount = allVehicles.Count;
-            if (vCount == 0)
-                return false;
-
-            float bestDistSq = maxRadius * maxRadius;
-            Vehicle bestVeh = null;
-            string myFaction = soldier.faction;
-            bool mySqIsPlayerSquad = sq != null && AiCore.HasAnyHumanPlayerInSquad(sq);
-
-            for (int i = 0; i < vCount; i++)
-            {
-                Vehicle veh = allVehicles[i];
-                if (veh == null || veh.Pointer == IntPtr.Zero || veh.transform == null)
-                    continue;
-
-                AiCore.VehicleFastHandles candVh = AiCore.GetOrCreateVehicleHandles(veh);
-                if (veh.IsLocked() ||
-                    veh.IsDisabled() ||
-                    veh.IsCoverDestroyed() ||
-                    veh.IsAirVehicle() ||
-                    veh.IsTransportVehicle() ||
-                    veh.TryCast<MovableVehicle>() == null ||
-                    (candVh != null && candVh.CrewRetreatedFrom))
-                {
-                    continue;
-                }
-
-                if (!mySqIsPlayerSquad && AiCore.IsAnyHumanPlayerInsideVehicle(veh))
-                    continue;
-
-                Squad insideSq = veh.GetSquadInside();
-                if (insideSq != null && insideSq.Pointer != IntPtr.Zero && (sq == null || insideSq.Pointer != sq.Pointer))
-                    continue;
-
-                if (veh.CanBeRepaired())
-                {
-                    Soldier mech = sq != null ? sq.GetMechanic() : null;
-                    if (mech == null || !mech.IsAlive || mech.GetRepairTools() == null)
-                        continue;
-                }
-
-                string vf = GetVehicleCrewFaction(veh);
-                if (!string.IsNullOrEmpty(vf) &&
-                    vf != "Civilian" &&
-                    vf != myFaction)
-                    continue;
-
-                float dSq = (veh.transform.position - myPos).sqrMagnitude;
-                if (dSq >= bestDistSq)
-                    continue;
-
-                bool hasFreeCombatSeat = false;
-                if (veh.seats != null)
-                {
-                    int sCount = veh.seats.Length;
-                    for (int s = 0; s < sCount; s++)
-                    {
-                        Seats seat = veh.seats[s];
-                        if (seat != null && seat.unitSet == null && (AiCore.IsDriverSeatIndex(veh, s) || seat.hasTurret))
-                        {
-                            hasFreeCombatSeat = true;
-                            break;
-                        }
-                    }
-                }
-                if (!hasFreeCombatSeat)
-                    continue;
-
-                bestDistSq = dSq;
-                bestVeh = veh;
-            }
-
-            if (bestVeh == null)
-                return false;
-
-            if (h != null)
-            {
-                if (h.Goap.RemountTargetVehiclePtr != bestVeh.Pointer ||
-                    now - h.Goap.RemountAttemptStartedAt > 15.0f)
-                {
-                    h.Goap.RemountTargetVehiclePtr = bestVeh.Pointer;
-                    h.Goap.RemountAttemptStartedAt = now;
-                }
-                else if (now - h.Goap.RemountAttemptStartedAt > 6.5f)
-                {
-                    // Prevent endless circling/stalling against solid hull BoxColliders if mounting cannot complete.
-                    h.Goap.RemountCooldownUntil = now + 45.0f;
-                    h.Goap.RemountTargetVehiclePtr = IntPtr.Zero;
-                    if (locallyOwned)
-                    {
-                        soldier.CoverPosition(null);
-                        AiCore.InvalidateTargetDestinationCache(soldier);
-                    }
-                    return false;
-                }
-            }
-
-            Vector3 vehPos = bestVeh.transform.position;
-            Vector3 coverPos = bestVeh.GetCoverPosition();
-            float dxVeh = vehPos.x - myPos.x, dzVeh = vehPos.z - myPos.z;
-            float dxCov = coverPos.x - myPos.x, dzCov = coverPos.z - myPos.z;
-            bool nearHull = Mathf.Abs(myPos.y - vehPos.y) <= 2.8f &&
-                            ((dxVeh * dxVeh + dzVeh * dzVeh) <= 4.4f * 4.4f ||
-                             (dxCov * dxCov + dzCov * dzCov) <= 3.4f * 3.4f);
-
-            if (nearHull && locallyOwned)
-            {
-                bestVeh.OnCoverReached(soldier);
-                if (soldier.IsOnVehicle() || soldier.IsEnteringVehicle)
-                {
-                    if (h != null)
-                        h.Goap.RemountTargetVehiclePtr = IntPtr.Zero;
-                    return true;
-                }
-            }
-
-            if (soldier.targetDestination == null || soldier.targetDestination.Pointer != bestVeh.Pointer)
-                AiCore.AssignBotCoverOrDestination(ai, soldier, bestVeh.Cast<AiDestination>());
-
-            Vector3 approachPos = coverPos;
-            if (AiCore.TryNormalizeFootSpawnPoint(approachPos, out Vector3 groundedApproach))
-                approachPos = groundedApproach;
-
-            AiCore.MoveBotTowardPosition(ai, soldier, approachPos, 0f, 1.0f);
-            return true;
+            return TryRemountSpecificCrewVehicle(ai, soldier, sq, bestVeh, myPos);
         }
 
         internal static bool TryDirectRevivedCrewBackToVehicle(Soldier soldier, AiCore.SoldierFastHandles h, float now)

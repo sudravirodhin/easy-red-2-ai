@@ -911,6 +911,7 @@ namespace EasyRed2HumanAI
         private static IntPtr _classVehicleRepairTask;
         private static IntPtr _classMedicHealingDest;
         private static IntPtr _classDestWithoutCover;
+        private static IntPtr _classDestinationWaypoint;
         private static IntPtr _classMissionTaskHighlightPosition;
         private static IntPtr _classMissionTaskRetreat;
         private static IntPtr _classTurretCommander;
@@ -1107,6 +1108,7 @@ namespace EasyRed2HumanAI
             _classVehicleRepairTask = ResolveIl2CppClassPtr<VehicleRepairTask>();
             _classMedicHealingDest = ResolveIl2CppClassPtr<MedicHealingDestination>();
             _classDestWithoutCover = ResolveIl2CppClassPtr<DestinationWithoutCover>();
+            _classDestinationWaypoint = ResolveIl2CppClassPtr<DestinationWaypoint>();
             _classMissionTaskHighlightPosition = ResolveIl2CppClassPtr<MissionTaskHighlightPosition>();
             _classMissionTaskRetreat = ResolveIl2CppClassPtr<MissionTaskRetreat>();
             _classTurretCommander = ResolveIl2CppClassPtr<TurretCommander>();
@@ -1528,6 +1530,7 @@ namespace EasyRed2HumanAI
                     h.CachedRepairTask = null;
                     h.CachedHealDest = null;
                     h.CachedNoCoverDest = null;
+                    h.CachedWaypoint = null;
                 }
                 return CachedDestKind.None;
             }
@@ -1558,6 +1561,7 @@ namespace EasyRed2HumanAI
                     h.CachedRepairTask = null;
                     h.CachedHealDest = null;
                     h.CachedNoCoverDest = null;
+                    h.CachedWaypoint = null;
                     return CachedDestKind.None;
                 }
             }
@@ -1570,6 +1574,7 @@ namespace EasyRed2HumanAI
                 h.CachedRepairTask = null;
                 h.CachedHealDest = null;
                 h.CachedNoCoverDest = null;
+                h.CachedWaypoint = null;
                 return CachedDestKind.None;
             }
 
@@ -1584,6 +1589,7 @@ namespace EasyRed2HumanAI
                     h.CachedRepairTask = null;
                     h.CachedHealDest = null;
                     h.CachedNoCoverDest = null;
+                    h.CachedWaypoint = null;
                     h.DestKind = CachedDestKind.CombatCover;
                     return CachedDestKind.CombatCover;
                 }
@@ -1600,6 +1606,7 @@ namespace EasyRed2HumanAI
                     h.CachedDest = new AiDestination(destPtr);
                     h.CachedHealDest = null;
                     h.CachedNoCoverDest = null;
+                    h.CachedWaypoint = null;
                     h.DestKind = CachedDestKind.VehicleRepair;
                     return CachedDestKind.VehicleRepair;
                 }
@@ -1616,8 +1623,27 @@ namespace EasyRed2HumanAI
                     h.CachedHealDest = heal;
                     h.CachedDest = new AiDestination(destPtr);
                     h.CachedNoCoverDest = null;
+                    h.CachedWaypoint = null;
                     h.DestKind = CachedDestKind.MedicHeal;
                     return CachedDestKind.MedicHeal;
+                }
+            }
+
+            // Check DestinationWaypoint BEFORE DestinationWithoutCover (subclass relationship).
+            if (_classDestinationWaypoint != IntPtr.Zero && IsNativePtrAssignableTo(destPtr, _classDestinationWaypoint))
+            {
+                DestinationWaypoint wp = Il2CppInterop.Runtime.Runtime.Il2CppObjectPool.Get<DestinationWaypoint>(destPtr);
+                if (!ReferenceEquals(wp, null))
+                {
+                    h.CachedDestPtr = destPtr;
+                    h.CachedCover = null;
+                    h.CachedRepairTask = null;
+                    h.CachedHealDest = null;
+                    h.CachedNoCoverDest = null;
+                    h.CachedWaypoint = wp;
+                    h.CachedDest = new AiDestination(destPtr);
+                    h.DestKind = CachedDestKind.DestinationWaypoint;
+                    return CachedDestKind.DestinationWaypoint;
                 }
             }
 
@@ -1631,6 +1657,7 @@ namespace EasyRed2HumanAI
                     h.CachedRepairTask = null;
                     h.CachedHealDest = null;
                     h.CachedNoCoverDest = noCov;
+                    h.CachedWaypoint = null;
                     h.CachedDest = new AiDestination(destPtr);
                     h.DestKind = CachedDestKind.DestinationWithoutCover;
                     return CachedDestKind.DestinationWithoutCover;
@@ -1644,6 +1671,7 @@ namespace EasyRed2HumanAI
                 h.CachedRepairTask = null;
                 h.CachedHealDest = null;
                 h.CachedNoCoverDest = null;
+                h.CachedWaypoint = null;
                 h.CachedDest = new AiDestination(destPtr);
                 h.DestKind = CachedDestKind.Other;
                 return CachedDestKind.Other;
@@ -1659,6 +1687,7 @@ namespace EasyRed2HumanAI
                 h.CachedRepairTask = null;
                 h.CachedHealDest = null;
                 h.CachedNoCoverDest = null;
+                h.CachedWaypoint = null;
                 return CachedDestKind.None;
             }
 
@@ -1668,8 +1697,259 @@ namespace EasyRed2HumanAI
             h.CachedRepairTask = null;
             h.CachedHealDest = null;
             h.CachedNoCoverDest = null;
+            h.CachedWaypoint = null;
             h.DestKind = CachedDestKind.Other;
             return CachedDestKind.Other;
+        }
+
+        internal static void ClearPendingFlankWaypoint(SoldierFastHandles h)
+        {
+            if (h == null)
+                return;
+            h.Stance.HasPendingFlankWaypoint = false;
+            h.Stance.PendingFlankWaypointArrived = false;
+            h.Stance.PendingFlankWaypointSqPtr = IntPtr.Zero;
+            h.Stance.PendingFlankWaypointPos = VecZero;
+            h.Stance.PendingFlankOrderPos = VecZero;
+            h.Stance.PendingFlankNextCover = null;
+            h.Stance.PendingFlankWaypointExpireTime = 0f;
+            h.Stance.PendingFlankRallyStartedAt = 0f;
+            h.Stance.PendingFlankEnRouteCoverEnteredAt = 0f;
+        }
+
+        internal static bool TrySyncAndGetActiveFlankWaypoint(
+            SoldierFastHandles h,
+            Soldier soldier,
+            Squad sq,
+            Vector3 myPos,
+            float now,
+            out Vector3 wpPos,
+            out Vector3 finalOrderPos,
+            out bool arrivedAtWaypoint)
+        {
+            wpPos = VecZero;
+            finalOrderPos = VecZero;
+            arrivedAtWaypoint = false;
+
+            if (h == null ||
+                ReferenceEquals(soldier, null) || soldier.Pointer == IntPtr.Zero ||
+                ReferenceEquals(sq, null) || sq.Pointer == IntPtr.Zero ||
+                sq.order != Order.attackFromSide ||
+                soldier.IsCharging() ||
+                IsSoldierInVehicleOrTransition(soldier))
+            {
+                ClearPendingFlankWaypoint(h);
+                return false;
+            }
+
+            Vector3 sqOrderPos = sq.moveOrderPosition;
+            CachedDestKind dk = ResolveTargetDestination(h);
+            if (dk == CachedDestKind.DestinationWaypoint &&
+                !ReferenceEquals(h.CachedWaypoint, null) &&
+                h.CachedWaypoint.Pointer != IntPtr.Zero)
+            {
+                DestinationWaypoint wp = h.CachedWaypoint;
+                Vector3 liveWpPos = wp.GetCoverPosition();
+                float liveExp = wp.expireTime;
+                bool liveReached = wp.coverReached;
+                AiDestination liveNext = wp.nextCover;
+
+                if (liveExp > 0f && now >= liveExp)
+                {
+                    ClearPendingFlankWaypoint(h);
+                    return false;
+                }
+
+                bool orderChanged =
+                    VecSqrMag(in sqOrderPos) > 0.1f &&
+                    VecSqrMag(in h.Stance.PendingFlankOrderPos) > 0.1f &&
+                    CoverAndStancePolicy.IsDistinctFlankWaypointPosition(
+                        h.Stance.PendingFlankOrderPos.x,
+                        h.Stance.PendingFlankOrderPos.z,
+                        sqOrderPos.x,
+                        sqOrderPos.z,
+                        10.0f);
+
+                if (!h.Stance.HasPendingFlankWaypoint ||
+                    h.Stance.PendingFlankWaypointSqPtr != sq.Pointer ||
+                    CoverAndStancePolicy.IsDistinctFlankWaypointPosition(
+                        h.Stance.PendingFlankWaypointPos.x,
+                        h.Stance.PendingFlankWaypointPos.z,
+                        liveWpPos.x,
+                        liveWpPos.z,
+                        8.0f) ||
+                    orderChanged)
+                {
+                    h.Stance.HasPendingFlankWaypoint = true;
+                    h.Stance.PendingFlankWaypointSqPtr = sq.Pointer;
+                    h.Stance.PendingFlankWaypointPos = liveWpPos;
+                    h.Stance.PendingFlankOrderPos = sqOrderPos;
+                    h.Stance.PendingFlankNextCover = (!ReferenceEquals(liveNext, null) && liveNext.Pointer != IntPtr.Zero && !ReferenceEquals(liveNext, wp) && liveNext.Pointer != wp.Pointer)
+                        ? liveNext
+                        : null;
+                    h.Stance.PendingFlankWaypointExpireTime = liveExp > 0f ? liveExp : (now + 95.0f);
+                    h.Stance.PendingFlankWaypointArrived = liveReached;
+                    h.Stance.PendingFlankRallyStartedAt = liveReached ? now : 0f;
+                    h.Stance.PendingFlankEnRouteCoverEnteredAt = 0f;
+                }
+            }
+            else
+            {
+                if (!h.Stance.HasPendingFlankWaypoint)
+                    return false;
+
+                bool orderChanged =
+                    VecSqrMag(in sqOrderPos) > 0.1f &&
+                    VecSqrMag(in h.Stance.PendingFlankOrderPos) > 0.1f &&
+                    CoverAndStancePolicy.IsDistinctFlankWaypointPosition(
+                        h.Stance.PendingFlankOrderPos.x,
+                        h.Stance.PendingFlankOrderPos.z,
+                        sqOrderPos.x,
+                        sqOrderPos.z,
+                        10.0f);
+
+                if (h.Stance.PendingFlankWaypointSqPtr != sq.Pointer ||
+                    (h.Stance.PendingFlankWaypointExpireTime > 0f && now >= h.Stance.PendingFlankWaypointExpireTime) ||
+                    orderChanged)
+                {
+                    ClearPendingFlankWaypoint(h);
+                    return false;
+                }
+            }
+
+            if (VecSqrMag(in sqOrderPos) > 0.1f &&
+                VecDistSq(in myPos, in sqOrderPos) <= 12.0f * 12.0f &&
+                VecDistSq(in myPos, in h.Stance.PendingFlankWaypointPos) > 12.0f * 12.0f)
+            {
+                ClearPendingFlankWaypoint(h);
+                return false;
+            }
+
+            if (!h.Stance.PendingFlankWaypointArrived &&
+                VecDistSq(in myPos, in h.Stance.PendingFlankWaypointPos) <= 7.5f * 7.5f)
+            {
+                h.Stance.PendingFlankWaypointArrived = true;
+                h.Stance.PendingFlankRallyStartedAt = now;
+            }
+
+            wpPos = h.Stance.PendingFlankWaypointPos;
+            finalOrderPos = sqOrderPos;
+            arrivedAtWaypoint = h.Stance.PendingFlankWaypointArrived;
+            return true;
+        }
+
+        internal static bool TryFindHumanPlayerInSquad(Squad sq, out bool humanAlive, out Vector3 humanPos)
+        {
+            humanAlive = false;
+            humanPos = VecZero;
+            if (ReferenceEquals(sq, null) || sq.Pointer == IntPtr.Zero)
+                return false;
+
+            var units = sq.units;
+            if (units == null)
+                return false;
+
+            bool foundHuman = false;
+            int count = units.Count;
+            for (int i = 0; i < count; i++)
+            {
+                Soldier u = units[i];
+                if (!IsUnityAlive(u))
+                    continue;
+                SoldierFastHandles uh = GetOrCreateSoldierHandles(u);
+                if (uh == null || !IsAnyHumanPlayerSoldier(uh))
+                    continue;
+
+                foundHuman = true;
+                if (IsAliveFast(uh))
+                {
+                    humanAlive = true;
+                    if (IsUnityAlive(uh.Tr))
+                        humanPos = FastGetPosition(uh.Tr);
+                    else if (IsUnityAlive(u.transform))
+                        humanPos = FastGetPosition(u.transform);
+                    return true;
+                }
+            }
+
+            return foundHuman;
+        }
+
+        internal static bool TryResolveSquadActiveFlankWaypoint(
+            Squad sq,
+            float now,
+            out Vector3 avgWpPos,
+            out Vector3 finalOrderPos)
+        {
+            avgWpPos = VecZero;
+            finalOrderPos = VecZero;
+            if (ReferenceEquals(sq, null) || sq.Pointer == IntPtr.Zero || sq.order != Order.attackFromSide)
+                return false;
+
+            var units = sq.units;
+            if (units == null)
+                return false;
+
+            Vector3 sqOrderPos = sq.moveOrderPosition;
+            float sumX = 0f;
+            float sumY = 0f;
+            float sumZ = 0f;
+            int wpCount = 0;
+            int count = units.Count;
+
+            for (int i = 0; i < count; i++)
+            {
+                Soldier u = units[i];
+                if (!IsUnityAlive(u))
+                    continue;
+                SoldierFastHandles uh = GetOrCreateSoldierHandles(u);
+                if (uh == null || !IsAliveFast(uh) || IsSoldierInVehicleOrTransition(u))
+                    continue;
+
+                CachedDestKind dk = ResolveTargetDestination(uh);
+                if (dk == CachedDestKind.DestinationWaypoint &&
+                    !ReferenceEquals(uh.CachedWaypoint, null) &&
+                    uh.CachedWaypoint.Pointer != IntPtr.Zero)
+                {
+                    DestinationWaypoint wp = uh.CachedWaypoint;
+                    float liveExp = wp.expireTime;
+                    if (!wp.coverReached && (liveExp <= 0f || now < liveExp))
+                    {
+                        Vector3 p = wp.GetCoverPosition();
+                        sumX += p.x;
+                        sumY += p.y;
+                        sumZ += p.z;
+                        wpCount++;
+                        continue;
+                    }
+                }
+
+                if (uh.Stance.HasPendingFlankWaypoint &&
+                    !uh.Stance.PendingFlankWaypointArrived &&
+                    uh.Stance.PendingFlankWaypointSqPtr == sq.Pointer &&
+                    (uh.Stance.PendingFlankWaypointExpireTime <= 0f || now < uh.Stance.PendingFlankWaypointExpireTime))
+                {
+                    sumX += uh.Stance.PendingFlankWaypointPos.x;
+                    sumY += uh.Stance.PendingFlankWaypointPos.y;
+                    sumZ += uh.Stance.PendingFlankWaypointPos.z;
+                    wpCount++;
+                }
+            }
+
+            if (wpCount <= 0)
+                return false;
+
+            float inv = 1f / wpCount;
+            Vector3 candidate = Vec3(sumX * inv, sumY * inv, sumZ * inv);
+            if (VecSqrMag(in sqOrderPos) > 0.1f &&
+                !CoverAndStancePolicy.IsDistinctFlankWaypointPosition(candidate.x, candidate.z, sqOrderPos.x, sqOrderPos.z, 8.0f))
+            {
+                return false;
+            }
+
+            avgWpPos = candidate;
+            finalOrderPos = sqOrderPos;
+            return true;
         }
 
         internal static bool IsBotActivelyReboardingOperationalVehicle(

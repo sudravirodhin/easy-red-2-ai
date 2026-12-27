@@ -161,14 +161,42 @@ namespace EasyRed2HumanAI
                     AiCore.ResolveTargetDestination(h) == AiCore.CachedDestKind.VehicleRepair)
                 {
                     repairTask = h.CachedRepairTask;
-                    if (!ReferenceEquals(repairTask, null) && repairTask.Pointer != IntPtr.Zero && repairTask.VehicleStillneedsRepair && AiCore.IsUnityAlive(repairTask.vehToRepair))
+                    if (!ReferenceEquals(repairTask, null) && repairTask.Pointer != IntPtr.Zero)
                     {
-                        isRepairingVehicle = true;
-                        Vector3 shelterPos = GetShelteredRepairPosition(repairTask.vehToRepair, soldier, out _);
-                        repairTask.targetPos = shelterPos;
-                        repairTask.pose = SoldierPose.Crouch;
-                        if (!standingOnVehicleHull && !inHullStepOff)
-                            AiCore.SetBotMoveDestinationAndRefreshPath(__instance, shelterPos, 0.64f);
+                        if (repairTask.VehicleStillneedsRepair && AiCore.IsUnityAlive(repairTask.vehToRepair))
+                        {
+                            isRepairingVehicle = true;
+                            Vector3 shelterPos = GetShelteredRepairPosition(repairTask.vehToRepair, soldier, out _);
+                            repairTask.targetPos = shelterPos;
+                            repairTask.pose = SoldierPose.Crouch;
+                            if (!standingOnVehicleHull && !inHullStepOff)
+                                AiCore.SetBotMoveDestinationAndRefreshPath(__instance, shelterPos, 0.64f);
+                        }
+                        else if (repairTask.getOnVehicleAfter && AiCore.IsUnityAlive(repairTask.vehToRepair) && !soldier.isInBodyAnimation)
+                        {
+                            TryReboardVehicleAfterRepair(repairTask.vehToRepair, soldier);
+                        }
+                    }
+                }
+
+                if (!isRepairingVehicle &&
+                    !soldier.isInBodyAnimation &&
+                    !soldier.IsEnteringVehicle &&
+                    AiCore.IsBotActivelyReboardingOperationalVehicle(h, now, out _))
+                {
+                    IntPtr rVehPtr = AiCore.GetRawTargetDestinationPtr(soldier);
+                    Vehicle rVeh = AiCore.TryGetVehicleHandles(rVehPtr, out AiCore.VehicleFastHandles rvh) ? rvh.Ref : null;
+                    if (rvh != null && !ReferenceEquals(rvh.Movable, null) && !rvh.IsAir && AiCore.IsUnityAlive(rVeh))
+                    {
+                        if (IsSoldierNearVehicleHullObb(rVeh, myPos, 3.6f, 3.2f))
+                        {
+                            TryImmediateCrewReboard(rVeh, soldier);
+                        }
+                        else if (!standingOnVehicleHull && !inHullStepOff)
+                        {
+                            Vector3 reboardPos = GetShelteredRepairPosition(rVeh, soldier, out _);
+                            AiCore.SetBotMoveDestinationAndRefreshPath(__instance, reboardPos, 0.80f);
+                        }
                     }
                 }
 

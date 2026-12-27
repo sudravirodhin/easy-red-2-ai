@@ -2492,11 +2492,20 @@ namespace EasyRed2HumanAI
                         AiCore.IsLocallyOwnedBot(__instance) &&
                         AiCore.TryGetSoldierHandles(__instance.Pointer, out AiCore.SoldierFastHandles sh))
                     {
+                        float nowRep = Time.time;
+                        VehicleRepairTask rTask = __instance.targetDestination != null
+                            ? __instance.targetDestination.TryCast<VehicleRepairTask>()
+                            : null;
+                        if (rTask != null && rTask.vehToRepair != null && rTask.vehToRepair.Pointer != IntPtr.Zero)
+                        {
+                            sh.Goap.LastRepairVehiclePtr = rTask.vehToRepair.Pointer;
+                            sh.Goap.LastRepairReboardUntil = nowRep + 40.0f;
+                        }
                         SoldierOrderArbiter.TryAcquire(
                             ref sh.OrderLease,
                             SoldierOrderPriority.VehicleRepairOrReboard,
                             "tank_repair_anim",
-                            Time.time,
+                            nowRep,
                             10.0f);
                     }
                 }
@@ -2621,6 +2630,11 @@ namespace EasyRed2HumanAI
                         _assignedEmplacementVehicle.Remove(bestMech.Pointer);
                         var repairTask = new VehicleRepairTask(__0, true);
                         AiCore.SoldierFastHandles mh = AiCore.GetOrCreateSoldierHandles(bestMech);
+                        if (mh != null)
+                        {
+                            mh.Goap.LastRepairVehiclePtr = __0.Pointer;
+                            mh.Goap.LastRepairReboardUntil = Time.time + 40.0f;
+                        }
                         SoldierOrderArbiter.TryIssueCoverOrder(
                             bestMech,
                             mh,
@@ -2876,6 +2890,8 @@ namespace EasyRed2HumanAI
                         return;
 
                     bool anyAiHasRepairTask = false;
+                    float nowOrder = Time.time;
+                    AiCore.VehicleFastHandles orderVehH = AiCore.GetOrCreateVehicleHandles(__0);
                     var units = __instance.units;
                     int uCount = units != null ? units.Count : 0;
                     for (int i = 0; i < uCount; i++)
@@ -2883,8 +2899,26 @@ namespace EasyRed2HumanAI
                         Soldier u = units[i];
                         if (u == null || u.Pointer == IntPtr.Zero || !u.IsAlive || !u.IsAI() || !AiCore.IsLocallyOwnedBot(u))
                             continue;
-                        if (u.HasDestinationAssigned && u.targetDestination != null && u.targetDestination.TryCast<VehicleRepairTask>() != null)
+                        VehicleRepairTask rTask = (u.HasDestinationAssigned && u.targetDestination != null)
+                            ? u.targetDestination.TryCast<VehicleRepairTask>()
+                            : null;
+                        if (rTask != null)
                         {
+                            rTask.getOnVehicleAfter = true;
+                            AiCore.SoldierFastHandles mh = AiCore.GetOrCreateSoldierHandles(u);
+                            if (mh != null)
+                            {
+                                mh.Goap.LastRepairVehiclePtr = __0.Pointer;
+                                mh.Goap.LastRepairReboardUntil = nowOrder + 40.0f;
+                                SoldierOrderArbiter.TryAcquire(
+                                    ref mh.OrderLease,
+                                    SoldierOrderPriority.VehicleRepairOrReboard,
+                                    "tank_repair",
+                                    nowOrder,
+                                    25.0f);
+                            }
+                            if (orderVehH != null && orderVehH.BoardingWaitUntil < nowOrder + 6.0f)
+                                orderVehH.BoardingWaitUntil = nowOrder + 6.0f;
                             anyAiHasRepairTask = true;
                             break;
                         }
@@ -2905,13 +2939,20 @@ namespace EasyRed2HumanAI
                             _assignedEmplacementVehicle.Remove(bestMech.Pointer);
                             var repairTask = new VehicleRepairTask(__0, true);
                             AiCore.SoldierFastHandles mh = AiCore.GetOrCreateSoldierHandles(bestMech);
+                            if (mh != null)
+                            {
+                                mh.Goap.LastRepairVehiclePtr = __0.Pointer;
+                                mh.Goap.LastRepairReboardUntil = nowOrder + 40.0f;
+                            }
+                            if (orderVehH != null && orderVehH.BoardingWaitUntil < nowOrder + 6.0f)
+                                orderVehH.BoardingWaitUntil = nowOrder + 6.0f;
                             SoldierOrderArbiter.TryIssueCoverOrder(
                                 bestMech,
                                 mh,
                                 repairTask.Cast<AiDestination>(),
                                 SoldierOrderPriority.VehicleRepairOrReboard,
                                 "tank_repair",
-                                Time.time,
+                                nowOrder,
                                 25.0f);
                             BotActionTrace.RecordEvent(bestMech, BotTraceEventKind.VehicleBailout, "order_repair_fallback");
                         }
@@ -3729,7 +3770,13 @@ namespace EasyRed2HumanAI
                     bool isMovable = __instance.TryCast<MovableVehicle>() != null;
                     float now = Time.time;
 
-                    if (!isExplicitBoardOrder && vh != null && now < vh.EmplacementHazardCooldownUntil)
+                    bool hazardActive = vh != null && now < vh.EmplacementHazardCooldownUntil;
+                    if (VehicleAndTurretPolicy.ShouldBlockVehicleBoardOnHazardCooldown(
+                            isExplicitBoardOrder,
+                            isVehicleCrew,
+                            isMovable,
+                            hazardActive,
+                            vh != null && vh.CrewRetreatedFrom))
                     {
                         ClearEmplacementAssignment(__0.Pointer, markUnreachable: false);
                         __0.CoverPosition(null);

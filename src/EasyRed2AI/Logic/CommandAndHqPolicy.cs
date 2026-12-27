@@ -178,6 +178,9 @@ namespace EasyRed2HumanAI.Logic
         public float TargetX;
         public float TargetZ;
         public bool IsPinned;
+        public bool HasWaypoint;
+        public float WaypointX;
+        public float WaypointZ;
     }
 
     public struct HqMapNetSnapshot
@@ -219,6 +222,9 @@ namespace EasyRed2HumanAI.Logic
         public float AvgTargetX;
         public float AvgTargetZ;
         public bool HasPinned;
+        public bool HasWaypoint;
+        public float AvgWaypointX;
+        public float AvgWaypointZ;
     }
 
     public enum PlayerHqMapLinkMode : byte
@@ -1819,7 +1825,7 @@ namespace EasyRed2HumanAI.Logic
                 for (int c = 0; c < outCount; c++)
                 {
                     ref readonly HqMacroCluster mc = ref outClusters[c];
-                    if (mc.Role != e.Role)
+                    if (mc.Role != e.Role || mc.HasWaypoint != e.HasWaypoint)
                         continue;
 
                     float odx = e.X - mc.AvgX;
@@ -1835,6 +1841,13 @@ namespace EasyRed2HumanAI.Logic
                         float tgtDistSq = tdx * tdx + tdz * tdz;
                         if (tgtDistSq > tgtRadSq)
                             continue;
+                        if (e.HasWaypoint)
+                        {
+                            float wdx = e.WaypointX - mc.AvgWaypointX;
+                            float wdz = e.WaypointZ - mc.AvgWaypointZ;
+                            if (wdx * wdx + wdz * wdz > tgtRadSq)
+                                continue;
+                        }
                         if (tgtDistSq + origDistSq * 0.25f < bestScore)
                         {
                             bestScore = tgtDistSq + origDistSq * 0.25f;
@@ -1861,6 +1874,11 @@ namespace EasyRed2HumanAI.Logic
                     mc.AvgZ = (mc.AvgZ * prevN + e.Z) * invN;
                     mc.AvgTargetX = (mc.AvgTargetX * prevN + e.TargetX) * invN;
                     mc.AvgTargetZ = (mc.AvgTargetZ * prevN + e.TargetZ) * invN;
+                    if (mc.HasWaypoint)
+                    {
+                        mc.AvgWaypointX = (mc.AvgWaypointX * prevN + e.WaypointX) * invN;
+                        mc.AvgWaypointZ = (mc.AvgWaypointZ * prevN + e.WaypointZ) * invN;
+                    }
                     mc.MemberCount = nextN;
                     mc.HasPinned |= e.IsPinned;
                 }
@@ -1875,7 +1893,10 @@ namespace EasyRed2HumanAI.Logic
                         AvgZ = e.Z,
                         AvgTargetX = e.TargetX,
                         AvgTargetZ = e.TargetZ,
-                        HasPinned = e.IsPinned
+                        HasPinned = e.IsPinned,
+                        HasWaypoint = e.HasWaypoint,
+                        AvgWaypointX = e.WaypointX,
+                        AvgWaypointZ = e.WaypointZ
                     };
                 }
             }

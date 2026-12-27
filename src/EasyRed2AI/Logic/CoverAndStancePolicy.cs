@@ -1236,6 +1236,54 @@ namespace EasyRed2HumanAI.Logic
                    distToWaypointMeters > 9.0f;
         }
 
+        public static bool IsDistinctFlankWaypointPosition(
+            float ax,
+            float az,
+            float bx,
+            float bz,
+            float minDeltaMeters = 8.0f)
+        {
+            float dx = ax - bx;
+            float dz = az - bz;
+            return (dx * dx + dz * dz) >= (minDeltaMeters * minDeltaMeters);
+        }
+
+        public static bool ShouldReleasePlayerFlankWaypointRallyHold(
+            bool isPlayerSquad,
+            bool playerAlive,
+            float playerDistToWaypointMeters,
+            float playerDistToObjectiveMeters,
+            float waypointDistToObjectiveMeters,
+            float rallyElapsedSeconds,
+            float rallyCapSeconds = 9.0f)
+        {
+            if (!isPlayerSquad || !playerAlive)
+                return true;
+            if (playerDistToWaypointMeters <= 18.0f || playerDistToWaypointMeters > 60.0f)
+                return true;
+            if (rallyElapsedSeconds >= rallyCapSeconds)
+                return true;
+            if (waypointDistToObjectiveMeters > 10.0f &&
+                playerDistToObjectiveMeters >= 0f &&
+                playerDistToObjectiveMeters < waypointDistToObjectiveMeters - 4.0f)
+            {
+                return true;
+            }
+            return false;
+        }
+
+        public static bool ShouldStallFlankWaypointEnRouteForCombat(
+            bool isBleeding,
+            float suppression,
+            float nearestEnemyDistMeters,
+            float coverHoldElapsedSeconds)
+        {
+            return isBleeding ||
+                   suppression >= 25.0f ||
+                   (nearestEnemyDistMeters > 0f && nearestEnemyDistMeters < 35.0f) ||
+                   coverHoldElapsedSeconds < 4.5f;
+        }
+
         public const byte MaterialUnknown = 0;
         public const byte MaterialHard = 1;
         public const byte MaterialSoft = 2;

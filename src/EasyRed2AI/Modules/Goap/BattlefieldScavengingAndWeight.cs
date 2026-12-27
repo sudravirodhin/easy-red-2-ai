@@ -1766,6 +1766,18 @@ namespace EasyRed2HumanAI
 
             if (!g0RealPrimary && !g1RealPrimary && !g2RealPrimary && !hasInventoryRealPrimary)
             {
+                bool hasOperableSquadVeh = sq != null &&
+                                           TryFindOperableSquadVehicleToReboard(
+                                               soldier,
+                                               sq,
+                                               upgH,
+                                               soldier.transform != null ? soldier.transform.position : Vector3.zero,
+                                               42.0f,
+                                               now,
+                                               out _);
+                if (VehicleCrewSeatPolicy.ShouldSuppressCrewPrimaryScavengeForOperableVehicle(hasOperableSquadVeh, onRetreatTask))
+                    return;
+
                 bool isPlayerSquad = sq != null && AiCore.HasAnyHumanPlayerInSquad(sq);
                 bool isRetreatingCrew = onRetreatTask && sq != null && AiCore.IsTrueVehicleCrewSquad(sq) && !isPlayerSquad;
                 if (!isRetreatingCrew && (!onRetreatTask || isPlayerSquad || board.HasActiveThreat || soldier.GetSuppressionValue() >= 8))

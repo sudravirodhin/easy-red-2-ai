@@ -67,7 +67,8 @@ namespace EasyRed2HumanAI
             CombatCover = 2,
             VehicleRepair = 3,
             MedicHeal = 4,
-            DestinationWithoutCover = 5
+            DestinationWithoutCover = 5,
+            DestinationWaypoint = 6
         }
 
         public sealed class SoldierFastHandles
@@ -105,6 +106,7 @@ namespace EasyRed2HumanAI
             public MedicHealingDestination CachedHealDest;
             public AiDestination CachedDest;
             public DestinationWithoutCover CachedNoCoverDest;
+            public DestinationWaypoint CachedWaypoint;
             public Spottable CachedSpottable;
 
             public float NextMortarCheckTime;
@@ -358,6 +360,15 @@ namespace EasyRed2HumanAI
             public bool LastWallSideExposed;
             public float PostGrenadeCoverReselectUntil;
             public byte CoverShelterFailStreak;
+            public bool HasPendingFlankWaypoint;
+            public bool PendingFlankWaypointArrived;
+            public IntPtr PendingFlankWaypointSqPtr;
+            public Vector3 PendingFlankWaypointPos;
+            public Vector3 PendingFlankOrderPos;
+            public AiDestination PendingFlankNextCover;
+            public float PendingFlankWaypointExpireTime;
+            public float PendingFlankRallyStartedAt;
+            public float PendingFlankEnRouteCoverEnteredAt;
             public IntPtr CoverTransitDestPtr;
             public float CoverTransitBestDistSq;
             public float CoverTransitNoProgressSince;
@@ -523,6 +534,8 @@ namespace EasyRed2HumanAI
             public Vector3 BailoutWreckPos;
             public float PlayerTankCrewShelterUntil;
             public IntPtr PlayerTankCrewAnchorPlayerPtr;
+            public IntPtr LastRepairVehiclePtr;
+            public float LastRepairReboardUntil;
             public float NextOwnRecoverLifeTime;
             public float DefensiveMedicReturnCoverUntil;
         }
@@ -1303,6 +1316,7 @@ namespace EasyRed2HumanAI
                 h.CachedRepairTask = null;
                 h.CachedHealDest = null;
                 h.CachedNoCoverDest = null;
+                h.CachedWaypoint = null;
                 h.NextDestCheckTime = 0f;
                 h.NextEndpointCheckTime = 0f;
                 h.LastEndpointFrame = -1;

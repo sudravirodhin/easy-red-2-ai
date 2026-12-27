@@ -1662,34 +1662,81 @@ namespace EasyRed2HumanAI
                     Squad wpSq = covH != null ? AiCore.GetCachedSquad(covH, now) : soldier.joinedSquad;
                     if (wpSq != null && wpSq.order == Order.attackFromSide)
                     {
-                        DestinationWaypoint wp = hasTargetDest && soldier.targetDestination != null
-                            ? soldier.targetDestination.TryCast<DestinationWaypoint>()
-                            : null;
                         Transform myTr = (covH != null && covH.Tr != null) ? covH.Tr : soldier.transform;
                         Vector3 myPos = myTr != null ? myTr.position : Vector3.zero;
-                        if (wp != null && myTr != null)
+                        if (myTr != null && covH != null &&
+                            AiCore.TrySyncAndGetActiveFlankWaypoint(covH, soldier, wpSq, myPos, now, out Vector3 activeWpPos, out Vector3 activeFinalPos, out bool wpArrived))
                         {
-                            Vector3 wpPos = wp.GetCoverPosition();
-                            float wpDist = Vector3.Distance(myPos, wpPos);
-                            bool wpExpired = wp.expireTime > 0f && now >= wp.expireTime;
-                            if (CoverAndStancePolicy.ShouldPreserveFlankWaypointDestination(true, true, wp.coverReached, wpDist, wpExpired))
+                            if (!wpArrived)
                             {
-                                __result = wpPos;
+                                bool inTempCover = AiCore.ResolveTargetDestination(covH) == AiCore.CachedDestKind.CombatCover &&
+                                                   AiCore.IsCombatCoverIntact(covH.CachedCover);
+                                float holdSec = covH.Stance.PendingFlankEnRouteCoverEnteredAt > 0f
+                                    ? (now - covH.Stance.PendingFlankEnRouteCoverEnteredAt)
+                                    : 0f;
+                                float enemyDist = __instance.HasEnemyAndCanFireAtHim ? __instance.distFromTarget : 999f;
+                                if (inTempCover &&
+                                    CoverAndStancePolicy.ShouldStallFlankWaypointEnRouteForCombat(
+                                        soldier.isBleeding,
+                                        AiCore.GetSuppressionFast(soldier),
+                                        enemyDist,
+                                        holdSec))
+                                {
+                                    return true;
+                                }
+
+                                __result = activeWpPos;
                                 return false;
                             }
 
-                            if (_squadBlackboards.TryGetValue(wpSq.Pointer, out SquadBlackboard wpBb))
+                            bool hasHumanInSq = AiCore.TryFindHumanPlayerInSquad(wpSq, out bool humanAlive, out Vector3 humanPos);
+                            Vector3 finalObjRef = AiCore.VecSqrMag(in activeFinalPos) > 0.1f ? activeFinalPos : wpSq.moveOrderPosition;
+                            float playerDistToWp = (hasHumanInSq && humanAlive) ? Vector3.Distance(humanPos, activeWpPos) : 999f;
+                            float wpDistToObj = AiCore.VecSqrMag(in finalObjRef) > 0.1f ? Vector3.Distance(activeWpPos, finalObjRef) : 0f;
+                            float playerDistToObj = (hasHumanInSq && humanAlive && AiCore.VecSqrMag(in finalObjRef) > 0.1f)
+                                ? Vector3.Distance(humanPos, finalObjRef)
+                                : -1f;
+                            float rallyElapsed = covH.Stance.PendingFlankRallyStartedAt > 0f
+                                ? (now - covH.Stance.PendingFlankRallyStartedAt)
+                                : 0f;
+
+                            if (!CoverAndStancePolicy.ShouldReleasePlayerFlankWaypointRallyHold(
+                                    hasHumanInSq,
+                                    humanAlive,
+                                    playerDistToWp,
+                                    playerDistToObj,
+                                    wpDistToObj,
+                                    rallyElapsed,
+                                    9.0f))
                             {
-                                wpBb.PlayerFlankWaypointReached = true;
-                                _squadBlackboards[wpSq.Pointer] = wpBb;
+                                if (AiCore.ResolveTargetDestination(covH) == AiCore.CachedDestKind.CombatCover &&
+                                    AiCore.IsCombatCoverIntact(covH.CachedCover) &&
+                                    (covH.CachedCover.GetCoverPosition() - activeWpPos).sqrMagnitude <= 14.0f * 14.0f)
+                                {
+                                    return true;
+                                }
+                                __result = activeWpPos;
+                                return false;
                             }
-                            soldier.CoverPosition(null);
-                            AiCore.InvalidateTargetDestinationCache(soldier);
-                            hasTargetDest = false;
-                            if (wp.nextCover != null && !ReferenceEquals(wp.nextCover, wp))
+
+                            AiDestination nextCov = covH.Stance.PendingFlankNextCover;
+                            AiCore.ClearPendingFlankWaypoint(covH);
+                            if (AiCore.ResolveTargetDestination(covH) == AiCore.CachedDestKind.DestinationWaypoint)
                             {
-                                soldier.CoverPosition(wp.nextCover);
-                                __result = wp.nextCover.GetCoverPosition();
+                                soldier.CoverPosition(null);
+                                AiCore.InvalidateTargetDestinationCache(soldier);
+                                hasTargetDest = false;
+                            }
+                            if (!ReferenceEquals(nextCov, null) && nextCov.Pointer != IntPtr.Zero && !nextCov.IsCoverDestroyed())
+                            {
+                                soldier.CoverPosition(nextCov);
+                                AiCore.InvalidateTargetDestinationCache(soldier);
+                                __result = nextCov.GetCoverPosition();
+                                return false;
+                            }
+                            if (AiCore.VecSqrMag(in finalObjRef) > 0.1f)
+                            {
+                                __result = finalObjRef;
                                 return false;
                             }
                         }
@@ -1698,7 +1745,7 @@ namespace EasyRed2HumanAI
                         {
                             bool moveOrderClose = wpSq.moveOrderPosition.sqrMagnitude > 0.1f &&
                                                   (myPos - wpSq.moveOrderPosition).sqrMagnitude <= 10.0f * 10.0f;
-                            if (moveOrderClose || (_squadBlackboards.TryGetValue(wpSq.Pointer, out SquadBlackboard bReached) && bReached.PlayerFlankWaypointReached))
+                            if (moveOrderClose)
                             {
                                 if (TryResolveNextAttackObjectivePos(soldier.faction, myPos, out Vector3 nextAttackPos))
                                 {

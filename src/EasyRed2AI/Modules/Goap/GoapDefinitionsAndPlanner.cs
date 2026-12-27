@@ -181,13 +181,12 @@ namespace EasyRed2HumanAI
             public float UnreachableEmpUntil1;
             public Vector3 UnreachableEmpWarnPos1;
 
-            // v1.1.9 Shelling escape commitment, defender shift & player flank continuation
+            // v1.1.9 Shelling escape commitment & defender shift
             public Vector3 ShellEscapeTarget;
             public float ShellEscapeUntil;
             public float ShellEscapeStallSince;
             public Vector3 ShellEscapeLastPos;
             public bool DefenderShiftedForShelling;
-            public bool PlayerFlankWaypointReached;
 
             // Stage 6 (#3, #18): Strongpoint leapfrog phase & 1-thrower-per-squad blind-room frag cooldown
             public float NextSquadBlindFragTime;

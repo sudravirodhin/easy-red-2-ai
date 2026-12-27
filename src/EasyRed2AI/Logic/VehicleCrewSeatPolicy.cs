@@ -445,5 +445,12 @@ namespace EasyRed2HumanAI.Logic
 
             return hasRealPrimaryWithAmmo || isAggressiveCrewPersonality;
         }
+
+        public static bool ShouldSuppressCrewPrimaryScavengeForOperableVehicle(
+            bool hasNearbyOperableSquadVehicle,
+            bool isSquadOnRetreatTask)
+        {
+            return hasNearbyOperableSquadVehicle && !isSquadOnRetreatTask;
+        }
     }
 }
