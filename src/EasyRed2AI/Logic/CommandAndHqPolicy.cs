@@ -3355,13 +3355,55 @@ namespace EasyRed2HumanAI.Logic
             bool isInCutoffLinkUpWindow,
             bool wantStealthFlank,
             bool wantTacticianInfil,
-            bool preferAmbushWhenAlone)
+            bool preferAmbushWhenAlone,
+            bool isLowVisibility = false,
+            float minDistToThreatOrObj = 9999f)
         {
             if (!isDefendingObjective && isInCutoffLinkUpWindow)
                 return false;
 
             bool allowDoctrineAmbush = preferAmbushWhenAlone && !isConnectedToRadioNet && isDefendingObjective;
-            return wantStealthFlank || wantTacticianInfil || allowDoctrineAmbush;
+            if (allowDoctrineAmbush)
+                return true;
+
+            if (!(wantStealthFlank || wantTacticianInfil))
+                return false;
+
+            if (!isDefendingObjective && !isLowVisibility && minDistToThreatOrObj > 65.0f)
+                return false;
+
+            return true;
+        }
+
+        public static bool ShouldReleaseAiCovertHoldFire(
+            bool expired,
+            bool isEnemyAwareOfSquad,
+            float leaderSuppression,
+            bool leaderBleeding,
+            float distToThreat,
+            float distToObj,
+            bool isSquadCharging,
+            bool isDefendingObjective,
+            float objectiveCaptureProgress,
+            bool isLowVisibility,
+            bool hasActiveVisualThreat)
+        {
+            if (expired ||
+                isEnemyAwareOfSquad ||
+                leaderSuppression >= 8.0f ||
+                leaderBleeding ||
+                distToThreat <= 36.0f ||
+                distToObj <= 36.0f ||
+                isSquadCharging ||
+                (isDefendingObjective && objectiveCaptureProgress >= 0.35f))
+            {
+                return true;
+            }
+
+            if (!isDefendingObjective && !isLowVisibility && hasActiveVisualThreat && distToThreat <= 95.0f)
+                return true;
+
+            return false;
         }
 
         public static bool ShouldHideVanillaMiniMapOrderIcon(

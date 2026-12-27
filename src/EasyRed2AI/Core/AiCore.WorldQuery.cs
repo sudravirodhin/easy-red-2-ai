@@ -3464,7 +3464,12 @@ namespace EasyRed2HumanAI
             return false;
         }
 
-        public static bool IsEnemyAircraftOverhead(Vector3 groundPos, string myFaction, float horizRadius = 260f, float minAltitudeDelta = 12f)
+        public static bool IsEnemyAircraftOverhead(
+            Vector3 groundPos,
+            string myFaction,
+            float horizRadius = 130f,
+            float minAltitudeDelta = 12f,
+            float maxAltitudeDelta = 170f)
         {
             if (WorldAirSquadCount <= 0 || string.IsNullOrEmpty(myFaction))
                 return false;
@@ -3484,7 +3489,7 @@ namespace EasyRed2HumanAI
                     continue;
 
                 float dy = sqSnap.RefPos.y - groundPos.y;
-                if (dy < minAltitudeDelta || dy > 550f)
+                if (dy < minAltitudeDelta || dy > maxAltitudeDelta)
                     continue;
 
                 float dx = sqSnap.RefPos.x - groundPos.x;

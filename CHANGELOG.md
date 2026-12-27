@@ -5,6 +5,34 @@ For pre-compiled downloads, see **[GitHub Releases](https://github.com/sudraviro
 
 ---
 
+## `v1.3.15` — Open-Field Advance Pace & Accidental Hold-Fire Fix
+
+> **TL;DR:** Fixed attacking squads getting trapped in slow crouch-walks and holding fire across open fields. Disabled vanilla's random hold-fire roll on AI-only squads, scoped flanking hold-fire to night, heavy fog, or close-in approaches (breaking immediately on daylight contact within 95m), and stopped overhead planes from slowing moving troops to a crouch.
+> - Disabled vanilla's random 20% daytime / 40% night hold-fire roll when AI-only squads attack an objective, while keeping player-ordered and mission-scripted hold-fire untouched (thanks to Dxdd❀xy)
+> - Scoped attacking covert hold-fire to night, heavy fog, or close approaches (within 65m), broke daylight hold-fire immediately on visual contact within 95m, and cleared lingering crouch timers right away while leaving defending ambushers intact
+> - Stopped advancing squads from slowing into crouch-walks for distant overhead aircraft and tightened aircraft ducking to close low-altitude passes (within 130m horizontally and 170m altitude) for stationary hiding and medic drags
+
+### 1. Vanilla Random `HoldFire` Roll Suppression (`Modules/Goap/TeamNetAndSquadCommand.cs`)
+- Added a zero-allocation `LeaderAttackOrderState` and `_suppressVanillaAttackHoldFireSquadPtr` inside the existing `Squad_Leader_OrderAttackCurrentTask_Patch` and `Squad_SetHoldFireOrder_Patch` (zero new Harmony patches).
+- When an AI-only squad enters `Squad.Leader_OrderAttackCurrentTask` with `!sq.HoldFire`, vanilla's internal 20%/40% `SetHoldFireOrder(true)` roll is blocked cleanly before any Photon RPC is sent. Mission-scripted Lua `holdFire` orders and player-controlled squads stay untouched.
+
+### 2. Scoped Covert Hold-Fire & Daylight Contact Break (`Core/AiCore.TheaterAndOverrides.cs`, `Logic/CommandAndHqPolicy.cs`, `Modules/Goap/TeamNetAndSquadCommand.cs`)
+- Cached `AiCore.IsHeavyFogActive` inside the existing `0.45s` `UpdateNightVisionSnapshotIfDue()` poll (`RenderSettings.fogMode == Linear && fogEndDistance <= 140m`, or exponential `fogDensity >= 0.008`), plus `AiCore.IsLowVisibilityForStealth()`.
+- Extended `CommandAndHqPolicy.ShouldAllowAiCovertHoldFire` to gate attacking stealth flanks and tactician infiltration to low visibility or `<= 65m` approach while preserving defending `PreferAmbushWhenAlone` ambushers.
+- Added `CommandAndHqPolicy.ShouldReleaseAiCovertHoldFire` so daylight attacking squads cancel covert hold-fire on visual contact within `95m` and immediately clear member `StealthCrouchUntil` timers on release.
+
+### 3. Tightened Aircraft Overhead Envelope (`Core/AiCore.WorldQuery.cs`, `Modules/Infantry/StanceAndCoverTactics.SequentialUpdate.CoverAndSentry.cs`, `Modules/Goap/TeamNetAndSquadCommand.cs`)
+- Tightened `AiCore.IsEnemyAircraftOverhead` defaults from `260m` horiz / `550m` alt to `130m` horiz / `170m` alt (including the medic-drag check).
+- Passed `enemyPlaneOverhead && !isEffectivelyMoving` into `EvaluateTacticalStealthCrouch` so moving troops keep sprinting upright to cover while stationary/in-cover soldiers keep prone concealment under low-altitude strafers.
+
+### Verification (`v1.3.15`)
+- `.\build.ps1 -Test`: `254` HarmonyPatch signatures verified across `stable_interop` & `beta_interop` (`0` mismatches), `23` `INativeDetour` targets, `391` TypeRefs / `2,190` MemberRefs, `151` `FeatureDescriptor` bindings, `VerifyLogicCore 273/273` (updated `265`, added `271`), `VerifyEmergentEngine 110/110`, `Run-BattleLossModel PASSED (0 Loss Events | 100% Determinism)`, `Run-EmergentPathAudit CRITICAL:0 HIGH:0 MEDIUM:0 INFO:0`.
+- **90s live traced Balaton smoke (`sp_ME_Balaton_102r1k64`, `1920x1080`, `Seed 1337`, `20261226-205737` vs `v1.3.14` `20261226-192303` first 110s):**
+  - `>30m`, `sup=0`, `cov=0` `Advance` Crouch%: **`Ussr_allies` `76.7% -> 21.2%`** (overall `74.7% -> 36.1%`; `Tactician` `sq 6` `100.0%` -> `sq 7` `18.4%`), **`Germany_axis` `59.2% -> 16.1%`** (overall `56.3% -> 16.2%`; `Spearhead` `sq 4` `65.4% -> 13.3%`).
+  - `10,300` frames, `145.8 FPS` report / `137.4 FPS` HitchSummary (`0.52 ms/f` Mod CPU, `23.2 KB/f` IL2CPP, `4.69 KB/f` Net6), `Patches: 231/231 OK`, `NativeDetours: 23`, `fastOffsets=16/16`, `PatchErrs: 0`, `0` BH exceptions, `24 Axis / 10 USSR` deaths, Pass 5 **`CRITICAL:0 HIGH:0 MEDIUM:0 INFO:0`**.
+
+---
+
 ## `v1.3.14` — Defender Integrity Pass (Cover-Lock Contests, Hold-First Splits, Tank Standoff & Command Fixes)
 
 > **TL;DR:** Fixed six bugs handicapping defending AI, with zero stat, HP, ticket, or accuracy cheats. Inland defenders now break cover to contest bleeding flags under fire, garrisons keep their last flag staffed instead of stripping it to counterattack, defenders stay on caps around enemy tanks, defending tanks stop parking out front or holding blind, and defensive reserves can call artillery.

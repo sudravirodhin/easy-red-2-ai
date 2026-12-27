@@ -2565,13 +2565,17 @@ internal static class VerifyLogicCoreProgram
                 minLineFallback == "YOUR SQUAD (Able): Awaiting HQ Task",
                 $"ok='{minLineOk}' fb='{minLineFallback}'");
 
-            Assert("265. ShouldAllowAiCovertHoldFire blocks cut-off link-up marches and scopes doctrine ambush to defenders",
-                !CommandAndHqPolicy.ShouldAllowAiCovertHoldFire(false, false, true, true, true, true) &&
-                !CommandAndHqPolicy.ShouldAllowAiCovertHoldFire(false, false, false, false, false, true) &&
-                CommandAndHqPolicy.ShouldAllowAiCovertHoldFire(false, true, false, false, false, true) &&
-                !CommandAndHqPolicy.ShouldAllowAiCovertHoldFire(true, true, false, false, false, true) &&
-                CommandAndHqPolicy.ShouldAllowAiCovertHoldFire(false, false, false, true, false, false) &&
-                CommandAndHqPolicy.ShouldAllowAiCovertHoldFire(true, false, false, false, true, false));
+            Assert("265. ShouldAllowAiCovertHoldFire blocks cut-off link-up marches, gates daylight attackers to <=65m, and scopes doctrine ambush to defenders",
+                !CommandAndHqPolicy.ShouldAllowAiCovertHoldFire(false, false, true, true, true, true, true, 50f) &&
+                !CommandAndHqPolicy.ShouldAllowAiCovertHoldFire(false, false, false, false, false, true, true, 50f) &&
+                CommandAndHqPolicy.ShouldAllowAiCovertHoldFire(false, true, false, false, false, true, false, 120f) &&
+                !CommandAndHqPolicy.ShouldAllowAiCovertHoldFire(true, true, false, false, false, true, false, 120f) &&
+                CommandAndHqPolicy.ShouldAllowAiCovertHoldFire(false, false, false, true, false, false, false, 60f) &&
+                !CommandAndHqPolicy.ShouldAllowAiCovertHoldFire(false, false, false, true, false, false, false, 70f) &&
+                CommandAndHqPolicy.ShouldAllowAiCovertHoldFire(false, false, false, true, false, false, true, 110f) &&
+                CommandAndHqPolicy.ShouldAllowAiCovertHoldFire(true, false, false, false, true, false, false, 65f) &&
+                !CommandAndHqPolicy.ShouldAllowAiCovertHoldFire(true, false, false, false, true, false, false, 80f) &&
+                CommandAndHqPolicy.ShouldAllowAiCovertHoldFire(true, false, false, false, true, false, true, 120f));
 
             Assert("266. ShouldReleaseCoverForHumanFollowLeader pulls followers >22m unless AFK, bleeding, reloading, or pinned",
                 CoverAndStancePolicy.ShouldReleaseCoverForHumanFollowLeader(true, false, 23f * 23f, false, false, 15f) &&
@@ -2635,6 +2639,19 @@ internal static class VerifyLogicCoreProgram
                 CombatAndSupportPolicy.ShouldDefendingSquadShiftFromShelling(true, false, 2, true, false) &&
                 !CombatAndSupportPolicy.ShouldDefendingSquadShiftFromShelling(true, false, 3, true, true) &&
                 !CombatAndSupportPolicy.ShouldDefendingSquadShiftFromShelling(true, true, 3, true, false));
+
+            Assert("271. ShouldReleaseAiCovertHoldFire cancels daylight attackers at <=95m visual threat while preserving night/defender stealth",
+                CommandAndHqPolicy.ShouldReleaseAiCovertHoldFire(false, false, 0f, false, 95f, 120f, false, false, 0f, false, true) &&
+                !CommandAndHqPolicy.ShouldReleaseAiCovertHoldFire(false, false, 0f, false, 105f, 120f, false, false, 0f, false, true) &&
+                !CommandAndHqPolicy.ShouldReleaseAiCovertHoldFire(false, false, 0f, false, 60f, 120f, false, false, 0f, true, true) &&
+                CommandAndHqPolicy.ShouldReleaseAiCovertHoldFire(false, false, 0f, false, 36f, 120f, false, false, 0f, true, true) &&
+                !CommandAndHqPolicy.ShouldReleaseAiCovertHoldFire(false, false, 0f, false, 60f, 120f, false, true, 0.1f, false, true) &&
+                CommandAndHqPolicy.ShouldReleaseAiCovertHoldFire(false, false, 0f, false, 60f, 120f, false, true, 0.35f, false, true) &&
+                CommandAndHqPolicy.ShouldReleaseAiCovertHoldFire(true, false, 0f, false, 150f, 150f, false, true, 0f, true, false) &&
+                CommandAndHqPolicy.ShouldReleaseAiCovertHoldFire(false, false, 8f, false, 150f, 150f, false, true, 0f, true, false) &&
+                CommandAndHqPolicy.ShouldReleaseAiCovertHoldFire(false, false, 0f, true, 150f, 150f, false, true, 0f, true, false) &&
+                CommandAndHqPolicy.ShouldReleaseAiCovertHoldFire(false, true, 0f, false, 150f, 150f, false, true, 0f, true, false) &&
+                CommandAndHqPolicy.ShouldReleaseAiCovertHoldFire(false, false, 0f, false, 150f, 150f, true, true, 0f, true, false));
         }
 
         Console.WriteLine($"VerifyLogicCore: {_passed} passed, {_failed} failed");

@@ -71,7 +71,7 @@ namespace EasyRed2HumanAI
             }
 
             bool underShelling = TryGetActiveEnemyShellingPocket(myFaction, medicPos, now, out _, out _);
-            bool enemyPlaneOverhead = AiCore.IsEnemyAircraftOverhead(medicPos, myFaction, 220.0f) &&
+            bool enemyPlaneOverhead = AiCore.IsEnemyAircraftOverhead(medicPos, myFaction, 130.0f, 12.0f, 170.0f) &&
                                       !AiCore.HasLowCeilingOverhead(medicPos, 4.5f);
             if (patientSpotHarm >= 0.20f || underShelling || enemyPlaneOverhead)
                 return false;
@@ -3952,23 +3952,37 @@ namespace EasyRed2HumanAI
                 else
                 {
                     bool expired = board.AiCovertHoldFireExpireTime <= 0f || now >= board.AiCovertHoldFireExpireTime;
-                    bool compromised = sq.IsEnemyAwareOfThisSquad ||
-                                       ctx.LeaderSupp >= 8.0f ||
-                                       leader.isBleeding ||
-                                       ctx.DistToThreat <= 36.0f ||
-                                       ctx.DistToObj <= 36.0f ||
-                                       AiCore.IsSquadActivelyChargingFast(sq, now) ||
-                                       (board.IsDefendingObjective && board.ObjectiveCaptureProgress >= 0.35f);
+                    bool isLowVis = AiCore.IsLowVisibilityForStealth();
+                    bool shouldRelease = CommandAndHqPolicy.ShouldReleaseAiCovertHoldFire(
+                        expired,
+                        sq.IsEnemyAwareOfThisSquad,
+                        ctx.LeaderSupp,
+                        leader.isBleeding,
+                        ctx.DistToThreat,
+                        ctx.DistToObj,
+                        AiCore.IsSquadActivelyChargingFast(sq, now),
+                        board.IsDefendingObjective,
+                        board.ObjectiveCaptureProgress,
+                        isLowVis,
+                        board.HasActiveThreat);
 
-                    if ((expired || compromised) && (!ctx.SyncOnline || AiCore.TryConsumeBotRpcBudget(0.20f)))
+                    if (shouldRelease && (!ctx.SyncOnline || AiCore.TryConsumeBotRpcBudget(0.20f)))
                     {
                         board.IsAiCovertHoldFireActive = false;
                         board.AiCovertHoldFireExpireTime = 0f;
                         try
                         {
-                            sq.SetHoldFireOrder(false, false, compromised && !expired, ctx.SyncOnline);
+                            sq.SetHoldFireOrder(false, false, !expired, ctx.SyncOnline);
                         }
                         catch { }
+                        var relUnits = sq.units;
+                        int relCount = relUnits != null ? relUnits.Count : 0;
+                        for (int ri = 0; ri < relCount; ri++)
+                        {
+                            Soldier ru = relUnits[ri];
+                            if (ru != null && ru.IsAlive && AiCore.TryGetSoldierHandles(ru.Pointer, out var ruh))
+                                ruh.Stance.StealthCrouchUntil = 0f;
+                        }
                     }
                 }
             }
@@ -5004,13 +5018,17 @@ namespace EasyRed2HumanAI
                 bool wantTacticianInfil = leaderPers == SoldierPersonality.Leader_Tactician && !board.IsDefendingObjective;
                 bool wantDoctrineAmbush = profile.PreferAmbushWhenAlone && !board.IsConnectedToRadioNet && board.IsDefendingObjective;
 
+                bool isLowVis = AiCore.IsLowVisibilityForStealth();
+                float minApproachDist = AiCore.Min(distToThreat, distToObj);
                 if (CommandAndHqPolicy.ShouldAllowAiCovertHoldFire(
                         board.IsConnectedToRadioNet,
                         board.IsDefendingObjective,
                         now < board.CutoffLinkUpUntil,
                         wantStealthFlank,
                         wantTacticianInfil,
-                        profile.PreferAmbushWhenAlone))
+                        profile.PreferAmbushWhenAlone,
+                        isLowVis,
+                        minApproachDist))
                 {
                     float covertCost = 1.26f * profile.FlankMoveCostMult;
                     if (wantStealthFlank) covertCost *= 0.72f;
@@ -5728,13 +5746,21 @@ namespace EasyRed2HumanAI
             return found;
         }
 
+        private static IntPtr _suppressVanillaAttackHoldFireSquadPtr;
+
+        public struct LeaderAttackOrderState
+        {
+            public bool RestoreChargeSquad;
+            public bool ClearSuppressHoldFire;
+        }
+
         [HarmonyPatch(typeof(Squad), nameof(Squad.Leader_OrderAttackCurrentTask))]
         [CompatDomain(CompatYieldFlags.TacticalRetreatsAndRegroup)]
         public static class Squad_Leader_OrderAttackCurrentTask_Patch
         {
-            public static bool Prefix(Squad __instance, Soldier __0, out bool __state)
+            public static bool Prefix(Squad __instance, Soldier __0, out LeaderAttackOrderState __state)
             {
-                __state = false;
+                __state = default;
                 if (__instance == null ||
                     __instance.Pointer == IntPtr.Zero ||
                     __0 == null ||
@@ -5786,6 +5812,14 @@ namespace EasyRed2HumanAI
                     }
                 }
 
+                if (!__instance.HoldFire &&
+                    !AiCore.HasAnyHumanPlayerInSquad(__instance) &&
+                    !AiCore.IsSquadOwnedOrOccupiedByRemoteHuman(__instance))
+                {
+                    _suppressVanillaAttackHoldFireSquadPtr = __instance.Pointer;
+                    __state.ClearSuppressHoldFire = true;
+                }
+
                 if (!ModCompat.IsEnabled(VisionConfig.EnableCoordinatedChargeDiscipline, CompatYieldFlags.TacticalRetreatsAndRegroup))
                 {
                     return true;
@@ -5825,16 +5859,18 @@ namespace EasyRed2HumanAI
                 if (!massOk || (aliveMembers >= 2 && !cohesive))
                 {
                     __instance.isChargeSquad = false;
-                    __state = true;
+                    __state.RestoreChargeSquad = true;
                     SoloBanzaisPreventedCount++;
                 }
 
                 return true;
             }
 
-            public static void Postfix(Squad __instance, bool __state)
+            public static void Postfix(Squad __instance, LeaderAttackOrderState __state)
             {
-                if (__state && __instance != null)
+                if (__state.ClearSuppressHoldFire && (__instance == null || _suppressVanillaAttackHoldFireSquadPtr == __instance.Pointer))
+                    _suppressVanillaAttackHoldFireSquadPtr = IntPtr.Zero;
+                if (__state.RestoreChargeSquad && __instance != null)
                     __instance.isChargeSquad = true;
             }
         }
@@ -5848,6 +5884,12 @@ namespace EasyRed2HumanAI
                 {
                     if (!VisionConfig.EnableMod.Value || __instance == null || __instance.Pointer == IntPtr.Zero)
                         return true;
+
+                    if (__0 && __instance.Pointer == _suppressVanillaAttackHoldFireSquadPtr)
+                    {
+                        _suppressVanillaAttackHoldFireSquadPtr = IntPtr.Zero;
+                        return false;
+                    }
 
                     if (!__instance.HoldFire || __0 || __1 || !__2 || !__3)
                         return true;

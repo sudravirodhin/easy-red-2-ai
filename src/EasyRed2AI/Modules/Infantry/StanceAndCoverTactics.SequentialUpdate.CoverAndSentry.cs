@@ -474,14 +474,14 @@ namespace EasyRed2HumanAI
                             (!hasSqSeq || (!sqSeq.IsEnemyAwareOfThisSquad && !sqSeq.isMarked && !sqSeq.isHalfMarked && !sqSeq.isMarkedPinPoint)))
                         {
                             string myFac = AiCore.GetCachedFaction(h, now);
-                            if (AiCore.IsEnemyAircraftOverhead(myPos, myFac, 260f, 12f) &&
+                            if (AiCore.IsEnemyAircraftOverhead(myPos, myFac, 130f, 12f, 170f) &&
                                 !AiCore.HasLowCeilingOverhead(myPos, 5.5f))
                             {
                                 enemyPlaneOverhead = true;
                             }
                         }
 
-                        if (CoverAndStancePolicy.EvaluateTacticalStealthCrouch(false, covertOrder, false, closeOrNightApproach, enemyPlaneOverhead, false, false, false))
+                        if (CoverAndStancePolicy.EvaluateTacticalStealthCrouch(false, covertOrder, false, closeOrNightApproach, enemyPlaneOverhead && !isEffectivelyMoving, false, false, false))
                         {
                             h.Stance.StealthCrouchUntil = AiCore.Max(h.Stance.StealthCrouchUntil, now + 2.5f);
                         }

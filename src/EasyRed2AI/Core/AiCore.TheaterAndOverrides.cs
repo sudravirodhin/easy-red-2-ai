@@ -649,6 +649,12 @@ namespace EasyRed2HumanAI
         public static float NightLightSliderMultiplier { get; private set; } = 1.0f;
         public static float NightSilentSightFloorMult { get; private set; } = 0.30f;
         public static float RainIntensity01 { get; private set; }
+        public static bool IsHeavyFogActive { get; private set; }
+
+        public static bool IsLowVisibilityForStealth()
+        {
+            return (IsHotEnabled(HotFlag.EnableRealisticNightDarkness) && NightDarkness01 >= 0.35f) || IsHeavyFogActive;
+        }
 
         public static void UpdateNightVisionSnapshotIfDue()
         {
@@ -659,6 +665,11 @@ namespace EasyRed2HumanAI
             _nextNightSnapshotTime = now + 0.45f;
             try
             {
+                bool fogOn = RenderSettings.fog;
+                IsHeavyFogActive = fogOn &&
+                                   ((RenderSettings.fogMode == FogMode.Linear && RenderSettings.fogEndDistance > 0.1f && RenderSettings.fogEndDistance <= 140.0f) ||
+                                    (RenderSettings.fogMode != FogMode.Linear && RenderSettings.fogDensity >= 0.008f));
+
                 var dnc = Corvostudio.SuperDayNightCycle.DayNightCycle.instance;
                 if (!IsUnityAlive(dnc))
                 {
@@ -710,6 +721,7 @@ namespace EasyRed2HumanAI
                 NightLightSliderMultiplier = 1.0f;
                 NightSilentSightFloorMult = 0.30f;
                 RainIntensity01 = 0f;
+                IsHeavyFogActive = false;
             }
         }
 
