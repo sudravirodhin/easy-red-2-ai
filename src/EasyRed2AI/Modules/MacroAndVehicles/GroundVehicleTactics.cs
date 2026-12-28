@@ -1763,6 +1763,113 @@ namespace EasyRed2HumanAI
                    vh.AnsweringTankSupport;
         }
 
+        internal static bool IsSquadVehicleHoldingObjectiveStandoff(Squad sq)
+        {
+            if (sq == null || sq.Pointer == IntPtr.Zero || sq.Leader == null || !sq.Leader.IsOnVehicle())
+                return false;
+
+            Vehicle v = sq.Leader.GetCurrentVehicle();
+            if (v == null || !AiCore.TryGetVehicleHandles(v.Pointer, out AiCore.VehicleFastHandles vh) || !vh.ObjectiveStandoffActive)
+                return false;
+
+            SquadTask curTask = sq.currentTask;
+            if (curTask == null || curTask.Pointer == IntPtr.Zero || vh.ObjectiveStandoffTaskPtr != curTask.Pointer)
+                return false;
+
+            MissionTask mt = curTask.TryCast<MissionTask>();
+            if (mt != null && mt.Pointer != IntPtr.Zero && !mt.IsTaskEnabled())
+                return false;
+
+            if (Time.time < vh.ObjectiveStandoffHoldUntil)
+                return true;
+
+            return v.transform != null &&
+                   (v.transform.position - vh.ObjectiveStandoffAnchor).sqrMagnitude <= 16.0f * 16.0f;
+        }
+
+        internal static bool ShouldSuppressVanillaVehicleMoveDestination(AIVehicle ai, Vehicle veh, Squad squadInside)
+        {
+            if (ai == null || veh == null || veh.Pointer == IntPtr.Zero || squadInside == null || squadInside.Pointer == IntPtr.Zero)
+                return false;
+
+            bool isLocallyOwnedAi = AiCore.IsLocallyOwnedVehicle(veh) &&
+                                    !AiCore.IsAnyHumanPlayerInsideVehicle(veh) &&
+                                    !AiCore.IsAnyHumanPlayerDriving(veh);
+            bool hasHumanInSquad = AiCore.HasAnyHumanPlayerInSquad(squadInside);
+
+            SquadTask curTask = squadInside.currentTask;
+            bool hasActiveTask = curTask != null && curTask.Pointer != IntPtr.Zero;
+            bool taskEnabled = hasActiveTask;
+            if (hasActiveTask)
+            {
+                MissionTask mt = curTask.TryCast<MissionTask>();
+                if (mt != null && mt.Pointer != IntPtr.Zero && !mt.IsTaskEnabled())
+                    taskEnabled = false;
+            }
+
+            if (!AiCore.TryGetVehicleHandles(veh.Pointer, out AiCore.VehicleFastHandles vh))
+                return false;
+
+            bool seekingRepairStation = vh.SeekingRepairStation != null && vh.SeekingRepairStation.Pointer != IntPtr.Zero;
+            bool answeringTankSupport = vh.AnsweringTankSupport;
+            bool objectiveStandoffActive = vh.ObjectiveStandoffActive;
+            bool standoffMatchesCurrentTask = hasActiveTask && vh.ObjectiveStandoffTaskPtr == curTask.Pointer;
+            bool standoffHoldActiveOrParked = objectiveStandoffActive &&
+                (Time.time < vh.ObjectiveStandoffHoldUntil ||
+                 (veh.transform != null && (veh.transform.position - vh.ObjectiveStandoffAnchor).sqrMagnitude <= 16.0f * 16.0f));
+
+            return VehicleAndTurretPolicy.ShouldSkipVanillaVehicleMoveDestinationUpdate(
+                isLocallyOwnedAi,
+                hasHumanInSquad,
+                hasActiveTask,
+                taskEnabled,
+                seekingRepairStation,
+                answeringTankSupport,
+                objectiveStandoffActive,
+                standoffMatchesCurrentTask,
+                standoffHoldActiveOrParked);
+        }
+
+        [HarmonyPatch(typeof(VAI_Movable), nameof(VAI_Movable.UpdateMoveDestination))]
+        [CompatDomain(CompatYieldFlags.CombinedArmsPrioritySupport)]
+        public static class VAI_Movable_UpdateMoveDestination_Patch
+        {
+            public static bool Prefix(AIVehicle __0, Vehicle __1, Squad __2)
+            {
+                if (!VisionConfig.EnableMod.Value || ModCompat.IsYielded(CompatYieldFlags.CombinedArmsPrioritySupport))
+                    return true;
+
+                try
+                {
+                    if (ShouldSuppressVanillaVehicleMoveDestination(__0, __1, __2))
+                        return false;
+                }
+                catch { }
+
+                return true;
+            }
+        }
+
+        [HarmonyPatch(typeof(VAI_MovableArtillery), nameof(VAI_MovableArtillery.UpdateMoveDestination))]
+        [CompatDomain(CompatYieldFlags.CombinedArmsPrioritySupport)]
+        public static class VAI_MovableArtillery_UpdateMoveDestination_Patch
+        {
+            public static bool Prefix(AIVehicle __0, Vehicle __1, Squad __2)
+            {
+                if (!VisionConfig.EnableMod.Value || ModCompat.IsYielded(CompatYieldFlags.CombinedArmsPrioritySupport))
+                    return true;
+
+                try
+                {
+                    if (ShouldSuppressVanillaVehicleMoveDestination(__0, __1, __2))
+                        return false;
+                }
+                catch { }
+
+                return true;
+            }
+        }
+
         private static bool TryRouteVehicleToRepairStation(AIVehicle aiVeh, Vehicle veh, float now)
         {
             if (aiVeh == null || veh == null || veh.Pointer == IntPtr.Zero || veh.transform == null)
@@ -2064,13 +2171,30 @@ namespace EasyRed2HumanAI
             Squad crewSq = aiVeh.squadInside;
             bool hasCrewSq = !ReferenceEquals(crewSq, null) && crewSq.Pointer != IntPtr.Zero;
 
-            // 2. Answer explicit friendly RadioRequest.tankSupport calls when within 320m;
-            //    otherwise let combat tanks/TDs intercept Radio-Net-confirmed enemy armor,
-            //    keeping vanilla AIVehicle road/node pathfinding untouched!
+            // Resolve the true objective task anchor (AIVehicle.GetCurrentSquadDestination returns
+            // Squad.moveOrderPosition when order != follow, which would otherwise point at BH's own
+            // previous standoff/intercept anchor instead of the objective).
+            Vector3 objectiveRefPos = squadDest;
+            float objectiveRefRadius = aiVeh.GetCurrentSquadDestinationAreaSize();
+            SquadTask curTask = hasCrewSq ? crewSq.currentTask : null;
+            bool hasCurTask = !ReferenceEquals(curTask, null) && curTask.Pointer != IntPtr.Zero;
+            if (hasCurTask)
+            {
+                objectiveRefPos = curTask.GetTaskDestination();
+                objectiveRefRadius = Mathf.Clamp(curTask.GetTaskAreaRadius(), 14.0f, 45.0f);
+            }
+            float objectiveInterceptThreshold = AiCore.Max(32.0f, objectiveRefRadius * 1.15f);
+
+            // 2. Answer explicit friendly RadioRequest.tankSupport calls when within 320m of the objective;
+            //    otherwise let combat tanks/TDs intercept Radio-Net-confirmed enemy armor when not
+            //    already committed to objective standoff/close-support, keeping vanilla pathfinding intact.
             Vector3 bestFocusPos = AiCore.VecZero;
             float bestFocusScore = -999f;
             Squad focusSupportSquad = null;
+            IntPtr focusTargetPtr = IntPtr.Zero;
             bool isCounterArmorIntercept = false;
+            IntPtr lockedTargetPtr = vh != null ? vh.TankSupportTargetPtr : IntPtr.Zero;
+            float lockedTargetScore = -999f;
 
             for (int r = 0; r < _activeRadioRequests.Count; r++)
             {
@@ -2078,16 +2202,22 @@ namespace EasyRed2HumanAI
                 if (req.RequestType != RadioRequest.tankSupport || !AiCore.AreSameSideFactions(req.Faction, myFaction))
                     continue;
 
-                float distToDest = AiCore.VecDist(in squadDest, in req.Position);
-                if (distToDest > 320.0f)
+                float distToObj = AiCore.VecDist(in objectiveRefPos, in req.Position);
+                if (distToObj > 320.0f)
                     continue;
 
-                float score = 95.0f - (distToDest * 0.15f);
+                float score = 95.0f - (distToObj * 0.15f);
+                IntPtr reqPtr = (!ReferenceEquals(req.SourceSquad, null) && req.SourceSquad.Pointer != IntPtr.Zero)
+                    ? req.SourceSquad.Pointer
+                    : IntPtr.Zero;
+                if (lockedTargetPtr != IntPtr.Zero && reqPtr == lockedTargetPtr && score > lockedTargetScore)
+                    lockedTargetScore = score;
                 if (score > bestFocusScore)
                 {
                     bestFocusScore = score;
                     bestFocusPos = req.Position;
                     focusSupportSquad = req.SourceSquad;
+                    focusTargetPtr = reqPtr;
                 }
             }
 
@@ -2123,7 +2253,7 @@ namespace EasyRed2HumanAI
                     if (distToVeh < 45.0f || distToVeh > 340.0f)
                         continue;
 
-                    if (AiCore.VecDistSq(in squadDest, in enemyPos) > 320.0f * 320.0f)
+                    if (AiCore.VecDistSq(in objectiveRefPos, in enemyPos) > 320.0f * 320.0f)
                         continue;
 
                     if (!CanTurretEffectivelyDamageArmoredVehicle(mainTurret, enemyVeh, distToVeh))
@@ -2135,10 +2265,13 @@ namespace EasyRed2HumanAI
                                   (cluster.IsMarkedOrPinPoint ? 15.0f : 0f) +
                                   spreadBonus -
                                   (distToVeh * 0.14f);
+                    if (lockedTargetPtr != IntPtr.Zero && enemyVeh.Pointer == lockedTargetPtr && score > lockedTargetScore)
+                        lockedTargetScore = score;
                     if (score > bestFocusScore)
                     {
                         bestFocusScore = score;
                         bestFocusPos = enemyPos;
+                        focusTargetPtr = enemyVeh.Pointer;
                         isCounterArmorIntercept = true;
                     }
                 }
@@ -2149,37 +2282,136 @@ namespace EasyRed2HumanAI
             bool isIndirectArty = IsIndirectArtilleryVehicle(veh, vh, mainTurret);
             bool armorStandoffEnabled = ModCompat.IsEnabled(VisionConfig.EnableArmorObjectiveStandoff, CompatYieldFlags.CombinedArmsPrioritySupport);
 
-            float maxAllowedOffset = AiCore.Max(15.0f, aiVeh.GetCurrentSquadDestinationAreaSize() * 0.84f);
             bool hasFocusSupportSq = !ReferenceEquals(focusSupportSquad, null) && focusSupportSquad.Pointer != IntPtr.Zero;
+            bool isExplicitTankSupportRadio = hasFocusSupportSq;
             bool hasMissionFocus = !isIndirectArty && (hasFocusSupportSq || (isCounterArmorIntercept && bestFocusScore > -900f));
-            bool answeringFarTankSupport = hasMissionFocus && AiCore.VecDistSq(in squadDest, in bestFocusPos) > maxAllowedOffset * maxAllowedOffset;
-            if (!answeringFarTankSupport)
+            float focusDistFromObjective = hasMissionFocus ? AiCore.VecDist(in objectiveRefPos, in bestFocusPos) : 0f;
+
+            bool objectiveStandoffActive = vh != null && vh.ObjectiveStandoffActive;
+            bool closeSupportCommittedSameTask = vh != null && hasCurTask &&
+                vh.ObjectiveCloseSupportTaskPtr == curTask.Pointer &&
+                (now < vh.ObjectiveCloseSupportCommitUntil || AiCore.VecDist(in vehPos, in objectiveRefPos) <= 75.0f);
+            bool higherLeaseActive = vh != null &&
+                VehicleMotionArbiter.IsBlockedByHigherPriority(in vh.MotionLease, VehicleMotionPriority.StandoffHold, now);
+            bool alreadyAnswering = vh != null && vh.AnsweringTankSupport;
+            bool sameTargetAsLocked = alreadyAnswering && lockedTargetPtr != IntPtr.Zero && focusTargetPtr == lockedTargetPtr;
+            float tankSupportHoldUntil = vh != null ? vh.TankSupportHoldUntil : 0f;
+
+            bool skipDesiredDestCompute = !hasMissionFocus ||
+                (!isExplicitTankSupportRadio && (objectiveStandoffActive || closeSupportCommittedSameTask)) ||
+                (focusDistFromObjective <= objectiveInterceptThreshold && !(alreadyAnswering && now < tankSupportHoldUntil));
+
+            Vector3 desiredDest = AiCore.VecZero;
+            float anchorDeltaMeters = 0f;
+            if (!skipDesiredDestCompute)
+            {
+                Vector3 fromFocusToTank = AiCore.VecSub(in vehPos, in bestFocusPos);
+                fromFocusToTank.y = 0f;
+                Vector3 standoffDir = AiCore.VecSqrMag(in fromFocusToTank) > 0.25f ? AiCore.VecNorm(in fromFocusToTank) : AiCore.VecScale(in vehFwd, -1f);
+                float standoffDist = isCounterArmorIntercept ? 82.0f : 38.0f;
+                if (armorStandoffEnabled && !isPureFlameTank)
+                {
+                    AiCore.EnsureWorldSnapshot();
+                    int infNearTank = 0;
+                    int wSolCount = AiCore.WorldSoldierCount;
+                    var wSols = AiCore.WorldSoldiers;
+                    for (int wi = 0; wi < wSolCount; wi++)
+                    {
+                        ref AiCore.SoldierSnapshot ws = ref wSols[wi];
+                        if (ws.IsOnVehicle || ws.HasSurrendered || !AiCore.AreSameSideFactions(myFaction, ws.Faction))
+                            continue;
+                        if (AiCore.VecDistSq(in ws.Pos, in vehPos) <= 65.0f * 65.0f)
+                        {
+                            infNearTank++;
+                            if (infNearTank >= 3)
+                                break;
+                        }
+                    }
+                    if (isCounterArmorIntercept)
+                        standoffDist = infNearTank >= 3 ? 82.0f : 90.0f;
+                    else
+                        standoffDist = infNearTank >= 3 ? 65.0f : 76.0f;
+                }
+                desiredDest = AiCore.VecAddScaled(in bestFocusPos, in standoffDir, standoffDist);
+                if (Physics.Raycast(
+                        AiCore.Vec3(desiredDest.x, bestFocusPos.y + 22.0f, desiredDest.z),
+                        AiCore.VecDown,
+                        out RaycastHit sHit,
+                        50.0f,
+                        AiCore.GetSolidEnvironmentMask(),
+                        QueryTriggerInteraction.Ignore) &&
+                    sHit.normal.y >= 0.70f)
+                {
+                    desiredDest = sHit.point;
+                }
+                else
+                {
+                    desiredDest.y = bestFocusPos.y;
+                }
+
+                Vector3 sqMovePos = hasCrewSq ? crewSq.moveOrderPosition : AiCore.VecZero;
+                Vector3 currentAnchor = (alreadyAnswering && vh.TankSupportAnchor.sqrMagnitude > 0.01f)
+                    ? vh.TankSupportAnchor
+                    : ((hasCrewSq && AiCore.VecSqrMag(in sqMovePos) > 0.01f)
+                        ? sqMovePos
+                        : aiVeh.setVehicleDestination);
+                anchorDeltaMeters = AiCore.VecDist(in currentAnchor, in desiredDest);
+            }
+
+            TankSupportSteerDecision steerDecision = VehicleAndTurretPolicy.EvaluateTankSupportIntercept(
+                isIndirectArty: isIndirectArty,
+                isExplicitTankSupportRadio: isExplicitTankSupportRadio,
+                hasValidFocusTarget: hasMissionFocus,
+                focusDistFromObjective: focusDistFromObjective,
+                objectiveInterceptThreshold: objectiveInterceptThreshold,
+                objectiveStandoffActive: objectiveStandoffActive,
+                closeSupportCommittedSameTask: closeSupportCommittedSameTask,
+                higherPriorityMotionLeaseActive: higherLeaseActive,
+                alreadyAnswering: alreadyAnswering,
+                sameTargetAsLocked: sameTargetAsLocked,
+                candidateScore: bestFocusScore,
+                lockedTargetScore: lockedTargetScore,
+                anchorDeltaMeters: anchorDeltaMeters,
+                now: now,
+                tankSupportHoldUntil: tankSupportHoldUntil);
+
+            if (steerDecision == TankSupportSteerDecision.YieldToObjective)
             {
                 if (vh != null && vh.AnsweringTankSupport)
                 {
-                    if (now < vh.TankSupportHoldUntil)
-                    {
-                        if (hasCrewSq && !AiCore.HasAnyHumanPlayerInSquad(crewSq))
-                            crewSq.timed_order_end = AiCore.Max(crewSq.timed_order_end, vh.TankSupportHoldUntil);
-                        return;
-                    }
-
                     vh.AnsweringTankSupport = false;
                     vh.TankSupportHoldUntil = 0f;
-                    if (hasCrewSq && !AiCore.HasAnyHumanPlayerInSquad(crewSq))
+                    vh.TankSupportTargetPtr = IntPtr.Zero;
+                    vh.TankSupportAnchor = AiCore.VecZero;
+                    if (!vh.ObjectiveStandoffActive)
                     {
-                        crewSq.timed_order_end = 0f;
-                        Soldier cLdr = crewSq.Leader;
-                        if (AiCore.IsUnityAlive(cLdr) &&
-                            (!Photon.Pun.PhotonNetwork.InRoom || AiCore.TryConsumeBotRpcBudget(0.45f)))
+                        if (hasCrewSq && !AiCore.HasAnyHumanPlayerInSquad(crewSq))
                         {
-                            crewSq.Leader_OrderAttackCurrentTask(cLdr);
+                            crewSq.timed_order_end = 0f;
+                            Soldier cLdr = crewSq.Leader;
+                            if (AiCore.IsUnityAlive(cLdr) &&
+                                (!Photon.Pun.PhotonNetwork.InRoom || AiCore.TryConsumeBotRpcBudget(0.45f)))
+                            {
+                                crewSq.Leader_OrderAttackCurrentTask(cLdr);
+                            }
                         }
+                        aiVeh.rerollDestination = true;
                     }
-                    aiVeh.rerollDestination = true;
                 }
 
                 TryApplyArmorObjectiveStandoff(aiVeh, veh, vh, mainTurret, crewSq, myFaction, isPureFlameTank, armorStandoffEnabled, now);
+                return;
+            }
+
+            if (steerDecision == TankSupportSteerDecision.KeepCurrentIntercept)
+            {
+                if (vh != null && vh.AnsweringTankSupport)
+                {
+                    if (hasCrewSq && !AiCore.HasAnyHumanPlayerInSquad(crewSq))
+                        crewSq.timed_order_end = AiCore.Max(crewSq.timed_order_end, now + 12.0f);
+                    if (!higherLeaseActive && focusDistFromObjective > objectiveInterceptThreshold && now >= vh.TankSupportHoldUntil)
+                        vh.TankSupportHoldUntil = now + 6.0f;
+                }
                 return;
             }
 
@@ -2189,103 +2421,47 @@ namespace EasyRed2HumanAI
                 vh.ObjectiveStandoffHoldUntil = 0f;
                 vh.ObjectiveStandoffStartedAt = 0f;
                 vh.ObjectiveStandoffTaskPtr = IntPtr.Zero;
+                vh.AnsweringTankSupport = true;
+                vh.TankSupportHoldUntil = now + 12.0f;
+                vh.TankSupportTargetPtr = focusTargetPtr;
+                vh.TankSupportAnchor = desiredDest;
+                VehicleMotionArbiter.TryAcquire(ref vh.MotionLease, VehicleMotionPriority.StandoffHold, now, 2.0f);
             }
-
-            Vector3 fromFocusToTank = AiCore.VecSub(in vehPos, in bestFocusPos);
-            fromFocusToTank.y = 0f;
-            Vector3 standoffDir = AiCore.VecSqrMag(in fromFocusToTank) > 0.25f ? AiCore.VecNorm(in fromFocusToTank) : AiCore.VecScale(in vehFwd, -1f);
-            float standoffDist = isCounterArmorIntercept ? 82.0f : 38.0f;
-            if (armorStandoffEnabled && !isPureFlameTank)
-            {
-                AiCore.EnsureWorldSnapshot();
-                int infNearTank = 0;
-                int wSolCount = AiCore.WorldSoldierCount;
-                var wSols = AiCore.WorldSoldiers;
-                for (int wi = 0; wi < wSolCount; wi++)
-                {
-                    ref AiCore.SoldierSnapshot ws = ref wSols[wi];
-                    if (ws.IsOnVehicle || ws.HasSurrendered || !AiCore.AreSameSideFactions(myFaction, ws.Faction))
-                        continue;
-                    if (AiCore.VecDistSq(in ws.Pos, in vehPos) <= 65.0f * 65.0f)
-                    {
-                        infNearTank++;
-                        if (infNearTank >= 3)
-                            break;
-                    }
-                }
-                if (isCounterArmorIntercept)
-                    standoffDist = infNearTank >= 3 ? 82.0f : 90.0f;
-                else
-                    standoffDist = infNearTank >= 3 ? 65.0f : 76.0f;
-            }
-            Vector3 desiredDest = AiCore.VecAddScaled(in bestFocusPos, in standoffDir, standoffDist);
-            if (Physics.Raycast(
-                    AiCore.Vec3(desiredDest.x, bestFocusPos.y + 22.0f, desiredDest.z),
-                    AiCore.VecDown,
-                    out RaycastHit sHit,
-                    50.0f,
-                    AiCore.GetSolidEnvironmentMask(),
-                    QueryTriggerInteraction.Ignore) &&
-                sHit.normal.y >= 0.70f)
-            {
-                desiredDest = sHit.point;
-            }
-            else
-            {
-                desiredDest.y = bestFocusPos.y;
-            }
-
-            bool alreadyAnswering = vh != null && vh.AnsweringTankSupport;
-            Vector3 sqMovePos = hasCrewSq ? crewSq.moveOrderPosition : AiCore.VecZero;
-            Vector3 currentAnchor = (hasCrewSq && AiCore.VecSqrMag(in sqMovePos) > 0.01f)
-                ? sqMovePos
-                : aiVeh.setVehicleDestination;
-            bool destChanged = !alreadyAnswering || AiCore.VecDistSq(in currentAnchor, in desiredDest) > 24.0f * 24.0f;
-
-            if (vh != null)
-                vh.TankSupportHoldUntil = now + 5.0f;
             if (hasCrewSq && !AiCore.HasAnyHumanPlayerInSquad(crewSq))
-                crewSq.timed_order_end = AiCore.Max(crewSq.timed_order_end, now + 10.0f);
-
-            if (destChanged)
             {
-                if (vh != null)
-                    vh.AnsweringTankSupport = true;
-                if (hasCrewSq && !AiCore.HasAnyHumanPlayerInSquad(crewSq))
-                {
-                    if (crewSq.order == Order.follow)
-                        crewSq.order = Order.defend;
-                    crewSq.moveOrderPosition = desiredDest;
-                    crewSq.moveOrderRadius = (armorStandoffEnabled && !isPureFlameTank)
-                        ? (selfIsTank ? 22.0f : 20.0f)
-                        : (selfIsTank ? 46.0f : 34.0f);
-                }
+                if (crewSq.order == Order.follow)
+                    crewSq.order = Order.defend;
+                crewSq.moveOrderPosition = desiredDest;
+                crewSq.moveOrderRadius = (armorStandoffEnabled && !isPureFlameTank)
+                    ? (selfIsTank ? 22.0f : 20.0f)
+                    : (selfIsTank ? 46.0f : 34.0f);
+                crewSq.timed_order_end = AiCore.Max(crewSq.timed_order_end, now + 16.0f);
+            }
 
-                aiVeh.setVehicleDestination = desiredDest;
-                aiVeh.rerollDestination = false;
-                _claimedVehicleDestinations[vehPtr] = desiredDest;
+            aiVeh.setVehicleDestination = desiredDest;
+            aiVeh.rerollDestination = false;
+            _claimedVehicleDestinations[vehPtr] = desiredDest;
 
-                if (hasFocusSupportSq)
-                {
-                    Soldier fLdr = focusSupportSquad.Leader;
-                    Transform fLdrTr = AiCore.IsUnityAlive(fLdr) ? fLdr.transform : null;
-                    Vector3 listenerPos = AiCore.IsUnityAlive(fLdrTr) ? AiCore.FastGetPosition(fLdrTr) : desiredDest;
-                    string armorLabel = AiCore.FormatVehicleSupportCallsign(veh, crewSq, listenerPos);
-                    AiCore.TryShowLocalPlayerRadioHint(
-                        focusSupportSquad,
-                        $"Radio Net: {armorLabel} moving to support your position",
-                        requireLeader: false,
-                        minInterval: 22.0f);
-                }
+            if (hasFocusSupportSq)
+            {
+                Soldier fLdr = focusSupportSquad.Leader;
+                Transform fLdrTr = AiCore.IsUnityAlive(fLdr) ? fLdr.transform : null;
+                Vector3 listenerPos = AiCore.IsUnityAlive(fLdrTr) ? AiCore.FastGetPosition(fLdrTr) : desiredDest;
+                string armorLabel = AiCore.FormatVehicleSupportCallsign(veh, crewSq, listenerPos);
+                AiCore.TryShowLocalPlayerRadioHint(
+                    focusSupportSquad,
+                    $"Radio Net: {armorLabel} moving to support your position",
+                    requireLeader: false,
+                    minInterval: 22.0f);
+            }
 
-                if (TryRecordCombinedArmsAssist(vehPtr, now))
-                {
-                    AiCore.LogDebug(
-                        isCounterArmorIntercept ? "CombArmsAntiArmor" : "CombArmsTank",
-                        isCounterArmorIntercept
-                            ? $"{myFaction} combat vehicle moving to intercept Radio-Net-reported enemy armor."
-                            : $"{myFaction} combat vehicle answering friendly tank support radio request.");
-                }
+            if (TryRecordCombinedArmsAssist(vehPtr, now))
+            {
+                AiCore.LogDebug(
+                    isCounterArmorIntercept ? "CombArmsAntiArmor" : "CombArmsTank",
+                    isCounterArmorIntercept
+                        ? $"{myFaction} combat vehicle moving to intercept Radio-Net-reported enemy armor."
+                        : $"{myFaction} combat vehicle answering friendly tank support radio request.");
             }
         }
 
@@ -2685,6 +2861,11 @@ namespace EasyRed2HumanAI
                 AiCore.HasAnyHumanPlayerInSquad(crewSq))
             {
                 ClearObjectiveStandoffState(aiVeh, vh, crewSq);
+                if (vh != null)
+                {
+                    vh.ObjectiveCloseSupportTaskPtr = IntPtr.Zero;
+                    vh.ObjectiveCloseSupportCommitUntil = 0f;
+                }
                 return;
             }
 
@@ -2692,6 +2873,11 @@ namespace EasyRed2HumanAI
             if (curTask == null || curTask.Pointer == IntPtr.Zero)
             {
                 ClearObjectiveStandoffState(aiVeh, vh, crewSq);
+                if (vh != null)
+                {
+                    vh.ObjectiveCloseSupportTaskPtr = IntPtr.Zero;
+                    vh.ObjectiveCloseSupportCommitUntil = 0f;
+                }
                 return;
             }
 
@@ -2699,11 +2885,24 @@ namespace EasyRed2HumanAI
             if (curMt != null && curMt.Pointer != IntPtr.Zero && !curMt.IsTaskEnabled())
             {
                 ClearObjectiveStandoffState(aiVeh, vh, crewSq);
+                if (vh != null)
+                {
+                    vh.ObjectiveCloseSupportTaskPtr = IntPtr.Zero;
+                    vh.ObjectiveCloseSupportCommitUntil = 0f;
+                }
                 if (!AiCore.HasAnyHumanPlayerInSquad(crewSq))
                     crewSq.timed_order_end = 0f;
                 if (aiVeh != null)
                     aiVeh.rerollDestination = true;
                 return;
+            }
+
+            if (vh != null &&
+                vh.ObjectiveCloseSupportTaskPtr != IntPtr.Zero &&
+                vh.ObjectiveCloseSupportTaskPtr != curTask.Pointer)
+            {
+                vh.ObjectiveCloseSupportTaskPtr = IntPtr.Zero;
+                vh.ObjectiveCloseSupportCommitUntil = 0f;
             }
 
             if (vh != null &&
@@ -2745,10 +2944,12 @@ namespace EasyRed2HumanAI
             AiCore.EnsureWorldSnapshot();
             int friendlyNearTank = 0;
             int friendlyNearObj = 0;
+            int friendlyNearObjCapPush = 0;
             bool hasApproachingFriendlyInfantry = false;
             bool hasEnemyNearCap = false;
             float friendlyTankSqLimit = 65.0f * 65.0f;
             float friendlyObjSqLimit = (objRadius + 45.0f) * (objRadius + 45.0f);
+            float friendlyObjCapPushSqLimit = (objRadius + 25.0f) * (objRadius + 25.0f);
             float approachingObjSqLimit = 260.0f * 260.0f;
             float approachingVehSqLimit = 180.0f * 180.0f;
             float enemyCapSqLimit = (objRadius + 45.0f) * (objRadius + 45.0f);
@@ -2771,6 +2972,8 @@ namespace EasyRed2HumanAI
                             friendlyNearTank++;
                         if (dObjSq <= friendlyObjSqLimit)
                             friendlyNearObj++;
+                        if (dObjSq <= friendlyObjCapPushSqLimit)
+                            friendlyNearObjCapPush++;
                         if (!hasApproachingFriendlyInfantry && (dObjSq <= approachingObjSqLimit || dTankSq <= approachingVehSqLimit))
                             hasApproachingFriendlyInfantry = true;
                     }
@@ -2877,53 +3080,90 @@ namespace EasyRed2HumanAI
             float curDestDistToObj = curSetDest.sqrMagnitude > 0.1f ? Vector3.Distance(curSetDest, objCenter) : 0f;
             float vehDistToObj = Vector3.Distance(vehPos, objCenter);
 
+            bool standoffActive = vh != null && vh.ObjectiveStandoffActive;
+            bool closeSupportCommittedSameTask = vh != null && vh.ObjectiveCloseSupportTaskPtr == curTask.Pointer;
+            bool closeSupportCommitWindowActive = vh != null && now < vh.ObjectiveCloseSupportCommitUntil;
+            bool preBlindTimeoutReached = standoffActive &&
+                VehicleAndTurretPolicy.ShouldReleaseBlindArmorStandoff(
+                    isIndirectArty,
+                    isDefendingObj,
+                    requireDirectLos,
+                    anyCandidateHasClearLos: true,
+                    standoffActive: true,
+                    vh.ObjectiveStandoffStartedAt,
+                    vh.LastEngagedTargetSeenTime,
+                    now,
+                    defendingObjectiveContested: isDefendingObj && (objCapProg >= 0.20f || hasEnemyNearCap));
+
+            AttackingArmorStandoffDecision transitionDecision =
+                VehicleAndTurretPolicy.EvaluateAttackingArmorStandoffTransition(
+                    isIndirectArty: isIndirectArty,
+                    isDefendingObj: isDefendingObj,
+                    isDespOvertime: isDespOvertime,
+                    hasEnemyNearCap: hasEnemyNearCap,
+                    hasApproachingFriendlyInfantry: hasApproachingFriendlyInfantry,
+                    friendlyInfantryNearObj: friendlyNearObjCapPush,
+                    friendlyInfantryNearTank: friendlyNearTank,
+                    attackerCapProgress: objCapProg,
+                    vehDistToObj: vehDistToObj,
+                    minStandoff: minStandoff,
+                    standoffActive: standoffActive,
+                    closeSupportCommittedSameTask: closeSupportCommittedSameTask,
+                    closeSupportCommitWindowActive: closeSupportCommitWindowActive,
+                    anyCandidateHasClearLos: true,
+                    blindTimeoutReached: preBlindTimeoutReached,
+                    now: now,
+                    lastEngagedTargetSeenTime: vh != null ? vh.LastEngagedTargetSeenTime : 0f);
+
+            if (transitionDecision != AttackingArmorStandoffDecision.HoldStandoff)
+            {
+                ClearObjectiveStandoffState(aiVeh, vh, crewSq);
+                if (transitionDecision == AttackingArmorStandoffDecision.ReleaseToCloseSupport && vh != null)
+                {
+                    if (!isIndirectArty && !isDefendingObj)
+                    {
+                        vh.ObjectiveCloseSupportTaskPtr = curTask.Pointer;
+                        vh.ObjectiveCloseSupportCommitUntil = now + 45.0f;
+                    }
+                    if (preBlindTimeoutReached)
+                        vh.StandoffReverseCooldownUntil = now + 18.0f;
+                }
+                return;
+            }
+
+            if (vh != null &&
+                VehicleAndTurretPolicy.ShouldKeepActiveStandoffAnchor(
+                    vh.ObjectiveStandoffActive,
+                    Vector3.Distance(vh.ObjectiveStandoffAnchor, objCenter),
+                    minStandoff,
+                    maxStandoff))
+            {
+                vh.ObjectiveStandoffHoldUntil = Mathf.Max(vh.ObjectiveStandoffHoldUntil, now + 8.0f);
+                crewSq.order = Order.defend;
+                crewSq.moveOrderPosition = vh.ObjectiveStandoffAnchor;
+                crewSq.moveOrderRadius = isIndirectArty ? 28.0f : 20.0f;
+                crewSq.timed_order_end = Mathf.Max(crewSq.timed_order_end, vh.ObjectiveStandoffHoldUntil + 4.0f);
+                if ((aiVeh.setVehicleDestination - vh.ObjectiveStandoffAnchor).sqrMagnitude > 6.0f * 6.0f)
+                {
+                    aiVeh.setVehicleDestination = vh.ObjectiveStandoffAnchor;
+                    aiVeh.rerollDestination = false;
+                }
+                return;
+            }
+
             bool needStandoffPullback =
                 curDestDistToObj < (minStandoff - 6.0f) ||
                 vehDistToObj < (minStandoff - 10.0f);
 
             if (!needStandoffPullback)
             {
-                if (vh != null && vh.ObjectiveStandoffActive && now >= vh.ObjectiveStandoffHoldUntil)
+                if (vh != null && vh.ObjectiveStandoffActive)
                     ClearObjectiveStandoffState(aiVeh, vh, crewSq);
                 return;
             }
 
             if (vh != null && now < vh.StandoffReverseCooldownUntil)
                 return;
-
-            if (vh != null && vh.ObjectiveStandoffActive)
-            {
-                if (VehicleAndTurretPolicy.ShouldReleaseBlindArmorStandoff(
-                        isIndirectArty,
-                        isDefendingObj,
-                        requireDirectLos,
-                        anyCandidateHasClearLos: true,
-                        standoffActive: true,
-                        vh.ObjectiveStandoffStartedAt,
-                        vh.LastEngagedTargetSeenTime,
-                        now,
-                        defendingObjectiveContested: isDefendingObj && (objCapProg >= 0.20f || hasEnemyNearCap)))
-                {
-                    ClearObjectiveStandoffState(aiVeh, vh, crewSq);
-                    vh.StandoffReverseCooldownUntil = now + 18.0f;
-                    return;
-                }
-
-                float anchorDistToObj = Vector3.Distance(vh.ObjectiveStandoffAnchor, objCenter);
-                bool anchorInValidBand = anchorDistToObj >= (minStandoff - 10.0f) && anchorDistToObj <= (maxStandoff + 15.0f);
-                bool parkedAtAnchor = (vehPos - vh.ObjectiveStandoffAnchor).sqrMagnitude <= 14.0f * 14.0f;
-                if (anchorInValidBand && (now < vh.ObjectiveStandoffHoldUntil || parkedAtAnchor))
-                {
-                    vh.ObjectiveStandoffHoldUntil = Mathf.Max(vh.ObjectiveStandoffHoldUntil, now + 4.0f);
-                    crewSq.timed_order_end = Mathf.Max(crewSq.timed_order_end, vh.ObjectiveStandoffHoldUntil);
-                    if ((aiVeh.setVehicleDestination - vh.ObjectiveStandoffAnchor).sqrMagnitude > 6.0f * 6.0f)
-                    {
-                        aiVeh.setVehicleDestination = vh.ObjectiveStandoffAnchor;
-                        aiVeh.rerollDestination = false;
-                    }
-                    return;
-                }
-            }
 
             Vector3 baseOut = Vector3.zero;
             if ((isIndirectArty || isDefendingObj) && AiCore.TryGetEnemySpawnDirection(myFaction, objCenter, out Vector3 toEnemySpawn))
@@ -3061,7 +3301,14 @@ namespace EasyRed2HumanAI
             {
                 ClearObjectiveStandoffState(aiVeh, vh, crewSq);
                 if (vh != null)
+                {
                     vh.StandoffReverseCooldownUntil = now + 12.0f;
+                    if (!isIndirectArty && !isDefendingObj)
+                    {
+                        vh.ObjectiveCloseSupportTaskPtr = curTask.Pointer;
+                        vh.ObjectiveCloseSupportCommitUntil = now + 45.0f;
+                    }
+                }
                 return;
             }
 

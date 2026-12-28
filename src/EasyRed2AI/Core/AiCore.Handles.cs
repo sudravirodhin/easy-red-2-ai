@@ -697,11 +697,15 @@ namespace EasyRed2HumanAI
             public Vector3 RemotePlaneSyncVel;
             public float RemotePlaneSyncReceivedAt;
             public float TankSupportHoldUntil;
+            public IntPtr TankSupportTargetPtr;
+            public Vector3 TankSupportAnchor;
             public bool ObjectiveStandoffActive;
             public float ObjectiveStandoffHoldUntil;
             public float ObjectiveStandoffStartedAt;
             public IntPtr ObjectiveStandoffTaskPtr;
             public Vector3 ObjectiveStandoffAnchor;
+            public IntPtr ObjectiveCloseSupportTaskPtr;
+            public float ObjectiveCloseSupportCommitUntil;
             public float NextStandoffCountTime;
             public Vector3 LastTrackedWorldPos;
             public float LastTrackedWorldPosTime;

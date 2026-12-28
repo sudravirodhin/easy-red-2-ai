@@ -2718,6 +2718,231 @@ internal static class VerifyLogicCoreProgram
                 !wpClusters[1].HasWaypoint && wpClusters[1].MemberCount == 1 &&
                 wpClusters[2].HasWaypoint && wpClusters[2].MemberCount == 1 &&
                 Math.Abs(wpClusters[2].AvgWaypointZ - 180f) < 0.01f);
+
+            Assert("280. ShouldSkipVanillaVehicleMoveDestinationUpdate suppresses only locally owned AI on enabled task with repair/support/matching standoff",
+                VehicleAndTurretPolicy.ShouldSkipVanillaVehicleMoveDestinationUpdate(true, false, true, true, true, false, false, false, false) &&
+                VehicleAndTurretPolicy.ShouldSkipVanillaVehicleMoveDestinationUpdate(true, false, true, true, false, true, false, false, false) &&
+                VehicleAndTurretPolicy.ShouldSkipVanillaVehicleMoveDestinationUpdate(true, false, true, true, false, false, true, true, true) &&
+                !VehicleAndTurretPolicy.ShouldSkipVanillaVehicleMoveDestinationUpdate(false, false, true, true, true, false, false, false, false) &&
+                !VehicleAndTurretPolicy.ShouldSkipVanillaVehicleMoveDestinationUpdate(true, true, true, true, true, false, false, false, false) &&
+                !VehicleAndTurretPolicy.ShouldSkipVanillaVehicleMoveDestinationUpdate(true, false, false, false, true, false, false, false, false) &&
+                !VehicleAndTurretPolicy.ShouldSkipVanillaVehicleMoveDestinationUpdate(true, false, true, false, true, false, true, true, true) &&
+                !VehicleAndTurretPolicy.ShouldSkipVanillaVehicleMoveDestinationUpdate(true, false, true, true, false, false, true, false, true) &&
+                !VehicleAndTurretPolicy.ShouldSkipVanillaVehicleMoveDestinationUpdate(true, false, true, true, false, false, true, true, false) &&
+                !VehicleAndTurretPolicy.ShouldSkipVanillaVehicleMoveDestinationUpdate(true, false, true, true, false, false, false, false, false));
+
+            Assert("281. EvaluateAttackingArmorStandoffTransition holds unsupported attacking tank within 185m and passes through deep-spawn >185m",
+                VehicleAndTurretPolicy.EvaluateAttackingArmorStandoffTransition(
+                    isIndirectArty: false, isDefendingObj: false, isDespOvertime: false,
+                    hasEnemyNearCap: true, hasApproachingFriendlyInfantry: true,
+                    friendlyInfantryNearObj: 0, friendlyInfantryNearTank: 1,
+                    attackerCapProgress: 0f, vehDistToObj: 120f, minStandoff: 55f,
+                    standoffActive: false, closeSupportCommittedSameTask: false, closeSupportCommitWindowActive: false,
+                    anyCandidateHasClearLos: true, blindTimeoutReached: false, now: 100f, lastEngagedTargetSeenTime: 0f) == AttackingArmorStandoffDecision.HoldStandoff &&
+                VehicleAndTurretPolicy.EvaluateAttackingArmorStandoffTransition(
+                    isIndirectArty: false, isDefendingObj: false, isDespOvertime: false,
+                    hasEnemyNearCap: true, hasApproachingFriendlyInfantry: true,
+                    friendlyInfantryNearObj: 0, friendlyInfantryNearTank: 0,
+                    attackerCapProgress: 0f, vehDistToObj: 210f, minStandoff: 55f,
+                    standoffActive: false, closeSupportCommittedSameTask: false, closeSupportCommitWindowActive: false,
+                    anyCandidateHasClearLos: true, blindTimeoutReached: false, now: 100f, lastEngagedTargetSeenTime: 0f) == AttackingArmorStandoffDecision.StayReleased);
+
+            Assert("282. EvaluateAttackingArmorStandoffTransition honors 6s firing grace then releases when infantry push cap",
+                VehicleAndTurretPolicy.EvaluateAttackingArmorStandoffTransition(
+                    isIndirectArty: false, isDefendingObj: false, isDespOvertime: false,
+                    hasEnemyNearCap: true, hasApproachingFriendlyInfantry: true,
+                    friendlyInfantryNearObj: 4, friendlyInfantryNearTank: 0,
+                    attackerCapProgress: 0.10f, vehDistToObj: 90f, minStandoff: 55f,
+                    standoffActive: true, closeSupportCommittedSameTask: false, closeSupportCommitWindowActive: false,
+                    anyCandidateHasClearLos: true, blindTimeoutReached: false, now: 105f, lastEngagedTargetSeenTime: 101f) == AttackingArmorStandoffDecision.HoldStandoff &&
+                VehicleAndTurretPolicy.EvaluateAttackingArmorStandoffTransition(
+                    isIndirectArty: false, isDefendingObj: false, isDespOvertime: false,
+                    hasEnemyNearCap: true, hasApproachingFriendlyInfantry: true,
+                    friendlyInfantryNearObj: 4, friendlyInfantryNearTank: 0,
+                    attackerCapProgress: 0.10f, vehDistToObj: 90f, minStandoff: 55f,
+                    standoffActive: true, closeSupportCommittedSameTask: false, closeSupportCommitWindowActive: false,
+                    anyCandidateHasClearLos: true, blindTimeoutReached: false, now: 108f, lastEngagedTargetSeenTime: 101f) == AttackingArmorStandoffDecision.ReleaseToCloseSupport);
+
+            Assert("283. EvaluateAttackingArmorStandoffTransition enforces one-way 4->3 close-support hysteresis and resets on new task",
+                VehicleAndTurretPolicy.EvaluateAttackingArmorStandoffTransition(
+                    isIndirectArty: false, isDefendingObj: false, isDespOvertime: false,
+                    hasEnemyNearCap: true, hasApproachingFriendlyInfantry: true,
+                    friendlyInfantryNearObj: 3, friendlyInfantryNearTank: 0,
+                    attackerCapProgress: 0f, vehDistToObj: 90f, minStandoff: 55f,
+                    standoffActive: false, closeSupportCommittedSameTask: true, closeSupportCommitWindowActive: true,
+                    anyCandidateHasClearLos: true, blindTimeoutReached: false, now: 120f, lastEngagedTargetSeenTime: 0f) == AttackingArmorStandoffDecision.StayReleased &&
+                VehicleAndTurretPolicy.EvaluateAttackingArmorStandoffTransition(
+                    isIndirectArty: false, isDefendingObj: false, isDespOvertime: false,
+                    hasEnemyNearCap: true, hasApproachingFriendlyInfantry: true,
+                    friendlyInfantryNearObj: 1, friendlyInfantryNearTank: 0,
+                    attackerCapProgress: 0f, vehDistToObj: 50f, minStandoff: 55f,
+                    standoffActive: false, closeSupportCommittedSameTask: true, closeSupportCommitWindowActive: false,
+                    anyCandidateHasClearLos: true, blindTimeoutReached: false, now: 180f, lastEngagedTargetSeenTime: 0f) == AttackingArmorStandoffDecision.StayReleased &&
+                VehicleAndTurretPolicy.EvaluateAttackingArmorStandoffTransition(
+                    isIndirectArty: false, isDefendingObj: false, isDespOvertime: false,
+                    hasEnemyNearCap: true, hasApproachingFriendlyInfantry: true,
+                    friendlyInfantryNearObj: 0, friendlyInfantryNearTank: 0,
+                    attackerCapProgress: 0f, vehDistToObj: 110f, minStandoff: 55f,
+                    standoffActive: false, closeSupportCommittedSameTask: false, closeSupportCommitWindowActive: false,
+                    anyCandidateHasClearLos: true, blindTimeoutReached: false, now: 180f, lastEngagedTargetSeenTime: 0f) == AttackingArmorStandoffDecision.HoldStandoff);
+
+            Assert("284. EvaluateAttackingArmorStandoffTransition releases blind/no-LOS/overtime attackers while preserving indirect artillery and defending standoff",
+                VehicleAndTurretPolicy.EvaluateAttackingArmorStandoffTransition(
+                    isIndirectArty: false, isDefendingObj: false, isDespOvertime: false,
+                    hasEnemyNearCap: true, hasApproachingFriendlyInfantry: true,
+                    friendlyInfantryNearObj: 0, friendlyInfantryNearTank: 0,
+                    attackerCapProgress: 0f, vehDistToObj: 95f, minStandoff: 55f,
+                    standoffActive: true, closeSupportCommittedSameTask: false, closeSupportCommitWindowActive: false,
+                    anyCandidateHasClearLos: true, blindTimeoutReached: true, now: 120f, lastEngagedTargetSeenTime: 0f) == AttackingArmorStandoffDecision.ReleaseToCloseSupport &&
+                VehicleAndTurretPolicy.EvaluateAttackingArmorStandoffTransition(
+                    isIndirectArty: false, isDefendingObj: false, isDespOvertime: true,
+                    hasEnemyNearCap: true, hasApproachingFriendlyInfantry: true,
+                    friendlyInfantryNearObj: 0, friendlyInfantryNearTank: 0,
+                    attackerCapProgress: 0f, vehDistToObj: 95f, minStandoff: 55f,
+                    standoffActive: true, closeSupportCommittedSameTask: false, closeSupportCommitWindowActive: false,
+                    anyCandidateHasClearLos: true, blindTimeoutReached: false, now: 120f, lastEngagedTargetSeenTime: 119f) == AttackingArmorStandoffDecision.ReleaseToCloseSupport &&
+                VehicleAndTurretPolicy.EvaluateAttackingArmorStandoffTransition(
+                    isIndirectArty: true, isDefendingObj: false, isDespOvertime: true,
+                    hasEnemyNearCap: false, hasApproachingFriendlyInfantry: false,
+                    friendlyInfantryNearObj: 8, friendlyInfantryNearTank: 8,
+                    attackerCapProgress: 0.9f, vehDistToObj: 250f, minStandoff: 120f,
+                    standoffActive: true, closeSupportCommittedSameTask: true, closeSupportCommitWindowActive: true,
+                    anyCandidateHasClearLos: false, blindTimeoutReached: true, now: 120f, lastEngagedTargetSeenTime: 0f) == AttackingArmorStandoffDecision.HoldStandoff &&
+                VehicleAndTurretPolicy.EvaluateAttackingArmorStandoffTransition(
+                    isIndirectArty: false, isDefendingObj: true, isDespOvertime: false,
+                    hasEnemyNearCap: true, hasApproachingFriendlyInfantry: false,
+                    friendlyInfantryNearObj: 5, friendlyInfantryNearTank: 2,
+                    attackerCapProgress: 0.25f, vehDistToObj: 80f, minStandoff: 55f,
+                    standoffActive: true, closeSupportCommittedSameTask: false, closeSupportCommitWindowActive: false,
+                    anyCandidateHasClearLos: true, blindTimeoutReached: false, now: 120f, lastEngagedTargetSeenTime: 0f) == AttackingArmorStandoffDecision.HoldStandoff);
+
+            Assert("285. EvaluateTankSupportIntercept enforces objective-first gate while allowing explicit infantry tankSupport SOS",
+                VehicleAndTurretPolicy.EvaluateTankSupportIntercept(
+                    isIndirectArty: false, isExplicitTankSupportRadio: false, hasValidFocusTarget: true,
+                    focusDistFromObjective: 140f, objectiveInterceptThreshold: 40f,
+                    objectiveStandoffActive: true, closeSupportCommittedSameTask: false,
+                    higherPriorityMotionLeaseActive: false, alreadyAnswering: false, sameTargetAsLocked: false,
+                    candidateScore: 80f, lockedTargetScore: -999f, anchorDeltaMeters: 120f,
+                    now: 50f, tankSupportHoldUntil: 0f) == TankSupportSteerDecision.YieldToObjective &&
+                VehicleAndTurretPolicy.EvaluateTankSupportIntercept(
+                    isIndirectArty: false, isExplicitTankSupportRadio: false, hasValidFocusTarget: true,
+                    focusDistFromObjective: 140f, objectiveInterceptThreshold: 40f,
+                    objectiveStandoffActive: false, closeSupportCommittedSameTask: true,
+                    higherPriorityMotionLeaseActive: false, alreadyAnswering: false, sameTargetAsLocked: false,
+                    candidateScore: 80f, lockedTargetScore: -999f, anchorDeltaMeters: 120f,
+                    now: 50f, tankSupportHoldUntil: 0f) == TankSupportSteerDecision.YieldToObjective &&
+                VehicleAndTurretPolicy.EvaluateTankSupportIntercept(
+                    isIndirectArty: false, isExplicitTankSupportRadio: false, hasValidFocusTarget: true,
+                    focusDistFromObjective: 30f, objectiveInterceptThreshold: 40f,
+                    objectiveStandoffActive: false, closeSupportCommittedSameTask: false,
+                    higherPriorityMotionLeaseActive: false, alreadyAnswering: false, sameTargetAsLocked: false,
+                    candidateScore: 80f, lockedTargetScore: -999f, anchorDeltaMeters: 80f,
+                    now: 50f, tankSupportHoldUntil: 0f) == TankSupportSteerDecision.YieldToObjective &&
+                VehicleAndTurretPolicy.EvaluateTankSupportIntercept(
+                    isIndirectArty: false, isExplicitTankSupportRadio: true, hasValidFocusTarget: true,
+                    focusDistFromObjective: 140f, objectiveInterceptThreshold: 40f,
+                    objectiveStandoffActive: true, closeSupportCommittedSameTask: true,
+                    higherPriorityMotionLeaseActive: false, alreadyAnswering: false, sameTargetAsLocked: false,
+                    candidateScore: 80f, lockedTargetScore: -999f, anchorDeltaMeters: 120f,
+                    now: 50f, tankSupportHoldUntil: 0f) == TankSupportSteerDecision.SetNewInterceptAnchor);
+
+            Assert("286. EvaluateTankSupportIntercept applies 12s hold, 45m/67.5m deadband, and +22 target-switch hysteresis",
+                VehicleAndTurretPolicy.EvaluateTankSupportIntercept(
+                    isIndirectArty: false, isExplicitTankSupportRadio: false, hasValidFocusTarget: true,
+                    focusDistFromObjective: 120f, objectiveInterceptThreshold: 40f,
+                    objectiveStandoffActive: false, closeSupportCommittedSameTask: false,
+                    higherPriorityMotionLeaseActive: false, alreadyAnswering: true, sameTargetAsLocked: true,
+                    candidateScore: 70f, lockedTargetScore: 70f, anchorDeltaMeters: 60f,
+                    now: 55f, tankSupportHoldUntil: 62f) == TankSupportSteerDecision.KeepCurrentIntercept &&
+                VehicleAndTurretPolicy.EvaluateTankSupportIntercept(
+                    isIndirectArty: false, isExplicitTankSupportRadio: false, hasValidFocusTarget: true,
+                    focusDistFromObjective: 120f, objectiveInterceptThreshold: 40f,
+                    objectiveStandoffActive: false, closeSupportCommittedSameTask: false,
+                    higherPriorityMotionLeaseActive: false, alreadyAnswering: true, sameTargetAsLocked: true,
+                    candidateScore: 70f, lockedTargetScore: 70f, anchorDeltaMeters: 72f,
+                    now: 55f, tankSupportHoldUntil: 62f) == TankSupportSteerDecision.SetNewInterceptAnchor &&
+                VehicleAndTurretPolicy.EvaluateTankSupportIntercept(
+                    isIndirectArty: false, isExplicitTankSupportRadio: false, hasValidFocusTarget: true,
+                    focusDistFromObjective: 120f, objectiveInterceptThreshold: 40f,
+                    objectiveStandoffActive: false, closeSupportCommittedSameTask: false,
+                    higherPriorityMotionLeaseActive: false, alreadyAnswering: true, sameTargetAsLocked: false,
+                    candidateScore: 85f, lockedTargetScore: 70f, anchorDeltaMeters: 60f,
+                    now: 55f, tankSupportHoldUntil: 62f) == TankSupportSteerDecision.KeepCurrentIntercept &&
+                VehicleAndTurretPolicy.EvaluateTankSupportIntercept(
+                    isIndirectArty: false, isExplicitTankSupportRadio: false, hasValidFocusTarget: true,
+                    focusDistFromObjective: 120f, objectiveInterceptThreshold: 40f,
+                    objectiveStandoffActive: false, closeSupportCommittedSameTask: false,
+                    higherPriorityMotionLeaseActive: false, alreadyAnswering: true, sameTargetAsLocked: false,
+                    candidateScore: 95f, lockedTargetScore: 70f, anchorDeltaMeters: 60f,
+                    now: 55f, tankSupportHoldUntil: 62f) == TankSupportSteerDecision.SetNewInterceptAnchor &&
+                VehicleAndTurretPolicy.EvaluateTankSupportIntercept(
+                    isIndirectArty: false, isExplicitTankSupportRadio: false, hasValidFocusTarget: true,
+                    focusDistFromObjective: 120f, objectiveInterceptThreshold: 40f,
+                    objectiveStandoffActive: false, closeSupportCommittedSameTask: false,
+                    higherPriorityMotionLeaseActive: false, alreadyAnswering: true, sameTargetAsLocked: true,
+                    candidateScore: 70f, lockedTargetScore: 70f, anchorDeltaMeters: 50f,
+                    now: 63f, tankSupportHoldUntil: 62f) == TankSupportSteerDecision.SetNewInterceptAnchor &&
+                VehicleAndTurretPolicy.EvaluateTankSupportIntercept(
+                    isIndirectArty: false, isExplicitTankSupportRadio: false, hasValidFocusTarget: true,
+                    focusDistFromObjective: 120f, objectiveInterceptThreshold: 40f,
+                    objectiveStandoffActive: false, closeSupportCommittedSameTask: false,
+                    higherPriorityMotionLeaseActive: false, alreadyAnswering: true, sameTargetAsLocked: true,
+                    candidateScore: 70f, lockedTargetScore: 70f, anchorDeltaMeters: 40f,
+                    now: 63f, tankSupportHoldUntil: 62f) == TankSupportSteerDecision.KeepCurrentIntercept);
+
+            Assert("287. EvaluateTankSupportIntercept respects higher-priority motion leases and always yields indirect artillery",
+                VehicleAndTurretPolicy.EvaluateTankSupportIntercept(
+                    isIndirectArty: false, isExplicitTankSupportRadio: true, hasValidFocusTarget: true,
+                    focusDistFromObjective: 140f, objectiveInterceptThreshold: 40f,
+                    objectiveStandoffActive: false, closeSupportCommittedSameTask: false,
+                    higherPriorityMotionLeaseActive: true, alreadyAnswering: false, sameTargetAsLocked: false,
+                    candidateScore: 90f, lockedTargetScore: -999f, anchorDeltaMeters: 120f,
+                    now: 50f, tankSupportHoldUntil: 0f) == TankSupportSteerDecision.YieldToObjective &&
+                VehicleAndTurretPolicy.EvaluateTankSupportIntercept(
+                    isIndirectArty: false, isExplicitTankSupportRadio: true, hasValidFocusTarget: true,
+                    focusDistFromObjective: 140f, objectiveInterceptThreshold: 40f,
+                    objectiveStandoffActive: false, closeSupportCommittedSameTask: false,
+                    higherPriorityMotionLeaseActive: true, alreadyAnswering: true, sameTargetAsLocked: true,
+                    candidateScore: 90f, lockedTargetScore: 90f, anchorDeltaMeters: 120f,
+                    now: 50f, tankSupportHoldUntil: 62f) == TankSupportSteerDecision.KeepCurrentIntercept &&
+                VehicleAndTurretPolicy.EvaluateTankSupportIntercept(
+                    isIndirectArty: true, isExplicitTankSupportRadio: true, hasValidFocusTarget: true,
+                    focusDistFromObjective: 140f, objectiveInterceptThreshold: 40f,
+                    objectiveStandoffActive: false, closeSupportCommittedSameTask: false,
+                    higherPriorityMotionLeaseActive: false, alreadyAnswering: false, sameTargetAsLocked: false,
+                    candidateScore: 90f, lockedTargetScore: -999f, anchorDeltaMeters: 120f,
+                    now: 50f, tankSupportHoldUntil: 0f) == TankSupportSteerDecision.YieldToObjective);
+
+            VehicleAndTurretPolicy.ComputeFriendlyVehicleBrakeCorridor(
+                halfWidth: 1.5f, halfLength: 3.0f, speedMs: 8.0f,
+                out float pMaxFwd, out float aMaxFwd,
+                out float pHalfW, out float aHalfW, out float maxAiYield);
+            VehicleAndTurretPolicy.ComputeFriendlyVehicleBrakeCorridor(
+                halfWidth: 1.5f, halfLength: 0.2f, speedMs: 0.0f,
+                out float pMinFwd, out float aMinFwd,
+                out _, out _, out _);
+            VehicleAndTurretPolicy.ComputeFriendlyVehicleBrakeCorridor(
+                halfWidth: 1.5f, halfLength: 5.0f, speedMs: 20.0f,
+                out float pCapFwd, out float aCapFwd,
+                out _, out _, out _);
+            Assert("288. ComputeFriendlyVehicleBrakeCorridor keeps full human player yield while tightening AI brake corridor to bumper range",
+                Math.Abs(pMaxFwd - 13.2f) < 0.01f &&
+                Math.Abs(aMaxFwd - 6.2f) < 0.01f &&
+                Math.Abs(pMinFwd - 4.8f) < 0.01f &&
+                Math.Abs(aMinFwd - 3.0f) < 0.01f &&
+                Math.Abs(pCapFwd - 14.0f) < 0.01f &&
+                Math.Abs(aCapFwd - 6.2f) < 0.01f &&
+                Math.Abs(pHalfW - 2.35f) < 0.01f &&
+                Math.Abs(aHalfW - 1.95f) < 0.01f &&
+                Math.Abs(maxAiYield - 1.8f) < 0.01f);
+
+            Assert("289. ShouldKeepActiveStandoffAnchor retains in-band standoff anchors and rejects inactive or out-of-band anchors",
+                VehicleAndTurretPolicy.ShouldKeepActiveStandoffAnchor(true, 90f, 55f, 110f) &&
+                VehicleAndTurretPolicy.ShouldKeepActiveStandoffAnchor(true, 45f, 55f, 110f) &&
+                VehicleAndTurretPolicy.ShouldKeepActiveStandoffAnchor(true, 125f, 55f, 110f) &&
+                !VehicleAndTurretPolicy.ShouldKeepActiveStandoffAnchor(false, 90f, 55f, 110f) &&
+                !VehicleAndTurretPolicy.ShouldKeepActiveStandoffAnchor(true, 44.5f, 55f, 110f) &&
+                !VehicleAndTurretPolicy.ShouldKeepActiveStandoffAnchor(true, 125.5f, 55f, 110f));
         }
 
         Console.WriteLine($"VerifyLogicCore: {_passed} passed, {_failed} failed");

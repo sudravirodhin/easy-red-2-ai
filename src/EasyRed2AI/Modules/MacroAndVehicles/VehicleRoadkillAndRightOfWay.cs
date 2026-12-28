@@ -383,7 +383,7 @@ namespace EasyRed2HumanAI
                     {
                         EvaluateFriendlySoldierInVehicleCorridor(
                             crewUnits[u], c.Ref, c.Faction, c.HullCenter, c.TravelDirFlat, c.RightFlat,
-                            c.HalfWidth, c.MinFwd, minBrakeFwd, c.MaxFwd, c.MaxFwd, c.CorridorHalfWidth, brakeHalfWidth,
+                            c.HalfWidth, c.MinFwd, minBrakeFwd, c.MaxFwd, c.MaxFwd, c.MaxFwd, c.CorridorHalfWidth, brakeHalfWidth, brakeHalfWidth,
                             now, ref dummyPlayer, ref dummyAi);
                     }
                 }
@@ -415,7 +415,7 @@ namespace EasyRed2HumanAI
                         {
                             EvaluateFriendlySoldierInVehicleCorridor(
                                 f, c.Ref, c.Faction, c.HullCenter, c.TravelDirFlat, c.RightFlat,
-                                c.HalfWidth, c.MinFwd, minBrakeFwd, c.MaxFwd, c.MaxFwd, c.CorridorHalfWidth, brakeHalfWidth,
+                                c.HalfWidth, c.MinFwd, minBrakeFwd, c.MaxFwd, c.MaxFwd, c.MaxFwd, c.CorridorHalfWidth, brakeHalfWidth, brakeHalfWidth,
                                 now, ref dummyPlayer, ref dummyAi);
                         }
                     }
@@ -564,9 +564,11 @@ namespace EasyRed2HumanAI
             float minStepAsideFwd,
             float minBrakeFwd,
             float maxStepAsideFwd,
-            float maxBrakeFwd,
+            float maxPlayerBrakeFwd,
+            float maxAiBrakeFwd,
             float stepAsideHalfWidth,
-            float brakeHalfWidth,
+            float playerBrakeHalfWidth,
+            float aiBrakeHalfWidth,
             float now,
             ref bool playerInBrakeCorridor,
             ref bool aiInBrakeCorridor)
@@ -601,12 +603,17 @@ namespace EasyRed2HumanAI
                 TryEvadeFriendlyVehicleCorridor(s, sHandles.Ai, sHandles, veh, vehPos, travelDir, vehRight, halfWidth, now, closeHull);
             }
 
-            if (fwdDist >= minBrakeFwd && fwdDist <= maxBrakeFwd && latAbs <= brakeHalfWidth)
+            if (fwdDist >= minBrakeFwd)
             {
                 if (AiCore.IsAnyHumanPlayerSoldier(s))
-                    playerInBrakeCorridor = true;
-                else
+                {
+                    if (fwdDist <= maxPlayerBrakeFwd && latAbs <= playerBrakeHalfWidth)
+                        playerInBrakeCorridor = true;
+                }
+                else if (fwdDist <= maxAiBrakeFwd && latAbs <= aiBrakeHalfWidth)
+                {
                     aiInBrakeCorridor = true;
+                }
             }
         }
 
@@ -673,9 +680,16 @@ namespace EasyRed2HumanAI
             float minStepAsideFwd = -halfLength * 0.35f;
             float minBrakeFwd = AiCore.Max(0.25f, halfLength * 0.20f);
             float maxStepAsideFwd = AiCore.Clamp(halfLength + 5.8f + speedMs * 0.85f, 6.0f, 17.5f);
-            float maxBrakeFwd = AiCore.Clamp(halfLength + 4.2f + speedMs * 0.75f, 4.8f, 14.0f);
             float stepAsideHalfWidth = halfWidth + 1.85f;
-            float brakeHalfWidth = halfWidth + 0.85f;
+            VehicleAndTurretPolicy.ComputeFriendlyVehicleBrakeCorridor(
+                halfWidth,
+                halfLength,
+                speedMs,
+                out float playerMaxBrakeFwd,
+                out float aiMaxBrakeFwd,
+                out float playerBrakeHalfWidth,
+                out float aiBrakeHalfWidth,
+                out float maxAiYieldSec);
 
             bool playerInBrakeCorridor = false;
             bool aiInBrakeCorridor = false;
@@ -686,7 +700,7 @@ namespace EasyRed2HumanAI
             {
                 EvaluateFriendlySoldierInVehicleCorridor(
                     player, veh, vehFaction, hullCenter, travelDir, vehRight,
-                    halfWidth, minStepAsideFwd, minBrakeFwd, maxStepAsideFwd, maxBrakeFwd, stepAsideHalfWidth, brakeHalfWidth,
+                    halfWidth, minStepAsideFwd, minBrakeFwd, maxStepAsideFwd, playerMaxBrakeFwd, aiMaxBrakeFwd, stepAsideHalfWidth, playerBrakeHalfWidth, aiBrakeHalfWidth,
                     now, ref playerInBrakeCorridor, ref aiInBrakeCorridor);
             }
 
@@ -699,7 +713,7 @@ namespace EasyRed2HumanAI
                 {
                     EvaluateFriendlySoldierInVehicleCorridor(
                         crewUnits[i], veh, vehFaction, hullCenter, travelDir, vehRight,
-                        halfWidth, minStepAsideFwd, minBrakeFwd, maxStepAsideFwd, maxBrakeFwd, stepAsideHalfWidth, brakeHalfWidth,
+                        halfWidth, minStepAsideFwd, minBrakeFwd, maxStepAsideFwd, playerMaxBrakeFwd, aiMaxBrakeFwd, stepAsideHalfWidth, playerBrakeHalfWidth, aiBrakeHalfWidth,
                         now, ref playerInBrakeCorridor, ref aiInBrakeCorridor);
                 }
             }
@@ -732,7 +746,7 @@ namespace EasyRed2HumanAI
                         {
                             EvaluateFriendlySoldierInVehicleCorridor(
                                 f, veh, vehFaction, hullCenter, travelDir, vehRight,
-                                halfWidth, minStepAsideFwd, minBrakeFwd, maxStepAsideFwd, maxBrakeFwd, stepAsideHalfWidth, brakeHalfWidth,
+                                halfWidth, minStepAsideFwd, minBrakeFwd, maxStepAsideFwd, playerMaxBrakeFwd, aiMaxBrakeFwd, stepAsideHalfWidth, playerBrakeHalfWidth, aiBrakeHalfWidth,
                                 now, ref playerInBrakeCorridor, ref aiInBrakeCorridor);
                         }
                     }
@@ -749,8 +763,8 @@ namespace EasyRed2HumanAI
                     yieldStart = vehH.ContinuousYieldStart;
                 }
 
-                // Always yield for the human player; yield up to 3.5s for AI infantry while they step aside
-                if (playerInBrakeCorridor || (now - yieldStart) <= 3.5f)
+                // Always yield for the human player; yield briefly for AI infantry while they step aside
+                if (playerInBrakeCorridor || (now - yieldStart) <= maxAiYieldSec)
                 {
                     if (vehH != null)
                         vehH.YieldUntilTime = now + 0.24f;

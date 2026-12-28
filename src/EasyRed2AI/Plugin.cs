@@ -8,6 +8,11 @@ using BepInEx.Unity.IL2CPP;
 using EasyRed2HumanAI.Logic;
 using HarmonyLib;
 
+[assembly: AssemblyTitle("Easy Red 2: Battle Hardened")]
+[assembly: AssemblyDescription("Tactical AI, human vision/hearing, combined-arms vehicle tactics, and Co-op QoL mod for Easy Red 2")]
+[assembly: AssemblyProduct("Easy Red 2: Battle Hardened")]
+[assembly: AssemblyCompany("Sudravirodhin")]
+[assembly: AssemblyCopyright("MIT License")]
 [assembly: AssemblyVersion(EasyRed2HumanAI.Plugin.PluginVersion + ".0")]
 [assembly: AssemblyFileVersion(EasyRed2HumanAI.Plugin.PluginVersion + ".0")]
 [assembly: AssemblyInformationalVersion(EasyRed2HumanAI.Plugin.PluginVersion)]
@@ -122,7 +127,7 @@ namespace EasyRed2HumanAI
     {
         public const string PluginGuid = "com.antigravity.easyred2.humanai";
         public const string PluginName = "Easy Red 2 - Battle Hardened";
-        public const string PluginVersion = "1.3.17";
+        public const string PluginVersion = "1.3.18";
         public const string DisplayVersion = PluginVersion;
 
         internal static Plugin Instance;
@@ -496,6 +501,8 @@ namespace EasyRed2HumanAI
             SafePatch(typeof(VeteranAndTacticsPatches.Squad_TryAssignRadioOrder_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.Squad_GiveRadioRequest_Patch));
             SafePatch(typeof(VeteranAndTacticsPatches.RepairStation_Update_Patch));
+            SafePatch(typeof(VeteranAndTacticsPatches.VAI_Movable_UpdateMoveDestination_Patch));
+            SafePatch(typeof(VeteranAndTacticsPatches.VAI_MovableArtillery_UpdateMoveDestination_Patch));
 
             if (HasInstalledRealismOverhaulPlugin())
             {

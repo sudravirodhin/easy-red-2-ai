@@ -5,6 +5,34 @@ For pre-compiled downloads, see **[GitHub Releases](https://github.com/sudraviro
 
 ---
 
+## `v1.3.18` — Attacking Armor Push Fix, Standoff/Intercept Hysteresis & Contention Audit
+
+> **TL;DR:** Fixed attacking tanks stopping, starting, and hesitating instead of pushing objectives, smoothed tank-and-infantry assault coordination and friendly braking, and updated companion mod entries.
+> - Fixed attacking tanks getting stuck in stop-start loops and failing to commit to objectives (thanks to chenxiang666)
+> - Kept tanks focused on their assigned objective instead of zig-zagging after distant armor, holding overwatch briefly when unsupported before closing in with infantry to take the point
+> - Stopped tanks from constantly tapping their brakes for friendly AI infantry who are already stepping aside, while keeping full yielding for human players
+> - Updated compatibility notes for AX Tactical Formations 1.1.0 and ER2 Redux Minimap / Mod Configurator 0.6.10
+
+### 1. Attacking Armor Objective Push, Vanilla `VAI_Movable*` Contention Fix & Smooth Pacing (`Logic/VehicleAndTurretPolicy.cs`, `Core/AiCore.Handles.cs`, `Modules/MacroAndVehicles/GroundVehicleTactics.cs`, `Modules/MacroAndVehicles/CombinedArmsAndTurrets.cs`, `Modules/MacroAndVehicles/MacroObjectiveDirector.cs`, `Modules/MacroAndVehicles/VehicleRoadkillAndRightOfWay.cs`, `Plugin.cs`)
+- Patched `VAI_Movable.UpdateMoveDestination` and `VAI_MovableArtillery.UpdateMoveDestination` (`[CompatDomain(CompatYieldFlags.CombinedArmsPrioritySupport)]`, `ShouldSkipVanillaVehicleMoveDestinationUpdate`) so vanilla's ~2s order refresh can no longer slam `StopAndClearPath()` + `HoldArea(obj, 0f)` over active repair, tank-support, or objective standoff routes.
+- Added Hybrid Standoff hysteresis (`EvaluateAttackingArmorStandoffTransition`, `ShouldKeepActiveStandoffAnchor`, 45s same-task close-support commit latch) and moved active standoff anchor refresh above `needStandoffPullback` to eliminate the `8s` self-cancellation loop. Added `IsSquadVehicleHoldingObjectiveStandoff` guards across `CombinedArmsAndTurrets.cs` and `MacroObjectiveDirector.cs`.
+- Fixed `TrySteerVehicleTowardKnownThreat` (`EvaluateTankSupportIntercept`, `TankSupportTargetPtr`, `TankSupportAnchor`) to anchor off `Squad.currentTask.GetTaskDestination()` instead of BH's overwritten `moveOrderPosition`, yield passive counter-armor chasing whenever objective standoff or committed close-support is active (keeping explicit `RadioRequest.tankSupport` calls responsive), and apply a `12s` hold / `45m` deadband (`67.5m` active hold) / `+22` target-switch hysteresis.
+- Split friendly-vehicle brake corridors (`ComputeFriendlyVehicleBrakeCorridor`) so human players keep the full early yield (`4.8–14.0m`, `halfWidth + 0.85f`) while AI infantry use a bumper-only brake envelope (`3.0–6.2m`, `halfWidth + 0.45f`, `1.8s` cap) alongside existing `DisableHitByVehicleFor(2.0f)` roadkill protection and `17.5m` sidestep steering.
+
+### 2. Companion Compatibility Matrix Updates (`docs/mod-compatibility-matrix.md`)
+- Bumped **AX Tactical Formations** (`1.0.0 -> 1.1.0`, still `CleanCompanion`, `0` overlaps) and **ER2 Redux Minimap / Redux Mod Configurator** (`0.6.9 -> 0.6.10`).
+
+### 3. Field-Scoped Static Vanilla Contention Audit & Narrow FSM Telemetry (`tools/verify_patches/audit_vanilla_contention.py`, `tools/verify_patches/vanilla_field_allowlist.json`, `build.ps1`, `Core/BehaviorTelemetry.cs`, `tools/verify_patches/VerifyLogicCore.ps1`)
+- Added a field-scoped static vanilla field-contention auditor covering both Stable and Beta disasm caches (`130` direct writers / `183` writer+field pairs, `65` explicit 1-hop mutator edges with zero writer-allowlist bypass, plus `--compat-dll` for third-party mod checks), wired as `--warn-only` on fast `.\build.ps1` and strict `[Test 6/6]` in `.\build.ps1 -Test`.
+- Added `1.0s` attacking-armor mobility/destination-flip/stop-start/approach + stale-phase-lock + under-fire-HoldFire telemetry in `BehaviorTelemetry.cs` (filtering `(0,0,0)` spawn-init transitions symmetrically across Vanilla & BH), plus `VerifyLogicCore` assertions `280–289`.
+
+### Verification (`v1.3.18`)
+- `.\build.ps1 -Test`: `256` HarmonyPatch signatures & `23` `INativeDetour` targets verified (`0` mismatches on `stable_interop` & `beta_interop`), `393` TypeRefs / `2,191` MemberRefs, `49` `[CompatDomain]` patches, `151` `FeatureDescriptor` bindings, `35` external-companion contract checks, `VerifyLogicCore 291/291`, `VerifyEmergentEngine 110/110`, `EmergentPathAudit CRITICAL:0 HIGH:0 MEDIUM:0 INFO:0`, `[Test 6/6]` Static Contention Audit `0` unaccounted conflicts.
+- **Live `QuickSmokeAB` (`90s`, FreshRestart, Seed `1337`, `PatchErrs: 0`):** *The Vienna Offensive* (`20261228-152020`, `0` red flags): attacking armor dest flips `33.69 -> 2.69/tank-min` (`-92.0%`), stop-starts `7.39 -> 2.75/tank-min`, moving `68.8%` vs Vanilla `59.9%`, net approach `109.2` vs `115.2 m/tank-min`, cap progress `+0.07` vs `+0.00`, FF hits `0.00` vs `26.57/min`. *Main Residential Invasion*: dest flips `2.27/tank-min`, stop-starts `3.89`, `0` `ArmorFSM` flags.
+- **Live `180s` Vienna A/B (`20261228-152823`, FreshRestart, Seed `1337`, `PatchErrs: 0`):** attacking armor dest flips `2.41/tank-min` (`-92.8%`), stop-starts `3.07` vs Vanilla `2.42`, moving `64.5%` vs `54.6%`, `0` stale phase locks, `0` under-fire HoldFire; Battle Hardened captured Objective 1 at `t=135.1s` with `11` attacking tanks left and `0.24x` ticket drain vs Vanilla `0` captures and `3` tanks left (`86` turret FF-blocks cut FF hits `34.51 -> 1.97/min`; `In Cover 33.2%` vs `19.0%`).
+
+---
+
 ## `v1.3.17` — Steam Public Beta (`27715637`) Parity, Auto-Compat (`171` Plugins) & Clean Release Packaging
 
 > **TL;DR:** Verified against the new Steam publicbeta build, added automatic compatibility for Animal Xavier Tactical Command (AX Tactical Formations) and Redux Minimap / Mod Configurator 0.6.9, and repacked a fresh build to clear Microsoft Defender's false positive on the v1.3.16 zip.

@@ -89,7 +89,7 @@ All plugins below are binary-verified `BepInEx 6 IL2CPP` plugins with clean Harm
 * **Ghost Army** (`#135`, `0.1.30`, `jaiden.er2.ghostarmy`)
 * **ER2 Rock Traversal** (`ER2 Rock Traversal`)
 * **Cochonnes Advanced Medic / Enhanced Actions / Enhanced TPS / Rebuild** (`#72`)
-* **Animal Xavier Tactical Command (`AX Tactical Formations`)** (`#219`, `1.0.0`, `com.animalxavier.er2.formations`, player-squad formation postfixes on `GetPositionInsideFormation` / `SquadOrdersRoutine`, `23/23 NativeDetours`)
+* **Animal Xavier Tactical Command (`AX Tactical Formations`)** (`#219`, `1.1.0`, `com.animalxavier.er2.formations`, player-squad formation postfixes on `GetPositionInsideFormation` / `SquadOrdersRoutine`, `23/23 NativeDetours`)
 
 ### Vehicles, Armor & Aviation QoL
 * **AT Rock Fix (`rockfix`)** (`#140`, `0.1.20`, `rockfix`)
@@ -173,8 +173,8 @@ Verified live alongside `local.er2.battlehud` (`347` deferred hooks active, `0` 
 * **ER2 Historical IR** (`0.5.0`, `er2.historicalir`, `F7`/`F8` ZG 1229 IR probe keys in `RuntimeTick` auto-shift BH `F8` to `Ctrl+F8` and flag `F7`, `23/23 NativeDetours`)
 * **FieldKit QoL (`ER2_PersonalModpack_QoL`)** (`0.1.20`, `er2.personalmodpack.qol`, Smart NativeDetours auto-chains `TurretAI.CanSee` via HarmonyX while keeping `22/23` Win64 `NativeDetours`, 0 BH yields needed across Infantry/Rockfix/Vehicle MG)
 * **ER2 Redux CombatFeed** (`0.2.2`, `er2.reduxcombatfeed`, 13 read-only HarmonyX observers, `23/23 NativeDetours`)
-* **ER2 Redux Minimap** (`0.6.9`, `er2.reduxminimap`, by *AF is short on Water*, [Easy-Red-2-Redux](https://github.com/AFisoW/Easy-Red-2-Redux), standalone `ER2_ReduxMinimap_Canvas` overlay with optional Battle Hardened HQ tactical overlay & `v1.3.16` two-leg flank waypoint mirroring, `23/23 NativeDetours`)
-* **Redux Mod Configurator** (`0.6.9`, `er2.reduxconfigurator`, *GobbyLab – Universal Mod Configuration & Control Center* by *AF is short on Water*, [Easy-Red-2-Redux](https://github.com/AFisoW/Easy-Red-2-Redux), default `F11`, live `.cfg`-aware hotkey lookup in `er2.reduxconfigurator.cfg`, `23/23 NativeDetours`)
+* **ER2 Redux Minimap** (`0.6.10`, `er2.reduxminimap`, by *AF is short on Water*, [Easy-Red-2-Redux](https://github.com/AFisoW/Easy-Red-2-Redux), standalone `ER2_ReduxMinimap_Canvas` overlay with optional Battle Hardened HQ tactical overlay & `v1.3.16` two-leg flank waypoint mirroring, `23/23 NativeDetours`)
+* **Redux Mod Configurator** (`0.6.10`, `er2.reduxconfigurator`, *GobbyLab – Universal Mod Configuration & Control Center* by *AF is short on Water*, [Easy-Red-2-Redux](https://github.com/AFisoW/Easy-Red-2-Redux), default `F11`, live `.cfg`-aware hotkey lookup in `er2.reduxconfigurator.cfg`, `23/23 NativeDetours`)
 
 ---
 

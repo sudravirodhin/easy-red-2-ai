@@ -1,0 +1,1230 @@
+{
+  "_comment": "Field-scoped verified non-conflict vanilla direct writers and explicit 1-hop mutator callers for audit_vanilla_contention.py (Stable + Beta caches). Every writers entry must enumerate exact allowlisted BH-mutated 'fields', and 1-hop mutator edges never inherit writer allowlist exemptions.",
+  "writers": {
+    "AIPlane.CancelAttackingTarget": {
+      "category": "handled_by_caller",
+      "fields": [
+        "AIPlane.targetToAttack"
+      ],
+      "rationale": "Vanilla flight FSM helper called inside BH-patched AIPlane.Update/ExitDive (Rule 6: keep vanilla flight FSM untouched)."
+    },
+    "AIPlane.DoAttackTarget": {
+      "category": "handled_by_caller",
+      "fields": [
+        "AIPlane.flyTargetPosition",
+        "AIPlane.planeState",
+        "AIPlane.targetToAttack"
+      ],
+      "rationale": "Vanilla flight FSM attack transition called from BH-patched AIPlane.Update."
+    },
+    "AIPlane.SetAlignBomber": {
+      "category": "handled_by_caller",
+      "fields": [
+        "AIPlane.flyTargetPosition",
+        "AIPlane.planeState"
+      ],
+      "rationale": "Vanilla bomber alignment state helper called from BH-patched AIPlane.Update."
+    },
+    "AIPlane.SetApproachingBomber": {
+      "category": "handled_by_caller",
+      "fields": [
+        "AIPlane.flyTargetPosition",
+        "AIPlane.planeState"
+      ],
+      "rationale": "Vanilla bomber approach state helper called from BH-patched AIPlane.Update."
+    },
+    "AIPlane.SetFlyAroundPos": {
+      "category": "handled_by_caller",
+      "fields": [
+        "AIPlane.flyTargetPosition",
+        "AIPlane.planeState"
+      ],
+      "rationale": "Vanilla loiter orbit state helper called from BH-patched AIPlane.Update."
+    },
+    "AIPlane.SetGatheringSpeed": {
+      "category": "handled_by_caller",
+      "fields": [
+        "AIPlane.planeState"
+      ],
+      "rationale": "Vanilla climb/speed-gathering state helper called from BH-patched AIPlane.Update."
+    },
+    "AIPlane.SetGoToRefill": {
+      "category": "handled_by_caller",
+      "fields": [
+        "AIPlane.flyTargetPosition",
+        "AIPlane.planeState",
+        "AIPlane.targetToAttack"
+      ],
+      "rationale": "Vanilla rearm/refill state helper gated by BH-patched AIPlane.NeedRefill."
+    },
+    "AIPlane.SetRetreatBomber": {
+      "category": "handled_by_caller",
+      "fields": [
+        "AIPlane.planeState"
+      ],
+      "rationale": "Vanilla bomber egress state helper called from BH-patched AIPlane.Update."
+    },
+    "AIVehicle+<TryUnstuckCR>d__72.MoveNext": {
+      "category": "benign_vanilla",
+      "fields": [
+        "AIVehicle.going_in_retro"
+      ],
+      "rationale": "Vanilla vehicle unstuck reverse coroutine (Rule 6: keep vanilla driving FSM untouched)."
+    },
+    "AIVehicle.<UpdatePath>b__50_0": {
+      "category": "benign_vanilla",
+      "fields": [
+        "AIVehicle.rerollDestination"
+      ],
+      "rationale": "Async NavMesh path completion callback toggling rerollDestination on path failure."
+    },
+    "AIVehicle.AcquireFaceVehicleRotation": {
+      "category": "handled_by_same_frame_movable_routine",
+      "fields": [
+        "AIVehicle.faceDirMaxYAngle"
+      ],
+      "rationale": "Intentionally unpatched (Rule 6): AIVehicle.Update only reads faceDirMaxYAngle right after when !HasDriverAlive for SwitchSeatAi; BH overwrites in same-frame MovableVehicleRoutine."
+    },
+    "AIVehicle.CheckReachedNode": {
+      "category": "benign_vanilla",
+      "fields": [
+        "AIVehicle.going_in_retro",
+        "AIVehicle.rerollDestination"
+      ],
+      "rationale": "Vanilla waypoint-arrival progression clearing path when final node is reached."
+    },
+    "AIVehicle.DisableRetroFor": {
+      "category": "benign_vanilla",
+      "fields": [
+        "AIVehicle.going_in_retro"
+      ],
+      "rationale": "Vanilla reverse-gear cooldown helper."
+    },
+    "AIVehicle.ForceRetroFor": {
+      "category": "benign_vanilla",
+      "fields": [
+        "AIVehicle.going_in_retro"
+      ],
+      "rationale": "Vanilla forced-reverse obstacle recovery helper."
+    },
+    "AIVehicle.MoveTankRetro": {
+      "category": "benign_vanilla",
+      "fields": [
+        "AIVehicle.lastDriveThrottle"
+      ],
+      "rationale": "Vanilla tracked reverse steering updating lastDriveThrottle."
+    },
+    "AIVehicle.MoveWheeledVehicleRetro": {
+      "category": "benign_vanilla",
+      "fields": [
+        "AIVehicle.going_in_retro",
+        "AIVehicle.lastDriveThrottle"
+      ],
+      "rationale": "Vanilla wheeled reverse steering updating going_in_retro and lastDriveThrottle."
+    },
+    "AIVehicle.Update": {
+      "category": "benign_vanilla",
+      "fields": [
+        "AIVehicle.going_in_retro",
+        "AIVehicle.rerollDestination",
+        "AIVehicle.resumeDriveTime"
+      ],
+      "rationale": "Vanilla vehicle update loop managing retro/resumeDriveTime/path refresh alongside BH MovableVehicleRoutine."
+    },
+    "AIVehicle.UpdatePath": {
+      "category": "benign_vanilla",
+      "fields": [
+        "AIVehicle.rerollDestination",
+        "AIVehicle.setVehicleDestination"
+      ],
+      "rationale": "Vanilla NavMesh path request entry point recording setVehicleDestination and rerollDestination."
+    },
+    "AIVehicle.VehicleStuckCheck": {
+      "category": "benign_vanilla",
+      "fields": [
+        "AIVehicle.going_in_retro"
+      ],
+      "rationale": "Vanilla stuck-vehicle reverse trigger."
+    },
+    "AIVehicle.set_setVehicleDestination": {
+      "category": "benign_vanilla",
+      "fields": [
+        "AIVehicle.setVehicleDestination"
+      ],
+      "rationale": "Trivial property setter for AIVehicle.setVehicleDestination."
+    },
+    "Creature.SetBleeding": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Creature.isBleeding"
+      ],
+      "rationale": "Vanilla bleeding state setter."
+    },
+    "GenericGun+<ReloadCR>d__159.MoveNext": {
+      "category": "benign_vanilla",
+      "fields": [
+        "GenericGun.IsReloading"
+      ],
+      "rationale": "Vanilla weapon reload coroutine toggling IsReloading."
+    },
+    "GenericGun.FakeFire": {
+      "category": "benign_vanilla",
+      "fields": [
+        "GenericGun.bolt_required",
+        "GenericGun.nextAvailableShot"
+      ],
+      "rationale": "Vanilla remote/fake shot visual handler updating shot cooldown."
+    },
+    "GenericGun.Fire": {
+      "category": "benign_vanilla",
+      "fields": [
+        "GenericGun.bolt_required",
+        "GenericGun.nextAvailableShot"
+      ],
+      "rationale": "Vanilla weapon shot handler updating bolt_required and nextAvailableShot."
+    },
+    "GenericGun.OnEnable": {
+      "category": "benign_vanilla",
+      "fields": [
+        "GenericGun.usingBolt"
+      ],
+      "rationale": "Unity OnEnable weapon state reset."
+    },
+    "GenericGun.set_IsReloading": {
+      "category": "benign_vanilla",
+      "fields": [
+        "GenericGun.IsReloading"
+      ],
+      "rationale": "Trivial property setter for GenericGun.IsReloading."
+    },
+    "KneeMortar+<Launch>d__60.MoveNext": {
+      "category": "benign_vanilla",
+      "fields": [
+        "GenericGun.nextAvailableShot"
+      ],
+      "rationale": "Vanilla knee mortar launch coroutine updating nextAvailableShot."
+    },
+    "KneeMortar+<Load>d__58.MoveNext": {
+      "category": "benign_vanilla",
+      "fields": [
+        "GenericGun.nextAvailableShot"
+      ],
+      "rationale": "Vanilla knee mortar load coroutine updating nextAvailableShot."
+    },
+    "KneeMortar.FakeFire": {
+      "category": "benign_vanilla",
+      "fields": [
+        "GenericGun.nextAvailableShot"
+      ],
+      "rationale": "Vanilla knee mortar fake-fire visual handler."
+    },
+    "KneeMortar.OnEnable": {
+      "category": "benign_vanilla",
+      "fields": [
+        "GenericGun.usingBolt"
+      ],
+      "rationale": "Unity OnEnable knee mortar reset."
+    },
+    "MovableVehicle+<EngineStartSound>d__26.MoveNext": {
+      "category": "benign_vanilla",
+      "fields": [
+        "MovableVehicle.startingCanceled"
+      ],
+      "rationale": "Vanilla engine ignition sound coroutine."
+    },
+    "MovableVehicle.StartEngine": {
+      "category": "benign_vanilla",
+      "fields": [
+        "MovableVehicle.engineStartTime"
+      ],
+      "rationale": "Vanilla engine start lifecycle."
+    },
+    "MovableVehicle.StopEngine": {
+      "category": "benign_vanilla",
+      "fields": [
+        "MovableVehicle.engineStartTime",
+        "MovableVehicle.startingCanceled"
+      ],
+      "rationale": "Vanilla engine stop lifecycle."
+    },
+    "PlayerController.GetSingleUnitMarker": {
+      "category": "benign_lua_or_player",
+      "fields": [
+        "PlayerController.targetOrderVehicle"
+      ],
+      "rationale": "Human player order-marker UI raycast only."
+    },
+    "PlayerController.SwitchSeat": {
+      "category": "benign_lua_or_player",
+      "fields": [
+        "PlayerController.selectedVehicleTurret"
+      ],
+      "rationale": "Human player vehicle seat-switch handler only."
+    },
+    "PlayerController.UpdateCameraPosVehicle": {
+      "category": "benign_lua_or_player",
+      "fields": [
+        "PlayerController.selectedVehicleTurret"
+      ],
+      "rationale": "Human player vehicle camera update only."
+    },
+    "Soldier+<>c__DisplayClass578_0.<BuildVehicle>b__1": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.stopBodyAnim_end"
+      ],
+      "rationale": "Vanilla engineer build-vehicle completion callback clearing body anim lock."
+    },
+    "Soldier+<BipodHandsAnimCR>d__473.MoveNext": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.stopHandsAnim_end"
+      ],
+      "rationale": "Vanilla bipod hand animation coroutine."
+    },
+    "Soldier+<GetOffVehicleAnimation>d__785.MoveNext": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.stopBodyAnim_end"
+      ],
+      "rationale": "Vanilla vehicle dismount animation coroutine."
+    },
+    "Soldier+<PlayDynamicTpsAnimation>d__570.MoveNext": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.stopBodyAnim_end",
+        "Soldier.stopHandsAnim_end"
+      ],
+      "rationale": "Vanilla TPS animation coroutine updating anim lock timers."
+    },
+    "Soldier+<PlayDynamicTpsAnimation>d__571.MoveNext": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.stopHandsAnim_end"
+      ],
+      "rationale": "Vanilla TPS hand animation coroutine."
+    },
+    "Soldier+<PlayOrderAnimCR>d__793.MoveNext": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.stopHandsAnim_end"
+      ],
+      "rationale": "Vanilla squad-order hand gesture coroutine."
+    },
+    "Soldier+<PlayTpsAnimation>d__567.MoveNext": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.stopHandsAnim_end"
+      ],
+      "rationale": "Vanilla TPS animation coroutine."
+    },
+    "Soldier+<PlayTpsAnimation>d__568.MoveNext": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.stopHandsAnim_end"
+      ],
+      "rationale": "Vanilla TPS animation coroutine."
+    },
+    "Soldier+<SetOnVehicleCR>d__778.MoveNext": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.cur_anim_controller_name"
+      ],
+      "rationale": "Vanilla vehicle animator controller swap coroutine."
+    },
+    "Soldier+<SetWalkingAnimatorControllerCR>d__764.MoveNext": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.cur_anim_controller_name"
+      ],
+      "rationale": "Vanilla infantry animator controller swap coroutine."
+    },
+    "Soldier+<SetWerableCR>d__741.MoveNext": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.uniform_ref"
+      ],
+      "rationale": "Vanilla uniform wearable equipment coroutine."
+    },
+    "Soldier+<SwitchToCR>d__680.MoveNext": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.stopHandsAnim_end"
+      ],
+      "rationale": "Vanilla weapon switch hand animation coroutine."
+    },
+    "Soldier+<UseSyryngeCR>d__574.MoveNext": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.stopBodyAnim_end"
+      ],
+      "rationale": "Vanilla medic syringe heal coroutine."
+    },
+    "Soldier.AnimateMouthFor": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.talkEndTime"
+      ],
+      "rationale": "Cosmetic lip-sync timer for voice lines."
+    },
+    "Soldier.ApplyMove": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.currentVelocity"
+      ],
+      "rationale": "Vanilla movement velocity integrator."
+    },
+    "Soldier.CarryBody": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.stopBodyAnim_end"
+      ],
+      "rationale": "Vanilla wounded-carry animation and pose handler."
+    },
+    "Soldier.CheckTowardWallTps": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.isTowardWallTps"
+      ],
+      "rationale": "Vanilla TPS wall-proximity gun-raise check."
+    },
+    "Soldier.DetectAndUpdateRole": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.hasSyringe",
+        "Soldier.isAtUnit"
+      ],
+      "rationale": "Vanilla loadout role detection (medic syringe / AT unit flags)."
+    },
+    "Soldier.EndAutoCoverAim": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.leanState"
+      ],
+      "rationale": "Vanilla auto-cover lean/pose reset when exiting cover aim."
+    },
+    "Soldier.FixedUpdate": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.injureDeathTime",
+        "Soldier.suppress_time_end"
+      ],
+      "rationale": "Vanilla soldier fixed-step bleedout/suppression timer decay."
+    },
+    "Soldier.LeaveEmplacement": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.leftEmplacementTime"
+      ],
+      "rationale": "Vanilla emplacement exit timestamp recorder."
+    },
+    "Soldier.LockVoiceFor": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.voiceLockedUntil"
+      ],
+      "rationale": "Cosmetic voice-callout cooldown setter."
+    },
+    "Soldier.LodUpdate": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.IsReloading"
+      ],
+      "rationale": "Vanilla LOD refresh syncing reload flag."
+    },
+    "Soldier.Move": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.isSprinting"
+      ],
+      "rationale": "Vanilla AI locomotion updating sprint flag and standing pose."
+    },
+    "Soldier.MoveBackward": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.isSprinting"
+      ],
+      "rationale": "Vanilla backward movement updating sprint flag and pose."
+    },
+    "Soldier.MoveFPS": {
+      "category": "benign_lua_or_player",
+      "fields": [
+        "Soldier.isSprinting"
+      ],
+      "rationale": "Human FPS movement handler only."
+    },
+    "Soldier.PlayDamageAnimation": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.stopHandsAnim_end"
+      ],
+      "rationale": "Vanilla hit-reaction hand animation timer."
+    },
+    "Soldier.PlayMeleeAnimation": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.stopBodyAnim_end"
+      ],
+      "rationale": "Vanilla melee swing body animation timer."
+    },
+    "Soldier.PlayReloadAnimation": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.stopHandsAnim_end"
+      ],
+      "rationale": "Vanilla reload hand animation timer."
+    },
+    "Soldier.PlaySuppressAnimation": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.stopBodyAnim_end",
+        "Soldier.suppress_time_end"
+      ],
+      "rationale": "Vanilla suppression flinch animation (BH pre-gates suppress_time_end before Suppress)."
+    },
+    "Soldier.RefreshFaceAfter": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.stopHandsAnim_end"
+      ],
+      "rationale": "Cosmetic facial expression timer."
+    },
+    "Soldier.SetAnimationsFPS": {
+      "category": "benign_lua_or_player",
+      "fields": [
+        "Soldier.stopHandsAnim_end"
+      ],
+      "rationale": "Human FPS animation updater only."
+    },
+    "Soldier.SetBestVisibleEnemy": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.CurrentVisibleTarget"
+      ],
+      "rationale": "Vanilla target setter called from BH-patched SoldierAI/Creature vision hooks."
+    },
+    "Soldier.SetHandsAnimEndToAtLeast": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.stopHandsAnim_end"
+      ],
+      "rationale": "Vanilla hand animation floor-timer helper."
+    },
+    "Soldier.SetItem": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.stopHandsAnim_end"
+      ],
+      "rationale": "Vanilla item equip updating hand animation timer."
+    },
+    "Soldier.SetNotAlerted": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.alertEndTime"
+      ],
+      "rationale": "Vanilla alert state timeout clear."
+    },
+    "Soldier.SetOnVehicle": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.alertEndTime",
+        "Soldier.leanState",
+        "Soldier.leftEmplacementTime",
+        "Soldier.stopHandsAnim_end"
+      ],
+      "rationale": "Vanilla vehicle boarding state reset."
+    },
+    "Soldier.SetPose": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.leanState",
+        "Soldier.m_pose",
+        "Soldier.stopHandsAnim_end"
+      ],
+      "rationale": "Vanilla stance/pose setter (BH coordinates stance via MovementRoutine/SequentialUpdate)."
+    },
+    "Soldier.SetWalkingAnimatorController": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.cur_anim_controller_name"
+      ],
+      "rationale": "Vanilla animator controller swap."
+    },
+    "Soldier.StopAlerted": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.alertEndTime",
+        "Soldier.pointGunEndTime"
+      ],
+      "rationale": "Vanilla alert/gun-aim timer clear."
+    },
+    "Soldier.StopMove": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.currentVelocity",
+        "Soldier.isSprinting"
+      ],
+      "rationale": "Vanilla movement stop zeroing currentVelocity and isSprinting."
+    },
+    "Soldier.Suppress": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.stopBodyAnim_end",
+        "Soldier.suppress_time_end",
+        "Soldier.suppressionValue"
+      ],
+      "rationale": "Vanilla suppression intake (BH pre-gates suppress_time_end before Suppress per Rule 6)."
+    },
+    "Soldier.TranslateSimplified": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.currentVelocity"
+      ],
+      "rationale": "Vanilla simplified-LOD velocity updater."
+    },
+    "Soldier.TranslateWithCharacterController": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.currentVelocity"
+      ],
+      "rationale": "Vanilla CharacterController velocity updater."
+    },
+    "Soldier.TriggerClothingObjRefresh": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.uniform_Obj"
+      ],
+      "rationale": "Cosmetic uniform mesh refresh."
+    },
+    "Soldier.TryStartAutoCoverAim": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.leanState"
+      ],
+      "rationale": "Vanilla auto-cover lean activation."
+    },
+    "Soldier.UpdateLean": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.leanState"
+      ],
+      "rationale": "Vanilla lean interpolation."
+    },
+    "Soldier.set_CurrentVisibleTarget": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.CurrentVisibleTarget"
+      ],
+      "rationale": "Trivial property setter for Soldier.CurrentVisibleTarget."
+    },
+    "Soldier.set_GetUniform": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.uniform_Obj"
+      ],
+      "rationale": "Cosmetic uniform property setter."
+    },
+    "Soldier.set_IsReloading": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.IsReloading"
+      ],
+      "rationale": "Trivial property setter for Soldier.IsReloading."
+    },
+    "Soldier.set_LeanState": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.leanState"
+      ],
+      "rationale": "Trivial property setter for Soldier.LeanState."
+    },
+    "SoldierAI+<>c__DisplayClass87_0.<UpdatePath>b__0": {
+      "category": "benign_vanilla",
+      "fields": [
+        "SoldierAI.mustTeleport",
+        "SoldierAI.pathCreationFails",
+        "SoldierAI.pathRefreshTime"
+      ],
+      "rationale": "Async soldier NavMesh path callback updating pathCreationFails/mustTeleport/pathRefreshTime."
+    },
+    "SoldierAI.FixedUpdate": {
+      "category": "benign_vanilla",
+      "fields": [
+        "SoldierAI.visibleTarget"
+      ],
+      "rationale": "Vanilla dead-target cleanup in FixedUpdate."
+    },
+    "SoldierAI.ForceTarget": {
+      "category": "benign_vanilla",
+      "fields": [
+        "SoldierAI.distFromTarget",
+        "SoldierAI.targetAngleAdjust",
+        "SoldierAI.visibleTarget"
+      ],
+      "rationale": "Vanilla forced-target setter (called by damage/retaliation reactions)."
+    },
+    "SoldierAI.ForceVehicleTarget": {
+      "category": "benign_vanilla",
+      "fields": [
+        "SoldierAI.distFromTarget",
+        "SoldierAI.targetAngleAdjust",
+        "SoldierAI.visibleTarget"
+      ],
+      "rationale": "Vanilla forced-vehicle-target setter."
+    },
+    "SoldierAI.MeleeWeaponCheck": {
+      "category": "benign_vanilla",
+      "fields": [
+        "SoldierAI.knifeCharge"
+      ],
+      "rationale": "Vanilla close-range melee charge transition."
+    },
+    "SoldierAI.OnDestinationChanged": {
+      "category": "benign_vanilla",
+      "fields": [
+        "SoldierAI.MoveDestination"
+      ],
+      "rationale": "Vanilla destination-change handler resetting movement before re-pathing."
+    },
+    "SoldierAI.ResetPathRefreshTime": {
+      "category": "benign_vanilla",
+      "fields": [
+        "SoldierAI.pathRefreshTime"
+      ],
+      "rationale": "Vanilla path refresh timer reset helper."
+    },
+    "SoldierAI.SquadOrdersRoutine": {
+      "category": "benign_vanilla",
+      "fields": [
+        "SoldierAI.MoveDestination"
+      ],
+      "rationale": "Vanilla squad-follow order routine (BH coordinates via MovementRoutine/SequentialUpdate)."
+    },
+    "SoldierAI.UpdatePath": {
+      "category": "benign_vanilla",
+      "fields": [
+        "SoldierAI.pathRefreshTime"
+      ],
+      "rationale": "Vanilla infantry NavMesh path request updating pathRefreshTime."
+    },
+    "SoldierAI.set_MoveDestination": {
+      "category": "benign_vanilla",
+      "fields": [
+        "SoldierAI.MoveDestination"
+      ],
+      "rationale": "Trivial property setter for SoldierAI.MoveDestination."
+    },
+    "SpawnManager+<SpawnUnit>d__37.MoveNext": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.dontLeaveVehicle"
+      ],
+      "rationale": "One-time unit spawn initialization."
+    },
+    "Squad.AttackFromWaypoint": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Squad.order",
+        "Squad.timed_order_end"
+      ],
+      "rationale": "Vanilla squad order mutator itself (callers are audited via 1-hop edges)."
+    },
+    "Squad.CalculateSquadTask": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Squad.currentTask"
+      ],
+      "rationale": "Vanilla squad task assignment mutator itself (callers are audited via 1-hop edges)."
+    },
+    "Squad.CancelRadioRequest": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Squad.radioRequestEnd"
+      ],
+      "rationale": "Vanilla radio request timeout cancel."
+    },
+    "Squad.Charge": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Squad.moveOrderPosition",
+        "Squad.moveOrderRadius",
+        "Squad.order",
+        "Squad.timed_order_end"
+      ],
+      "rationale": "Vanilla squad charge order mutator itself (callers are audited via 1-hop edges)."
+    },
+    "Squad.FollowLeader": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Squad.order",
+        "Squad.timed_order_end"
+      ],
+      "rationale": "Vanilla squad follow order mutator itself (callers are audited via 1-hop edges)."
+    },
+    "Squad.HoldArea": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Squad.moveOrderPosition",
+        "Squad.moveOrderRadius",
+        "Squad.order",
+        "Squad.timed_order_end"
+      ],
+      "rationale": "Vanilla squad hold-area order mutator itself (callers are audited via 1-hop edges)."
+    },
+    "Squad.SynchOrder": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Squad.moveOrderPosition",
+        "Squad.moveOrderRadius",
+        "Squad.order",
+        "Squad.timed_order_end"
+      ],
+      "rationale": "Photon network RPC applying remote squad order sync."
+    },
+    "Squad.UpdateSquadData": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Squad.formationDirection"
+      ],
+      "rationale": "Vanilla squad centroid/formation direction refresh."
+    },
+    "SyncSoldier.ApplySoldierData": {
+      "category": "benign_vanilla",
+      "fields": [
+        "Soldier.dontLeaveVehicle"
+      ],
+      "rationale": "Photon network RPC applying remote soldier state."
+    },
+    "TurretAI.FindBestArtilleryRequest": {
+      "category": "handled_by_caller",
+      "fields": [
+        "TurretAI.supportedSquad",
+        "TurretAI.targetAngleAdjust"
+      ],
+      "rationale": "Vanilla artillery request picker called from BH-patched TurretAI hooks."
+    },
+    "TurretAI.FindBestTarget": {
+      "category": "handled_by_caller",
+      "fields": [
+        "TurretAI.CurrentVisibleTarget",
+        "TurretAI.targetAngleAdjust"
+      ],
+      "rationale": "Vanilla turret target picker called from BH-patched TurretAI.SearchBestTarget/Update."
+    },
+    "TurretAI.IsFireTime": {
+      "category": "handled_by_caller",
+      "fields": [
+        "TurretAI.nextFireCheckTime",
+        "TurretAI.nextFireStopTime"
+      ],
+      "rationale": "Vanilla turret burst timer helper called from BH-patched TurretAI.FireRoutine."
+    },
+    "TurretAI.set_CurrentVisibleTarget": {
+      "category": "benign_vanilla",
+      "fields": [
+        "TurretAI.CurrentVisibleTarget"
+      ],
+      "rationale": "Trivial property setter for TurretAI.CurrentVisibleTarget."
+    },
+    "TurretGun+<FireOnReloadDone>d__66.MoveNext": {
+      "category": "benign_vanilla",
+      "fields": [
+        "TurretGun.selectedWeapon_id"
+      ],
+      "rationale": "Vanilla turret post-reload fire coroutine."
+    },
+    "TurretGun.SelectAmmo": {
+      "category": "benign_vanilla",
+      "fields": [
+        "TurretGun.selectedAmmo_id",
+        "TurretGun.selectedWeapon_id"
+      ],
+      "rationale": "Vanilla turret ammo selection helper (BH coordinates ammo choice in TurretAmmoAndBailout)."
+    },
+    "TurretGun.SelectBestAmmo": {
+      "category": "benign_vanilla",
+      "fields": [
+        "TurretGun.selectedAmmo_id",
+        "TurretGun.selectedWeapon_id"
+      ],
+      "rationale": "Vanilla turret best-ammo helper."
+    },
+    "TurretGun.StopFire": {
+      "category": "benign_vanilla",
+      "fields": [
+        "TurretGun.triggerPressed"
+      ],
+      "rationale": "Vanilla turret trigger release helper."
+    },
+    "TurretGun.SyncGunTriggerPressed": {
+      "category": "benign_vanilla",
+      "fields": [
+        "TurretGun.selectedWeapon_id",
+        "TurretGun.triggerPressed"
+      ],
+      "rationale": "Photon network RPC syncing turret trigger state."
+    },
+    "VehiclePlane.Brake": {
+      "category": "benign_vanilla",
+      "fields": [
+        "VehiclePlane.isBraking"
+      ],
+      "rationale": "Vanilla aircraft wheel-brake helper (Rule 6: flight physics untouched)."
+    },
+    "VehiclePlane.BrakeNow": {
+      "category": "benign_vanilla",
+      "fields": [
+        "VehiclePlane.isBraking"
+      ],
+      "rationale": "Vanilla aircraft immediate wheel-brake helper."
+    },
+    "VehiclePlane.Move": {
+      "category": "benign_vanilla",
+      "fields": [
+        "VehiclePlane.throttle"
+      ],
+      "rationale": "Vanilla aircraft throttle control."
+    },
+    "VehiclePlane.RefreshGrounded": {
+      "category": "benign_vanilla",
+      "fields": [
+        "VehiclePlane.groundLeaveTime"
+      ],
+      "rationale": "Vanilla aircraft ground-contact timer."
+    },
+    "VehiclePlane.RefreshThrustForce": {
+      "category": "benign_vanilla",
+      "fields": [
+        "VehiclePlane._trgtThrust",
+        "VehiclePlane.thrustForce"
+      ],
+      "rationale": "Vanilla aircraft thrust physics update."
+    },
+    "VehiclePlane.Rotate": {
+      "category": "benign_vanilla",
+      "fields": [
+        "VehiclePlane.targetRotation"
+      ],
+      "rationale": "Vanilla aircraft rotation physics update."
+    },
+    "VehiclePlane.RotateSimplified": {
+      "category": "benign_vanilla",
+      "fields": [
+        "VehiclePlane.targetRotation"
+      ],
+      "rationale": "Vanilla simplified-LOD aircraft rotation update."
+    },
+    "VehiclePlane.SetMoveDir": {
+      "category": "benign_vanilla",
+      "fields": [
+        "VehiclePlane.throttle"
+      ],
+      "rationale": "Vanilla aircraft throttle direction helper."
+    },
+    "VehiclePlane.SetPreviousDir": {
+      "category": "benign_vanilla",
+      "fields": [
+        "VehiclePlane.previousDir"
+      ],
+      "rationale": "Vanilla aircraft heading delta helper."
+    },
+    "VehiclePlane.set_BomberDestination": {
+      "category": "benign_vanilla",
+      "fields": [
+        "VehiclePlane.BomberDestination"
+      ],
+      "rationale": "Trivial property setter for VehiclePlane.BomberDestination."
+    },
+    "VehiclePlane.set_isGrounded": {
+      "category": "benign_vanilla",
+      "fields": [
+        "VehiclePlane.groundLeaveTime"
+      ],
+      "rationale": "Trivial property setter for VehiclePlane.isGrounded."
+    },
+    "VehicleWithWheels.Brake": {
+      "category": "benign_vanilla",
+      "fields": [
+        "VehicleWithWheels.lastBrakeRequestFrame"
+      ],
+      "rationale": "Vanilla wheeled brake frame recorder."
+    },
+    "VehicleWithWheels.HoldBrake": {
+      "category": "benign_vanilla",
+      "fields": [
+        "VehicleWithWheels.lastBrakeRequestFrame",
+        "VehicleWithWheels.lastHoldBrakeFrame"
+      ],
+      "rationale": "Vanilla wheeled hold-brake frame recorder."
+    },
+    "VehicleWithWheels.set_brakeInput": {
+      "category": "benign_vanilla",
+      "fields": [
+        "VehicleWithWheels.lastBrakeRequestFrame"
+      ],
+      "rationale": "Vanilla wheeled brake input setter."
+    }
+  },
+  "mutator_callers": {
+    "AIVehicle+<SlideToNodeCR>d__93.MoveNext -> AIVehicle.UpdatePath": {
+      "category": "benign_vanilla",
+      "rationale": "Vanilla vehicle slide-to-node recovery coroutine."
+    },
+    "AIVehicle+<TryUnstuckCR>d__72.MoveNext -> AIVehicle.UpdatePath": {
+      "category": "benign_vanilla",
+      "rationale": "Vanilla unstuck recovery coroutine re-pathing after reverse nudge (Rule 6: driving FSM untouched)."
+    },
+    "AIVehicle.CheckReachedNode -> AIVehicle.StopAndClearPath": {
+      "category": "benign_vanilla",
+      "rationale": "Vanilla waypoint-arrival handler clearing completed path."
+    },
+    "AIVehicle.CheckReachedNode -> AIVehicle.UpdatePath": {
+      "category": "benign_vanilla",
+      "rationale": "Vanilla waypoint-arrival handler requesting next path segment."
+    },
+    "AIVehicle.ExecuteUnstuckTeleport -> AIVehicle.StopAndClearPath": {
+      "category": "benign_vanilla",
+      "rationale": "Vanilla unstuck teleport recovery clearing the old blocked vehicle path."
+    },
+    "AIVehicle.FlippedCheck -> AIVehicle.RetreatCrew": {
+      "category": "benign_vanilla",
+      "rationale": "Vanilla flipped-vehicle crew bailout (BH patches AIVehicle.RetreatCrew)."
+    },
+    "AIVehicle.Update -> AIVehicle.RetreatCrew": {
+      "category": "handled_by_caller",
+      "rationale": "Flipped/uncrewed/disabled vehicle bailout; BH patches AIVehicle.RetreatCrew directly."
+    },
+    "AIVehicle.Update -> AIVehicle.StopAndClearPath": {
+      "category": "benign_vanilla",
+      "rationale": "Vanilla stops idle vehicle when player exits (playerWasInside cleared) or squadInside becomes null."
+    },
+    "AIVehicle.Update -> AIVehicle.UpdatePath": {
+      "category": "benign_vanilla",
+      "rationale": "Vanilla periodic/destination-changed NavMesh path refresh when driver is alive and not arrived."
+    },
+    "AIVehicle.Update -> Squad.SetHoldFireOrder": {
+      "category": "benign_vanilla",
+      "rationale": "Breaks hold-fire (setEnabled=false) and alerts squad when vehicle detects/enters combat."
+    },
+    "BattleManager+<SpawnPlayerAsHero>d__100.MoveNext -> Squad.CalculateSquadTask": {
+      "category": "benign_vanilla",
+      "rationale": "One-time hero squad spawn task initialization."
+    },
+    "BattleManager.RecalculateObjectivesForAll -> Squad.CalculateSquadTask": {
+      "category": "benign_vanilla",
+      "rationale": "Vanilla phase-transition objective recalculation for all squads."
+    },
+    "Corvostudio.Weapons.Projectile.SuppressBots -> Squad.SetHoldFireOrder": {
+      "category": "benign_vanilla",
+      "rationale": "Vanilla breaks stealth hold-fire when a squad comes under projectile fire."
+    },
+    "InvokeOrder.OrderAttackFromSide -> Squad.AttackFromSide": {
+      "category": "benign_lua_or_player",
+      "rationale": "Human player squad command wheel order."
+    },
+    "InvokeOrder.OrderCharge -> Squad.Charge": {
+      "category": "benign_lua_or_player",
+      "rationale": "Human player squad command wheel order."
+    },
+    "InvokeOrder.OrderFollow -> Squad.FollowLeader": {
+      "category": "benign_lua_or_player",
+      "rationale": "Human player squad command wheel order."
+    },
+    "InvokeOrder.OrderFreeFire -> Squad.SetHoldFireOrder": {
+      "category": "benign_lua_or_player",
+      "rationale": "Human player squad command wheel order."
+    },
+    "InvokeOrder.OrderGetOut -> Squad.OrderLeaveVehicle": {
+      "category": "benign_lua_or_player",
+      "rationale": "Human player squad command wheel order."
+    },
+    "InvokeOrder.OrderHoldFire -> Squad.SetHoldFireOrder": {
+      "category": "benign_lua_or_player",
+      "rationale": "Human player squad command wheel order."
+    },
+    "InvokeOrder.OrderMove -> Squad.HoldArea": {
+      "category": "benign_lua_or_player",
+      "rationale": "Human player squad command wheel order."
+    },
+    "Lua_Squad.attackFromPoint -> Squad.AttackFromWaypoint": {
+      "category": "benign_lua_or_player",
+      "rationale": "Mission Lua script API."
+    },
+    "Lua_Squad.charge -> Squad.Charge": {
+      "category": "benign_lua_or_player",
+      "rationale": "Mission Lua script API."
+    },
+    "Lua_Squad.fireAtWill -> Squad.SetHoldFireOrder": {
+      "category": "benign_lua_or_player",
+      "rationale": "Mission Lua script API."
+    },
+    "Lua_Squad.followLeader -> Squad.FollowLeader": {
+      "category": "benign_lua_or_player",
+      "rationale": "Mission Lua script API."
+    },
+    "Lua_Squad.holdFire -> Squad.SetHoldFireOrder": {
+      "category": "benign_lua_or_player",
+      "rationale": "Mission Lua script API."
+    },
+    "Lua_Squad.leaveVehicle -> Squad.OrderLeaveVehicle": {
+      "category": "benign_lua_or_player",
+      "rationale": "Mission Lua script API."
+    },
+    "Lua_Squad.moveTo -> Squad.HoldArea": {
+      "category": "benign_lua_or_player",
+      "rationale": "Mission Lua script API."
+    },
+    "Lua_Squad.setClosestObjective -> Squad.CalculateSquadTask": {
+      "category": "benign_lua_or_player",
+      "rationale": "Mission Lua script API."
+    },
+    "Lua_Squad.setRandomObjective -> Squad.CalculateSquadTask": {
+      "category": "benign_lua_or_player",
+      "rationale": "Mission Lua script API."
+    },
+    "Lua_Vehicle.holdPosition -> Squad.HoldArea": {
+      "category": "benign_lua_or_player",
+      "rationale": "Mission Lua script API."
+    },
+    "Lua_Vehicle.moveTo -> Squad.HoldArea": {
+      "category": "benign_lua_or_player",
+      "rationale": "Mission Lua script API."
+    },
+    "Soldier+<GetOffVehicleAnimation>d__785.MoveNext -> Soldier.SetPose": {
+      "category": "benign_vanilla",
+      "rationale": "Vanilla vehicle dismount animation coroutine updating exiting pose."
+    },
+    "Soldier+<PlayDynamicTpsAnimation>d__570.MoveNext -> Soldier.SetPose": {
+      "category": "benign_vanilla",
+      "rationale": "Vanilla TPS animation coroutine restoring pose."
+    },
+    "Soldier+<UseSyryngeCR>d__574.MoveNext -> Soldier.SetPose": {
+      "category": "benign_vanilla",
+      "rationale": "Vanilla medic syringe coroutine crouching/restoring pose."
+    },
+    "Soldier+<UseSyryngeCR>d__574.MoveNext -> SoldierAI.MoveDirectlyToward": {
+      "category": "benign_vanilla",
+      "rationale": "Vanilla medic syringe coroutine closing last step to wounded ally."
+    },
+    "Soldier.CarryBody -> Soldier.SetPose": {
+      "category": "benign_vanilla",
+      "rationale": "Vanilla wounded-carry handler updating stance."
+    },
+    "Soldier.CheckGroundStatus -> Soldier.SetPose": {
+      "category": "benign_vanilla",
+      "rationale": "Vanilla ground/fall landing pose transition."
+    },
+    "Soldier.EndAutoCoverAim -> Soldier.SetPose": {
+      "category": "benign_vanilla",
+      "rationale": "Vanilla auto-cover exit restoring crouched pose."
+    },
+    "Soldier.Jump -> Soldier.SetPose": {
+      "category": "benign_vanilla",
+      "rationale": "Vanilla jump standing pose transition."
+    },
+    "Soldier.Move -> Soldier.SetPose": {
+      "category": "benign_vanilla",
+      "rationale": "Vanilla infantry locomotion pose transition."
+    },
+    "Soldier.MoveBackward -> Soldier.SetPose": {
+      "category": "benign_vanilla",
+      "rationale": "Vanilla backward locomotion pose transition."
+    },
+    "Soldier.MoveFPS -> Soldier.SetPose": {
+      "category": "benign_lua_or_player",
+      "rationale": "Human FPS movement pose handler only."
+    },
+    "Soldier.StopMove -> Soldier.SetPose": {
+      "category": "benign_vanilla",
+      "rationale": "Vanilla movement stop pose transition."
+    },
+    "Soldier.TryStandForHighBipod -> Soldier.SetPose": {
+      "category": "benign_vanilla",
+      "rationale": "Vanilla high-bipod stance adjustment."
+    },
+    "Soldier.TryStartAutoCoverAim -> Soldier.SetPose": {
+      "category": "benign_vanilla",
+      "rationale": "Vanilla auto-cover aim lean/stance entry."
+    },
+    "SoldierAI.CheckReachedNode -> SoldierAI.Stop": {
+      "category": "benign_vanilla",
+      "rationale": "Vanilla infantry waypoint arrival stop."
+    },
+    "SoldierAI.MeleeWeaponCheck -> SoldierAI.MoveDirectlyToward": {
+      "category": "benign_vanilla",
+      "rationale": "Vanilla close-range melee charge direct approach."
+    },
+    "SoldierAI.MeleeWeaponCheck -> SoldierAI.Stop": {
+      "category": "benign_vanilla",
+      "rationale": "Vanilla close-range melee transition stopping prior path."
+    },
+    "SoldierAI.OnDestinationChanged -> SoldierAI.Stop": {
+      "category": "benign_vanilla",
+      "rationale": "Vanilla destination-change handler resetting prior step before re-pathing."
+    },
+    "SoldierAI.SquadOrdersRoutine -> Squad.FollowLeader": {
+      "category": "benign_vanilla",
+      "rationale": "Vanilla charge-timeout expiry only (canFollowForsers && IsCharging && IsSquadLeader && !InChargeTime)."
+    },
+    "SpawnManager+<>c__DisplayClass47_0.<TrySpawnHero>b__0 -> Squad.CalculateSquadTask": {
+      "category": "benign_vanilla",
+      "rationale": "One-time hero squad spawn task initialization."
+    },
+    "SpawnManager+<SpawnAISquad>d__45.MoveNext -> Squad.AttackFromWaypoint": {
+      "category": "benign_vanilla",
+      "rationale": "One-time AI squad spawn order initialization."
+    },
+    "SpawnManager+<SpawnAISquad>d__45.MoveNext -> Squad.CalculateSquadTask": {
+      "category": "benign_vanilla",
+      "rationale": "One-time AI squad spawn task initialization."
+    },
+    "SpawnManager+<SpawnAISquad>d__45.MoveNext -> Squad.HoldArea": {
+      "category": "benign_vanilla",
+      "rationale": "One-time AI squad spawn order initialization."
+    },
+    "SpawnManager+<SpawnAISquadGlobal>d__46.MoveNext -> Squad.CalculateSquadTask": {
+      "category": "benign_vanilla",
+      "rationale": "One-time global AI squad spawn task initialization."
+    },
+    "SpawnManager+<SpawnPlayerWithSquad>d__41.MoveNext -> Squad.AttackFromWaypoint": {
+      "category": "benign_vanilla",
+      "rationale": "One-time player squad spawn order initialization."
+    },
+    "SpawnManager+<SpawnPlayerWithSquad>d__41.MoveNext -> Squad.CalculateSquadTask": {
+      "category": "benign_vanilla",
+      "rationale": "One-time player squad spawn task initialization."
+    },
+    "SpawnManager+<SpawnPlayerWithSquad>d__41.MoveNext -> Squad.HoldArea": {
+      "category": "benign_vanilla",
+      "rationale": "One-time player squad spawn order initialization."
+    },
+    "Squad.AttackFromSide -> Squad.AttackFromWaypoint": {
+      "category": "benign_vanilla",
+      "rationale": "Internal delegation inside Squad.AttackFromSide."
+    },
+    "Squad.AttackFromSide -> Squad.HoldArea": {
+      "category": "benign_vanilla",
+      "rationale": "Internal delegation inside Squad.AttackFromSide."
+    },
+    "Squad.Charge -> Squad.SetHoldFireOrder": {
+      "category": "benign_vanilla",
+      "rationale": "Clears hold-fire (setEnabled=false) when squad executes a charge order."
+    },
+    "Squad.FollowLeader -> Squad.OrderLeaveAllVehiclesAndCovers": {
+      "category": "benign_vanilla",
+      "rationale": "Vanilla releases vehicles and covers when squad transitions to FollowLeader."
+    },
+    "Squad.SynchOrder -> Squad.OrderLeaveAllVehiclesAndCovers": {
+      "category": "benign_vanilla",
+      "rationale": "Photon network RPC releasing vehicles/covers when applying a remote follow order."
+    },
+    "SyncSoldier.SyncHoldFireOrder -> Squad.SetHoldFireOrder": {
+      "category": "benign_vanilla",
+      "rationale": "Photon network RPC syncing hold-fire state."
+    },
+    "Tutorial_Squad+<TutorialRoutine>d__22.MoveNext -> Squad.HoldArea": {
+      "category": "benign_vanilla",
+      "rationale": "Tutorial-only scripted squad routine."
+    }
+  }
+}

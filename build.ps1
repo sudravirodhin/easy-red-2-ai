@@ -340,6 +340,11 @@ if (Test-Path $verifySrc) {
     }
 }
 
+$contentionAudit = Join-Path $workspace "tools\verify_patches\audit_vanilla_contention.py"
+if (Test-Path $contentionAudit) {
+    & python $contentionAudit --warn-only
+}
+
 if (Test-Path (Join-Path $workspace "tools\bepinex\extracted")) {
     Copy-Item "$buildDir\EasyRed2HumanAI.dll" "$pluginsDir\EasyRed2HumanAI.dll" -Force
     foreach ($batName in @("Launch-BattleHardened.bat", "Update-BattleHardened.bat", "Uninstall-BepInEx-Mod.bat")) {
@@ -352,13 +357,13 @@ if (Test-Path (Join-Path $workspace "tools\bepinex\extracted")) {
 Write-Host "  -> Built $buildDir\EasyRed2HumanAI.dll" -ForegroundColor Green
 
 if ($Test) {
-    Write-Host "[Test 1/5] Running Pure Logic Core Contract Suite..." -ForegroundColor Cyan
+    Write-Host "[Test 1/6] Running Pure Logic Core Contract Suite..." -ForegroundColor Cyan
     & (Join-Path $workspace "tools\verify_patches\VerifyLogicCore.ps1")
     if ($LASTEXITCODE -ne 0) {
         throw "VerifyLogicCore.ps1 failed!"
     }
 
-    Write-Host "[Test 2/5] Running Emergent 3-Tier Decision Engine Suite..." -ForegroundColor Cyan
+    Write-Host "[Test 2/6] Running Emergent 3-Tier Decision Engine Suite..." -ForegroundColor Cyan
     $emergentScript = Join-Path $workspace "tools\verify_patches\VerifyEmergentEngine.ps1"
     if ($VerboseTests) {
         & $emergentScript
@@ -380,22 +385,28 @@ if ($Test) {
         }
     }
 
-    Write-Host "[Test 3/5] Running Acoustic Ring, Ground Probe & CQB Physics Suite..." -ForegroundColor Cyan
+    Write-Host "[Test 3/6] Running Acoustic Ring, Ground Probe & CQB Physics Suite..." -ForegroundColor Cyan
     & (Join-Path $workspace "tools\verify_patches\VerifyPhysicsAndAcoustics.ps1")
     if ($LASTEXITCODE -ne 0) {
         throw "VerifyPhysicsAndAcoustics.ps1 failed!"
     }
 
-    Write-Host "[Test 4/5] Running Deterministic Battle Loss & Emergence Model..." -ForegroundColor Cyan
+    Write-Host "[Test 4/6] Running Deterministic Battle Loss & Emergence Model..." -ForegroundColor Cyan
     & (Join-Path $workspace "tools\verify_patches\Run-BattleLossModel.ps1") -GameDir $resolvedGameDir
     if ($LASTEXITCODE -ne 0) {
         throw "Run-BattleLossModel.ps1 failed!"
     }
 
-    Write-Host "[Test 5/5] Running Deterministic Emergent/GOAP Path & Contract Audit..." -ForegroundColor Cyan
+    Write-Host "[Test 5/6] Running Deterministic Emergent/GOAP Path & Contract Audit..." -ForegroundColor Cyan
     & (Join-Path $workspace "tools\verify_patches\Run-EmergentPathAudit.ps1") -NoTrace -Gate
     if ($LASTEXITCODE -ne 0) {
         throw "Run-EmergentPathAudit.ps1 -NoTrace -Gate failed!"
+    }
+
+    Write-Host "[Test 6/6] Running Static Vanilla Field-Contention Audit..." -ForegroundColor Cyan
+    & python (Join-Path $workspace "tools\verify_patches\audit_vanilla_contention.py")
+    if ($LASTEXITCODE -ne 0) {
+        throw "audit_vanilla_contention.py failed! Fix unaccounted vanilla field contention or classify in vanilla_field_allowlist.json."
     }
 }
 

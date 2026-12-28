@@ -38,6 +38,7 @@ namespace EasyRed2HumanAI
         private const int RingMask = RingCapacity - 1;
         private const long MaxLogBytes = 25L * 1024L * 1024L;
         private const float PulseIntervalSeconds = 5.0f;
+        private const float FastMobilitySampleIntervalSeconds = 1.0f;
         private const float StuckWindowSeconds = 10.0f;
 
         private struct BehaviorRecord
@@ -95,6 +96,12 @@ namespace EasyRed2HumanAI
             public int TanksMuted5s;
             public int TanksFrozenOffAngle;
             public int TanksMoving;
+            public int AtkTanks;
+            public int AtkTankFlips;
+            public int AtkTankStopStarts;
+            public float AtkTankApproachM;
+            public int StalePhaseLocks;
+            public int HfUnderFire;
 
             public int InfAlive;
             public int InfIncap;
@@ -106,6 +113,8 @@ namespace EasyRed2HumanAI
             public int InfInCover;
             public int InfStuck;
             public int InfHasTgt;
+            public int AtkInfOpen;
+            public int AtkInfOpenCp;
         }
 
         private struct BotTrackState
@@ -120,6 +129,7 @@ namespace EasyRed2HumanAI
             public int LastSeenPulseId;
             public int DiagId;
             public string Side;
+            public float SquadTaskRetiredSince;
         }
 
         private struct VehTrackState
@@ -131,6 +141,18 @@ namespace EasyRed2HumanAI
             public bool HadTargetPrev;
             public int LastSeenPulseId;
             public int DiagId;
+            public Vector3 LastSetDest;
+            public Vector3 LastOrderPos;
+            public bool HasLastDest;
+            public bool WasMoving;
+            public bool HasPrevMoveState;
+            public float LastDistToObj;
+            public bool HasLastDistToObj;
+            public IntPtr LastTaskPtr;
+            public float TaskRetiredSince;
+            public int WindowDestFlips;
+            public int WindowStopStarts;
+            public float WindowApproachM;
         }
 
         private static readonly BehaviorRecord[] _ring = new BehaviorRecord[RingCapacity];
@@ -156,6 +178,7 @@ namespace EasyRed2HumanAI
         private static int _sessionSeq;
         private static float _sessionStartBattleTime;
         private static float _nextPulseTime;
+        private static float _nextFastMobilitySampleTime;
         private static int _pulseSeq;
         private static int _appliedSeed;
 
@@ -224,6 +247,7 @@ namespace EasyRed2HumanAI
             _cleanStart = false;
             _sessionStartBattleTime = 0f;
             _nextPulseTime = 0f;
+            _nextFastMobilitySampleTime = 0f;
             _pulseSeq = 0;
             _appliedSeed = 0;
             _hudBombs = 0;
@@ -280,11 +304,139 @@ namespace EasyRed2HumanAI
                 BeginNewSession(now, bd, clean);
             }
 
+            if (now >= _nextFastMobilitySampleTime || now < _nextFastMobilitySampleTime - 15.0f)
+            {
+                _nextFastMobilitySampleTime = now + FastMobilitySampleIntervalSeconds;
+                TickFastMobilitySample(now, bd);
+            }
+
             if (now >= _nextPulseTime || now < _nextPulseTime - 15.0f)
             {
                 _nextPulseTime = now + PulseIntervalSeconds;
                 EmitPulseInternal(now, bd);
             }
+        }
+
+        private static void TickFastMobilitySample(float now, BattleData bd)
+        {
+            if (!_enabled || bd == null)
+                return;
+
+            try
+            {
+                var allVeh = Vehicle.allVehicles;
+                if (allVeh == null)
+                    return;
+
+                int vCount = allVeh.Count;
+                for (int i = 0; i < vCount; i++)
+                {
+                    Vehicle v = allVeh[i];
+                    if (v == null || v.Pointer == IntPtr.Zero || v.IsDisabled())
+                        continue;
+                    if (v.IsAirVehicle() || v.IsStatic() || !v.CanFight() || AiCore.IsAnyHumanPlayerInsideVehicle(v))
+                        continue;
+
+                    AiCore.VehicleFastHandles vh = AiCore.GetOrCreateVehicleHandles(v);
+                    float armorMm = VeteranAndTacticsPatches.GetVehicleMaxHullArmorMm(v, vh);
+                    bool isArmor = (vh != null && vh.IsTank) || armorMm >= 15.0f;
+                    if (!isArmor)
+                        continue;
+
+                    Turret mt = v.GetMainTurret(false);
+                    if (mt == null || mt.Pointer == IntPtr.Zero)
+                        continue;
+                    Soldier gunner = mt.GetSittedUnit(v);
+                    if (gunner == null || gunner.Pointer == IntPtr.Zero || !gunner.IsAlive || !gunner.IsAI())
+                        continue;
+
+                    AIVehicle aiVeh = GetAiVehCached(v, vh);
+                    if (aiVeh == null || aiVeh.Pointer == IntPtr.Zero)
+                        continue;
+
+                    string fac = AiCore.GetCachedFaction(gunner);
+                    if (string.IsNullOrEmpty(fac))
+                        fac = v.GetVehicleFaction();
+                    bool isInvader = !string.IsNullOrEmpty(fac) && bd.IsInvaderFaction(fac);
+
+                    Squad sq = aiVeh.squadInside;
+                    SquadTask curTask = (sq != null && sq.Pointer != IntPtr.Zero) ? sq.currentTask : null;
+                    IntPtr curTaskPtr = (curTask != null && curTask.Pointer != IntPtr.Zero) ? curTask.Pointer : IntPtr.Zero;
+
+                    IntPtr vPtr = v.Pointer;
+                    _vehTrackers.TryGetValue(vPtr, out VehTrackState vt);
+
+                    MissionTask curMt = curTaskPtr != IntPtr.Zero ? curTask.TryCast<MissionTask>() : null;
+                    if (curMt != null && curMt.Pointer != IntPtr.Zero && !curMt.IsTaskEnabled())
+                    {
+                        if (vt.TaskRetiredSince <= 0f)
+                            vt.TaskRetiredSince = now;
+                    }
+                    else
+                    {
+                        vt.TaskRetiredSince = 0f;
+                    }
+
+                    Vector3 vPos = (vh != null && vh.Tr != null) ? vh.Tr.position : v.transform.position;
+                    float speed = v.GetCurrentSpeed();
+                    Vector3 curSetDest = aiVeh.setVehicleDestination;
+                    Vector3 curOrderPos = (sq != null && sq.Pointer != IntPtr.Zero) ? sq.moveOrderPosition : Vector3.zero;
+
+                    if (isInvader && curTaskPtr != IntPtr.Zero)
+                    {
+                        Vector3 taskDest = curTask.GetTaskDestination();
+                        float curDist = Vector3.Distance(vPos, taskDest);
+                        float objRad = Mathf.Clamp(curTask.GetTaskAreaRadius(), 14f, 45f);
+
+                        if (vt.HasLastDest && vt.LastTaskPtr == curTaskPtr)
+                        {
+                            bool setDestFlipped = vt.LastSetDest.sqrMagnitude > 1.0f && curSetDest.sqrMagnitude > 1.0f &&
+                                                  Vector3.Distance(curSetDest, vt.LastSetDest) > 18.0f;
+                            bool orderPosFlipped = sq != null && sq.Pointer != IntPtr.Zero && sq.order != Order.follow &&
+                                                   vt.LastOrderPos.sqrMagnitude > 1.0f && curOrderPos.sqrMagnitude > 1.0f &&
+                                                   Vector3.Distance(curOrderPos, vt.LastOrderPos) > 18.0f;
+                            if (setDestFlipped || orderPosFlipped)
+                                vt.WindowDestFlips++;
+
+                            if (vt.HasLastDistToObj && curDist > objRad + 15.0f)
+                                vt.WindowApproachM += Mathf.Clamp(vt.LastDistToObj - curDist, -40f, 40f);
+                        }
+
+                        if (!aiVeh.hasEnemyTank)
+                        {
+                            bool curMoving = speed >= 1.5f;
+                            bool curStopped = speed <= 0.5f;
+                            if (vt.HasPrevMoveState)
+                            {
+                                if ((vt.WasMoving && curStopped) || (!vt.WasMoving && curMoving))
+                                {
+                                    vt.WindowStopStarts++;
+                                    vt.WasMoving = curMoving;
+                                }
+                            }
+                            else if (curMoving || curStopped)
+                            {
+                                vt.WasMoving = curMoving;
+                                vt.HasPrevMoveState = true;
+                            }
+                        }
+
+                        vt.LastDistToObj = curDist;
+                        vt.HasLastDistToObj = true;
+                    }
+                    else
+                    {
+                        vt.HasLastDistToObj = false;
+                    }
+
+                    vt.LastSetDest = curSetDest;
+                    vt.LastOrderPos = curOrderPos;
+                    vt.HasLastDest = true;
+                    vt.LastTaskPtr = curTaskPtr;
+                    _vehTrackers[vPtr] = vt;
+                }
+            }
+            catch { }
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -954,6 +1106,7 @@ namespace EasyRed2HumanAI
             _cleanStart = cleanStart;
             _sessionStartBattleTime = now;
             _nextPulseTime = now + PulseIntervalSeconds;
+            _nextFastMobilitySampleTime = now + FastMobilitySampleIntervalSeconds;
             _hudBombs = 0;
             _hudTankShots = 0;
             _hudAtSwaps = 0;
@@ -1032,6 +1185,8 @@ namespace EasyRed2HumanAI
             // Air & armor census via Vehicle.allVehicles
             int planesAlive = 0, planesDive = 0, planesDogfight = 0, planesPatrol = 0, planesBomberRun = 0, planesRefill = 0, planesStuckRefill = 0;
             int tanksAlive = 0, tanksHasTgt = 0, tanksMuted5s = 0, tanksFrozenOffAngle = 0, tanksMoving = 0;
+            int atkTanks = 0, atkTankFlips = 0, atkTankStopStarts = 0, stalePhaseLocks = 0, hfUnderFire = 0;
+            float atkTankApproachM = 0f;
 
             try
             {
@@ -1117,6 +1272,26 @@ namespace EasyRed2HumanAI
                         if (speed >= 0.8f)
                             tanksMoving++;
 
+                        AIVehicle aiVeh = GetAiVehCached(v, vh);
+                        string gunnerFac = AiCore.GetCachedFaction(gunner);
+                        if (string.IsNullOrEmpty(gunnerFac))
+                            gunnerFac = v.GetVehicleFaction();
+                        bool isInvaderTank = !string.IsNullOrEmpty(gunnerFac) && bd.IsInvaderFaction(gunnerFac);
+                        Squad vehSq = (aiVeh != null && aiVeh.Pointer != IntPtr.Zero) ? aiVeh.squadInside : null;
+                        SquadTask vehTask = (vehSq != null && vehSq.Pointer != IntPtr.Zero) ? vehSq.currentTask : null;
+                        if (isInvaderTank && vehTask != null && vehTask.Pointer != IntPtr.Zero)
+                            atkTanks++;
+
+                        atkTankFlips += vt.WindowDestFlips;
+                        atkTankStopStarts += vt.WindowStopStarts;
+                        atkTankApproachM += vt.WindowApproachM;
+                        vt.WindowDestFlips = 0;
+                        vt.WindowStopStarts = 0;
+                        vt.WindowApproachM = 0f;
+
+                        if (vt.TaskRetiredSince > 0f && (now - vt.TaskRetiredSince) >= 10.0f)
+                            stalePhaseLocks++;
+
                         TurretAI tai = mt.GetTurretAI();
                         Spottable tgt = tai != null ? tai.CurrentVisibleTarget : null;
                         bool hasTgt = !ReferenceEquals(tgt, null) && tgt.Pointer != IntPtr.Zero;
@@ -1133,7 +1308,6 @@ namespace EasyRed2HumanAI
                             if ((now - vt.FirstTargetSeenTime) >= 5.0f && (now - lastFireRef) >= 5.0f)
                                 tanksMuted5s++;
 
-                            AIVehicle aiVeh = GetAiVehCached(v, vh);
                             if (speed < 0.45f && aiVeh != null && aiVeh.Pointer != IntPtr.Zero && aiVeh.resumeDriveTime > now)
                             {
                                 Vector3 hullFwd = v.transform.forward;
@@ -1157,6 +1331,7 @@ namespace EasyRed2HumanAI
             // Infantry ground census via Squad.AllSquads (uniform in both Vanilla & BH)
             int infAlive = 0, infIncap = 0, infAt = 0, infAtHolding = 0;
             int infStanding = 0, infCrouch = 0, infProne = 0, infInCover = 0, infStuck = 0, infHasTgt = 0;
+            int atkInfOpen = 0, atkInfOpenCp = 0;
 
             try
             {
@@ -1168,6 +1343,46 @@ namespace EasyRed2HumanAI
                         Squad sq = sqKvp.Value;
                         if (sq == null || sq.Pointer == IntPtr.Zero || sq.units == null)
                             continue;
+
+                        bool sqHasPlayer = sq.IsPlayerInSquad();
+                        SquadTask sqTask = sq.currentTask;
+                        bool hasSqTask = sqTask != null && sqTask.Pointer != IntPtr.Zero;
+                        Vector3 sqTaskDest = hasSqTask ? sqTask.GetTaskDestination() : Vector3.zero;
+                        float sqObjRad = hasSqTask ? Mathf.Clamp(sqTask.GetTaskAreaRadius(), 14f, 45f) : 20f;
+                        bool sqIsInvader = false;
+                        bool sqFacResolved = false;
+
+                        if (!sqHasPlayer)
+                        {
+                            Soldier ldr = sq.Leader;
+                            if (ldr != null && ldr.Pointer != IntPtr.Zero && ldr.IsAlive && !ldr.IsDead && ldr.IsAI() && !AiCore.IsAnyHumanPlayerSoldier(ldr))
+                            {
+                                string ldrFac = AiCore.GetCachedFaction(ldr);
+                                sqIsInvader = !string.IsNullOrEmpty(ldrFac) && bd.IsInvaderFaction(ldrFac);
+                                sqFacResolved = true;
+
+                                IntPtr ldrPtr = ldr.Pointer;
+                                _botTrackers.TryGetValue(ldrPtr, out BotTrackState ldrBt);
+                                ldrBt.LastSeenPulseId = pulseId;
+                                MissionTask sqMt = hasSqTask ? sqTask.TryCast<MissionTask>() : null;
+                                if (sqMt != null && sqMt.Pointer != IntPtr.Zero && !sqMt.IsTaskEnabled())
+                                {
+                                    if (ldrBt.SquadTaskRetiredSince <= 0f)
+                                        ldrBt.SquadTaskRetiredSince = now;
+                                    else if ((now - ldrBt.SquadTaskRetiredSince) >= 10.0f)
+                                        stalePhaseLocks++;
+                                }
+                                else
+                                {
+                                    ldrBt.SquadTaskRetiredSince = 0f;
+                                }
+                                _botTrackers[ldrPtr] = ldrBt;
+
+                                if (sq.HoldFire && (sq.IsEnemyAwareOfThisSquad || ldr.suppressionValue >= 10))
+                                    hfUnderFire++;
+                            }
+                        }
+
                         var units = sq.units;
                         int uCount = units.Count;
                         for (int uIdx = 0; uIdx < uCount; uIdx++)
@@ -1185,6 +1400,13 @@ namespace EasyRed2HumanAI
                             }
 
                             infAlive++;
+                            if (!sqFacResolved)
+                            {
+                                string uFac = AiCore.GetCachedFaction(u);
+                                sqIsInvader = !string.IsNullOrEmpty(uFac) && bd.IsInvaderFaction(uFac);
+                                sqFacResolved = true;
+                            }
+
                             GenericGun held0 = u.GetHeldGun(0);
                             bool holdingAt = held0 != null && held0.Pointer != IntPtr.Zero && held0.IsAtWeapon();
                             bool isAt = u.isAtUnit || holdingAt;
@@ -1196,14 +1418,25 @@ namespace EasyRed2HumanAI
                             else if (pose == SoldierPose.Crouch) infCrouch++;
                             else infStanding++;
 
-                            if (u.IsOnCover())
+                            bool inCover = u.IsOnCover();
+                            if (inCover)
                                 infInCover++;
 
                             SoldierAI ai = u.aiController;
-                            if (ai != null && ai.Pointer != IntPtr.Zero && AiCore.GetRawVisibleTargetPtr(ai) != IntPtr.Zero)
+                            bool hasVisTgt = ai != null && ai.Pointer != IntPtr.Zero && AiCore.GetRawVisibleTargetPtr(ai) != IntPtr.Zero;
+                            if (hasVisTgt)
                                 infHasTgt++;
 
                             Vector3 pos = u.transform.position;
+                            if (sqIsInvader && hasSqTask && !inCover && u.suppressionValue < 8 &&
+                                (!hasVisTgt || ai.distFromTarget >= 60.0f) &&
+                                Vector3.Distance(pos, sqTaskDest) > sqObjRad + 45.0f)
+                            {
+                                atkInfOpen++;
+                                if (pose == SoldierPose.Crouch || pose == SoldierPose.Prone)
+                                    atkInfOpenCp++;
+                            }
+
                             IntPtr uPtr = u.Pointer;
                             _botTrackers.TryGetValue(uPtr, out BotTrackState bt);
                             bt.LastSeenPulseId = pulseId;
@@ -1250,6 +1483,12 @@ namespace EasyRed2HumanAI
                 TanksMuted5s = tanksMuted5s,
                 TanksFrozenOffAngle = tanksFrozenOffAngle,
                 TanksMoving = tanksMoving,
+                AtkTanks = atkTanks,
+                AtkTankFlips = atkTankFlips,
+                AtkTankStopStarts = atkTankStopStarts,
+                AtkTankApproachM = atkTankApproachM,
+                StalePhaseLocks = stalePhaseLocks,
+                HfUnderFire = hfUnderFire,
                 InfAlive = infAlive,
                 InfIncap = infIncap,
                 InfAt = infAt,
@@ -1259,7 +1498,9 @@ namespace EasyRed2HumanAI
                 InfProne = infProne,
                 InfInCover = infInCover,
                 InfStuck = infStuck,
-                InfHasTgt = infHasTgt
+                InfHasTgt = infHasTgt,
+                AtkInfOpen = atkInfOpen,
+                AtkInfOpenCp = atkInfOpenCp
             });
         }
 
@@ -1566,6 +1807,12 @@ namespace EasyRed2HumanAI
                     AppendKVInt(sb, "t_mute5", r.TanksMuted5s);
                     AppendKVInt(sb, "t_frz_ang", r.TanksFrozenOffAngle);
                     AppendKVInt(sb, "t_mov", r.TanksMoving);
+                    AppendKVInt(sb, "atk_tanks", r.AtkTanks);
+                    AppendKVInt(sb, "atk_t_flips", r.AtkTankFlips);
+                    AppendKVInt(sb, "atk_t_stopstart", r.AtkTankStopStarts);
+                    AppendKVFloat(sb, "atk_t_app_m", r.AtkTankApproachM, 1);
+                    AppendKVInt(sb, "stale_phase_locks", r.StalePhaseLocks);
+                    AppendKVInt(sb, "hf_under_fire", r.HfUnderFire);
                     AppendKVInt(sb, "inf", r.InfAlive);
                     AppendKVInt(sb, "inf_incap", r.InfIncap);
                     AppendKVInt(sb, "inf_at", r.InfAt);
@@ -1576,6 +1823,8 @@ namespace EasyRed2HumanAI
                     AppendKVInt(sb, "inf_cover", r.InfInCover);
                     AppendKVInt(sb, "inf_stuck", r.InfStuck);
                     AppendKVInt(sb, "inf_tgt", r.InfHasTgt);
+                    AppendKVInt(sb, "atk_inf_open", r.AtkInfOpen);
+                    AppendKVInt(sb, "atk_inf_open_cp", r.AtkInfOpenCp);
                     break;
 
                 case BehaviorEventKind.BombDrop:

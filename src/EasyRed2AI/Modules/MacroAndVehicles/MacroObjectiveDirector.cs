@@ -1397,6 +1397,7 @@ namespace EasyRed2HumanAI
                 IsSquadLockedInCloseFirefight(sq) ||
                 IsSquadVehicleSeekingRepairStation(sq) ||
                 IsSquadVehicleAnsweringTankSupport(sq) ||
+                IsSquadVehicleHoldingObjectiveStandoff(sq) ||
                 _squadOrderedToVehicle.ContainsKey(sq.Pointer))
             {
                 return false;
@@ -3225,6 +3226,7 @@ namespace EasyRed2HumanAI
                     IsSquadActivelyRetreating(p.SquadPtr, now) ||
                     IsSquadVehicleSeekingRepairStation(sq) ||
                     IsSquadVehicleAnsweringTankSupport(sq) ||
+                    IsSquadVehicleHoldingObjectiveStandoff(sq) ||
                     sq.InChargeTime() ||
                     _squadOrderedToVehicle.ContainsKey(p.SquadPtr))
                 {
@@ -3306,7 +3308,7 @@ namespace EasyRed2HumanAI
                     _squadBlackboards[sq.Pointer] = clrBoard;
             }
 
-            bool vehicleMissionBusy = IsSquadVehicleSeekingRepairStation(sq) || IsSquadVehicleAnsweringTankSupport(sq);
+            bool vehicleMissionBusy = IsSquadVehicleSeekingRepairStation(sq) || IsSquadVehicleAnsweringTankSupport(sq) || IsSquadVehicleHoldingObjectiveStandoff(sq);
 
             if ((changed || needsGarrisonHold) &&
                 !vehicleMissionBusy &&

@@ -2738,6 +2738,7 @@ namespace EasyRed2HumanAI
                                 holdingActiveFlankWaypoint ||
                                 IsSquadVehicleSeekingRepairStation(__instance) ||
                                 IsSquadVehicleAnsweringTankSupport(__instance) ||
+                                IsSquadVehicleHoldingObjectiveStandoff(__instance) ||
                                 (_garrisonAssignedObjectiveBySquad.TryGetValue(sqPtr, out IntPtr garPtr) &&
                                  AiCore.GetRawSquadCurrentTaskPtr(__instance) == garPtr &&
                                  __instance.order == Order.defend &&

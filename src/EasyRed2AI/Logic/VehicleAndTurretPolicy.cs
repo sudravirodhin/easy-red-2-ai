@@ -1492,6 +1492,223 @@ namespace EasyRed2HumanAI.Logic
 
             return !isMobilityDead || hasUsableTurretWeapon;
         }
+
+        /// <summary>
+        /// Gates vanilla <c>VAI_Movable.UpdateMoveDestination</c> and <c>VAI_MovableArtillery.UpdateMoveDestination</c>
+        /// so vanilla's ~2s order refresh cannot slam <c>StopAndClearPath()</c> / <c>HoldArea(obj, 0f)</c>
+        /// while Battle Hardened is actively routing a locally owned AI vehicle to a repair station,
+        /// tank support point, or active objective standoff anchor on an enabled task.
+        /// </summary>
+        public static bool ShouldSkipVanillaVehicleMoveDestinationUpdate(
+            bool isLocallyOwnedAi,
+            bool hasHumanInSquad,
+            bool hasActiveTask,
+            bool taskEnabled,
+            bool seekingRepairStation,
+            bool answeringTankSupport,
+            bool objectiveStandoffActive,
+            bool standoffMatchesCurrentTask,
+            bool standoffHoldActiveOrParked)
+        {
+            if (!isLocallyOwnedAi || hasHumanInSquad || !hasActiveTask || !taskEnabled)
+                return false;
+
+            return seekingRepairStation ||
+                   answeringTankSupport ||
+                   (objectiveStandoffActive && standoffMatchesCurrentTask && standoffHoldActiveOrParked);
+        }
+
+        /// <summary>
+        /// Hybrid standoff transition policy for armor:
+        /// preserves indirect artillery and defender standoff, lets deep-spawn attacking tanks
+        /// (<c>&gt; maxApproachEngageDist</c>) drive directly toward the objective, pauses unsupported
+        /// attacking tanks outside the cap until infantry arrive, grants a 6s active-firing grace window,
+        /// and releases attacking tanks into a one-way close-support latch when infantry push the cap,
+        /// LOS is blocked, or the blind timeout expires.
+        /// </summary>
+        public static AttackingArmorStandoffDecision EvaluateAttackingArmorStandoffTransition(
+            bool isIndirectArty,
+            bool isDefendingObj,
+            bool isDespOvertime,
+            bool hasEnemyNearCap,
+            bool hasApproachingFriendlyInfantry,
+            int friendlyInfantryNearObj,
+            int friendlyInfantryNearTank,
+            float attackerCapProgress,
+            float vehDistToObj,
+            float minStandoff,
+            bool standoffActive,
+            bool closeSupportCommittedSameTask,
+            bool closeSupportCommitWindowActive,
+            bool anyCandidateHasClearLos,
+            bool blindTimeoutReached,
+            float now,
+            float lastEngagedTargetSeenTime,
+            float activeFiringGraceSec = 6.0f,
+            float maxApproachEngageDist = 185.0f)
+        {
+            if (isIndirectArty)
+                return AttackingArmorStandoffDecision.HoldStandoff;
+
+            if (isDefendingObj)
+            {
+                if (isDespOvertime || blindTimeoutReached || !anyCandidateHasClearLos)
+                    return AttackingArmorStandoffDecision.ReleaseToCloseSupport;
+                return hasEnemyNearCap
+                    ? AttackingArmorStandoffDecision.HoldStandoff
+                    : AttackingArmorStandoffDecision.StayReleased;
+            }
+
+            if (isDespOvertime)
+                return AttackingArmorStandoffDecision.ReleaseToCloseSupport;
+
+            if (closeSupportCommittedSameTask && (closeSupportCommitWindowActive || vehDistToObj <= minStandoff))
+                return AttackingArmorStandoffDecision.StayReleased;
+
+            bool recentlyEngagedTarget = lastEngagedTargetSeenTime > 0f && (now - lastEngagedTargetSeenTime) < activeFiringGraceSec;
+            bool infantryPushingCap = friendlyInfantryNearObj >= 4 || attackerCapProgress >= 0.05f;
+
+            if (standoffActive)
+            {
+                if (!anyCandidateHasClearLos || blindTimeoutReached || (infantryPushingCap && !recentlyEngagedTarget))
+                    return AttackingArmorStandoffDecision.ReleaseToCloseSupport;
+                if (!hasEnemyNearCap && !hasApproachingFriendlyInfantry)
+                    return AttackingArmorStandoffDecision.ReleaseToCloseSupport;
+                return AttackingArmorStandoffDecision.HoldStandoff;
+            }
+
+            if (infantryPushingCap && !recentlyEngagedTarget)
+                return AttackingArmorStandoffDecision.StayReleased;
+
+            if (vehDistToObj <= maxApproachEngageDist &&
+                friendlyInfantryNearObj <= 1 &&
+                friendlyInfantryNearTank <= 1 &&
+                (hasEnemyNearCap || hasApproachingFriendlyInfantry) &&
+                vehDistToObj >= minStandoff - 10.0f)
+            {
+                return AttackingArmorStandoffDecision.HoldStandoff;
+            }
+
+            return AttackingArmorStandoffDecision.StayReleased;
+        }
+
+        /// <summary>
+        /// Objective-first steering policy for armor tank-support / counter-armor intercepts.
+        /// Prevents passive counter-armor chasing from breaking active objective standoff or
+        /// committed close-support pushes, respects higher-priority vehicle motion leases,
+        /// and applies hold-window, deadband, and target-switch hysteresis against flip-flopping.
+        /// </summary>
+        public static TankSupportSteerDecision EvaluateTankSupportIntercept(
+            bool isIndirectArty,
+            bool isExplicitTankSupportRadio,
+            bool hasValidFocusTarget,
+            float focusDistFromObjective,
+            float objectiveInterceptThreshold,
+            bool objectiveStandoffActive,
+            bool closeSupportCommittedSameTask,
+            bool higherPriorityMotionLeaseActive,
+            bool alreadyAnswering,
+            bool sameTargetAsLocked,
+            float candidateScore,
+            float lockedTargetScore,
+            float anchorDeltaMeters,
+            float now,
+            float tankSupportHoldUntil,
+            float anchorDeadbandMeters = 45.0f,
+            float targetSwitchMargin = 22.0f)
+        {
+            if (isIndirectArty || !hasValidFocusTarget)
+                return TankSupportSteerDecision.YieldToObjective;
+
+            if (higherPriorityMotionLeaseActive)
+                return alreadyAnswering
+                    ? TankSupportSteerDecision.KeepCurrentIntercept
+                    : TankSupportSteerDecision.YieldToObjective;
+
+            if (!isExplicitTankSupportRadio && (objectiveStandoffActive || closeSupportCommittedSameTask))
+                return TankSupportSteerDecision.YieldToObjective;
+
+            if (focusDistFromObjective <= objectiveInterceptThreshold)
+                return (alreadyAnswering && now < tankSupportHoldUntil)
+                    ? TankSupportSteerDecision.KeepCurrentIntercept
+                    : TankSupportSteerDecision.YieldToObjective;
+
+            if (alreadyAnswering)
+            {
+                if (now < tankSupportHoldUntil)
+                {
+                    if (sameTargetAsLocked)
+                        return anchorDeltaMeters > (anchorDeadbandMeters * 1.5f)
+                            ? TankSupportSteerDecision.SetNewInterceptAnchor
+                            : TankSupportSteerDecision.KeepCurrentIntercept;
+
+                    return (candidateScore >= lockedTargetScore + targetSwitchMargin &&
+                            anchorDeltaMeters > anchorDeadbandMeters)
+                        ? TankSupportSteerDecision.SetNewInterceptAnchor
+                        : TankSupportSteerDecision.KeepCurrentIntercept;
+                }
+
+                return anchorDeltaMeters > anchorDeadbandMeters
+                    ? TankSupportSteerDecision.SetNewInterceptAnchor
+                    : TankSupportSteerDecision.KeepCurrentIntercept;
+            }
+
+            return TankSupportSteerDecision.SetNewInterceptAnchor;
+        }
+
+        /// <summary>
+        /// Splits friendly-vehicle brake corridors between human players (full early yield)
+        /// and AI infantry (bumper-only brake since roadkill immunity and 17.5m sidestep already run).
+        /// </summary>
+        public static void ComputeFriendlyVehicleBrakeCorridor(
+            float halfWidth,
+            float halfLength,
+            float speedMs,
+            out float playerMaxBrakeFwd,
+            out float aiMaxBrakeFwd,
+            out float playerBrakeHalfWidth,
+            out float aiBrakeHalfWidth,
+            out float maxAiContinuousYieldSec)
+        {
+            float pRaw = halfLength + 4.2f + speedMs * 0.75f;
+            playerMaxBrakeFwd = pRaw < 4.8f ? 4.8f : (pRaw > 14.0f ? 14.0f : pRaw);
+
+            float aRaw = halfLength + 1.4f + speedMs * 0.25f;
+            aiMaxBrakeFwd = aRaw < 3.0f ? 3.0f : (aRaw > 6.2f ? 6.2f : aRaw);
+
+            playerBrakeHalfWidth = halfWidth + 0.85f;
+            aiBrakeHalfWidth = halfWidth + 0.45f;
+            maxAiContinuousYieldSec = 1.8f;
+        }
+
+        /// <summary>
+        /// Keeps an already-approved active standoff anchor alive while it stays inside the
+        /// allowed standoff band so the vehicle does not clear and re-pick its own anchor every 8s.
+        /// </summary>
+        public static bool ShouldKeepActiveStandoffAnchor(
+            bool standoffActive,
+            float anchorDistToObj,
+            float minStandoff,
+            float maxStandoff)
+        {
+            return standoffActive &&
+                   anchorDistToObj >= (minStandoff - 10.0f) &&
+                   anchorDistToObj <= (maxStandoff + 15.0f);
+        }
+    }
+
+    public enum TankSupportSteerDecision : byte
+    {
+        YieldToObjective = 0,
+        KeepCurrentIntercept = 1,
+        SetNewInterceptAnchor = 2
+    }
+
+    public enum AttackingArmorStandoffDecision : byte
+    {
+        HoldStandoff = 0,
+        ReleaseToCloseSupport = 1,
+        StayReleased = 2
     }
 
     public enum PostRepairReboardAction : byte
