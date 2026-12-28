@@ -5,6 +5,30 @@ For pre-compiled downloads, see **[GitHub Releases](https://github.com/sudraviro
 
 ---
 
+## `v1.3.17` — Steam Public Beta (`27715637`) Parity, Auto-Compat (`171` Plugins) & Clean Release Packaging
+
+> **TL;DR:** Verified against the new Steam publicbeta build, added automatic compatibility for Animal Xavier Tactical Command (AX Tactical Formations) and Redux Minimap / Mod Configurator 0.6.9, and repacked a fresh build to clear Microsoft Defender's false positive on the v1.3.16 zip.
+> - Verified compatibility with the latest Steam publicbeta update alongside Steam public from the same universal DLL
+> - Added automatic compatibility for Animal Xavier Tactical Command (AX Tactical Formations) and updated Redux Minimap / Mod Configurator 0.6.9 support (171 recognized plugins total)
+> - Freshly packed and VirusTotal-checked release to clear Microsoft Defender's cloud false positive on the v1.3.16 Plugin-Only zip
+
+### 1. Steam `publicbeta` (`buildid 27715637`) Verification
+- Recached `tools/bepinex/beta_interop` and `tools/er2_cache_beta` against `buildid 27715637` (`2,704` types, `19,238` methods, `236` `lua_shared` scripts) and verified all `254` HarmonyPatch signatures, `23` Win64 `INativeDetour` targets, and `391` TypeRefs / `2,191` MemberRefs with `0` mismatches across both `stable_interop` (`27471949`) and `beta_interop` (`27715637`).
+
+### 2. Companion Auto-Compat & Reflection Contract Guardrails (`Core/ModCompat.cs`, `Plugin.cs`, `UI/SquadMapAndWorldMarkers.cs`, `Core/AiCore.cs`, `Core/AiCore.TheaterAndOverrides.cs`, `Logic/CommandAndHqPolicy.cs`, `tools/verify_patches/VerifyPatches.cs`, `docs/mod-compatibility-matrix.md`)
+- Registered **Animal Xavier Tactical Command (`AX Tactical Formations` `v1.0.0`, Nexus `#219`, `com.animalxavier.er2.formations`)** as a `CleanCompanion` (`0` yields, full `23/23` Win64 `NativeDetours` retained; `171` total recognized plugins) with `SoftDependency` ordering and regression assertions, and documented `#214` **AnimalXavier's Cinematic War LUT Pack (`[WIP]`)** as a non-plugin LUT pack.
+- Updated **ER2 Redux Minimap** and **Redux Mod Configurator** compatibility entries to `0.6.9` (credited to *AF is short on Water*, `Easy-Red-2-Redux`), expanded external-compat guard comments for `v1.3.16` flank waypoint & HQ overlay symbols, and added `VerifyExternalCompanionContracts` (`35` build-time reflection checks) in `VerifyPatches.cs`.
+
+### 3. Repository Licensing & Release Security Pre-Flight (`LICENSE`, `tools/release_helper.py`)
+- Added an explicit **MIT `LICENSE`** to the repository root.
+- Added automatic pre-publish local Windows Defender (plain + Mark-of-the-Web `ZoneId=3`) and VirusTotal v3 scanning in `tools/release_helper.py` to catch cloud ML zip false positives before publishing and embed hash-verified VirusTotal links in release notes.
+
+### Verification (`v1.3.17`)
+- `.\build.ps1 -Test`: `254` HarmonyPatch signatures & `23` `INativeDetour` targets verified (`0` mismatches on `stable_interop` & `beta_interop` `27715637`), `391` TypeRefs / `2,191` MemberRefs, `151` `FeatureDescriptor` bindings, `35` external-companion contract checks, `VerifyLogicCore 281/281`, `VerifyEmergentEngine 110/110`, `VerifyPhysicsAndAcoustics 1,195/1,195`, `BattleLossModel PASSED (0 Loss Events | 100% Determinism)`, `EmergentPathAudit CRITICAL:0 HIGH:0 MEDIUM:0 INFO:0`.
+- **Live Steam `publicbeta` (`27715637`) smoke test (Anzio, `13` companion plugins incl. full BloodWorks `2.1.0` suite, Audio Workbench `0.1.17`, Lights-Out `2.0.2`):** `232/232` patches OK (`0` failed), `22` `NativeDetours` (`1` SmartFallback on shared Headshot Sound hook, `0` fails), `16/16` fast offsets, `0` yields, `PatchErrs: 0`, `0` Battle Hardened errors/exceptions, steady `60 FPS` (`157 FPS` uncapped warmup), `0.34–0.62 ms/f` Mod CPU (`7,926` HARM decisions across `64–78` soldiers / `13–14` vehicles).
+
+---
+
 ## `v1.3.16` — Tank Crew Post-Repair Reboarding, Flank Waypoint Obedience & Two-Leg Map Arrows
 
 > **TL;DR:** Fixed dismounted tank crews failing to get back into their tank or scrambling for rifles after repairs, made squads actually follow "move here first" flank waypoints before attacking, and added two-leg "here then there" arrows on the M-map so flanking routes make sense at a glance.

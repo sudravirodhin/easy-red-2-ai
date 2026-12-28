@@ -1,6 +1,6 @@
-![Easy Red 2: Battle Hardened v1.3.16](docs/images/hero-banner.jpg)
+![Easy Red 2: Battle Hardened v1.3.17](docs/images/hero-banner.jpg)
 
-# Easy Red 2: Battle Hardened (`v1.3.16`)
+# Easy Red 2: Battle Hardened (`v1.3.17`)
 *Tactical AI, human sight and hearing, squad radio teamwork, vehicle tactics, and Host-Only Co-op QoL for Easy Red 2*
 
 > **Compatibility:** Built and tested on **Easy Red 2 Steam Public** (`Iwo Jima` `buildid 27471949`) and **`publicbeta`** from the same single DLL.
@@ -22,7 +22,7 @@ Instead of "soldier go and kill," bots try to stay alive first and win second. T
 
 There are no aimbots, no 360-degree vision, and no HP bloat. Both teams deal with blind spots, reaction delays, hearing, and cover, so flanking, smoke, and knocking out enemy officers or radiomen actually matter.
 
-* **Auto-Compatibility + Live Overrides:** Automatically detects 170 Nexus & community plugins at startup (including *ACM*, *ER2 Realism Overhaul*, *ER-V / Battle HUD*, *BloodWorks*, *Gore Enhanced*, *AI Rescue System*, *Lights-Out*, *Cochonnes*, *SSM*, *Advanced Weapon Handling*, *Magfix*, *Easy Red Gate*, *HDRI Lighting*, *Modern UI Overhaul*, *Asset Streaming Overhaul*, *Grenade Avoidance*, and *FieldKit V2*) and yields overlapping features without touching your config file. See the full [`tested mod list`](docs/mod-compatibility-matrix.md) or flip overrides live in `F6`.
+* **Auto-Compatibility + Live Overrides:** Automatically detects 171 Nexus & community plugins at startup (including *ACM*, *ER2 Realism Overhaul*, *ER-V / Battle HUD*, *BloodWorks*, *Gore Enhanced*, *AI Rescue System*, *Lights-Out*, *Cochonnes*, *SSM*, *Advanced Weapon Handling*, *Magfix*, *Easy Red Gate*, *HDRI Lighting*, *Modern UI Overhaul*, *Asset Streaming Overhaul*, *Grenade Avoidance*, and *FieldKit V2*) and yields overlapping features without touching your config file. See the full [`tested mod list`](docs/mod-compatibility-matrix.md) or flip overrides live in `F6`.
 * **1-Click Auto-Updater:** Run [`Launch-BattleHardened.bat`](Launch-BattleHardened.bat) on Windows to install or update in under a second and launch via Steam, so you do not have to swap `EasyRed2HumanAI.dll` by hand every patch.
 * **Host-Only Co-op Friendly:** Host a match and unmodded friends automatically fight with and against the upgraded AI with nothing installed on their PC. Low-level vehicle steering and plane flight physics stay vanilla so terrain pathing stays reliable, while tactical armor, transport, crew, and air AI are heavily upgraded.
 * **Light CPU Footprint & Instant Vanilla Toggle:** All debug tools ship OFF by default. Press **`F6`** to land on the streamlined **Quick Setup** view (curated everyday dials plus UI Scale and a 2-click Reset All Defaults button), or flip to **Advanced: All 5 Tabs** anytime for all **151 options** (including an opt-in **Tactical Intensity** cycle: `Standard` / `Hardened` / `Ruthless` / `Elite Enemy`). Press **`F8`** mid-match (`Ctrl+F8` when another mod uses `F8`) to switch back to pure vanilla AI without restarting.
@@ -65,7 +65,7 @@ There are no aimbots, no 360-degree vision, and no HP bloat. Both teams deal wit
 | :--- | :--- |
 | **Game Version** | **Easy Red 2** on Steam `public` (`Iwo Jima` `buildid 27471949`) + Steam `publicbeta` from the same DLL |
 | **Mod Loader** | **BepInEx 6 Bleeding Edge (`Unity.IL2CPP-win-x64`, build `#791+` recommended)** (included in the full zip) |
-| **Last Confirmed** | **December 25, 2026** (`2026-12-25`) |
+| **Last Confirmed** | **December 27, 2026** (`2026-12-27`) |
 
 Download from **[GitHub Releases](https://github.com/sudravirodhin/easy-red-2-ai/releases)** or **[Nexus Mods](https://www.nexusmods.com/easyred2/mods/180)**:
 
@@ -74,23 +74,23 @@ Download **[`Launch-BattleHardened.bat`](Launch-BattleHardened.bat)** and run it
 * Automatically locates your Steam *Easy Red 2* folder, checks GitHub for updates (with checksum verification), installs or updates the mod, and launches *Easy Red 2* via Steam.
 * Want to update without launching? Run **[`Update-BattleHardened.bat`](Update-BattleHardened.bat)** instead. No need to drag and replace `EasyRed2HumanAI.dll` manually on each patch.
 
-### Option 2: Quartermaster Mod Manager or Existing BepInEx (`EasyRed2HumanAI-v1.3.16-Plugin-Only.zip`)
-* **Using [Quartermaster - ER2 Mod Manager](https://www.nexusmods.com/easyred2/mods/107):** Let Quartermaster set up BepInEx 6 IL2CPP, download **`EasyRed2HumanAI-v1.3.16-Plugin-Only.zip`**, and import it directly in Quartermaster's Mods tab (*do not* import the `with-BepInEx` zip).
+### Option 2: Quartermaster Mod Manager or Existing BepInEx (`EasyRed2HumanAI-v1.3.17-Plugin-Only.zip`)
+* **Using [Quartermaster - ER2 Mod Manager](https://www.nexusmods.com/easyred2/mods/107):** Let Quartermaster set up BepInEx 6 IL2CPP, download **`EasyRed2HumanAI-v1.3.17-Plugin-Only.zip`**, and import it directly in Quartermaster's Mods tab (*do not* import the `with-BepInEx` zip).
 * **Already have BepInEx 6 BE (`Unity.IL2CPP-win-x64`) installed manually?** Extract the plugin so it lands at:
   ```text
   Easy Red 2\BepInEx\plugins\EasyRed2HumanAI.dll
   ```
 
-### Option 3: Manual Fresh Install (`EasyRed2HumanAI-v1.3.16-with-BepInEx.zip`)
+### Option 3: Manual Fresh Install (`EasyRed2HumanAI-v1.3.17-with-BepInEx.zip`)
 1. Open your **Easy Red 2** folder (next to `Easy Red 2.exe`).
-2. Extract **`EasyRed2HumanAI-v1.3.16-with-BepInEx.zip`** directly into that folder.
+2. Extract **`EasyRed2HumanAI-v1.3.17-with-BepInEx.zip`** directly into that folder.
 3. Launch the game via Steam or `Launch-BattleHardened.bat`.
 
 <details>
 <summary><b>Linux &amp; Steam Deck (Proton) + Experimental macOS Setup</b></summary>
 
 1. In Steam: right-click **Easy Red 2** -> **Properties** -> **Compatibility** -> check **Force the use of a specific Steam Play compatibility tool** -> select **Proton Experimental** or **Proton 9.0+**.
-2. Open **Manage** -> **Browse local files** and extract **`EasyRed2HumanAI-v1.3.16-with-BepInEx.zip`** directly into that folder.
+2. Open **Manage** -> **Browse local files** and extract **`EasyRed2HumanAI-v1.3.17-with-BepInEx.zip`** directly into that folder.
 3. Under **Properties** -> **General** -> **Launch Options**, paste:
    ```bash
    WINEDLLOVERRIDES="winhttp=n,b" %command%
@@ -153,7 +153,7 @@ Download **[`Launch-BattleHardened.bat`](Launch-BattleHardened.bat)** and run it
 * **Gameplay Companions & Live Bridges (Full `NativeDetours` Kept ON):** *AI Rescue System* (`v0.2` & `v2.0` live rescue/medic cooperation bridge), *Cochonnes Immersive HUD* (projects HQ Command Net onto its Topographic Map), *Advanced Weapon Handling*, *Magfix*, *Easy Red Gate*, *Artillery Cooldown* (keeps BH danger-close safety), *Stix's UngodlyBallistics*, *AI Grenade Avoidance*, *ER2 Tank AI Overhaul* (yields overlapping tank/crew/APC hooks), *Unit Animation Overhaul* (yields auto-peek when its CoverAim is enabled), and *ER2 Explosive Flamethrower Tank*.
 * **Major Overhauls (*ACM*, *ER2 Realism Overhaul*, *sfg1145 Realism Overhaul*, *ER-V 2.5 / ER2 Battle HUD*, *UngodlyAI*, *Cochonnes Enhanced AI / Vehicle Realism*):** Automatically yields overlapping hooks at startup without changing your config file (`BepInEx 6.0.0-be.791+` recommended for *ER-V*; all 29 *ER-V 2.5.36* plugins covered). Any yielded feature is marked `[YIELDED]` in `F6`, and you can flip manual overrides live whenever you want.
 
-See the complete **[Tested Mod Compatibility Matrix (`170` Plugins)](docs/mod-compatibility-matrix.md)** (and [`docs/technical-reference.md`](docs/technical-reference.md) for Co-op sync details).
+See the complete **[Tested Mod Compatibility Matrix (`171` Plugins)](docs/mod-compatibility-matrix.md)** (and [`docs/technical-reference.md`](docs/technical-reference.md) for Co-op sync details).
 
 ---
 
@@ -188,7 +188,7 @@ See the complete **[Tested Mod Compatibility Matrix (`170` Plugins)](docs/mod-co
 4. **Do my friends need to install it for Co-op?**  
    No. **Host-only works out of the box.** Unmodded friends get the smarter AI, voice callouts, and briefings automatically with nothing installed on their PC.
 5. **Does it work with *ACM*, *ER2 Realism Overhaul*, *ER-V*, *BloodWorks*, *AI Rescue System*, *Cochonnes*, *SSM*, or other Nexus mods?**  
-   Yes. Startup Auto-Compat detects 170 audited Nexus and GitHub plugins and yields overlapping hooks cleanly without editing your config file (marked `[YIELDED]` in `F6`), and you can override individual toggles live in `F6`. Check the [full tested compatibility list](docs/mod-compatibility-matrix.md).
+   Yes. Startup Auto-Compat detects 171 audited Nexus and GitHub plugins and yields overlapping hooks cleanly without editing your config file (marked `[YIELDED]` in `F6`), and you can override individual toggles live in `F6`. Check the [full tested compatibility list](docs/mod-compatibility-matrix.md).
 6. **Why does my `M` Map say `"NO SIGNAL"` or hide some squads?**  
    Radio-Net realism: HQ orders and friendly squad routes only show when your squad has a live radioman or you are within `22m` of another linked radio or crewed vehicle. Cut-off squads stay hidden until reconnected (missions with zero radiomen automatically switch to Runner Net).
 7. **Is this a "hardcore laser-bot" mod? Will it hurt my FPS?**  
@@ -243,5 +243,5 @@ Want the technical specs, Photon Co-op table, companion plugin IDs, automated QA
 **Inspiration & Loader:**  
 Credit to **[AtlasActual (`Easy-Red-2-Realism-Overhaul`)](https://github.com/AtlasActual/Easy-Red-2-Realism-Overhaul)** for inspiring parts of the combined-arms roadmap, and the **[BepInEx Team](https://github.com/BepInEx/BepInEx)** for the IL2CPP loader.
 
-**Community Testers & Contributors (`v1.1.0-v1.3.16`):**  
-Thanks to **`sysuah` / `naruto6440752`**, **`Muruyamaliangshu`**, **`BerenOneHand`**, **`Animal Xavier`**, **`YouMoMCallME` / `YouMoMCallMee` / `YOUMOMCALLMEE`**, **`Placeholder`**, **`2ndarium` / `2ndary`** (*AI Rescue System* and tactical map symbol pack), **`vros`**, **`NeptuneTheGreat`**, **`TheCalcMan`**, **`Monsieur`**, **`Ineloquent Reverie`**, **`maggotnum`**, **`Se7enupMustang`**, **`lovlxshed`** (*ACM* continuation, *Lights-Out Death Effect*, and *ER2 Grenade Avoidance*), **`Biarchus Longpretzel Misholder`**, **`MainQuestish`**, **`qin666yy`**, **`BobCranesTripod`**, **`kijin13`**, **`MeguminAura`**, **`Disconnect`**, **`Quentin | Jagdpanzer IV`**, **`CaptainFrostty`**, **`afc1915`**, **`Kismakkasz`**, **`BB15NYC`**, **`Tiny42069`**, **`Prince.ofPride`**, **`chenxiang6666`**, **`anthony1098`**, **`ZoneBandit69`**, **`Alysson2314`**, **`Hanagawa46`**, **`PanzerDragon45`**, **`ElvasPL` / `DJ Azbest`**, **`Indy409`**, **`Tomofdahook17`**, **`Dxdd❀xy`**, **`KasamatsuNoFatty`**, **`TheLiberator`**, and **`Zhaashi`** for the bug reports, diagnostics, and feedback.
+**Community Testers & Contributors (`v1.1.0-v1.3.17`):**  
+Thanks to **`sysuah` / `naruto6440752`**, **`Muruyamaliangshu`**, **`BerenOneHand`**, **`Animal Xavier`**, **`YouMoMCallME` / `YouMoMCallMee` / `YOUMOMCALLMEE`**, **`Placeholder`**, **`2ndarium` / `2ndary`** (*AI Rescue System* and tactical map symbol pack), **`vros`**, **`NeptuneTheGreat`**, **`TheCalcMan`**, **`Monsieur`**, **`Ineloquent Reverie`**, **`maggotnum`**, **`Se7enupMustang`**, **`lovlxshed`** (*ACM* continuation, *Lights-Out Death Effect*, and *ER2 Grenade Avoidance*), **`Biarchus Longpretzel Misholder`**, **`MainQuestish`**, **`qin666yy`**, **`BobCranesTripod`**, **`kijin13`**, **`MeguminAura`**, **`Disconnect`**, **`Quentin | Jagdpanzer IV`**, **`CaptainFrostty`**, **`afc1915`**, **`Kismakkasz`**, **`BB15NYC`**, **`Tiny42069`**, **`Prince.ofPride`**, **`chenxiang6666`**, **`anthony1098`**, **`ZoneBandit69`**, **`Alysson2314`**, **`Hanagawa46`**, **`PanzerDragon45`**, **`ElvasPL` / `DJ Azbest`**, **`Indy409`**, **`Tomofdahook17`**, **`Dxdd❀xy`**, **`KasamatsuNoFatty`**, **`TheLiberator`**, **`Zhaashi`**, and **`AF is short on Water`** for the bug reports, diagnostics, and feedback.
