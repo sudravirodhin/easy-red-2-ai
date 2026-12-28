@@ -1191,11 +1191,14 @@ namespace EasyRed2HumanAI
 
         // =====================================================================
         // PILLAR 2 (#8): RADIO-GATED M-MAP HQ COMMAND NET OVERLAY
-        // External compat note: ER2.ReduxMinimap >= 0.6.1 reflects into _hqNetSide0/_hqNetSide1
+        // External compat note: ER2.ReduxMinimap >= 0.6.9 reflects into _hqNetSide0/_hqNetSide1
         // (SideIdx, HasData, Squads, SquadCount, Zones, ZoneCount), HqMapNetSquadEntry (X, Z, TargetX,
-        // TargetZ, Role, Callsign), HqMapZoneEntry (X, Z, Radius, Kind), ResolveKnownLocalPlayerSideIndex,
-        // ResolveLocalPlayerHqMapLinkMode, GetHqRoleColor, GetHqRoleBadge, and VisionConfig.EnableMod /
-        // EnableRadioMapHqOverlay — do not rename without checking Redux Minimap compatibility.
+        // TargetZ, Role, Callsign, HasWaypoint, WaypointX, WaypointZ), HqMapZoneEntry (X, Z, Radius, Kind),
+        // HqColArtyZone/HqColSmokeZone/HqColDangerZone/HqColPlayerHighlight, ResolveKnownLocalPlayerSideIndex,
+        // ResolveLocalPlayerHqMapLinkMode, GetHqRoleColor, GetHqRoleBadge, VisionConfig.EnableMod /
+        // EnableRadioMapHqOverlay, AiCore.TryResolveSquadActiveFlankWaypoint, AiCore.FastTime,
+        // AiCore.FormatSquadPhoneticCallsign, and CommandAndHqPolicy.CleanHqCallsign — do not rename
+        // or alter signatures without updating VerifyExternalCompanionContracts and Redux Minimap compat.
         // =====================================================================
         private static HqMapNetSnapshot _hqNetSide0;
         private static readonly Vector3[] _hqScratchFriendlyPos = new Vector3[CommandAndHqPolicy.HqMapNetMaxSquads];

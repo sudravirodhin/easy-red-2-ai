@@ -1875,6 +1875,7 @@ namespace EasyRed2HumanAI
             return foundHuman;
         }
 
+        // External compat: reflected by ER2.ReduxMinimap >= 0.6.9 (do not rename or alter signature).
         internal static bool TryResolveSquadActiveFlankWaypoint(
             Squad sq,
             float now,

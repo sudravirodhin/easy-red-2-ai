@@ -1,6 +1,6 @@
-# Battle Hardened — Mod Compatibility Matrix (`170` Tested Plugins)
+# Battle Hardened — Mod Compatibility Matrix (`171` Tested Plugins)
 
-Battle Hardened automatically inspects loaded BepInEx 6 IL2CPP plugins at startup (after `Chainloader.Finished`), detects `170` known plugins without editing their or your `.cfg` files, yields any genuinely contested subsystems cleanly, bridges live tactical state where helpful, and leaves uncontested tactical/AI features + Win64 `NativeDetours` running at full speed.
+Battle Hardened automatically inspects loaded BepInEx 6 IL2CPP plugins at startup (after `Chainloader.Finished`), detects `171` known plugins without editing their or your `.cfg` files, yields any genuinely contested subsystems cleanly, bridges live tactical state where helpful, and leaves uncontested tactical/AI features + Win64 `NativeDetours` running at full speed.
 
 > **Safety Net for New Mods:** Any unlisted plugin defaults conservatively to `UnknownThirdParty`, keeping managed HarmonyX hooks active while stepping back on native detours so it never crashes your stack. Personal or unlisted clean-companion plugins can optionally be whitelisted via `CompatTrustedCompanionGuids` in `.cfg` to retain Win64 `NativeDetours` while keeping per-method Smart NativeDetour fallback active. Drop a Nexus link or `BepInEx\LogOutput.log` in Discord or [GitHub Issues](https://github.com/sudravirodhin/easy-red-2-ai/issues) and we'll binary-audit it into the verified list.
 
@@ -89,6 +89,7 @@ All plugins below are binary-verified `BepInEx 6 IL2CPP` plugins with clean Harm
 * **Ghost Army** (`#135`, `0.1.30`, `jaiden.er2.ghostarmy`)
 * **ER2 Rock Traversal** (`ER2 Rock Traversal`)
 * **Cochonnes Advanced Medic / Enhanced Actions / Enhanced TPS / Rebuild** (`#72`)
+* **Animal Xavier Tactical Command (`AX Tactical Formations`)** (`#219`, `1.0.0`, `com.animalxavier.er2.formations`, player-squad formation postfixes on `GetPositionInsideFormation` / `SquadOrdersRoutine`, `23/23 NativeDetours`)
 
 ### Vehicles, Armor & Aviation QoL
 * **AT Rock Fix (`rockfix`)** (`#140`, `0.1.20`, `rockfix`)
@@ -172,13 +173,14 @@ Verified live alongside `local.er2.battlehud` (`347` deferred hooks active, `0` 
 * **ER2 Historical IR** (`0.5.0`, `er2.historicalir`, `F7`/`F8` ZG 1229 IR probe keys in `RuntimeTick` auto-shift BH `F8` to `Ctrl+F8` and flag `F7`, `23/23 NativeDetours`)
 * **FieldKit QoL (`ER2_PersonalModpack_QoL`)** (`0.1.20`, `er2.personalmodpack.qol`, Smart NativeDetours auto-chains `TurretAI.CanSee` via HarmonyX while keeping `22/23` Win64 `NativeDetours`, 0 BH yields needed across Infantry/Rockfix/Vehicle MG)
 * **ER2 Redux CombatFeed** (`0.2.2`, `er2.reduxcombatfeed`, 13 read-only HarmonyX observers, `23/23 NativeDetours`)
-* **ER2 Redux Minimap** (`0.6.1`, `er2.reduxminimap`, standalone `ER2_ReduxMinimap_Canvas` overlay with optional Battle Hardened HQ tactical overlay mirroring, `23/23 NativeDetours`)
-* **Redux Mod Configurator** (`0.6.2`, `er2.reduxconfigurator`, *GobbyLab – Universal Mod Configuration & Control Center*, default `F11`, live `.cfg`-aware hotkey lookup in `er2.reduxconfigurator.cfg`, `23/23 NativeDetours`)
+* **ER2 Redux Minimap** (`0.6.9`, `er2.reduxminimap`, by *AF is short on Water*, [Easy-Red-2-Redux](https://github.com/AFisoW/Easy-Red-2-Redux), standalone `ER2_ReduxMinimap_Canvas` overlay with optional Battle Hardened HQ tactical overlay & `v1.3.16` two-leg flank waypoint mirroring, `23/23 NativeDetours`)
+* **Redux Mod Configurator** (`0.6.9`, `er2.reduxconfigurator`, *GobbyLab – Universal Mod Configuration & Control Center* by *AF is short on Water*, [Easy-Red-2-Redux](https://github.com/AFisoW/Easy-Red-2-Redux), default `F11`, live `.cfg`-aware hotkey lookup in `er2.reduxconfigurator.cfg`, `23/23 NativeDetours`)
 
 ---
 
 ## 5. Non-Plugin & Unavailable Archives (Checked)
 
 * **`#17` No-HUD-No-Effects (`ER2No-HUD-No-EffectsFix-v.0.5`)**: Native ReShade add-on (`dxgi.dll` + `ShaderToggler.addon64`), not a BepInEx plugin — compatible independently of BepInEx chainloading.
+* **`#214` AnimalXavier's Cinematic War LUT Pack (`[WIP]`)**: 19 pure `.png` Color Correction LUT presets for `%USERPROFILE%\AppData\LocalLow\CorvoStudio\Easy Red 2\lut`, not a BepInEx plugin — 100% compatible with zero hooks or `ModCompat` rules needed.
 * **`#116` ER V UI (`file_id=493`, `v1.5`)**: Currently locked on Nexus Mods behind virus scanning (`"not yet available for download"`). The core ER-V plugin (`local.er2.battlehud`) is already wired under Heavy Overhauls above.
 * **Older 2025 / Early-2026 Pre-2.1 Plugins**: Mods outside active 2.1.x maintenance trigger Battle Hardened's `UnknownThirdParty` safety rule automatically (yielding `NativeDetours` while keeping Harmony hooks alive).

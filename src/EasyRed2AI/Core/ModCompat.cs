@@ -409,7 +409,10 @@ namespace EasyRed2HumanAI
             new ModRule("er2.personalmodpack.qol", "FieldKit QoL", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "Easy Red 2 Personal Modpack QoL"),
             new ModRule("er2.reduxcombatfeed", "Redux CombatFeed", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Redux CombatFeed"),
             new ModRule("er2.reduxminimap", "Redux Minimap", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Redux Minimap"),
-            new ModRule(ReduxModConfiguratorGuid, "Redux Configurator", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "Redux Mod Configurator", new[] { (KeyCode)292 /* F11 */ })
+            new ModRule(ReduxModConfiguratorGuid, "Redux Configurator", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "Redux Mod Configurator", new[] { (KeyCode)292 /* F11 */ }),
+
+            // Animal Xavier Tactical Command (Nexus #219)
+            new ModRule("com.animalxavier.er2.formations", "AX Tactical Formations", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "AX Tactical Formations")
         };
 
         /// <summary>

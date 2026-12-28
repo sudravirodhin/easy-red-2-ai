@@ -476,6 +476,7 @@ namespace EasyRed2HumanAI
         /// callsigns (<c>"Able Squad"</c>, <c>"Baker Squad"</c>, <c>"Easy Squad"</c>) so radio calls
         /// never collide mentally with Objective letters (<c>Point A-E</c>) or keybinds (<c>[E]</c>).
         /// </summary>
+        // External compat: reflected by ER2.ReduxMinimap >= 0.6.9 (do not rename or alter signature).
         public static string FormatSquadPhoneticCallsign(Squad sq)
         {
             if (sq == null || sq.Pointer == IntPtr.Zero)

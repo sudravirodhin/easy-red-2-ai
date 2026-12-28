@@ -2820,11 +2820,117 @@ internal static class VerifyPatches
         // 7. FeatureRegistry 1:1 parity, mojibake, getter & UI slot contract ([FEATURE REGISTRY CONTRACT ERROR])
         int featureDescriptorCount = VerifyFeatureRegistryContract(workspaceDir, ref errors);
 
+        // 8. External companion reflection contracts (ER2.ReduxMinimap >= 0.6.9)
+        int externalContractCount = VerifyExternalCompanionContracts(modAsm, ref errors);
+
         if (errors > 0)
             return errors;
 
-        Console.WriteLine($"  -> Verified architectural contracts: {logicFileCount} pure Logic file(s), {driverLeakCount} raw .isDriver leaks, {coopPlayerLeakCount} raw player leaks, {vehicleHealthLeakCount} raw vehicle health leaks, {regressionGuardLeakCount} regression-guard leaks, {staticCollectionCount} guarded static collections, {coopCodeCount} unique CoopProtocol event code(s), {compatDomainCount} [CompatDomain] patch(es), {checkedEnumCount} cross-branch enum(s), {featureDescriptorCount} FeatureDescriptor binding(s)");
+        Console.WriteLine($"  -> Verified architectural contracts: {logicFileCount} pure Logic file(s), {driverLeakCount} raw .isDriver leaks, {coopPlayerLeakCount} raw player leaks, {vehicleHealthLeakCount} raw vehicle health leaks, {regressionGuardLeakCount} regression-guard leaks, {staticCollectionCount} guarded static collections, {coopCodeCount} unique CoopProtocol event code(s), {compatDomainCount} [CompatDomain] patch(es), {checkedEnumCount} cross-branch enum(s), {featureDescriptorCount} FeatureDescriptor binding(s), {externalContractCount} external-companion contract check(s)");
         return 0;
+    }
+
+    private static int VerifyExternalCompanionContracts(Assembly modAsm, ref int errors)
+    {
+        const BindingFlags AnyStatic = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
+        const BindingFlags AnyInstance = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+        int checks = 0;
+        int localErrors = 0;
+
+        void CheckFields(string typeName, BindingFlags flags, params string[] fieldNames)
+        {
+            Type t = modAsm.GetType(typeName);
+            if (t == null)
+            {
+                Console.Error.WriteLine($"  [EXTERNAL COMPAT CONTRACT ERROR] Missing type '{typeName}' (reflected by ER2.ReduxMinimap >= 0.6.9).");
+                localErrors += fieldNames.Length;
+                checks += fieldNames.Length;
+                return;
+            }
+            foreach (string fn in fieldNames)
+            {
+                checks++;
+                if (t.GetField(fn, flags) == null)
+                {
+                    Console.Error.WriteLine($"  [EXTERNAL COMPAT CONTRACT ERROR] Missing field '{typeName}.{fn}' ({((flags & BindingFlags.Static) != 0 ? "static" : "instance")}, reflected by ER2.ReduxMinimap >= 0.6.9).");
+                    localErrors++;
+                }
+            }
+        }
+
+        void CheckStaticMethod(string typeName, string methodName, params (string TypeFullName, bool IsOut)[] expectedParams)
+        {
+            checks++;
+            Type t = modAsm.GetType(typeName);
+            if (t == null)
+            {
+                Console.Error.WriteLine($"  [EXTERNAL COMPAT CONTRACT ERROR] Missing type '{typeName}' for method '{methodName}' (reflected by ER2.ReduxMinimap >= 0.6.9).");
+                localErrors++;
+                return;
+            }
+            MethodInfo[] candidates = t.GetMethods(AnyStatic).Where(m => string.Equals(m.Name, methodName, StringComparison.Ordinal)).ToArray();
+            if (candidates.Length == 0)
+            {
+                Console.Error.WriteLine($"  [EXTERNAL COMPAT CONTRACT ERROR] Missing static method '{typeName}.{methodName}' (reflected by ER2.ReduxMinimap >= 0.6.9).");
+                localErrors++;
+                return;
+            }
+            foreach (MethodInfo m in candidates)
+            {
+                ParameterInfo[] ps = m.GetParameters();
+                if (ps.Length != expectedParams.Length)
+                    continue;
+                bool match = true;
+                for (int i = 0; i < ps.Length; i++)
+                {
+                    string actualType = ps[i].ParameterType.FullName ?? ps[i].ParameterType.Name;
+                    if (!string.Equals(actualType, expectedParams[i].TypeFullName, StringComparison.Ordinal) ||
+                        ps[i].IsOut != expectedParams[i].IsOut)
+                    {
+                        match = false;
+                        break;
+                    }
+                }
+                if (match)
+                    return;
+            }
+
+            string expSig = string.Join(", ", expectedParams.Select(p => (p.IsOut ? "out " : "") + p.TypeFullName));
+            string actSigs = string.Join(" | ", candidates.Select(m => "(" + string.Join(", ", m.GetParameters().Select(p => (p.IsOut ? "out " : "") + (p.ParameterType.FullName ?? p.ParameterType.Name))) + ")"));
+            Console.Error.WriteLine($"  [EXTERNAL COMPAT CONTRACT ERROR] Signature mismatch on '{typeName}.{methodName}': expected ({expSig}), found {actSigs} (reflected by ER2.ReduxMinimap >= 0.6.9).");
+            localErrors++;
+        }
+
+        CheckFields("EasyRed2HumanAI.VisionConfig", AnyStatic, "EnableMod", "EnableRadioMapHqOverlay");
+        CheckFields("EasyRed2HumanAI.VeteranAndTacticsPatches", AnyStatic,
+            "_hqNetSide0", "_hqNetSide1",
+            "HqColArtyZone", "HqColSmokeZone", "HqColDangerZone", "HqColPlayerHighlight");
+        CheckFields("EasyRed2HumanAI.Logic.HqMapNetSnapshot", AnyInstance,
+            "SideIdx", "HasData", "Squads", "SquadCount", "Zones", "ZoneCount");
+        CheckFields("EasyRed2HumanAI.Logic.HqMapNetSquadEntry", AnyInstance,
+            "X", "Z", "TargetX", "TargetZ", "Role", "Callsign",
+            "HasWaypoint", "WaypointX", "WaypointZ");
+        CheckFields("EasyRed2HumanAI.Logic.HqMapZoneEntry", AnyInstance,
+            "X", "Z", "Radius", "Kind");
+
+        CheckStaticMethod("EasyRed2HumanAI.VeteranAndTacticsPatches", "ResolveKnownLocalPlayerSideIndex",
+            ("Soldier", false), ("Squad", false), ("System.Boolean", false), ("System.String&", true));
+        CheckStaticMethod("EasyRed2HumanAI.VeteranAndTacticsPatches", "ResolveLocalPlayerHqMapLinkMode",
+            ("Soldier", false), ("Squad", false), ("System.String", false), ("System.String&", true));
+        CheckStaticMethod("EasyRed2HumanAI.VeteranAndTacticsPatches", "GetHqRoleColor",
+            ("EasyRed2HumanAI.Logic.HqMapNetRoleCode", false));
+        CheckStaticMethod("EasyRed2HumanAI.VeteranAndTacticsPatches", "GetHqRoleBadge",
+            ("EasyRed2HumanAI.Logic.HqMapNetRoleCode", false));
+        CheckStaticMethod("EasyRed2HumanAI.AiCore", "TryResolveSquadActiveFlankWaypoint",
+            ("Squad", false), ("System.Single", false), ("UnityEngine.Vector3&", true), ("UnityEngine.Vector3&", true));
+        CheckStaticMethod("EasyRed2HumanAI.AiCore", "get_FastTime");
+        CheckStaticMethod("EasyRed2HumanAI.AiCore", "FormatSquadPhoneticCallsign",
+            ("Squad", false));
+        CheckStaticMethod("EasyRed2HumanAI.Logic.CommandAndHqPolicy", "CleanHqCallsign",
+            ("System.String", false));
+
+        errors += localErrors;
+        return checks;
     }
 
     private static int VerifyFeatureRegistryContract(string workspaceDir, ref int errors)

@@ -169,6 +169,7 @@ namespace EasyRed2HumanAI.Logic
         public float Z;
     }
 
+    // External compat: fields reflected by ER2.ReduxMinimap >= 0.6.9 (do not rename).
     public struct HqMapNetSquadEntry
     {
         public string Callsign;
@@ -1392,6 +1393,7 @@ namespace EasyRed2HumanAI.Logic
             return (cx * cx + cz * cz) <= radSq;
         }
 
+        // External compat: reflected by ER2.ReduxMinimap >= 0.6.9 (do not rename or alter signature).
         public static string CleanHqCallsign(string raw)
         {
             if (string.IsNullOrWhiteSpace(raw))
