@@ -1139,9 +1139,28 @@ namespace EasyRed2HumanAI
                 if (AiCore.HasAnyHumanPlayerInSquad(cand) || !TryGetAliveSquadLeaderPos(cand, out Vector3 candPos))
                     continue;
                 if (cand.InChargeTime() || IsSquadActivelyRetreating(cand.Pointer, now) ||
-                    IsSquadLockedInCloseFirefight(cand) || _squadOrderedToVehicle.ContainsKey(cand.Pointer))
+                    IsSquadLockedInCloseFirefight(cand) || _squadOrderedToVehicle.ContainsKey(cand.Pointer) ||
+                    IsSquadDugInFortifiedCover(cand))
                 {
                     continue;
+                }
+                if (cand.order == Order.defend &&
+                    cand.Leader != null &&
+                    IsSquadActivelyDefendingHeldObjective(cand, AiCore.GetCachedFaction(cand.Leader)))
+                {
+                    int inCovCount = 0;
+                    var cUnits = cand.units;
+                    if (cUnits != null)
+                    {
+                        for (int ci = 0; ci < cUnits.Count; ci++)
+                        {
+                            Soldier cu = cUnits[ci];
+                            if (cu != null && cu.Pointer != IntPtr.Zero && !cu.IsDead && cu.IsOnCover())
+                                inCovCount++;
+                        }
+                    }
+                    if (inCovCount >= 2)
+                        continue;
                 }
                 if (_squadBlackboards.TryGetValue(cand.Pointer, out SquadBlackboard b) &&
                     (now < b.NextHammerOrderTime || now < b.NetDirectiveExpireTime))

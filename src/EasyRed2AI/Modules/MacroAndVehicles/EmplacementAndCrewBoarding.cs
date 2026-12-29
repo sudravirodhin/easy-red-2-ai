@@ -3348,6 +3348,11 @@ namespace EasyRed2HumanAI
                         return true;
 
                     int count = units.Count;
+                    Soldier sqLdr = __instance.Leader;
+                    string sqDefFac = (sqLdr != null && sqLdr.Pointer != IntPtr.Zero) ? AiCore.GetCachedFaction(sqLdr) : null;
+                    bool sqActivelyDefending = !string.IsNullOrEmpty(sqDefFac) &&
+                                               !IsSquadOnRetreatTask(__instance) &&
+                                               IsSquadActivelyDefendingHeldObjective(__instance, sqDefFac);
                     bool anyProtected = false;
                     for (int i = 0; i < count; i++)
                     {
@@ -3356,9 +3361,27 @@ namespace EasyRed2HumanAI
                             continue;
 
                         IntPtr uPtr = u.Pointer;
+                        AiCore.TryGetSoldierHandles(uPtr, out var pH);
+                        bool hasSettledOrLocalLock = pH != null &&
+                                                     (now < pH.Stance.LocalCoverProtectedUntil || now < pH.Stance.CoverSettledUntil);
+                        bool isFortifiedDef = false;
+                        if (sqActivelyDefending &&
+                            !hasSettledOrLocalLock &&
+                            pH != null &&
+                            AiCore.IsOnCoverFast(pH) &&
+                            AiCore.ResolveTargetDestination(pH) == AiCore.CachedDestKind.CombatCover &&
+                            AiCore.IsCombatCoverIntact(pH.CachedCover) &&
+                            AiCore.IsUnityAlive(u.transform))
+                        {
+                            bool isFortCov = GetOrCacheStaticCoverMeta(pH.CachedCover, pH.CachedCover.Pointer).IsFortifiedOrTrench;
+                            isFortifiedDef = AiCore.IsDefenderAnchoredInFortifiedPosition(
+                                __instance, AiCore.FastGetPosition(u.transform), true, true, isFortCov);
+                        }
+
                         if (HasActiveGoapCoverLock(uPtr, now) ||
                             IsActivelyHeadingToEmplacement(u, now) ||
-                            (AiCore.TryGetSoldierHandles(uPtr, out var pH) && now < pH.Stance.LocalCoverProtectedUntil))
+                            hasSettledOrLocalLock ||
+                            isFortifiedDef)
                         {
                             anyProtected = true;
                             break;
@@ -3376,9 +3399,26 @@ namespace EasyRed2HumanAI
 
                         IntPtr uPtr = u.Pointer;
                         AiCore.TryGetSoldierHandles(uPtr, out var uH);
+                        bool hasSettledOrLocalLock = uH != null &&
+                                                     (now < uH.Stance.LocalCoverProtectedUntil || now < uH.Stance.CoverSettledUntil);
+                        bool isFortifiedDef = false;
+                        if (sqActivelyDefending &&
+                            !hasSettledOrLocalLock &&
+                            uH != null &&
+                            AiCore.IsOnCoverFast(uH) &&
+                            AiCore.ResolveTargetDestination(uH) == AiCore.CachedDestKind.CombatCover &&
+                            AiCore.IsCombatCoverIntact(uH.CachedCover) &&
+                            AiCore.IsUnityAlive(u.transform))
+                        {
+                            bool isFortCov = GetOrCacheStaticCoverMeta(uH.CachedCover, uH.CachedCover.Pointer).IsFortifiedOrTrench;
+                            isFortifiedDef = AiCore.IsDefenderAnchoredInFortifiedPosition(
+                                __instance, AiCore.FastGetPosition(u.transform), true, true, isFortCov);
+                        }
+
                         if (HasActiveGoapCoverLock(uPtr, now) ||
                             IsActivelyHeadingToEmplacement(u, now) ||
-                            (uH != null && now < uH.Stance.LocalCoverProtectedUntil))
+                            hasSettledOrLocalLock ||
+                            isFortifiedDef)
                         {
                             continue;
                         }

@@ -115,6 +115,14 @@ namespace EasyRed2HumanAI
             public int InfHasTgt;
             public int AtkInfOpen;
             public int AtkInfOpenCp;
+            public int DefInfAlive;
+            public int DefInfInCover;
+            public int DefInfMovingOut;
+            public int DefCoverBreaks;
+            public int DefSweepDetaches;
+            public int DefCoverGoneEjects;
+            public int DefCoverShelterEjects;
+            public int DefSendCoversShuffles;
         }
 
         private struct BotTrackState
@@ -130,6 +138,12 @@ namespace EasyRed2HumanAI
             public int DiagId;
             public string Side;
             public float SquadTaskRetiredSince;
+            public bool HasPrevCoverState;
+            public bool WasInCover;
+            public IntPtr LastCoverDestPtr;
+            public Vector3 LastCoverPos;
+            public Vector3 LastFastPos;
+            public bool HasLastFastPos;
         }
 
         private struct VehTrackState
@@ -186,6 +200,23 @@ namespace EasyRed2HumanAI
         private static int _hudBombs;
         private static int _hudTankShots;
         private static int _hudAtSwaps;
+
+        // 5s pulse window & session-cumulative defender cover-integrity counters
+        private static int _winDefCoverBreaks;
+        private static int _winDefSweepDetaches;
+        private static int _winDefCoverGoneEjects;
+        private static int _winDefCoverShelterEjects;
+        private static int _winDefSendCoversShuffles;
+        private static int _sessPulseCount;
+        private static int _sessDefInfSamples;
+        private static int _sessDefInfInCoverSamples;
+        private static int _sessDefInfMovingOutSamples;
+        private static int _sessDefCoverBreaks;
+        private static int _sessDefSweepDetaches;
+        private static int _sessDefCoverGoneEjects;
+        private static int _sessDefCoverShelterEjects;
+        private static int _sessDefSendCoversShuffles;
+        private static bool _sessDefChurnRedFlagEmitted;
 
         public static bool IsEnabled
         {
@@ -253,6 +284,7 @@ namespace EasyRed2HumanAI
             _hudBombs = 0;
             _hudTankShots = 0;
             _hudAtSwaps = 0;
+            ResetDefenderCoverCounters();
 
             RefreshConfigState();
             if (_enabled && VisionConfig.BehaviorTelemetrySeed != null && VisionConfig.BehaviorTelemetrySeed.Value > 0)
@@ -435,6 +467,140 @@ namespace EasyRed2HumanAI
                     vt.LastTaskPtr = curTaskPtr;
                     _vehTrackers[vPtr] = vt;
                 }
+            }
+            catch { }
+
+            // 1Hz defender cover-break transition sampling (uniform in both Vanilla & BH)
+            try
+            {
+                var allSquads = Squad.AllSquads;
+                if (allSquads == null || allSquads.Count == 0)
+                    return;
+
+                foreach (var sqKvp in allSquads)
+                {
+                    Squad sq = sqKvp.Value;
+                    if (sq == null || sq.Pointer == IntPtr.Zero || sq.units == null)
+                        continue;
+
+                    var units = sq.units;
+                    int uCount = units.Count;
+                    if (uCount <= 0)
+                        continue;
+
+                    bool sqFacResolved = false;
+                    bool sqIsDefender = false;
+                    for (int uIdx = 0; uIdx < uCount; uIdx++)
+                    {
+                        Soldier u = units[uIdx];
+                        if (u == null || u.Pointer == IntPtr.Zero || !u.IsAlive || u.IsDead || !u.IsAI() || AiCore.IsAnyHumanPlayerSoldier(u))
+                            continue;
+                        if (u.IsOnVehicle() || u.HasSurrended() || u.IsInjured)
+                            continue;
+
+                        if (!sqFacResolved)
+                        {
+                            string uFac = AiCore.GetCachedFaction(u);
+                            sqIsDefender = !string.IsNullOrEmpty(uFac) && bd.IsDefenderFaction(uFac);
+                            sqFacResolved = true;
+                            if (!sqIsDefender)
+                                break;
+                        }
+
+                        bool inCover = u.IsOnCover();
+                        Vector3 uPos = u.transform.position;
+                        AiDestination td = u.targetDestination;
+                        IntPtr curDestPtr = (!ReferenceEquals(td, null) && td != null) ? td.Pointer : IntPtr.Zero;
+                        IntPtr uPtr = u.Pointer;
+                        _botTrackers.TryGetValue(uPtr, out BotTrackState bt);
+                        if (bt.HasPrevCoverState && bt.WasInCover && !inCover)
+                        {
+                            // Ignore brief 1-tick IsOnCover() peek/lean flickers while still assigned to the exact same CombatCover within 3m.
+                            bool sameCoverPeek = bt.LastCoverDestPtr != IntPtr.Zero &&
+                                                 curDestPtr == bt.LastCoverDestPtr &&
+                                                 (uPos - bt.LastCoverPos).sqrMagnitude <= 3.0f * 3.0f;
+                            if (!sameCoverPeek)
+                                _winDefCoverBreaks++;
+                        }
+                        if (inCover)
+                        {
+                            bt.LastCoverDestPtr = curDestPtr;
+                            bt.LastCoverPos = uPos;
+                        }
+                        else if (curDestPtr != bt.LastCoverDestPtr)
+                        {
+                            bt.LastCoverDestPtr = IntPtr.Zero;
+                        }
+                        bt.WasInCover = inCover;
+                        bt.HasPrevCoverState = true;
+                        bt.LastFastPos = uPos;
+                        bt.HasLastFastPos = true;
+                        _botTrackers[uPtr] = bt;
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private static void ResetDefenderCoverCounters()
+        {
+            _winDefCoverBreaks = 0;
+            _winDefSweepDetaches = 0;
+            _winDefCoverGoneEjects = 0;
+            _winDefCoverShelterEjects = 0;
+            _winDefSendCoversShuffles = 0;
+            _sessPulseCount = 0;
+            _sessDefInfSamples = 0;
+            _sessDefInfInCoverSamples = 0;
+            _sessDefInfMovingOutSamples = 0;
+            _sessDefCoverBreaks = 0;
+            _sessDefSweepDetaches = 0;
+            _sessDefCoverGoneEjects = 0;
+            _sessDefCoverShelterEjects = 0;
+            _sessDefSendCoversShuffles = 0;
+            _sessDefChurnRedFlagEmitted = false;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool IsDefenderSoldierSafe(Soldier s)
+        {
+            if (ReferenceEquals(s, null) || s == null || s.Pointer == IntPtr.Zero)
+                return false;
+            BattleData bd = TryGetBattleDataSafe();
+            if (bd == null)
+                return false;
+            string fac = AiCore.GetCachedFaction(s);
+            return !string.IsNullOrEmpty(fac) && bd.IsDefenderFaction(fac);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void RecordDefenderSweepDetach(Soldier s)
+        {
+            if (!_enabled || !IsDefenderSoldierSafe(s))
+                return;
+            _winDefSweepDetaches++;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void RecordDefenderCoverGoneEject(Soldier s, bool shelterCheckOnly)
+        {
+            if (!_enabled || !IsDefenderSoldierSafe(s))
+                return;
+            _winDefCoverGoneEjects++;
+            if (shelterCheckOnly)
+                _winDefCoverShelterEjects++;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void RecordDefenderSendCoversShuffle(Squad sq)
+        {
+            if (!_enabled || ReferenceEquals(sq, null) || sq == null || sq.Pointer == IntPtr.Zero)
+                return;
+            try
+            {
+                Soldier ldr = sq.Leader;
+                if (IsDefenderSoldierSafe(ldr))
+                    _winDefSendCoversShuffles++;
             }
             catch { }
         }
@@ -1110,6 +1276,7 @@ namespace EasyRed2HumanAI
             _hudBombs = 0;
             _hudTankShots = 0;
             _hudAtSwaps = 0;
+            ResetDefenderCoverCounters();
 
             string invFac = string.Empty;
             string defFac = string.Empty;
@@ -1332,6 +1499,7 @@ namespace EasyRed2HumanAI
             int infAlive = 0, infIncap = 0, infAt = 0, infAtHolding = 0;
             int infStanding = 0, infCrouch = 0, infProne = 0, infInCover = 0, infStuck = 0, infHasTgt = 0;
             int atkInfOpen = 0, atkInfOpenCp = 0;
+            int defInfAlive = 0, defInfInCover = 0, defInfMovingOut = 0;
 
             try
             {
@@ -1350,6 +1518,7 @@ namespace EasyRed2HumanAI
                         Vector3 sqTaskDest = hasSqTask ? sqTask.GetTaskDestination() : Vector3.zero;
                         float sqObjRad = hasSqTask ? Mathf.Clamp(sqTask.GetTaskAreaRadius(), 14f, 45f) : 20f;
                         bool sqIsInvader = false;
+                        bool sqIsDefender = false;
                         bool sqFacResolved = false;
 
                         if (!sqHasPlayer)
@@ -1359,6 +1528,7 @@ namespace EasyRed2HumanAI
                             {
                                 string ldrFac = AiCore.GetCachedFaction(ldr);
                                 sqIsInvader = !string.IsNullOrEmpty(ldrFac) && bd.IsInvaderFaction(ldrFac);
+                                sqIsDefender = !string.IsNullOrEmpty(ldrFac) && bd.IsDefenderFaction(ldrFac);
                                 sqFacResolved = true;
 
                                 IntPtr ldrPtr = ldr.Pointer;
@@ -1404,6 +1574,7 @@ namespace EasyRed2HumanAI
                             {
                                 string uFac = AiCore.GetCachedFaction(u);
                                 sqIsInvader = !string.IsNullOrEmpty(uFac) && bd.IsInvaderFaction(uFac);
+                                sqIsDefender = !string.IsNullOrEmpty(uFac) && bd.IsDefenderFaction(uFac);
                                 sqFacResolved = true;
                             }
 
@@ -1439,6 +1610,19 @@ namespace EasyRed2HumanAI
 
                             IntPtr uPtr = u.Pointer;
                             _botTrackers.TryGetValue(uPtr, out BotTrackState bt);
+                            if (sqIsDefender)
+                            {
+                                defInfAlive++;
+                                if (inCover)
+                                {
+                                    defInfInCover++;
+                                }
+                                else if ((ai != null && ai.Pointer != IntPtr.Zero && ai.IsMoving()) ||
+                                         (bt.HasLastFastPos && Vector3.Distance(pos, bt.LastFastPos) >= 0.45f))
+                                {
+                                    defInfMovingOut++;
+                                }
+                            }
                             bt.LastSeenPulseId = pulseId;
                             if (bt.LastMovedTime <= 0f || Vector3.Distance(pos, bt.LastPos) >= 0.75f)
                             {
@@ -1458,11 +1642,55 @@ namespace EasyRed2HumanAI
 
             PruneStaleTrackers(pulseId);
 
+            int winDefBreaks = _winDefCoverBreaks;
+            int winDefSweep = _winDefSweepDetaches;
+            int winDefCovGone = _winDefCoverGoneEjects;
+            int winDefShelter = _winDefCoverShelterEjects;
+            int winDefSendCov = _winDefSendCoversShuffles;
+            _winDefCoverBreaks = 0;
+            _winDefSweepDetaches = 0;
+            _winDefCoverGoneEjects = 0;
+            _winDefCoverShelterEjects = 0;
+            _winDefSendCoversShuffles = 0;
+
+            float elapsedSec = now - _sessionStartBattleTime;
+            _sessPulseCount++;
+            _sessDefInfSamples += defInfAlive;
+            _sessDefInfInCoverSamples += defInfInCover;
+            _sessDefInfMovingOutSamples += defInfMovingOut;
+            _sessDefCoverBreaks += winDefBreaks;
+            _sessDefSweepDetaches += winDefSweep;
+            _sessDefCoverGoneEjects += winDefCovGone;
+            _sessDefCoverShelterEjects += winDefShelter;
+            _sessDefSendCoversShuffles += winDefSendCov;
+
+            if (!_sessDefChurnRedFlagEmitted &&
+                EasyRed2HumanAI.Logic.CoverAndStancePolicy.EvaluateDefenderCoverChurnRedFlag(
+                    _sessPulseCount,
+                    _sessDefInfSamples,
+                    _sessDefInfInCoverSamples,
+                    _sessDefInfMovingOutSamples,
+                    _sessDefCoverBreaks,
+                    elapsedSec,
+                    out float defCovPct,
+                    out float defMovOutPct,
+                    out float defBreaksPerMin))
+            {
+                _sessDefChurnRedFlagEmitted = true;
+                string modeTag = (VisionConfig.EnableMod != null && VisionConfig.EnableMod.Value) ? "BH" : "VANILLA";
+                try
+                {
+                    Plugin.Log?.LogWarning(
+                        $"[Watchdog:DefCoverChurn] mode={modeTag} t={elapsedSec:F1}s defCover={defCovPct:F1}% defMovOut={defMovOutPct:F1}% breaks={defBreaksPerMin:F2}/def-min (sweep={_sessDefSweepDetaches} covGone={_sessDefCoverGoneEjects} shelterOnly={_sessDefCoverShelterEjects} sendCov={_sessDefSendCoversShuffles})");
+                }
+                catch { }
+            }
+
             Enqueue(new BehaviorRecord
             {
                 Kind = BehaviorEventKind.Pulse,
                 SessionId = _sessionSeq,
-                ElapsedSec = now - _sessionStartBattleTime,
+                ElapsedSec = elapsedSec,
                 UnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
                 Phase = phaseNum,
                 InvTickets = invTickets,
@@ -1500,7 +1728,15 @@ namespace EasyRed2HumanAI
                 InfStuck = infStuck,
                 InfHasTgt = infHasTgt,
                 AtkInfOpen = atkInfOpen,
-                AtkInfOpenCp = atkInfOpenCp
+                AtkInfOpenCp = atkInfOpenCp,
+                DefInfAlive = defInfAlive,
+                DefInfInCover = defInfInCover,
+                DefInfMovingOut = defInfMovingOut,
+                DefCoverBreaks = winDefBreaks,
+                DefSweepDetaches = winDefSweep,
+                DefCoverGoneEjects = winDefCovGone,
+                DefCoverShelterEjects = winDefShelter,
+                DefSendCoversShuffles = winDefSendCov
             });
         }
 
@@ -1825,6 +2061,14 @@ namespace EasyRed2HumanAI
                     AppendKVInt(sb, "inf_tgt", r.InfHasTgt);
                     AppendKVInt(sb, "atk_inf_open", r.AtkInfOpen);
                     AppendKVInt(sb, "atk_inf_open_cp", r.AtkInfOpenCp);
+                    AppendKVInt(sb, "def_inf", r.DefInfAlive);
+                    AppendKVInt(sb, "def_inf_cov", r.DefInfInCover);
+                    AppendKVInt(sb, "def_inf_mov_out", r.DefInfMovingOut);
+                    AppendKVInt(sb, "def_cov_breaks", r.DefCoverBreaks);
+                    AppendKVInt(sb, "def_sweep_det", r.DefSweepDetaches);
+                    AppendKVInt(sb, "def_cov_gone", r.DefCoverGoneEjects);
+                    AppendKVInt(sb, "def_cov_shlt_ej", r.DefCoverShelterEjects);
+                    AppendKVInt(sb, "def_send_cov_shuf", r.DefSendCoversShuffles);
                     break;
 
                 case BehaviorEventKind.BombDrop:

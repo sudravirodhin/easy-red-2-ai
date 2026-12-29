@@ -1507,7 +1507,7 @@ namespace EasyRed2HumanAI
 
                     entry.MetadataResolved = true;
                     entry.FactionsResolved = true;
-                    entry.UnitCountsResolved = true;
+                    entry.UnitCountsResolved = MissionEntitlementPolicy.ShouldMarkUnitCountsResolved(entry.DefaultMaxAllies, entry.DefaultMaxAxis);
                     list[idx] = entry;
 
                     if (updateSelection && !_mapPickerUserPickedBattle && IsBattleEntryActive(in entry, in active))
@@ -1759,8 +1759,11 @@ namespace EasyRed2HumanAI
                 List<PickerBattleEntry> parentList = null,
                 int parentIdx = -1)
             {
-                if (entry.UnitCountsResolved || (entry.DefaultMaxAllies > 0 && entry.DefaultMaxAxis > 0))
+                if (MissionEntitlementPolicy.ShouldMarkUnitCountsResolved(entry.DefaultMaxAllies, entry.DefaultMaxAxis))
+                {
+                    entry.UnitCountsResolved = true;
                     return;
+                }
 
                 if (entry.BattleRef == null)
                     return;
@@ -1799,7 +1802,7 @@ namespace EasyRed2HumanAI
                 }
                 catch { }
 
-                entry.UnitCountsResolved = true;
+                entry.UnitCountsResolved = MissionEntitlementPolicy.ShouldMarkUnitCountsResolved(entry.DefaultMaxAllies, entry.DefaultMaxAxis);
                 if (parentList != null && parentIdx >= 0 && parentIdx < parentList.Count)
                     parentList[parentIdx] = entry;
             }
@@ -1853,24 +1856,9 @@ namespace EasyRed2HumanAI
                     }
                 }
 
-                if (fallbackMb != null)
-                {
-                    if (fallbackMb.proportionalAlliesRefValue > 0 && fallbackMb.proportionalAxisRefValue > 0)
-                    {
-                        baseAllies = fallbackMb.proportionalAlliesRefValue;
-                        baseAxis = fallbackMb.proportionalAxisRefValue;
-                        return;
-                    }
-                    if (fallbackMb.maxAllies > 0 && fallbackMb.maxAxis > 0)
-                    {
-                        baseAllies = fallbackMb.maxAllies;
-                        baseAxis = fallbackMb.maxAxis;
-                        return;
-                    }
-                }
-
-                baseAllies = 32;
-                baseAxis = 32;
+                int propAllies = fallbackMb != null ? fallbackMb.proportionalAlliesRefValue : 0;
+                int propAxis = fallbackMb != null ? fallbackMb.proportionalAxisRefValue : 0;
+                MissionEntitlementPolicy.ResolveBaseUnitCounts(0, 0, propAllies, propAxis, out baseAllies, out baseAxis);
             }
 
             private static void ComputeScaledUnitCounts(
@@ -1880,13 +1868,15 @@ namespace EasyRed2HumanAI
                 out short scaledAllies,
                 out short scaledAxis)
             {
-                float clampedScale = Mathf.Clamp(botScale, 0.25f, 3.00f);
-                float bias = Mathf.Clamp(_mapPickerAlliesBias, -0.40f, 0.40f);
-                float alliesMult = clampedScale * (1.0f + bias);
-                float axisMult = clampedScale * (1.0f - bias);
                 int maxPerSide = VeteranAndTacticsPatches.GetOnlineMaxUnitsPerFaction();
-                scaledAllies = (short)Mathf.Clamp(Mathf.RoundToInt(Mathf.Max(1, baseAllies) * alliesMult), 1, maxPerSide);
-                scaledAxis = (short)Mathf.Clamp(Mathf.RoundToInt(Mathf.Max(1, baseAxis) * axisMult), 1, maxPerSide);
+                MissionEntitlementPolicy.ComputeScaledUnitCounts(
+                    baseAllies,
+                    baseAxis,
+                    botScale,
+                    _mapPickerAlliesBias,
+                    maxPerSide,
+                    out scaledAllies,
+                    out scaledAxis);
             }
 
             private static MatchBattle CreateConfiguredMatchBattle(
@@ -1895,12 +1885,15 @@ namespace EasyRed2HumanAI
                 float botScale)
             {
                 EnsureBattleUnitCountsResolved(ref entry);
-                int baseAllies = entry.DefaultMaxAllies > 0
-                    ? entry.DefaultMaxAllies
-                    : (curMb != null && curMb.maxAllies > 0 ? curMb.maxAllies : 32);
-                int baseAxis = entry.DefaultMaxAxis > 0
-                    ? entry.DefaultMaxAxis
-                    : (curMb != null && curMb.maxAxis > 0 ? curMb.maxAxis : 32);
+                int propAllies = curMb != null ? curMb.proportionalAlliesRefValue : 0;
+                int propAxis = curMb != null ? curMb.proportionalAxisRefValue : 0;
+                MissionEntitlementPolicy.ResolveBaseUnitCounts(
+                    entry.DefaultMaxAllies,
+                    entry.DefaultMaxAxis,
+                    propAllies,
+                    propAxis,
+                    out int baseAllies,
+                    out int baseAxis);
 
                 ComputeScaledUnitCounts(baseAllies, baseAxis, botScale, out short scaledAllies, out short scaledAxis);
 
@@ -2136,6 +2129,8 @@ namespace EasyRed2HumanAI
             private static bool _matchSettingsDraftInitialized;
             private static bool _matchSettingsDraftDirty;
             private static IntPtr _lastSyncedDiffPtr;
+            private static IntPtr _lastSessionMatchDataPtr;
+            private static bool _sawMainMenuSinceLastBattle;
             private static string _draftDiffPresetName = "Current";
             private static float _draftAiAcc = 1.0f;
             private static float _draftAiAccStatic = 0.63f;
@@ -2221,6 +2216,77 @@ namespace EasyRed2HumanAI
                 _draftDmgAnim = ReadSafeProtectedBool(settings.playerDamageAnimationOn);
             }
 
+            internal static void TrackMapPickerSessionLifecycle(bool inBattle)
+            {
+                try
+                {
+                    bool onMainMenu = !inBattle && MainMenu.instance != null && AiCore.IsUnityAlive(MainMenu.instance);
+                    bool isMpSwitching = _mpSwitchStage != 0;
+                    bool hasBattleLoader = BattleLoader.instance != null && AiCore.IsUnityAlive(BattleLoader.instance);
+                    MatchData md = MatchData.data;
+                    IntPtr curMdPtr = md != null ? md.Pointer : IntPtr.Zero;
+
+                    bool shouldReset = MissionEntitlementPolicy.ShouldResetSessionBalanceState(
+                        inBattle,
+                        onMainMenu,
+                        isMpSwitching,
+                        hasBattleLoader,
+                        curMdPtr.ToInt64(),
+                        _lastSessionMatchDataPtr.ToInt64(),
+                        _sawMainMenuSinceLastBattle,
+                        out bool nextSawMainMenu);
+
+                    _sawMainMenuSinceLastBattle = nextSawMainMenu;
+
+                    if (inBattle && curMdPtr != IntPtr.Zero)
+                    {
+                        if (shouldReset)
+                        {
+                            _mapPickerAlliesBias = 0f;
+                            _mapPickerBotScale = 1.0f;
+                            _mapPickerBotScaleDirty = false;
+                            _mapPickerTicketsMult = 1.0f;
+                            _matchSettingsDraftInitialized = false;
+                            _matchSettingsDraftDirty = false;
+                            _lastSyncedDiffPtr = IntPtr.Zero;
+
+                            MatchBattle cb = md.CurrentBattle;
+                            if (cb != null)
+                            {
+                                if (cb.proportionalSliderRefValue >= MissionEntitlementPolicy.MinBotScale &&
+                                    cb.proportionalSliderRefValue <= MissionEntitlementPolicy.MaxBotScale)
+                                    _mapPickerBotScale = cb.proportionalSliderRefValue;
+                                if (cb.ticketsMultiplier > 0.05f)
+                                    _mapPickerTicketsMult = Mathf.Clamp(cb.ticketsMultiplier, 0.25f, 3.00f);
+                            }
+                        }
+
+                        _lastSessionMatchDataPtr = curMdPtr;
+                    }
+                }
+                catch { }
+            }
+
+            private static void UpdateCurrentBattleReplayCaps(MatchData md, float botScale)
+            {
+                if (md == null)
+                    return;
+
+                MatchBattle cb = md.CurrentBattle;
+                if (cb == null)
+                    return;
+
+                float clampedScale = Mathf.Clamp(botScale, MissionEntitlementPolicy.MinBotScale, MissionEntitlementPolicy.MaxBotScale);
+                EnsureBattleRefUnitCountsResolved(cb.battle_reference, cb, out int baseAllies, out int baseAxis, allowDiskLoad: true);
+                ComputeScaledUnitCounts(baseAllies, baseAxis, clampedScale, out short scaledAllies, out short scaledAxis);
+                cb.maxAllies = scaledAllies;
+                cb.maxAxis = scaledAxis;
+                cb.proportionalAlliesRefValue = (short)Mathf.Clamp(baseAllies, 1, 500);
+                cb.proportionalAxisRefValue = (short)Mathf.Clamp(baseAxis, 1, 500);
+                cb.proportionalSliderRefValue = clampedScale;
+                cb.ticketsMultiplier = Mathf.Clamp(_mapPickerTicketsMult, 0.25f, 3.00f);
+            }
+
             private static void SyncMatchSettingsDraftFromMatchData(bool force = false)
             {
                 try
@@ -2246,6 +2312,32 @@ namespace EasyRed2HumanAI
                     MatchBattle cb = md != null ? md.CurrentBattle : null;
                     if (cb != null && cb.ticketsMultiplier > 0.05f)
                         _mapPickerTicketsMult = Mathf.Clamp(cb.ticketsMultiplier, 0.25f, 3.00f);
+
+                    if (force)
+                    {
+                        if (cb != null &&
+                            cb.proportionalSliderRefValue >= MissionEntitlementPolicy.MinBotScale &&
+                            cb.proportionalSliderRefValue <= MissionEntitlementPolicy.MaxBotScale)
+                        {
+                            _mapPickerBotScale = cb.proportionalSliderRefValue;
+                        }
+                        else
+                        {
+                            _mapPickerBotScale = 1.0f;
+                        }
+
+                        if (cb != null)
+                        {
+                            EnsureBattleRefUnitCountsResolved(cb.battle_reference, cb, out int baseA, out int baseX, allowDiskLoad: false);
+                            _mapPickerAlliesBias = MissionEntitlementPolicy.InferSideBiasFromCaps(cb.maxAllies, cb.maxAxis, baseA, baseX);
+                        }
+                        else
+                        {
+                            _mapPickerAlliesBias = 0f;
+                        }
+
+                        _mapPickerBotScaleDirty = false;
+                    }
                 }
                 catch { }
             }
@@ -2300,12 +2392,13 @@ namespace EasyRed2HumanAI
                 MatchData.Difficulty = diff;
                 _lastSyncedDiffPtr = MatchData.Difficulty != null ? MatchData.Difficulty.Pointer : IntPtr.Zero;
 
-                if (md.CurrentBattle != null)
-                    md.CurrentBattle.ticketsMultiplier = Mathf.Clamp(_mapPickerTicketsMult, 0.25f, 3.00f);
+                UpdateCurrentBattleReplayCaps(md, _mapPickerBotScale);
 
                 int updatedQueue = 0;
                 if (updateUpcomingQueue)
                     updatedQueue = ApplyBotScaleToQueuedBattles(_mapPickerBotScale, out _, out _);
+
+                _mapPickerBotScaleDirty = false;
 
                 if (Photon.Pun.PhotonNetwork.InRoom && Photon.Pun.PhotonNetwork.IsMasterClient && updatedQueue == 0)
                 {
@@ -2496,18 +2589,32 @@ namespace EasyRed2HumanAI
                 }
 
                 int biasPct = Mathf.RoundToInt(_mapPickerAlliesBias * 100f);
-                string biasText = biasPct == 0 ? "Even (0%)" : (biasPct > 0 ? $"Allies +{biasPct}%" : $"Axis +{-biasPct}%");
+                string biasText = MissionEntitlementPolicy.FormatSideBalanceLabel(_mapPickerAlliesBias);
                 if (DrawFloatSettingRow(new Rect(panelX + 20f, balY + 106f, 440f, 34f), "Side Balance Bias", ref _mapPickerAlliesBias, -0.40f, 0.40f, 0.05f, biasText, canControlMatch, accentAmber: biasPct != 0))
                 {
                     _mapPickerBotScaleDirty = true;
                     d = true;
                 }
                 GUI.color = new Color(0.82f, 0.88f, 0.96f, 1.0f);
-                if (GUI.Button(new Rect(panelX + 472f, balY + 108f, 108f, 26f), "Reset Even (0%)") && canControlMatch)
+                if (GUI.Button(new Rect(panelX + 472f, balY + 108f, 134f, 26f), "Reset Default (0%)") && canControlMatch)
                 {
                     _mapPickerAlliesBias = 0f;
-                    _mapPickerBotScaleDirty = true;
-                    d = true;
+                    MatchData resetMd = MatchData.data;
+                    UpdateCurrentBattleReplayCaps(resetMd, _mapPickerBotScale);
+                    int updatedReset = ApplyBotScaleToQueuedBattles(_mapPickerBotScale, out short resetNextA, out short resetNextX);
+                    _mapPickerBotScaleDirty = false;
+                    if (Photon.Pun.PhotonNetwork.InRoom && Photon.Pun.PhotonNetwork.IsMasterClient && updatedReset == 0 && resetMd != null)
+                    {
+                        try { resetMd.UpdateNetworkMatchInfo(); } catch { }
+                    }
+                    if (updatedReset > 0)
+                    {
+                        ShowToast($"[Battle Hardened] Side Balance reset to Mission Default (0%) across {updatedReset} queued mission(s) (Next: {resetNextA} Allies vs {resetNextX} Axis).");
+                    }
+                    else
+                    {
+                        ShowToast("[Battle Hardened] Side Balance reset to Mission Default (0%) for next mission & replays.");
+                    }
                 }
 
                 if (d)
@@ -2523,9 +2630,15 @@ namespace EasyRed2HumanAI
                     : 0;
                 int curAllies = curMb != null ? curMb.maxAllies : 32;
                 int curAxis = curMb != null ? curMb.maxAxis : 32;
+                EnsureBattleRefUnitCountsResolved(
+                    curMb != null ? curMb.battle_reference : null,
+                    curMb,
+                    out int previewBaseAllies,
+                    out int previewBaseAxis,
+                    allowDiskLoad: false);
                 ComputeScaledUnitCounts(
-                    curMb != null && curMb.proportionalAlliesRefValue > 0 ? curMb.proportionalAlliesRefValue : curAllies,
-                    curMb != null && curMb.proportionalAxisRefValue > 0 ? curMb.proportionalAxisRefValue : curAxis,
+                    previewBaseAllies,
+                    previewBaseAxis,
                     _mapPickerBotScale,
                     out short pAllies,
                     out short pAxis);
@@ -2637,15 +2750,33 @@ namespace EasyRed2HumanAI
                 {
                     TryTriggerInstantAction(launchNow: false, prog);
                 }
+                string activeBiasBadge = _mapPickerActiveTab == 0
+                    ? MissionEntitlementPolicy.FormatActiveBiasIndicator(_mapPickerAlliesBias)
+                    : string.Empty;
+                bool showTab1BiasBadge = !string.IsNullOrEmpty(activeBiasBadge);
+
                 GUI.color = canControlMatch
                     ? new Color(0.75f, 0.88f, 0.78f, 1.0f)
                     : new Color(1.0f, 0.65f, 0.55f, 1.0f);
                 string roleNote = canControlMatch
                     ? (_mapPickerActiveTab == 0
-                        ? "Select missions, [+] for multi-map playlist, 'Campaign From Here', or switch to Match & Difficulty:"
+                        ? (showTab1BiasBadge
+                            ? "Select missions, [+] for multi-map playlist, or 'Campaign From Here':"
+                            : "Select missions, [+] for multi-map playlist, 'Campaign From Here', or switch to Match & Difficulty:")
                         : "Configure vanilla Match Difficulty, Realism toggles, Tickets, and Allies/Axis Balance Bias:")
                     : "Note: In Multiplayer Co-op, only the Room Host (MasterClient) can change maps or match settings.";
-                GUI.Label(new Rect(panelX + 20f, panelY + 64f, panelW - 40f, 20f), roleNote);
+                float roleNoteW = showTab1BiasBadge ? (panelW - 280f) : (panelW - 40f);
+                GUI.Label(new Rect(panelX + 20f, panelY + 64f, roleNoteW, 20f), roleNote);
+
+                if (showTab1BiasBadge)
+                {
+                    GUI.color = new Color(1.0f, 0.78f, 0.28f, 1.0f);
+                    if (GUI.Button(new Rect(panelX + panelW - 252f, panelY + 62f, 232f, 21f), activeBiasBadge))
+                    {
+                        _mapPickerActiveTab = 1;
+                        SyncMatchSettingsDraftFromMatchData();
+                    }
+                }
 
                 if (_mapPickerActiveTab == 1)
                 {

@@ -4823,24 +4823,54 @@ namespace EasyRed2HumanAI
                 Vector3 curFormDir = sq.formationDirection;
                 curFormDir.y = 0f;
                 if (AiCore.VecSqrMag(in activeSectorDir) > 0.01f &&
-                    (AiCore.VecSqrMag(in curFormDir) < 0.01f || AiCore.VecAngle(AiCore.VecNorm(in curFormDir), AiCore.VecNorm(in activeSectorDir)) > 55.0f) &&
-                    (!syncOnline || AiCore.TryConsumeBotRpcBudget(0.45f)))
+                    (AiCore.VecSqrMag(in curFormDir) < 0.01f || AiCore.VecAngle(AiCore.VecNorm(in curFormDir), AiCore.VecNorm(in activeSectorDir)) > 55.0f))
                 {
                     Vector3 normActiveDir = AiCore.VecNorm(in activeSectorDir);
-                    board.NextCoverSectorReorientTime = now + 10.5f;
                     sq.formationDirection = normActiveDir;
-                    Vector3 sqMoveAnchor = sq.moveOrderPosition;
-                    Vector3 holdAnchor = AiCore.VecSqrMag(in sqMoveAnchor) > 0.01f
-                        ? sqMoveAnchor
-                        : (board.HasActiveObjectiveTask ? board.ObjectivePosition : board.SquadCenter);
-                    float holdRad = sq.moveOrderRadius > 1.0f ? sq.moveOrderRadius : 16.0f;
-                    try
+
+                    int aliveFoot = 0;
+                    int settledInCover = 0;
+                    var sqUnits = sq.units;
+                    if (sqUnits != null)
                     {
-                        sq.SendUnitsToCovers(holdAnchor, AiCore.Max(10.0f, holdRad));
-                        issuedSquadCoverOrderThisTick = true;
+                        int uCount = sqUnits.Count;
+                        for (int ui = 0; ui < uCount; ui++)
+                        {
+                            Soldier u = sqUnits[ui];
+                            if (u == null || u.Pointer == IntPtr.Zero || u.IsDead || AiCore.IsSoldierInVehicleOrTransition(u))
+                                continue;
+                            aliveFoot++;
+                            if (AiCore.TryGetSoldierHandles(u.Pointer, out var uH) &&
+                                AiCore.IsOnCoverFast(uH) &&
+                                AiCore.ResolveTargetDestination(uH) == AiCore.CachedDestKind.CombatCover &&
+                                AiCore.IsCombatCoverIntact(uH.CachedCover))
+                            {
+                                settledInCover++;
+                            }
+                        }
                     }
-                    catch { }
-                    return false;
+
+                    bool hasCloseThreat = board.HasActiveThreat && ctx.DistToThreat <= 65.0f;
+                    if (CoverAndStancePolicy.ShouldSquadReorientSendUnitsToCovers(aliveFoot, settledInCover, hasCloseThreat) &&
+                        (!syncOnline || AiCore.TryConsumeBotRpcBudget(0.45f)))
+                    {
+                        board.NextCoverSectorReorientTime = now + 24.0f;
+                        Vector3 sqMoveAnchor = sq.moveOrderPosition;
+                        Vector3 holdAnchor = AiCore.VecSqrMag(in sqMoveAnchor) > 0.01f
+                            ? sqMoveAnchor
+                            : (board.HasActiveObjectiveTask ? board.ObjectivePosition : board.SquadCenter);
+                        float holdRad = sq.moveOrderRadius > 1.0f ? sq.moveOrderRadius : 16.0f;
+                        try
+                        {
+                            sq.SendUnitsToCovers(holdAnchor, AiCore.Max(10.0f, holdRad));
+                            BehaviorTelemetry.RecordDefenderSendCoversShuffle(sq);
+                            issuedSquadCoverOrderThisTick = true;
+                        }
+                        catch { }
+                        return false;
+                    }
+
+                    board.NextCoverSectorReorientTime = now + 14.0f;
                 }
             }
 

@@ -819,6 +819,73 @@ namespace EasyRed2HumanAI.Logic
             return LogicMath.Clamp(baseDur * scale, 4.0f, 7.0f);
         }
 
+        /// <summary>
+        /// Decides whether an occupied <c>CombatCover</c> should be abandoned due to missing physical shelter.
+        /// Destroyed covers always eject; intact (<c>!coverDestroyed</c>) covers only eject when non-fortified,
+        /// physically unsheltered for &gt;= 2 consecutive checks, and actively under fire / suppressed / wall-exposed
+        /// so intact authored trenches, foxholes, sandbags, bushes, and dunes never false-eject during quiet defense.
+        /// </summary>
+        public static bool ShouldEjectIntactCoverForMissingShelter(
+            bool coverDestroyed,
+            bool isFortifiedOrTrench,
+            bool isPhysicallySheltered,
+            int failStreak,
+            bool underFireOrSuppressed,
+            bool wallSideExposed,
+            bool isActiveDefender = false)
+        {
+            if (coverDestroyed)
+                return true;
+            if (isFortifiedOrTrench || isPhysicallySheltered)
+                return false;
+            if (isActiveDefender)
+                return wallSideExposed && failStreak >= 3;
+            return failStreak >= 2 && (underFireOrSuppressed || wallSideExposed);
+        }
+
+        /// <summary>
+        /// Renews a defending/garrison soldier's cover-settle and local-cover-protection windows before they
+        /// expire during quiet defense, without shifting deadlines every frame (triggers only inside the
+        /// final 6s of <paramref name="coverSettledUntil"/> or 4s of <paramref name="localCoverProtectedUntil"/>).
+        /// </summary>
+        public static bool ShouldRenewQuietDefenderCoverSettle(
+            bool isDefenderOrGarrison,
+            bool hasIntactCover,
+            bool wallSideExposed,
+            bool inMoveOrObjectiveArea,
+            bool isRetreating,
+            float now,
+            float coverSettledUntil,
+            float localCoverProtectedUntil)
+        {
+            if (!isDefenderOrGarrison || !hasIntactCover || wallSideExposed || !inMoveOrObjectiveArea || isRetreating)
+                return false;
+
+            return (coverSettledUntil - now) <= 6.0f || (localCoverProtectedUntil - now) <= 4.0f;
+        }
+
+        /// <summary>
+        /// Gates squad-level B5 <c>SendUnitsToCovers</c> sector reorientation so already-settled defending
+        /// squads update <c>formationDirection</c> without reshuffling bots out of intact cover on distant
+        /// gunfire shifts. Only issues <c>SendUnitsToCovers</c> when a majority of alive foot units are uncovered.
+        /// </summary>
+        public static bool ShouldSquadReorientSendUnitsToCovers(
+            int aliveFootCount,
+            int settledInCoverCount,
+            bool hasCloseActiveThreat)
+        {
+            if (aliveFootCount <= 0)
+                return false;
+
+            bool mostlyUncovered = settledInCoverCount * 4 < aliveFootCount;
+            if (mostlyUncovered)
+                return true;
+
+            // Even under close active threat, never reshuffle a squad that already has >= 25% of its units settled in intact cover
+            // (individual bots with directional flank exposure break cover locally via wall-side / flank checks).
+            return false;
+        }
+
         public static bool HasLocalDirectionalCoverBreakThreat(
             bool underIncomingFire,
             bool hasVisibleCloseFlanker,
@@ -2365,6 +2432,40 @@ namespace EasyRed2HumanAI.Logic
 
             scoreMult = urgentSelfPreservation ? 2.40f : 4.50f;
             scoreAdd = urgentSelfPreservation ? 25.0f : 81.0f;
+        }
+
+        /// <summary>
+        /// Evaluates whether a session's cumulative defender cover telemetry breaches
+        /// the permanent defender cover-churn RED FLAG threshold.
+        /// </summary>
+        public static bool EvaluateDefenderCoverChurnRedFlag(
+            int pulseCount,
+            int defInfSamples,
+            int defInfInCoverSamples,
+            int defInfMovingOutSamples,
+            int defCoverBreaks,
+            float elapsedSec,
+            out float coverPct,
+            out float movingOutPct,
+            out float breaksPerDefMin)
+        {
+            coverPct = defInfSamples > 0 ? (100f * defInfInCoverSamples / defInfSamples) : 0f;
+            movingOutPct = defInfSamples > 0 ? (100f * defInfMovingOutSamples / defInfSamples) : 0f;
+            float avgDefInf = pulseCount > 0 ? ((float)defInfSamples / pulseCount) : 0f;
+            float durMin = elapsedSec > 0f ? (elapsedSec / 60f) : 0f;
+            float defMin = avgDefInf * durMin;
+            breaksPerDefMin = defMin > 0.01f ? (defCoverBreaks / defMin) : 0f;
+
+            if (elapsedSec < 45f || defInfSamples < 30 || pulseCount < 6)
+                return false;
+
+            if (breaksPerDefMin >= 2.0f)
+                return true;
+
+            if (coverPct < 25f && movingOutPct >= 25f && breaksPerDefMin >= 0.15f)
+                return true;
+
+            return false;
         }
     }
 

@@ -5,6 +5,33 @@ For pre-compiled downloads, see **[GitHub Releases](https://github.com/sudraviro
 
 ---
 
+## `v1.3.19` — Defender Cover Integrity & Map Picker Side-Balance Fix
+
+> **TL;DR:** Fixed defending AI leaving cover and wandering around during quiet lulls or contested flags, and fixed the F5 Map Picker's Side Balance setting carrying uneven team caps into later matches after resetting.
+> - Fixed defending squads abandoning intact trenches, walls, and overlooks due to expiring quiet-hold cover locks, false cover-destroyed checks on low walls/sandbags, distant gunfire reshuffles, and full-squad open sweeps when a point starts ticking (thanks to mp44mg42)
+> - Kept defending squads anchored in cover during contested objectives while allowing only a couple of riflemen to detach and contest when a cap is actively falling
+> - Fixed the Map Picker Side Balance reset so queued missions and replayed campaign battles immediately return to mission defaults, stopped skewed team counts from leaking across missions or new main-menu matches, and clarified the 0% label as "Mission Default (0%)" (thanks to VeteranOxygenInhaler)
+
+### 1. Defender Cover-Hold Integrity Pass (`Logic/CoverAndStancePolicy.cs`, `Modules/Emergent/EmergentDecisionCore.cs`, `Modules/Emergent/EmergentRuntimeBridge.cs`, `Modules/Infantry/StanceAndCoverTactics.cs`, `Modules/Infantry/StanceAndCoverTactics.FireAndAim.cs`, `Modules/Infantry/StanceAndCoverTactics.SequentialUpdate.CoverAndSentry.cs`, `Modules/MacroAndVehicles/CombinedArmsAndTurrets.cs`, `Modules/MacroAndVehicles/EmplacementAndCrewBoarding.cs`, `Modules/MacroAndVehicles/MacroObjectiveDirector.cs`, `Modules/Goap/TeamNetAndSquadCommand.cs`)
+- Added pure policy helpers (`ShouldEjectIntactCoverForMissingShelter`, `ShouldRenewQuietDefenderCoverSettle`, `ShouldSquadReorientSendUnitsToCovers`), updated `IsCombatCoverPhysicallySheltered` to use `GetMovementObstacleMask()` with a low berm probe, guarded intact/fortified/active-defender cover against false shelter ejects (requiring `wallSideExposed && failStreak >= 3` for active defenders), and renewed `CoverSettledUntil` / `LocalCoverProtectedUntil` for quiet settled defenders.
+- Extended `Squad_SquadLeaderRoutine_Patch` (`holdTimedOrder`) for stationed defending squads, protected active `CoverSettledUntil` and `IsDefenderAnchoredInFortifiedPosition` units in `Squad_OrderLeaveAllVehiclesAndCovers_Patch`, gated Section B5 `SendUnitsToCovers` reorientation to `< 25%` settled defenders with a 24s cooldown, and kept `TryAssignMobileDefenderIntercept` from hijacking settled defending squads.
+- Wired `AnchoredInFortifiedPosition` and capped `CanAidContestObjective` (`DefenderCapSweepAuthorized` and `TryAuthorizeDefenderCoverReleaseForContest`) to max 2 non-MG / non-Marksman / non-fortified units once cap progress reaches `>= 0.25`. Kept `hold_angle_overwatch` enabled during contested objectives, blocked `AdvanceObjective`/`FlankManeuver`/non-empty scavenging from pulling settled home-ground defenders out of cover, and fixed `attackerQuietCoverHoldBypass` so quiet defenders `> 26m` from the objective retain cover hold.
+
+### 2. Map Picker Side-Balance Queue, Fallback & Session Reset Fixes (`Logic/MissionEntitlementPolicy.cs`, `UI/MapPickerMenu.cs`, `UI/ConfigMenuAndHud.cs`)
+- Extracted pure unit-count base-resolution, bias scaling, bias inference, label formatting, and fresh-session reset helpers into `MissionEntitlementPolicy.cs`.
+- Fixed `MapPickerMenu.cs` to only mark `UnitCountsResolved = true` when both counts are positive, resolve fallback base counts from `BattleData -> proportionalAlliesRefValue/proportionalAxisRefValue -> 32` (never biased `maxAllies/maxAxis`), rename `"Even (0%)"` to `"Mission Default (0%)"` / `"Reset Default (0%)"` with immediate queued-battle & `CurrentBattle` replay restore, clear `_mapPickerBotScaleDirty` unconditionally on Apply, sync in `Reload Active`, reset stale bias on fresh Main Menu `MatchData` sessions without wiping mid-playlist/MP switches, and show a clickable amber Tab 1 bias badge when non-zero.
+
+### 3. Permanent Defender Cover-Churn Telemetry & Multi-Tick Regression Tests (`Core/BehaviorTelemetry.cs`, `tools/verify_patches/VerifyLogicCore.ps1`, `tools/verify_patches/VerifyEmergentEngine.ps1`, `tools/compare_ab_trace.py`, `tools/bench/analyze_qualitative_run.py`)
+- Added 1Hz defender cover-stability metrics (`DefInfAlive`, `DefInfInCover`, `DefInfMovingOut`, `DefCoverBreaks`, `DefSweepDetaches`, `DefCoverGoneEjects`, `DefSendCoversShuffles`) in `BehaviorTelemetry.cs` (filtering same-cover 1-tick peek flickers within 3m) plus permanent `LOG_DEF_COVER_CHURN` / `[DefenderCover]` RED FLAG rules.
+- Added `VerifyLogicCore` assertions `290–299` (`301/301`) covering telemetry thresholds, Map Picker side-balance round-trips/fallbacks/resets, shelter-eject guards, quiet settle renewal, and B5 reorientation gating, plus `VerifyEmergentEngine` assertions `38a–38d` (`114/114`) locking fortified/home-ground defender cover-hold behavior.
+
+### Verification (`v1.3.19`)
+- `.\build.ps1 -Test`: `6/6` suites PASS (`VerifyLogicCore 301/301`, `VerifyEmergentEngine 114/114`, `EmergentPathAudit CRITICAL:0 HIGH:0 MEDIUM:0 INFO:0`, `[Test 6/6]` Static Contention Audit `0` conflicts, `0` mismatches on `stable_interop` & `beta_interop`).
+- **Live Anzio A/B (`90s`, Seed `1337`, Defenders):** BEFORE `Breaks=0.39/def-min`, `CovGone=5 (5 shelter)`, `B5 SendCov=4`, `LOG_DEF_COVER_CHURN` RED FLAG at `t=45s` (`18.5%` cover, `78.7%` moving out) -> AFTER `Breaks=0.21/def-min` (`0` cover-break RED FLAGs), `SweepDet=0`, `CovGone=0 (0 shelter)`, `AvgFPS=253.5` vs Vanilla `224.6`, `ObjProg=+0.34`.
+- **Live Anzio A/B (`90s`, Seed `1337`, Invaders check):** `DefCover=33.2%` vs Vanilla `18.1%` (`+15.1pp`), `DefMovOut=62.8%` vs Vanilla `70.9%` (`-8.2pp`), `ShelterEjects=0`, `B5=0`, `AtkArmorNetApproach=293.0` vs Vanilla `279.3` (`1.05x`), `InvaderTicketDrain=1.31/min` vs Vanilla `9.79/min`, `0` exceptions / patch errors.
+
+---
+
 ## `v1.3.18` — Attacking Armor Push Fix, Standoff/Intercept Hysteresis & Contention Audit
 
 > **TL;DR:** Fixed attacking tanks stopping, starting, and hesitating instead of pushing objectives, smoothed tank-and-infantry assault coordination and friendly braking, and updated companion mod entries.

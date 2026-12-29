@@ -3255,20 +3255,23 @@ namespace EasyRed2HumanAI
                 return true;
 
             Vector3 fwd = chkFwd.normalized;
-            int envMask = AiCore.GetSolidEnvironmentMask();
+            int obsMask = AiCore.GetMovementObstacleMask();
             if (AiCore.IsMovementBlockedByObstacle(chkCovPos + Vector3.up * 0.42f, fwd, 2.45f))
+                return true;
+
+            if (Physics.Raycast(chkCovPos + Vector3.up * 0.26f, fwd, 2.65f, obsMask, QueryTriggerInteraction.Ignore))
                 return true;
 
             Vector3 right = new Vector3(fwd.z, 0f, -fwd.x);
             Vector3 chestOrigin = chkCovPos + Vector3.up * 0.65f;
-            if (Physics.Raycast(chestOrigin + right * 0.35f, fwd, 2.45f, envMask, QueryTriggerInteraction.Ignore) ||
-                Physics.Raycast(chestOrigin - right * 0.35f, fwd, 2.45f, envMask, QueryTriggerInteraction.Ignore))
+            if (Physics.Raycast(chestOrigin + right * 0.35f, fwd, 2.45f, obsMask, QueryTriggerInteraction.Ignore) ||
+                Physics.Raycast(chestOrigin - right * 0.35f, fwd, 2.45f, obsMask, QueryTriggerInteraction.Ignore))
             {
                 return true;
             }
 
             Vector3 rimDir = (fwd * 2.2f - Vector3.up * 0.55f).normalized;
-            return Physics.Raycast(chkCovPos + Vector3.up * 0.45f, rimDir, 2.35f, envMask, QueryTriggerInteraction.Ignore);
+            return Physics.Raycast(chkCovPos + Vector3.up * 0.45f, rimDir, 2.45f, obsMask, QueryTriggerInteraction.Ignore);
         }
 
         /// <summary>

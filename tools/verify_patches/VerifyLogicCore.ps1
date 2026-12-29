@@ -2943,6 +2943,153 @@ internal static class VerifyLogicCoreProgram
                 !VehicleAndTurretPolicy.ShouldKeepActiveStandoffAnchor(false, 90f, 55f, 110f) &&
                 !VehicleAndTurretPolicy.ShouldKeepActiveStandoffAnchor(true, 44.5f, 55f, 110f) &&
                 !VehicleAndTurretPolicy.ShouldKeepActiveStandoffAnchor(true, 125.5f, 55f, 110f));
+
+            // 290. EvaluateDefenderCoverChurnRedFlag (permanent defender cover-churn detector)
+            bool earlySilent = CoverAndStancePolicy.EvaluateDefenderCoverChurnRedFlag(
+                pulseCount: 5, defInfSamples: 100, defInfInCoverSamples: 5, defInfMovingOutSamples: 80,
+                defCoverBreaks: 90, elapsedSec: 30f, out _, out _, out _);
+            bool highBreaksRed = CoverAndStancePolicy.EvaluateDefenderCoverChurnRedFlag(
+                pulseCount: 18, defInfSamples: 360, defInfInCoverSamples: 180, defInfMovingOutSamples: 60,
+                defCoverBreaks: 72, elapsedSec: 90f, out float hbCov, out _, out float hbRate);
+            bool lowCovMovOutRed = CoverAndStancePolicy.EvaluateDefenderCoverChurnRedFlag(
+                pulseCount: 18, defInfSamples: 360, defInfInCoverSamples: 72, defInfMovingOutSamples: 108,
+                defCoverBreaks: 30, elapsedSec: 90f, out float lcCov, out float lcMov, out _);
+            bool healthyHoldGreen = CoverAndStancePolicy.EvaluateDefenderCoverChurnRedFlag(
+                pulseCount: 18, defInfSamples: 360, defInfInCoverSamples: 216, defInfMovingOutSamples: 36,
+                defCoverBreaks: 24, elapsedSec: 90f, out float okCov, out float okMov, out float okRate);
+            Assert("290. EvaluateDefenderCoverChurnRedFlag gates early samples, flags high breaks or low-cover+moving-out, and passes steady defense",
+                !earlySilent &&
+                highBreaksRed && Math.Abs(hbCov - 50f) < 0.1f && Math.Abs(hbRate - 2.4f) < 0.05f &&
+                lowCovMovOutRed && Math.Abs(lcCov - 20f) < 0.1f && Math.Abs(lcMov - 30f) < 0.1f &&
+                !healthyHoldGreen && Math.Abs(okCov - 60f) < 0.1f && Math.Abs(okMov - 10f) < 0.1f && Math.Abs(okRate - 0.8f) < 0.05f,
+                $"early={earlySilent} hb={highBreaksRed}({hbRate:F2}) lc={lowCovMovOutRed}({lcCov:F1}%/{lcMov:F1}%) ok={healthyHoldGreen}({okCov:F1}%/{okRate:F2})");
+
+            // 291-296. Map Picker Side-Balance & Unit-Count Base Resolution (MissionEntitlementPolicy)
+            Assert("291. ShouldMarkUnitCountsResolved only marks resolved when both Allies and Axis counts are positive",
+                MissionEntitlementPolicy.ShouldMarkUnitCountsResolved(70, 70) &&
+                MissionEntitlementPolicy.ShouldMarkUnitCountsResolved(50, 70) &&
+                !MissionEntitlementPolicy.ShouldMarkUnitCountsResolved(0, 70) &&
+                !MissionEntitlementPolicy.ShouldMarkUnitCountsResolved(70, 0) &&
+                !MissionEntitlementPolicy.ShouldMarkUnitCountsResolved(0, 0) &&
+                !MissionEntitlementPolicy.ShouldMarkUnitCountsResolved(-1, 32));
+
+            MissionEntitlementPolicy.ResolveBaseUnitCounts(50, 70, 40, 40, out int rb1A, out int rb1X);
+            MissionEntitlementPolicy.ResolveBaseUnitCounts(0, 0, 70, 70, out int rb2A, out int rb2X);
+            MissionEntitlementPolicy.ResolveBaseUnitCounts(0, 0, 0, 0, out int rb3A, out int rb3X);
+            Assert("292. ResolveBaseUnitCounts prioritizes BattleData defaults -> proportionalRef -> 32 and never uses biased maxAllies/maxAxis",
+                rb1A == 50 && rb1X == 70 &&
+                rb2A == 70 && rb2X == 70 &&
+                rb3A == 32 && rb3X == 32,
+                $"bd=({rb1A},{rb1X}) prop=({rb2A},{rb2X}) fb=({rb3A},{rb3X})");
+
+            // Bias -> Queue -> Reset Default (0%) -> Next-Mission round-trip
+            MissionEntitlementPolicy.ComputeScaledUnitCounts(70, 70, 1.0f, -0.20f, 500, out short biasedA, out short biasedX);
+            float inferredBias = MissionEntitlementPolicy.InferSideBiasFromCaps(biasedA, biasedX, 70, 70);
+            // Reset to 0% on queued mission using unbiased proportional refs (70/70) restores 70/70
+            MissionEntitlementPolicy.ResolveBaseUnitCounts(0, 0, 70, 70, out int resetBaseA, out int resetBaseX);
+            MissionEntitlementPolicy.ComputeScaledUnitCounts(resetBaseA, resetBaseX, 1.0f, 0.0f, 500, out short resetA, out short resetX);
+            // Asymmetric mission default (50/70) at 0% bias preserves 50/70 and infers 0% bias
+            MissionEntitlementPolicy.ComputeScaledUnitCounts(50, 70, 1.0f, 0.0f, 500, out short asymA, out short asymX);
+            float inferredAsym = MissionEntitlementPolicy.InferSideBiasFromCaps(asymA, asymX, 50, 70);
+            Assert("293. Side-balance bias -> queue -> Reset Default (0%) round-trip restores 70/70 and preserves asymmetric mission defaults (50/70)",
+                biasedA == 56 && biasedX == 84 &&
+                Math.Abs(inferredBias - (-0.20f)) < 0.01f &&
+                resetA == 70 && resetX == 70 &&
+                asymA == 50 && asymX == 70 &&
+                Math.Abs(inferredAsym) < 0.001f,
+                $"biased=({biasedA},{biasedX}) inf={inferredBias:F2} reset=({resetA},{resetX}) asym=({asymA},{asymX}) infAsym={inferredAsym:F2}");
+
+            // MP cap clamping vs SP scaling
+            MissionEntitlementPolicy.ComputeScaledUnitCounts(70, 70, 1.5f, 0.20f, 70, out short mpA, out short mpX);
+            MissionEntitlementPolicy.ComputeScaledUnitCounts(70, 70, 1.5f, 0.20f, 500, out short spA, out short spX);
+            MissionEntitlementPolicy.ComputeScaledUnitCounts(70, 70, 10.0f, 2.0f, 500, out short clampA, out short clampX);
+            Assert("294. ComputeScaledUnitCounts enforces MP per-side cap (70) while allowing SP scaling and clamping extreme scale/bias",
+                mpA == 70 && mpX == 70 &&
+                spA == 126 && spX == 84 &&
+                clampA == 294 && clampX == 126,
+                $"mp=({mpA},{mpX}) sp=({spA},{spX}) clamp=({clampA},{clampX})");
+
+            // Fresh-session reset from Main Menu vs mid-playlist & MP room-switch preservation
+            bool s1 = MissionEntitlementPolicy.ShouldResetSessionBalanceState(
+                inBattle: false, onMainMenu: true, isMpSwitching: false, hasBattleLoader: false,
+                currentMatchDataPtr: 0, lastMatchDataPtr: 1001, sawMainMenuSinceLastBattle: false, out bool saw1);
+            bool s2 = MissionEntitlementPolicy.ShouldResetSessionBalanceState(
+                inBattle: true, onMainMenu: false, isMpSwitching: false, hasBattleLoader: false,
+                currentMatchDataPtr: 1001, lastMatchDataPtr: 1001, sawMainMenuSinceLastBattle: saw1, out bool saw2);
+            // Mid-playlist same MatchData, no Main Menu visit -> preserve
+            bool s3 = MissionEntitlementPolicy.ShouldResetSessionBalanceState(
+                inBattle: true, onMainMenu: false, isMpSwitching: false, hasBattleLoader: false,
+                currentMatchDataPtr: 1001, lastMatchDataPtr: 1001, sawMainMenuSinceLastBattle: saw2, out bool saw3);
+            // MP room switch with new MatchData -> preserve while switching
+            bool s4 = MissionEntitlementPolicy.ShouldResetSessionBalanceState(
+                inBattle: true, onMainMenu: false, isMpSwitching: true, hasBattleLoader: false,
+                currentMatchDataPtr: 2002, lastMatchDataPtr: 1001, sawMainMenuSinceLastBattle: false, out bool saw4);
+            // Brand-new MatchData instance without MP switch -> reset
+            bool s5 = MissionEntitlementPolicy.ShouldResetSessionBalanceState(
+                inBattle: true, onMainMenu: false, isMpSwitching: false, hasBattleLoader: false,
+                currentMatchDataPtr: 3003, lastMatchDataPtr: 1001, sawMainMenuSinceLastBattle: false, out bool saw5);
+            Assert("295. ShouldResetSessionBalanceState resets on Main Menu / fresh MatchData session and preserves mid-playlist & MP room switches",
+                !s1 && saw1 &&
+                s2 && !saw2 &&
+                !s3 && !saw3 &&
+                !s4 && !saw4 &&
+                s5 && !saw5,
+                $"s1={s1}/saw1={saw1} s2={s2}/saw2={saw2} s3={s3} s4={s4} s5={s5}");
+
+            Assert("296. FormatSideBalanceLabel & FormatActiveBiasIndicator use Mission Default (0%) and surface non-zero bias on Tab 1",
+                MissionEntitlementPolicy.FormatSideBalanceLabel(0f) == "Mission Default (0%)" &&
+                MissionEntitlementPolicy.FormatSideBalanceLabel(0.15f) == "Allies +15%" &&
+                MissionEntitlementPolicy.FormatSideBalanceLabel(-0.20f) == "Axis +20%" &&
+                MissionEntitlementPolicy.FormatActiveBiasIndicator(0f) == string.Empty &&
+                MissionEntitlementPolicy.FormatActiveBiasIndicator(0.15f) == "Side Bias: Allies +15% (Tab 2)" &&
+                MissionEntitlementPolicy.FormatActiveBiasIndicator(-0.20f) == "Side Bias: Axis +20% (Tab 2)");
+
+            // 297-299. Phase 3 Defender Cover-Hold Integrity pure policies
+            Assert("297. ShouldEjectIntactCoverForMissingShelter prevents false-ejects on intact fortified/quiet/defender cover while preserving destroyed & wall-exposed safety net",
+                CoverAndStancePolicy.ShouldEjectIntactCoverForMissingShelter(true, true, true, 0, false, false) &&
+                !CoverAndStancePolicy.ShouldEjectIntactCoverForMissingShelter(false, true, false, 5, true, true) &&
+                !CoverAndStancePolicy.ShouldEjectIntactCoverForMissingShelter(false, false, false, 5, false, false) &&
+                !CoverAndStancePolicy.ShouldEjectIntactCoverForMissingShelter(false, false, true, 5, true, false) &&
+                !CoverAndStancePolicy.ShouldEjectIntactCoverForMissingShelter(false, false, false, 1, true, false) &&
+                CoverAndStancePolicy.ShouldEjectIntactCoverForMissingShelter(false, false, false, 2, true, false) &&
+                CoverAndStancePolicy.ShouldEjectIntactCoverForMissingShelter(false, false, false, 2, false, true) &&
+                !CoverAndStancePolicy.ShouldEjectIntactCoverForMissingShelter(false, false, false, 5, true, false, true) &&
+                !CoverAndStancePolicy.ShouldEjectIntactCoverForMissingShelter(false, false, false, 2, true, true, true) &&
+                CoverAndStancePolicy.ShouldEjectIntactCoverForMissingShelter(false, false, false, 3, true, true, true));
+
+            // Multi-tick 90s quiet defense simulation: deadlines stay active continuously without shifting every tick
+            float simSettleUntil = 32.0f;
+            float simLocalUntil = 16.0f;
+            int renewCount = 0;
+            bool everExpired = false;
+            for (int t = 2; t <= 90; t += 2)
+            {
+                float nowT = t;
+                if (CoverAndStancePolicy.ShouldRenewQuietDefenderCoverSettle(true, true, false, true, false, nowT, simSettleUntil, simLocalUntil))
+                {
+                    renewCount++;
+                    float dur = CoverAndStancePolicy.ComputeCoverSettleDuration(false, true, false, false, 1.0f);
+                    simSettleUntil = Math.Max(simSettleUntil, nowT + dur);
+                    simLocalUntil = Math.Max(simLocalUntil, nowT + Math.Min(16.0f, dur * 0.50f));
+                }
+                if (simSettleUntil <= nowT || simLocalUntil <= nowT)
+                    everExpired = true;
+            }
+            Assert("298. ShouldRenewQuietDefenderCoverSettle maintains continuous 90s quiet defense lock without per-tick shifting, and stops on retreat/exposure/attacker",
+                !everExpired &&
+                renewCount >= 5 && renewCount <= 12 &&
+                !CoverAndStancePolicy.ShouldRenewQuietDefenderCoverSettle(false, true, false, true, false, 30f, 31f, 15f) &&
+                !CoverAndStancePolicy.ShouldRenewQuietDefenderCoverSettle(true, true, true, true, false, 30f, 31f, 15f) &&
+                !CoverAndStancePolicy.ShouldRenewQuietDefenderCoverSettle(true, true, false, true, true, 30f, 31f, 15f) &&
+                !CoverAndStancePolicy.ShouldRenewQuietDefenderCoverSettle(true, false, false, true, false, 30f, 31f, 15f),
+                $"everExpired={everExpired} renewCount={renewCount}");
+
+            Assert("299. ShouldSquadReorientSendUnitsToCovers blocks reshuffling settled squads (>=25% in cover) and allows uncovered squads",
+                !CoverAndStancePolicy.ShouldSquadReorientSendUnitsToCovers(6, 3, false) &&
+                !CoverAndStancePolicy.ShouldSquadReorientSendUnitsToCovers(6, 2, true) &&
+                CoverAndStancePolicy.ShouldSquadReorientSendUnitsToCovers(6, 1, false) &&
+                CoverAndStancePolicy.ShouldSquadReorientSendUnitsToCovers(6, 0, true) &&
+                !CoverAndStancePolicy.ShouldSquadReorientSendUnitsToCovers(0, 0, true));
         }
 
         Console.WriteLine($"VerifyLogicCore: {_passed} passed, {_failed} failed");

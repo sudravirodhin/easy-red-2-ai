@@ -288,6 +288,45 @@ namespace EasyRed2HumanAI
         private static CommandAndHqPolicy.KillzoneClusterRing GetKillzones(int sideIdx) => sideIdx == 0 ? _side0Killzones : _side1Killzones;
         private static EmergentEngine.IntentBoard GetIntents(int sideIdx) => sideIdx == 0 ? _side0Intents : _side1Intents;
 
+        /// <summary>
+        /// Bounds outer-ring defender cover-lock releases during contested caps to at most 2 non-MG/non-Marksman/
+        /// non-fortified units per objective (once cap progress &gt;= 0.25), so the rest of the defending squad
+        /// holds cover and lays down overwatch fire instead of simultaneously stripping cover in a 4.5s loop.
+        /// </summary>
+        internal static bool TryAuthorizeDefenderCoverReleaseForContest(
+            Soldier soldier,
+            AiCore.SoldierFastHandles h,
+            Squad sq,
+            SquadTask curTask,
+            string faction,
+            float capProgress,
+            bool isFortifiedCover,
+            float now)
+        {
+            if (isFortifiedCover || capProgress < 0.25f || h == null || h.Ptr == IntPtr.Zero || string.IsNullOrEmpty(faction))
+                return false;
+
+            var pers = VeteranAndTacticsPatches.GetPersonality(soldier);
+            if (pers == VeteranAndTacticsPatches.SoldierPersonality.Gunner_Anchor ||
+                pers == VeteranAndTacticsPatches.SoldierPersonality.Marksman_Spotter)
+                return false;
+
+            bool hasTask = !ReferenceEquals(curTask, null) && curTask.Pointer != IntPtr.Zero;
+            long targetKey = hasTask ? PtrToKey(curTask.Pointer) : (sq != null && sq.Pointer != IntPtr.Zero ? PtrToKey(sq.Pointer) : 0L);
+            if (targetKey == 0L)
+                return false;
+
+            Vector3 targetPos = hasTask ? curTask.GetTaskDestination() : (h.Tr != null ? AiCore.FastGetPosition(h.Tr) : Vector3.zero);
+            return GetIntents(ResolveSideIndex(faction)).TryClaimCapped(
+                EmergentEngine.IntentKind.CanAidContestObjective,
+                targetKey,
+                PtrToKey(h.Ptr),
+                targetPos,
+                2,
+                12.0f,
+                now);
+        }
+
         internal static bool TryFindBlockingApproachKillzone(
             string faction,
             Vector3 leaderPos,
@@ -1080,6 +1119,8 @@ namespace EasyRed2HumanAI
             public bool OverextendedAheadOfSquad;
             public bool OutnumberedWithoutSupport;
             public bool AnchoredOverlookingBeach;
+            public bool AnchoredInFortifiedPosition;
+            public bool DefenderCapSweepAuthorized;
             public bool StreetHazardActive;
             public bool HasStreetHazardOrRecentGunfire;
             public bool IsCautiousCoverDiscipline;
@@ -2226,6 +2267,51 @@ namespace EasyRed2HumanAI
                                     VeteranAndTacticsPatches.GetOrCacheStaticCoverMeta(h.CachedCover, h.CachedCover.Pointer).IsFortifiedOrTrench;
             ctx.AnchoredOverlookingBeach = AiCore.IsDefenderAnchoredOverlookingActiveBeach(
                 sq, myPos, effIsHomeGroundDef, inIntactCombatCover, isFortifiedCover);
+            ctx.AnchoredInFortifiedPosition = AiCore.IsDefenderAnchoredInFortifiedPosition(
+                sq, myPos, effIsHomeGroundDef, inIntactCombatCover, isFortifiedCover);
+
+            bool defCapSweepAuthorized = false;
+            if (effIsHomeGroundDef &&
+                effCapTickingAgainst &&
+                !hasActiveHumanLeader &&
+                ctx.Board.ObjectiveCaptureProgress >= 0.25f &&
+                !ctx.IsGunner &&
+                !ctx.AnchoredInFortifiedPosition &&
+                !ctx.AnchoredOverlookingBeach)
+            {
+                SquadTask capTask = ctx.HasSq ? sq.currentTask : null;
+                bool hasCapTask = !ReferenceEquals(capTask, null) && capTask.Pointer != IntPtr.Zero;
+                long objIntentKey = hasCapTask ? PtrToKey(capTask.Pointer) : ctx.SqId;
+                var sideIntents = GetIntents(ctx.SideIdx);
+                if (sideIntents.CanClaimCapped(EmergentEngine.IntentKind.CanAidContestObjective, objIntentKey, PtrToKey(h.Ptr), 2, now))
+                {
+                    if (effInsideObjZone)
+                    {
+                        defCapSweepAuthorized = true;
+                    }
+                    else if (hasCapTask && !string.IsNullOrEmpty(fac))
+                    {
+                        bool anyFriendlyContesting = false;
+                        int wsCountCap = AiCore.WorldSoldierCount;
+                        var wsArrCap = AiCore.WorldSoldiers;
+                        for (int wi = 0; wi < wsCountCap; wi++)
+                        {
+                            ref var wsCap = ref wsArrCap[wi];
+                            if (wsCap.Ptr == IntPtr.Zero || wsCap.Ptr == h.Ptr || wsCap.HasSurrendered || wsCap.IsInjured || string.IsNullOrEmpty(wsCap.Faction))
+                                continue;
+                            if (!AiCore.AreSameSideFactions(fac, wsCap.Faction))
+                                continue;
+                            if (capTask.IsInsideTaskArea(wsCap.Pos, 0.95f))
+                            {
+                                anyFriendlyContesting = true;
+                                break;
+                            }
+                        }
+                        defCapSweepAuthorized = !anyFriendlyContesting;
+                    }
+                }
+            }
+            ctx.DefenderCapSweepAuthorized = defCapSweepAuthorized;
 
             float gfDist = -1f;
             Vector3 gfDir = AiCore.VecZero;
@@ -2424,10 +2510,12 @@ namespace EasyRed2HumanAI
                 InsideObjectiveZone = ctx.EffInsideObjZone,
                 IsHomeGroundDefender = ctx.EffIsHomeGroundDef,
                 AnchoredOverlookingBeach = ctx.AnchoredOverlookingBeach,
+                AnchoredInFortifiedPosition = ctx.AnchoredInFortifiedPosition,
                 ObjectiveDist = ctx.EffObjDist,
                 ObjectiveUrgency = ctx.EffObjUrgency,
                 ClusteredEnemiesAtThreat = ctx.ClusteredEnemies,
                 ObjectiveTickingAgainstUs = ctx.CapTickingAgainst,
+                DefenderCapSweepAuthorized = ctx.DefenderCapSweepAuthorized,
                 NearbyAmmoSource = ctx.HasAmmoCrateOrCarrier,
                 NeedsPrimaryWeaponUpgrade = ctx.FoundUrgentPrimaryUpgrade,
                 NeedsAtWeaponScavenge = ctx.FoundAtWeaponScavenge,
@@ -2624,7 +2712,7 @@ namespace EasyRed2HumanAI
             ExecuteEmergentFootAction(
                 ai, soldier, h, ctx.Sq, ref ctx.Board, ctx.SideIdx, in dec,
                 ctx.InjuredTargetKey, ctx.InjuredTargetPos, ctx.InjuredTargetSoldier, ctx.DragTargetSoldier, ctx.IsMedicCoverDrag, ctx.PrisonerTarget,
-                ctx.EffHasObjTask, ctx.EffObjPos, ctx.EffInsideObjZone, ctx.HasActiveHumanLeader, strandedInvaderRemnant,
+                ctx.EffHasObjTask, ctx.EffObjPos, ctx.EffInsideObjZone, ctx.EffIsHomeGroundDef, ctx.DefenderCapSweepAuthorized, ctx.HasActiveHumanLeader, strandedInvaderRemnant,
                 ctx.EffIsStagingWaypoint, ctx.EffHoldingWaypointRally, ctx.EffStagingCombatStall,
                 ctx.Suppression, ctx.Dist, ctx.MyPos, ctx.IsOnBridge, acousticBusy, ctx.RawHarmNow, ctx.ExposedWall, ctx.WallThreatDir, ctx.WallRearPoint, ctx.StreetHazardActive, ctx.ShelterDir, now);
             if (ctx.MySqPtr != IntPtr.Zero)
@@ -2648,6 +2736,8 @@ namespace EasyRed2HumanAI
             bool effHasObjTask,
             Vector3 effObjPos,
             bool effInsideObjZone,
+            bool effIsHomeGroundDef,
+            bool defenderCapSweepAuthorized,
             bool hasActiveHumanLeader,
             bool strandedInvaderRemnant,
             bool effIsStagingWaypoint,
@@ -2906,15 +2996,35 @@ namespace EasyRed2HumanAI
                         if (inCapNow && soldier.IsOnCover() && !capTickingAgainst)
                             break;
 
+                        if (effIsHomeGroundDef && soldier.IsOnCover())
+                        {
+                            if (!capTickingAgainst || !defenderCapSweepAuthorized || !hasCurTask ||
+                                !intents.TryClaimCapped(EmergentEngine.IntentKind.CanAidContestObjective, PtrToKey(curTask.Pointer), PtrToKey(h.Ptr), curTask.GetTaskDestination(), 2, 12.0f, now))
+                            {
+                                break;
+                            }
+                        }
+
                         if (!hasActiveHumanLeader && inCapNow && capTickingAgainst && !ai.HasEnemyAndCanFireAtHim && hasCurTask)
                         {
+                            if (effIsHomeGroundDef)
+                            {
+                                if (!defenderCapSweepAuthorized ||
+                                    !intents.TryClaimCapped(EmergentEngine.IntentKind.CanAidContestObjective, PtrToKey(curTask.Pointer), PtrToKey(h.Ptr), curTask.GetTaskDestination(), 2, 8.0f, now))
+                                {
+                                    break;
+                                }
+                            }
+
                             Vector3 sweepTarget = AiCore.VecZero;
                             bool hasSweepTarget = false;
+                            bool hasKnownThreatTarget = false;
 
                             if (board.HasActiveThreat && curTask.IsInsideTaskArea(board.ThreatPosition, 1.15f))
                             {
                                 sweepTarget = board.ThreatPosition;
                                 hasSweepTarget = true;
+                                hasKnownThreatTarget = true;
                             }
                             else if (h.Vision.LastKnownTarget.LastSeenTime > 0f &&
                                      (now - h.Vision.LastKnownTarget.LastSeenTime) <= 14.0f &&
@@ -2922,6 +3032,7 @@ namespace EasyRed2HumanAI
                             {
                                 sweepTarget = h.Vision.LastKnownTarget.LastSeenPos;
                                 hasSweepTarget = true;
+                                hasKnownThreatTarget = true;
                             }
                             else if (VisionPatches.TryGetDominantEnemyGunfireDirection(
                                          myPos,
@@ -2937,10 +3048,11 @@ namespace EasyRed2HumanAI
                                 {
                                     sweepTarget = cand;
                                     hasSweepTarget = true;
+                                    hasKnownThreatTarget = true;
                                 }
                             }
 
-                            if (!hasSweepTarget)
+                            if (!hasSweepTarget && !effIsHomeGroundDef)
                             {
                                 Vector3 center = curTask.GetTaskDestination();
                                 float taskRadius = AiCore.Max(8.0f, curTask.GetTaskAreaRadius());
@@ -2972,14 +3084,22 @@ namespace EasyRed2HumanAI
 
                             if (hasSweepTarget)
                             {
-                                VeteranAndTacticsPatches.EmergentDetachCover(soldier);
                                 Vector3 toSweep = AiCore.Vec3(sweepTarget.x - myPos.x, 0f, sweepTarget.z - myPos.z);
                                 float toSweepSq = AiCore.VecSqrMag(in toSweep);
                                 Vector3 sweepDir = toSweepSq > 0.01f ? AiCore.VecScale(in toSweep, 1f / MathF.Sqrt(toSweepSq)) : board.ThreatDirection;
                                 bool canSeekSweepFallback = now >= h.Stance.NextLocalCoverSeekTime;
-                                VeteranAndTacticsPatches.EmergentRunBound(ai, soldier, sq, myPos, sweepTarget, sweepDir, now, ref plan);
-                                if (canSeekSweepFallback && !ai.IsMoving() && !ai.HasPath && !ai.HasPathRequest)
+                                // Defenders prefer cover-to-cover bounds; only detach cover for non-defenders or when moving toward a verified threat.
+                                if (!effIsHomeGroundDef)
                                 {
+                                    VeteranAndTacticsPatches.EmergentDetachCover(soldier);
+                                    BehaviorTelemetry.RecordDefenderSweepDetach(soldier);
+                                }
+                                VeteranAndTacticsPatches.EmergentRunBound(ai, soldier, sq, myPos, sweepTarget, sweepDir, now, ref plan);
+                                if (canSeekSweepFallback && !ai.IsMoving() && !ai.HasPath && !ai.HasPathRequest &&
+                                    (!effIsHomeGroundDef || (!soldier.IsOnCover() && hasKnownThreatTarget)))
+                                {
+                                    if (effIsHomeGroundDef)
+                                        BehaviorTelemetry.RecordDefenderSweepDetach(soldier);
                                     h.Stance.NextLocalCoverSeekTime = now + 2.5f;
                                     DestinationWithoutCover sweepDest = new DestinationWithoutCover(sweepTarget, SoldierPose.Crouch);
                                     AiCore.AssignBotCoverOrDestination(ai, soldier, sweepDest.Cast<AiDestination>());

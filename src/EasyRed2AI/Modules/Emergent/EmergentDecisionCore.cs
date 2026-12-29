@@ -443,7 +443,8 @@ namespace EasyRed2HumanAI
             CanAidOverwatchMedic = 6,
             CanAidScreenTank = 7,
             CanAidScreenRepair = 8,
-            CanAidSuppressAnchor = 9
+            CanAidSuppressAnchor = 9,
+            CanAidContestObjective = 10
         }
 
         public struct IntentSlot
@@ -496,6 +497,93 @@ namespace EasyRed2HumanAI
                         return false;
                 }
                 return true;
+            }
+
+            public bool CanClaimCapped(IntentKind kind, long targetKey, long claimantId, byte maxClaimants, float now)
+            {
+                if (targetKey == 0)
+                    return true;
+
+                int cap = Math.Min(3, Math.Max(1, (int)maxClaimants));
+                for (int i = 0; i < Capacity; i++)
+                {
+                    ref IntentSlot s = ref _slots[i];
+                    if (!s.Active || now >= s.ExpireTime)
+                        continue;
+                    if (s.Kind != kind || s.TargetKey != targetKey)
+                        continue;
+
+                    if (s.OwnerEntityId == claimantId ||
+                        (s.HelperCount >= 1 && s.Helper0 == claimantId) ||
+                        (s.HelperCount >= 2 && s.Helper1 == claimantId))
+                    {
+                        return true;
+                    }
+
+                    int totalClaimants = 1 + (int)s.HelperCount;
+                    return totalClaimants < cap;
+                }
+                return true;
+            }
+
+            public bool TryClaimCapped(IntentKind kind, long targetKey, long claimantId, Vector3 pos, byte maxClaimants, float durationSec, float now)
+            {
+                if (targetKey == 0)
+                    return false;
+
+                int cap = Math.Min(3, Math.Max(1, (int)maxClaimants));
+                int freeIdx = -1;
+                for (int i = 0; i < Capacity; i++)
+                {
+                    ref IntentSlot s = ref _slots[i];
+                    if (s.Active && now >= s.ExpireTime)
+                        s.Active = false;
+
+                    if (!s.Active)
+                    {
+                        if (freeIdx < 0) freeIdx = i;
+                        continue;
+                    }
+
+                    if (s.Kind != kind || s.TargetKey != targetKey)
+                        continue;
+
+                    if (s.OwnerEntityId == claimantId ||
+                        (s.HelperCount >= 1 && s.Helper0 == claimantId) ||
+                        (s.HelperCount >= 2 && s.Helper1 == claimantId))
+                    {
+                        s.Pos = pos;
+                        s.ExpireTime = Math.Max(s.ExpireTime, now + durationSec);
+                        return true;
+                    }
+
+                    int totalClaimants = 1 + (int)s.HelperCount;
+                    if (totalClaimants >= cap)
+                        return false;
+
+                    if (s.HelperCount == 0) s.Helper0 = claimantId;
+                    else if (s.HelperCount == 1) s.Helper1 = claimantId;
+                    s.HelperCount++;
+                    s.ExpireTime = Math.Max(s.ExpireTime, now + durationSec);
+                    return true;
+                }
+
+                if (freeIdx >= 0)
+                {
+                    _slots[freeIdx] = new IntentSlot
+                    {
+                        TargetKey = targetKey,
+                        OwnerEntityId = claimantId,
+                        Kind = kind,
+                        Pos = pos,
+                        ExpireTime = now + durationSec,
+                        HelperCount = 0,
+                        MaxHelpers = (byte)Math.Max(0, cap - 1),
+                        Active = true
+                    };
+                    return true;
+                }
+                return false;
             }
 
             public bool HasOpenCanAid(IntentKind aidKind, Vector3 helperPos, float maxDistMeters, long helperId, float now)
@@ -750,10 +838,12 @@ namespace EasyRed2HumanAI
             public bool InsideObjectiveZone;
             public bool IsHomeGroundDefender;
             public bool AnchoredOverlookingBeach;
+            public bool AnchoredInFortifiedPosition;
             public float ObjectiveDist;
             public float ObjectiveUrgency; // [0..1]
             public int ClusteredEnemiesAtThreat;
             public bool ObjectiveTickingAgainstUs;
+            public bool DefenderCapSweepAuthorized;
 
             // Interactables & Prerequisites
             public bool NearbyAmmoSource; // crate / box / ammo carrier / buddy / corpse
@@ -1817,7 +1907,7 @@ namespace EasyRed2HumanAI
             }
 
             bool defenderOnObjOrTicking = inp.IsHomeGroundDefender &&
-                                          (inp.InsideObjectiveZone || inp.AnchoredOverlookingBeach || inp.ObjectiveTickingAgainstUs);
+                                          (inp.InsideObjectiveZone || inp.AnchoredOverlookingBeach || inp.AnchoredInFortifiedPosition || inp.ObjectiveTickingAgainstUs);
             bool defenderHoldingObjective = defenderOnObjOrTicking ||
                                             (inp.IsHomeGroundDefender && safeInCover && inp.ObjectiveDist <= 30.0f);
             bool allowArmorEvade = inp.UncounterableArmorClose && !inp.IsAtCapable &&
@@ -2019,6 +2109,7 @@ namespace EasyRed2HumanAI
                 inp.NearbyAmmoSource &&
                 !s.PrereqResupplyBlocked &&
                 !cqbImmediate &&
+                !(inp.IsHomeGroundDefender && safeInCover && !inp.AmmoEmpty) &&
                 inp.RawHarmNow < 0.32f &&
                 !(inp.HasVisibleEnemy && inp.VisibleEnemyDist <= 16.0f))
             {
@@ -2039,9 +2130,10 @@ namespace EasyRed2HumanAI
             }
 
             bool defenderHoldingGround = inp.IsHomeGroundDefender &&
-                                         (inp.AnchoredOverlookingBeach || inp.InsideObjectiveZone || !inp.HasObjectiveTask || (!inp.ObjectiveTickingAgainstUs && inp.ObjectiveDist <= 26.0f));
+                                         (inp.AnchoredOverlookingBeach || inp.AnchoredInFortifiedPosition || inp.InsideObjectiveZone || !inp.HasObjectiveTask || (!inp.ObjectiveTickingAgainstUs && inp.ObjectiveDist <= 26.0f));
             bool cautiousHazardHold = inp.IsCautiousCoverDiscipline && inp.HasStreetHazardOrRecentGunfire;
             bool attackerQuietCoverHoldBypass =
+                !inp.IsHomeGroundDefender &&
                 !defenderHoldingGround &&
                 !cautiousHazardHold &&
                 !inp.InsideObjectiveZone &&
@@ -2057,6 +2149,7 @@ namespace EasyRed2HumanAI
                 inp.NearbyAmmoSource &&
                 !s.PrereqResupplyBlocked &&
                 !cqbImmediate &&
+                !(inp.IsHomeGroundDefender && safeInCover && !inp.UncounterableArmorClose) &&
                 !(inp.HasVisibleEnemy && inp.CanHarmTarget > 0.05f && inp.VisibleEnemyDist <= 16.0f))
             {
                 float atRealHarm = CombatAndSupportPolicy.ComputeScavengeExposureHarm(inp.Suppression, inp.RawHarmNow, inp.UncounterableArmorClose);
@@ -2181,18 +2274,23 @@ namespace EasyRed2HumanAI
                         "under_fire_orient_engage");
                 }
 
-                if (!inp.HasVisibleEnemy && safeInCover && !inp.AmmoEmpty && !inp.ObjectiveTickingAgainstUs &&
+                bool defenderCoverOverwatchWhileTicking = inp.IsHomeGroundDefender && safeInCover &&
+                                                          (inp.InsideObjectiveZone || inp.AnchoredOverlookingBeach || inp.AnchoredInFortifiedPosition || effectiveCoverSettledHold || inp.IsVantageOrOverwatchSpot);
+                if (!inp.HasVisibleEnemy && safeInCover && !inp.AmmoEmpty &&
+                    (!inp.ObjectiveTickingAgainstUs || defenderCoverOverwatchWhileTicking) &&
                     (inp.InsideObjectiveZone ||
                      effectiveCoverSettledHold ||
                      inp.PostKillOrContactHold ||
                      inp.IsVantageOrOverwatchSpot ||
+                     inp.AnchoredOverlookingBeach ||
+                     inp.AnchoredInFortifiedPosition ||
                      inp.OverextendedAheadOfSquad ||
                      inp.OutnumberedWithoutSupport ||
                      (inp.HasLastKnownThreat && inp.LastKnownThreatDist <= 65.0f)))
                 {
                     float overwatchWin = (inp.InsideObjectiveZone ? 0.42f : (inp.IsVantageOrOverwatchSpot ? 0.38f : 0.24f)) * w.BiasStandoff * (inp.IsMachineGunnerOrBipod ? 1.25f : 1.0f);
                     float overwatchBonus = (inp.HasLastKnownThreat ? 0.14f : 0.06f) + 0.10f * Mathf.Clamp01(1.10f - w.Individualism);
-                    if (defenderHoldingGround && (inp.InsideObjectiveZone || inp.CoverSettledHold || inp.IsVantageOrOverwatchSpot || inp.AnchoredOverlookingBeach))
+                    if (defenderHoldingGround && (inp.InsideObjectiveZone || inp.CoverSettledHold || inp.IsVantageOrOverwatchSpot || inp.AnchoredOverlookingBeach || inp.AnchoredInFortifiedPosition))
                     {
                         overwatchWin *= 1.18f * defHold;
                         overwatchBonus += 0.08f;
@@ -2221,7 +2319,7 @@ namespace EasyRed2HumanAI
                         "hold_angle_overwatch");
                 }
 
-                if ((inp.AmmoEmpty || (!inp.HasVisibleEnemy && inp.RawHarmNow < 0.075f && curHarm < 0.20f && !inp.ObjectiveTickingAgainstUs)) && inp.NearbyAmmoSource && !s.PrereqResupplyBlocked)
+                if ((inp.AmmoEmpty || (!inp.HasVisibleEnemy && !(inp.IsHomeGroundDefender && safeInCover) && inp.RawHarmNow < 0.075f && curHarm < 0.20f && !inp.ObjectiveTickingAgainstUs)) && inp.NearbyAmmoSource && !s.PrereqResupplyBlocked)
                 {
                     float resupHarm2 = safeInCover ? curHarm * 0.45f : curHarm;
                     if (IsSafeForDuration(resupHarm2, 1.5f, w.RiskThreshold))
@@ -2307,6 +2405,8 @@ namespace EasyRed2HumanAI
                                         (inp.HasLastKnownThreat && inp.LastKnownThreatDist <= 38.0f && inp.SquadCohesionBonus <= 0.35f));
             if (!blockFlankConsolidate &&
                 !inp.AnchoredOverlookingBeach &&
+                !inp.AnchoredInFortifiedPosition &&
+                !(inp.IsHomeGroundDefender && safeInCover) &&
                 !cqbImmediate && !inp.IsLeader && !inp.IsRadioman && !inp.IsMachineGunnerOrBipod && !inp.IsOnBridge && !inp.InsideObjectiveZone && inp.FlankCoverAvailable &&
                 (!inp.UncounterableArmorClose || inp.IsAtCapable) &&
                 !(safeInCover && inp.HasVisibleEnemy && inp.CanHarmTarget >= 0.70f) &&
@@ -2340,9 +2440,20 @@ namespace EasyRed2HumanAI
 
             // 12. AdvanceObjective (Bounded by Safe/Harm, or Sweep Contesters when objective is ticking against us)
             float effObjUrgency = inp.ObjectiveTickingAgainstUs ? Mathf.Max(inp.ObjectiveUrgency, 0.85f) : inp.ObjectiveUrgency;
-            bool inCapSweepAllowed = inp.InsideObjectiveZone && inp.ObjectiveTickingAgainstUs && !inp.HasVisibleEnemy && !cqbImmediate;
+            bool inCapSweepAllowed = inp.InsideObjectiveZone &&
+                                     inp.ObjectiveTickingAgainstUs &&
+                                     !inp.HasVisibleEnemy &&
+                                     !cqbImmediate &&
+                                     (!inp.IsHomeGroundDefender || inp.DefenderCapSweepAuthorized);
+            bool blockDefenderCoverBreakAdvance = inp.IsHomeGroundDefender &&
+                                                  safeInCover &&
+                                                  !inp.InsideObjectiveZone &&
+                                                  !inp.DefenderCapSweepAuthorized &&
+                                                  (defenderHoldingGround || effectiveCoverSettledHold || inp.IsVantageOrOverwatchSpot || inp.IsMachineGunnerOrBipod);
             if (inp.HasObjectiveTask &&
                 !inp.AnchoredOverlookingBeach &&
+                !inp.AnchoredInFortifiedPosition &&
+                !blockDefenderCoverBreakAdvance &&
                 (inCapSweepAllowed || (!inp.InsideObjectiveZone && inp.SquadDirective != Tier2SquadDirective.BalkNeedSupport)))
             {
                 float coverFactor = (inp.SmokeActive || inp.AllyPinningThreat) ? 0.45f : 0.92f;

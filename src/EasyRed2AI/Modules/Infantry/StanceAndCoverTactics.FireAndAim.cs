@@ -1899,6 +1899,15 @@ namespace EasyRed2HumanAI
                             anchoredOverlookingBeach: anchoredBeach,
                             isFortifiedDefenderPosition: anchoredFortified,
                             isCriticalContest: criticalContest);
+                        if (attackerLeftBehind &&
+                            isDefLock &&
+                            objTickingAgainst &&
+                            !inObjZone &&
+                            !EmergentRuntimeBridge.TryAuthorizeDefenderCoverReleaseForContest(
+                                soldier, covH, lockSq, lockTask, lockFac, lockBoard.ObjectiveCaptureProgress, isFortifiedBeachCover, now))
+                        {
+                            attackerLeftBehind = false;
+                        }
                         if (attackerLeftBehind)
                         {
                             covH.Goap.Plan.LockUnitCoverChange = false;
@@ -2230,6 +2239,7 @@ namespace EasyRed2HumanAI
                         isInvalid = IsPositionOnExposedSideOfWall(coverPos, threatDir, null, out _, out bool isFrontSheltered);
                         if (!isInvalid &&
                             !isVehCov &&
+                            !cachedMeta.IsFortifiedOrTrench &&
                             cachedMeta.LookWideness < 175f &&
                             (SoldierPose)cachedMeta.Pose != SoldierPose.Prone &&
                             !GetStaticCoverIsIndoorCached(covPtr, coverPos, now))

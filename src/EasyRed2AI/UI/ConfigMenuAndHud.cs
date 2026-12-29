@@ -850,6 +850,8 @@ namespace EasyRed2HumanAI
                 CloseAllModOverlaysForSpawnOrSceneTransition(persistFieldGuideDismissal: false);
             _wasInBattleForOverlays = inBattle;
 
+            BattleManager_OnGUI_Patch.TrackMapPickerSessionLifecycle(inBattle);
+
             if (!inBattle && _showMapPicker)
             {
                 _showMapPicker = false;

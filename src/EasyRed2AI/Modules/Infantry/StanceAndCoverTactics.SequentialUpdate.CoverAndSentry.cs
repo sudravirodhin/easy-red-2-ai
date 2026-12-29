@@ -533,7 +533,12 @@ namespace EasyRed2HumanAI
                         {
                             bool coverDestroyed = !AiCore.IsCombatCoverIntact(h.CachedCover);
                             bool coverGone = coverDestroyed;
+                            bool isFortifiedCov = !coverDestroyed &&
+                                                  GetOrCacheStaticCoverMeta(h.CachedCover, h.CachedCover.Pointer).IsFortifiedOrTrench;
+                            bool underFireOrSuppressedNow = suppression >= 15f || now < h.Vision.UnderFireUntil;
                             if (!coverDestroyed &&
+                                !isFortifiedCov &&
+                                (underFireOrSuppressedNow || h.Stance.LastWallSideExposed) &&
                                 AiCore.IsOnCoverFast(h) &&
                                 h.CachedCover.localLookAngleWideness < 175f &&
                                 h.CachedCover.GetCoverPose() != SoldierPose.Prone)
@@ -544,13 +549,23 @@ namespace EasyRed2HumanAI
                                     Quaternion chkRot = h.CachedCover.GetLookRotation();
                                     Vector3 chkFwd = AiCore.QuaternionForward(in chkRot);
                                     chkFwd.y = 0f;
-                                    if (AiCore.VecSqrMag(in chkFwd) > 0.001f &&
-                                        !IsCombatCoverPhysicallySheltered(chkCovPos, AiCore.VecNorm(in chkFwd)))
+                                    bool sheltered = AiCore.VecSqrMag(in chkFwd) <= 0.001f ||
+                                                     IsCombatCoverPhysicallySheltered(chkCovPos, AiCore.VecNorm(in chkFwd));
+                                    if (!sheltered)
                                     {
                                         if (h.Stance.CoverShelterFailStreak < 250)
                                             h.Stance.CoverShelterFailStreak++;
-                                        if (h.Stance.CoverShelterFailStreak >= 2)
-                                            coverGone = true;
+                                        Squad shltSq = AiCore.GetCachedSquad(h, now);
+                                        string shltFac = AiCore.GetCachedFaction(h, now);
+                                        bool isActDefShlt = IsSquadActivelyDefendingHeldObjective(shltSq, shltFac);
+                                        coverGone = CoverAndStancePolicy.ShouldEjectIntactCoverForMissingShelter(
+                                            false,
+                                            false,
+                                            false,
+                                            h.Stance.CoverShelterFailStreak,
+                                            underFireOrSuppressedNow,
+                                            h.Stance.LastWallSideExposed,
+                                            isActiveDefender: isActDefShlt);
                                     }
                                     else
                                     {
@@ -569,6 +584,7 @@ namespace EasyRed2HumanAI
 
                             if (coverGone)
                             {
+                                BehaviorTelemetry.RecordDefenderCoverGoneEject(soldier, !coverDestroyed);
                                 h.Stance.CoverShelterFailStreak = 0;
                                 soldier.targetDestination = null;
                                 AiCore.InvalidateTargetDestinationCache(soldier);
@@ -696,6 +712,39 @@ namespace EasyRed2HumanAI
                             h.Stance.LastCoverEngageTime = now;
                             float activeDur = CoverAndStancePolicy.ComputeCoverSettleDuration(isVantage, isDefOrGarrisonSettle, isOverwatchRoleSettle, true, settleScale);
                             h.Stance.CoverSettledUntil = AiCore.Max(h.Stance.CoverSettledUntil, now + activeDur);
+                            if (isDefOrGarrisonSettle &&
+                                h.DestKind == AiCore.CachedDestKind.CombatCover &&
+                                AiCore.IsCombatCoverIntact(h.CachedCover) &&
+                                !h.Stance.LastWallSideExposed &&
+                                (h.Stance.LocalCoverProtectedUntil - now) <= 4.0f)
+                            {
+                                h.Stance.LocalCoverProtectedUntil = AiCore.Max(h.Stance.LocalCoverProtectedUntil, now + AiCore.Min(16.0f, activeDur * 0.65f));
+                            }
+                        }
+                        else if (curDestPtr != IntPtr.Zero)
+                        {
+                            bool hasIntactSettleCov = h.DestKind == AiCore.CachedDestKind.CombatCover &&
+                                                      AiCore.IsCombatCoverIntact(h.CachedCover);
+                            bool inSettleArea = inSettleObj ||
+                                                !hasSettleSq ||
+                                                ReferenceEquals(settleTask, null) ||
+                                                settleTask.Pointer == IntPtr.Zero ||
+                                                settleSq.IsInsideMoveOrderArea(myPos);
+                            bool isRetreatingSq = hasSettleSq && IsSquadOnRetreatTask(settleSq);
+                            if (CoverAndStancePolicy.ShouldRenewQuietDefenderCoverSettle(
+                                    isDefOrGarrisonSettle,
+                                    hasIntactSettleCov,
+                                    h.Stance.LastWallSideExposed,
+                                    inSettleArea,
+                                    isRetreatingSq,
+                                    now,
+                                    h.Stance.CoverSettledUntil,
+                                    h.Stance.LocalCoverProtectedUntil))
+                            {
+                                float renewDur = CoverAndStancePolicy.ComputeCoverSettleDuration(isVantage, true, isOverwatchRoleSettle, false, settleScale);
+                                h.Stance.CoverSettledUntil = AiCore.Max(h.Stance.CoverSettledUntil, now + renewDur);
+                                h.Stance.LocalCoverProtectedUntil = AiCore.Max(h.Stance.LocalCoverProtectedUntil, now + AiCore.Min(16.0f, renewDur * 0.50f));
+                            }
                         }
                     }
                     else if (h.Stance.SettledCoverPtr != IntPtr.Zero &&

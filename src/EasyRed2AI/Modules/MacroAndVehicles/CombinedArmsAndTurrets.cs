@@ -2555,16 +2555,11 @@ namespace EasyRed2HumanAI
                                                          sq, coverHandles.Tr.position, isTrueDefender, intactCover, isFortifiedCover);
 
                             if (CoverAndStancePolicy.ShouldReleaseDefenderCoverLockToContest(
-                                    isTrueDefender,
-                                    inOrderArea,
-                                    inObjZone,
-                                    objTickingAgainst,
-                                    engagedOrUnderFire,
-                                    holdingMinAttackerDwell,
+                                    isTrueDefender, inOrderArea, inObjZone, objTickingAgainst, engagedOrUnderFire, holdingMinAttackerDwell,
                                     keepSpecialTask || (isTrueDefender && objTickingAgainst && supp >= 48.0f),
-                                    anchoredBeach,
-                                    anchoredFortified,
-                                    criticalContest))
+                                    anchoredBeach, anchoredFortified, criticalContest) &&
+                                (!(isTrueDefender && objTickingAgainst && !inObjZone) ||
+                                 EmergentRuntimeBridge.TryAuthorizeDefenderCoverReleaseForContest(__0, coverHandles, sq, sqCurTask, fac, cb.ObjectiveCaptureProgress, isFortifiedCover, now)))
                             {
                                 coverHandles.Stance.LocalCoverProtectedUntil = 0f;
                                 coverHandles.Stance.CoverSettledUntil = 0f;
@@ -2732,10 +2727,42 @@ namespace EasyRed2HumanAI
                                 __instance.order == Order.attackFromSide &&
                                 AiCore.TryResolveSquadActiveFlankWaypoint(__instance, now, out _, out _);
 
+                            bool holdingActiveDefenseOrder = false;
+                            if (__instance.order == Order.defend &&
+                                !__instance.InChargeTime() &&
+                                !IsSquadOnRetreatTask(__instance) &&
+                                __0 != null && __0.Pointer != IntPtr.Zero &&
+                                AiCore.IsUnityAlive(__0.transform))
+                            {
+                                string ldrFac = AiCore.GetCachedFaction(__0);
+                                if (IsSquadActivelyDefendingHeldObjective(__instance, ldrFac))
+                                {
+                                    Vector3 ldrPos = AiCore.FastGetPosition(__0.transform);
+                                    bool nearDefObj = curTask == null || curTask.Pointer == IntPtr.Zero ||
+                                                      curTask.IsInsideTaskArea(ldrPos, 1.35f) ||
+                                                      (__instance.IsInsideMoveOrderArea(ldrPos) &&
+                                                       curTask.IsInsideTaskArea(__instance.moveOrderPosition, 1.35f));
+                                    if (nearDefObj && __instance.units != null)
+                                    {
+                                        var defUnits = __instance.units;
+                                        for (int di = 0; di < defUnits.Count; di++)
+                                        {
+                                            Soldier du = defUnits[di];
+                                            if (du != null && du.Pointer != IntPtr.Zero && !du.IsDead && du.HasDestinationAssigned)
+                                            {
+                                                holdingActiveDefenseOrder = true;
+                                                break;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
                             bool holdTimedOrder =
                                 __instance.timed_order_end > now ||
                                 holdingHammerFlank ||
                                 holdingActiveFlankWaypoint ||
+                                holdingActiveDefenseOrder ||
                                 IsSquadVehicleSeekingRepairStation(__instance) ||
                                 IsSquadVehicleAnsweringTankSupport(__instance) ||
                                 IsSquadVehicleHoldingObjectiveStandoff(__instance) ||

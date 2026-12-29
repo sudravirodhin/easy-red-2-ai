@@ -2041,13 +2041,14 @@ $partB
                     ObjectiveDist = 10f,
                     ObjectiveUrgency = 0.90f,
                     ObjectiveTickingAgainstUs = true,
+                    DefenderCapSweepAuthorized = true,
                     HasVisibleEnemy = false,
                     SquadDirective = EmergentEngine.Tier2SquadDirective.BalkNeedSupport,
                     SmoothedHarmNow = 0.25f,
                     RawHarmNow = 0.25f
                 };
                 var decDefSweep = EmergentEngine.EvaluateDeliberative(in defSweepBalkInp, in wDefault, default, 402f);
-                Check("37b. In-cap defender sweeps hidden contesters even when Tier 2 sets BalkNeedSupport",
+                Check("37b. Authorized in-cap defender sweeps hidden contesters even when Tier 2 sets BalkNeedSupport",
                     decDefSweep.Step0 == EmergentEngine.EmergentActionId.AdvanceObjective && decDefSweep.Reason == "sweep_cap_contesters",
                     $"{decDefSweep.Step0} ({decDefSweep.Reason})");
 
@@ -2069,6 +2070,90 @@ $partB
                 Check("37c. Tier 2 defending squad on contested objective requests support (BalkNeedSupport) instead of LocalFallback",
                     t2DefHold.Directive == EmergentEngine.Tier2SquadDirective.BalkNeedSupport,
                     $"{t2DefHold.Directive} ({t2DefHold.Reason})");
+
+                // 38. Defender Cover-Hold Integrity (bounded sweep, AnchoredInFortifiedPosition, blocked churn actions, IntentBoard cap)
+                var defUnauthSweepInp = defSweepBalkInp;
+                defUnauthSweepInp.DefenderCapSweepAuthorized = false;
+                defUnauthSweepInp.CoverSettledHold = true;
+                var decDefUnauthSweep = EmergentEngine.EvaluateDeliberative(in defUnauthSweepInp, in wDefault, default, 404f);
+                Check("38a. Unauthorized in-cap defender in intact cover holds hold_angle_overwatch when ObjectiveTickingAgainstUs is true",
+                    decDefUnauthSweep.Step0 == EmergentEngine.EmergentActionId.HoldAndFight &&
+                    decDefUnauthSweep.Reason == "hold_angle_overwatch",
+                    $"{decDefUnauthSweep.Step0} ({decDefUnauthSweep.Reason})");
+
+                var defFortAnchorInp = new EmergentEngine.EmergentInput
+                {
+                    Now = 406f,
+                    InCover = true,
+                    CoverSettledHold = false,
+                    IsHomeGroundDefender = true,
+                    AnchoredOverlookingBeach = false,
+                    AnchoredInFortifiedPosition = true,
+                    HasObjectiveTask = true,
+                    InsideObjectiveZone = false,
+                    ObjectiveDist = 48f,
+                    ObjectiveUrgency = 0.90f,
+                    ObjectiveTickingAgainstUs = true,
+                    HasVisibleEnemy = false,
+                    FlankCoverAvailable = true,
+                    AllyPinningThreat = true,
+                    SquadDirective = EmergentEngine.Tier2SquadDirective.HammerFlank,
+                    SmoothedHarmNow = 0.12f,
+                    RawHarmNow = 0.12f
+                };
+                var decDefFortAnchor = EmergentEngine.EvaluateDeliberative(in defFortAnchorInp, in wDefault, default, 406f);
+                Check("38b. AnchoredInFortifiedPosition defender holds intact cover overwatch instead of AdvanceObjective or FlankManeuver",
+                    decDefFortAnchor.Step0 == EmergentEngine.EmergentActionId.HoldAndFight &&
+                    decDefFortAnchor.Reason == "hold_angle_overwatch",
+                    $"{decDefFortAnchor.Step0} ({decDefFortAnchor.Reason})");
+
+                var defSettledChurnInp = new EmergentEngine.EmergentInput
+                {
+                    Now = 408f,
+                    InCover = true,
+                    CoverSettledHold = true,
+                    IsHomeGroundDefender = true,
+                    HasObjectiveTask = true,
+                    InsideObjectiveZone = false,
+                    ObjectiveDist = 36f,
+                    ObjectiveUrgency = 0.72f,
+                    ObjectiveTickingAgainstUs = false,
+                    HasVisibleEnemy = false,
+                    HasLastKnownThreat = true,
+                    LastKnownThreatDist = 40f,
+                    FlankCoverAvailable = true,
+                    AllyPinningThreat = true,
+                    NearbyAmmoSource = true,
+                    NeedsPrimaryWeaponUpgrade = true,
+                    NeedsAtWeaponScavenge = true,
+                    AmmoEmpty = false,
+                    UncounterableArmorClose = false,
+                    SmoothedHarmNow = 0.04f,
+                    RawHarmNow = 0.04f
+                };
+                bool heldAllQuietTicks = true;
+                EmergentEngine.EmergentDecision lastQuietDef = default;
+                for (int qTick = 0; qTick < 5; qTick++)
+                {
+                    defSettledChurnInp.Now = 408f + qTick * 10f;
+                    lastQuietDef = EmergentEngine.EvaluateDeliberative(in defSettledChurnInp, in wDefault, lastQuietDef, defSettledChurnInp.Now);
+                    if (lastQuietDef.Step0 != EmergentEngine.EmergentActionId.HoldAndFight)
+                        heldAllQuietTicks = false;
+                }
+                Check("38c. Settled home-ground defender in intact cover blocks AdvanceObjective, FlankManeuver, and non-empty scavenge across multi-tick quiet defense",
+                    heldAllQuietTicks,
+                    $"last={lastQuietDef.Step0} ({lastQuietDef.Reason})");
+
+                var capIntents = new EmergentEngine.IntentBoard();
+                bool c1 = capIntents.TryClaimCapped(EmergentEngine.IntentKind.CanAidContestObjective, 777L, 101L, Vector3.zero, 2, 8.0f, 500f);
+                bool c2 = capIntents.TryClaimCapped(EmergentEngine.IntentKind.CanAidContestObjective, 777L, 102L, Vector3.zero, 2, 8.0f, 500f);
+                bool c3Can = capIntents.CanClaimCapped(EmergentEngine.IntentKind.CanAidContestObjective, 777L, 103L, 2, 501f);
+                bool c3 = capIntents.TryClaimCapped(EmergentEngine.IntentKind.CanAidContestObjective, 777L, 103L, Vector3.zero, 2, 8.0f, 501f);
+                bool c1Renew = capIntents.TryClaimCapped(EmergentEngine.IntentKind.CanAidContestObjective, 777L, 101L, Vector3.zero, 2, 8.0f, 502f);
+                bool c3AfterExpire = capIntents.TryClaimCapped(EmergentEngine.IntentKind.CanAidContestObjective, 777L, 103L, Vector3.zero, 2, 8.0f, 512f);
+                Check("38d. IntentBoard.TryClaimCapped bounds CanAidContestObjective to 2 defenders and frees on expiry",
+                    c1 && c2 && !c3Can && !c3 && c1Renew && c3AfterExpire,
+                    $"c1={c1} c2={c2} c3Can={c3Can} c3={c3} renew={c1Renew} exp={c3AfterExpire}");
             }
             finally
             {
