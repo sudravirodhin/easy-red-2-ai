@@ -2517,7 +2517,8 @@ internal static class VerifyLogicCoreProgram
             Assert("259. Explicit tank_crew tolerates onboard MG/radio specialist flags and Easy Red 2 folder path never triggers AmphibiousBeachhead",
                 VehicleCrewSeatPolicy.EvaluateSquadVehicleCrewClassification(1, false, false, 5, true, false, false, true, false, false, true) == SquadCrewClassification.GroundVehicleCrew &&
                 VehicleCrewSeatPolicy.EvaluateSquadVehicleCrewClassification(0, false, false, 5, true, false, false, true, false, false, true) == SquadCrewClassification.Infantry &&
-                CommandAndHqPolicy.ResolveBattleAtmosphere("balaton", "the vienna offensive easy red 2 me_balaton_102r1k64", "Ussr_allies", "Germany_axis", "", "", 1945, false, false, false, false, false) == BattleAtmosphereArchetype.BlitzkriegSchwerpunkt &&
+                CommandAndHqPolicy.ResolveBattleAtmosphere("balaton", "the vienna offensive easy red 2 me_balaton_102r1k64", "Ussr_allies", "Germany_axis", "", "", 1945, false, false, false, false, false) == BattleAtmosphereArchetype.None &&
+                CommandAndHqPolicy.ResolveBattleAtmosphere("balaton", "operation spring awakening", "Germany_axis", "Ussr_allies", "", "", 1945, false, false, false, false, false) == BattleAtmosphereArchetype.BlitzkriegSchwerpunkt &&
                 CommandAndHqPolicy.ResolveBattleAtmosphere("kwajalein", "hitting red 1", "UnitedStates_allies", "Japan_axis", "", "", 1944, false, true, false, true, false) == BattleAtmosphereArchetype.AmphibiousBeachhead);
 
             Assert("260. Retired/disabled Classic Op MissionTasks are rejected in CanStillAttract and LeaderRoutine while active tasks and retreats stay valid",
@@ -3090,6 +3091,27 @@ internal static class VerifyLogicCoreProgram
                 CoverAndStancePolicy.ShouldSquadReorientSendUnitsToCovers(6, 1, false) &&
                 CoverAndStancePolicy.ShouldSquadReorientSendUnitsToCovers(6, 0, true) &&
                 !CoverAndStancePolicy.ShouldSquadReorientSendUnitsToCovers(0, 0, true));
+
+            Assert("300. EvaluateAiSmokeArtilleryGate enforces AI cooldown, active smoke block, Tier-3 HE priority, and human/non-smoke bypass",
+                CommandAndHqPolicy.EvaluateAiSmokeArtilleryGate(true, true, 100f, 95f, 60f, true, true, true) &&
+                CommandAndHqPolicy.EvaluateAiSmokeArtilleryGate(false, false, 100f, 95f, 60f, true, true, true) &&
+                !CommandAndHqPolicy.EvaluateAiSmokeArtilleryGate(false, true, 100f, 0f, 60f, false, false, true) &&
+                !CommandAndHqPolicy.EvaluateAiSmokeArtilleryGate(false, true, 100f, 60f, 60f, false, false, false) &&
+                CommandAndHqPolicy.EvaluateAiSmokeArtilleryGate(false, true, 125f, 60f, 60f, false, false, false) &&
+                !CommandAndHqPolicy.EvaluateAiSmokeArtilleryGate(false, true, 125f, 60f, 60f, true, true, false) &&
+                CommandAndHqPolicy.EvaluateAiSmokeArtilleryGate(false, true, 125f, 60f, 60f, true, false, false));
+
+            Assert("301. HQ card doctrine/theater labels separate faction doctrine from theater atmosphere and rename Pacific Defense -> Island Garrison",
+                CommandAndHqPolicy.GetBattleAtmosphereTheaterLabel(BattleAtmosphereArchetype.PacificBunkerAndNightGyokusai) == "Island Garrison" &&
+                CommandAndHqPolicy.GetBattleAtmosphereTheaterLabel(BattleAtmosphereArchetype.BlitzkriegSchwerpunkt) == "Armored Spearhead" &&
+                CommandAndHqPolicy.GetFactionDoctrineShortLabel("UnitedStates_allies", false) == "US Firepower" &&
+                CommandAndHqPolicy.GetFactionDoctrineShortLabel("Ussr_allies", false) == "Red Army Deep Battle" &&
+                CommandAndHqPolicy.GetFactionDoctrineShortLabel("Japan_axis", true) == "IJA Defense-in-Depth" &&
+                CommandAndHqPolicy.GetFactionDoctrineShortLabel("Japan_axis", false) == "IJA Infiltration" &&
+                CommandAndHqPolicy.FormatHqCardHeaderLine("LINKED (How Squad)", "US Firepower", BattleAtmosphereArchetype.PacificBunkerAndNightGyokusai).Contains("US Firepower | Theater: Island Garrison") &&
+                !CommandAndHqPolicy.FormatHqCardHeaderLine("LINKED (How Squad)", "US Firepower", BattleAtmosphereArchetype.PacificBunkerAndNightGyokusai).Contains("Pacific Defense") &&
+                CommandAndHqPolicy.FormatHqCardHeaderLine("SPECTATOR NET", "", BattleAtmosphereArchetype.UrbanFortress).Contains("Theater: Urban Fortress") &&
+                CommandAndHqPolicy.FormatHqCardHeaderLine("LINKED (Alpha)", "Red Army Deep Battle", BattleAtmosphereArchetype.None).EndsWith("Red Army Deep Battle"));
         }
 
         Console.WriteLine($"VerifyLogicCore: {_passed} passed, {_failed} failed");

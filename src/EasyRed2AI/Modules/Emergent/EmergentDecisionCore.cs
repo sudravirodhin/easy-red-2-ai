@@ -1390,9 +1390,16 @@ namespace EasyRed2HumanAI
             bool hasCommit = prev.Step0 != EmergentActionId.None && now < prev.CommitUntil;
             EmergentActionId prevStep0 = prev.Step0;
             bool hasSoftTail = !hasCommit && prevStep0 != EmergentActionId.None && now < prev.CommitUntil + 3.0f;
-            bool cqbImmediate = !inp.IsVehicle && inp.HasVisibleEnemy && !inp.AmmoEmpty && inp.CanHarmTarget > 0.20f && inp.VisibleEnemyDist <= 12.0f;
-            bool ambushFightBack = !inp.IsVehicle && inp.UnderFireCloseAmbush && !inp.AmmoEmpty && !inp.UncounterableArmorClose && !inp.HasImmediateSidestepCover;
             bool safeInCover = inp.InCover && !inp.ExposedSideOfWall;
+            bool cqbImmediate = !inp.IsVehicle && inp.HasVisibleEnemy && !inp.AmmoEmpty && inp.CanHarmTarget > 0.20f && inp.VisibleEnemyDist <= 12.0f;
+            bool cqbExposedReload = !inp.IsVehicle &&
+                                    !safeInCover &&
+                                    inp.AmmoEmpty &&
+                                    !inp.PointBlankThreat &&
+                                    inp.HasVisibleEnemy &&
+                                    inp.VisibleEnemyDist > 4.8f &&
+                                    inp.VisibleEnemyDist <= 22.0f;
+            bool ambushFightBack = !inp.IsVehicle && inp.UnderFireCloseAmbush && !inp.AmmoEmpty && !inp.UncounterableArmorClose && !inp.HasImmediateSidestepCover;
 
             var s = new DeliberativeEvalState
             {
@@ -1405,6 +1412,7 @@ namespace EasyRed2HumanAI
                 WWin = w.WWin,
                 WAid = w.WAid,
                 CqbImmediate = cqbImmediate,
+                CqbExposedReload = cqbExposedReload,
                 AmbushFightBack = ambushFightBack,
                 RejUntil = inp.RejectedActionUntil,
                 RejAct = inp.RejectedAction,
@@ -1588,6 +1596,7 @@ namespace EasyRed2HumanAI
             public float WWin;
             public float WAid;
             public bool CqbImmediate;
+            public bool CqbExposedReload;
             public bool AmbushFightBack;
             public float RejUntil;
             public byte RejAct;
@@ -1716,7 +1725,7 @@ namespace EasyRed2HumanAI
                     "cqb_melee_breach");
             }
 
-            // 1. SeekCover / RepositionWallSide
+            // 1. SeekCover / RepositionWallSide / CQB Exposed Reload Cover-Pullback
             if (inp.ExposedSideOfWall && !inp.IsOnBridge && !cqbImmediate)
             {
                 ConsiderCandidate(
@@ -1729,6 +1738,35 @@ namespace EasyRed2HumanAI
                     curHarm * 0.30f,
                     curHarm >= 0.22f ? 0.14f : 0.0f,
                     "shelter_wall_side");
+            }
+            else if (s.CqbExposedReload && !safeInCover)
+            {
+                if (inp.CoverAvailable)
+                {
+                    ConsiderCandidate(
+                        ref s,
+                        EmergentActionId.SeekCover,
+                        EmergentActionId.None,
+                        curHarm * 0.24f,
+                        0.08f,
+                        0f,
+                        curHarm * 0.24f,
+                        0.62f,
+                        "cqb_reload_cover");
+                }
+                else
+                {
+                    ConsiderCandidate(
+                        ref s,
+                        EmergentActionId.FallbackRegroup,
+                        EmergentActionId.None,
+                        curHarm * 0.42f,
+                        0.08f,
+                        0f,
+                        curHarm * 0.42f,
+                        0.56f,
+                        "cqb_reload_pullback");
+                }
             }
             else if (!cqbImmediate && !ambushFightBack && !safeInCover)
             {
@@ -2404,6 +2442,7 @@ namespace EasyRed2HumanAI
                                         (inp.HasVisibleEnemy && inp.VisibleEnemyDist <= 42.0f) ||
                                         (inp.HasLastKnownThreat && inp.LastKnownThreatDist <= 38.0f && inp.SquadCohesionBonus <= 0.35f));
             if (!blockFlankConsolidate &&
+                !s.CqbExposedReload &&
                 !inp.AnchoredOverlookingBeach &&
                 !inp.AnchoredInFortifiedPosition &&
                 !(inp.IsHomeGroundDefender && safeInCover) &&
@@ -2451,6 +2490,7 @@ namespace EasyRed2HumanAI
                                                   !inp.DefenderCapSweepAuthorized &&
                                                   (defenderHoldingGround || effectiveCoverSettledHold || inp.IsVantageOrOverwatchSpot || inp.IsMachineGunnerOrBipod);
             if (inp.HasObjectiveTask &&
+                !s.CqbExposedReload &&
                 !inp.AnchoredOverlookingBeach &&
                 !inp.AnchoredInFortifiedPosition &&
                 !blockDefenderCoverBreakAdvance &&

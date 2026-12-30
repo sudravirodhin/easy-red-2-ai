@@ -14,7 +14,7 @@ exit /b %RC%
 #__PS_START__
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor 12288 } catch { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 }
 
 function Resolve-EasyRed2Dir {
     param([string]$ScriptDir)
@@ -84,6 +84,15 @@ function Invoke-DownloadFile {
         [string]$Url,
         [string]$DestPath
     )
+    $curlCmd = Get-Command 'curl.exe' -CommandType Application -ErrorAction SilentlyContinue
+    if ($curlCmd -and $curlCmd.Source) {
+        if (Test-Path $DestPath) { Remove-Item $DestPath -Force -ErrorAction SilentlyContinue }
+        & $curlCmd.Source -fsSL --retry 3 --retry-delay 2 --connect-timeout 15 --max-time 90 -A 'BattleHardened-Launcher' -o $DestPath $Url
+        if ($LASTEXITCODE -eq 0 -and (Test-Path $DestPath) -and (Get-Item $DestPath).Length -gt 0) {
+            return
+        }
+        if (Test-Path $DestPath) { Remove-Item $DestPath -Force -ErrorAction SilentlyContinue }
+    }
     $headers = @{ 'User-Agent' = 'BattleHardened-Launcher' }
     Invoke-WebRequest -Uri $Url -OutFile $DestPath -Headers $headers -MaximumRedirection 10 -UseBasicParsing -TimeoutSec 60
 }

@@ -1262,6 +1262,7 @@ namespace EasyRed2HumanAI
         private static PlayerHqMapLinkMode _hqCardLastLinkMode = PlayerHqMapLinkMode.NoSignal;
         private static string _hqCardLastRelayTag = string.Empty;
         private static string _hqCardLastCallsign = string.Empty;
+        private static string _hqCardLastDoctrine = string.Empty;
         private static BattleAtmosphereArchetype _hqCardLastAtmo = BattleAtmosphereArchetype.None;
         private static string _hqLastKnownLocalPlayerFaction = string.Empty;
 
@@ -1335,6 +1336,7 @@ namespace EasyRed2HumanAI
             _hqCardLastPlayerRole = HqMapNetRoleCode.Advance;
             _hqCardLastLinkMode = PlayerHqMapLinkMode.NoSignal;
             _hqCardLastRelayTag = string.Empty;
+            _hqCardLastDoctrine = string.Empty;
             _hqLastKnownLocalPlayerFaction = string.Empty;
             _hqCardCache[0] = null;
             _hqCardCache[1] = null;
@@ -1810,21 +1812,7 @@ namespace EasyRed2HumanAI
         }
 
         private static string GetHqAtmosphereShortName(BattleAtmosphereArchetype atmo)
-        {
-            switch (atmo)
-            {
-                case BattleAtmosphereArchetype.Order227NotOneStepBack: return "Order No. 227";
-                case BattleAtmosphereArchetype.KesselEncircledPocket: return "Kessel Pocket";
-                case BattleAtmosphereArchetype.UrbanFortress: return "Urban Fortress";
-                case BattleAtmosphereArchetype.AmphibiousBeachhead: return "Beachhead Assault";
-                case BattleAtmosphereArchetype.SiegeOfBastogne: return "Siege of Bastogne";
-                case BattleAtmosphereArchetype.PacificBunkerAndNightGyokusai: return "Pacific Defense";
-                case BattleAtmosphereArchetype.MountainRidgeGrind: return "Mountain Grind";
-                case BattleAtmosphereArchetype.BlitzkriegSchwerpunkt: return "Schwerpunkt";
-                case BattleAtmosphereArchetype.NightAirborneCoupDeMain: return "Night Airborne";
-                default: return "Standard Theater";
-            }
-        }
+            => CommandAndHqPolicy.GetBattleAtmosphereTheaterLabel(atmo);
 
         private static Color GetHqRoleColor(HqMapNetRoleCode role)
         {
@@ -3034,6 +3022,23 @@ namespace EasyRed2HumanAI
                 HqMapNetRoleCode playerRole = hasPlayerEntry ? snap.Squads[playerEntryIdx].Role : HqMapNetRoleCode.Advance;
 
                 AiCore.BattleTheaterSnapshot theater = AiCore.GetBattleTheaterSnapshot();
+                string cardFaction = playerAlive
+                    ? AiCore.GetCachedFaction(lpSol)
+                    : (sideIdx == 0 ? theater.InvadersFactionId : theater.DefendersFactionId);
+                if (string.IsNullOrEmpty(cardFaction))
+                    cardFaction = _hqLastKnownLocalPlayerFaction;
+                bool isLateWarJpDef = !string.IsNullOrEmpty(cardFaction) &&
+                                      cardFaction.StartsWith("Japan", StringComparison.OrdinalIgnoreCase) &&
+                                      !string.IsNullOrEmpty(theater.DefendersFactionId) &&
+                                      AiCore.AreSameSideFactions(cardFaction, theater.DefendersFactionId) &&
+                                      CommandAndHqPolicy.IsLateWarPacificAttritionBattle(
+                                          theater.LocationLower,
+                                          theater.Year,
+                                          theater.IsJungleOrAtollMap,
+                                          theater.DefendersFactionId);
+                string doctrineLabel = isSpectator && string.IsNullOrEmpty(cardFaction)
+                    ? string.Empty
+                    : CommandAndHqPolicy.GetFactionDoctrineShortLabel(cardFaction, isLateWarJpDef);
                 string artyStatusLine = GetCachedArtilleryStatus(sideIdx, out Color artyStatusCol);
                 EmergentEngine.Tier3NetLever shownLever = hasOwnSnapData
                     ? (EmergentEngine.Tier3NetLever)snap.ActiveLeverCode
@@ -3056,6 +3061,7 @@ namespace EasyRed2HumanAI
                     _hqCardLastLinkMode != linkMode ||
                     !string.Equals(_hqCardLastRelayTag, relaySourceTag, StringComparison.Ordinal) ||
                     _hqCardLastAtmo != theater.Atmosphere ||
+                    !string.Equals(_hqCardLastDoctrine, doctrineLabel, StringComparison.Ordinal) ||
                     !string.Equals(_hqCardLastCallsign, callsign, StringComparison.Ordinal) ||
                     !string.Equals(_hqCardCache[minimalMode ? 2 : 3], artyStatusLine, StringComparison.Ordinal))
                 {
@@ -3073,6 +3079,7 @@ namespace EasyRed2HumanAI
                     _hqCardLastLinkMode = linkMode;
                     _hqCardLastRelayTag = relaySourceTag;
                     _hqCardLastAtmo = theater.Atmosphere;
+                    _hqCardLastDoctrine = doctrineLabel;
                     _hqCardLastCallsign = callsign;
 
                     string signalTag;
@@ -3118,7 +3125,7 @@ namespace EasyRed2HumanAI
                     {
                         string viewTag = isZoomedIn ? "SQUAD" : "CMD (Zoom)";
                         string defTag = shownHasDef ? (shownDefBreached ? " | BREACH" : " | DEF LINE") : string.Empty;
-                        _hqCardCache[0] = $"HQ RADIO NET  \u2022  {signalTag}  \u2022  {GetHqAtmosphereShortName(theater.Atmosphere)}";
+                        _hqCardCache[0] = CommandAndHqPolicy.FormatHqCardHeaderLine(signalTag, doctrineLabel, theater.Atmosphere);
                         _hqCardCache[1] = $"Tier-3 Directive: {DescribeTier3LeverForRadio(shownLever)}";
                         _hqCardCache[2] = $"Friendly {viewTag} ({shownSquadCount}) | Push/Anvil/Flank/Garr/Bldg | Hatch=Hazard ?=Sound !=Pin{defTag}";
                         _hqCardCache[3] = artyStatusLine;
@@ -3126,7 +3133,7 @@ namespace EasyRed2HumanAI
                     }
                 }
 
-                float cardW = Mathf.Min(virtualW - 36f, minimalMode ? 540f : 620f);
+                float cardW = Mathf.Min(virtualW - 36f, minimalMode ? 540f : 700f);
                 float cardH = minimalMode ? 74f : 98f;
                 Rect cardRect = ComputeCardRectAvoidingPlayerList(mm, activeCam, uiScale, virtualW, virtualH, cardW, cardH);
                 GUI.color = new Color(0.03f, 0.04f, 0.06f, 0.90f);

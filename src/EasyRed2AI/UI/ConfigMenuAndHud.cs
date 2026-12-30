@@ -2058,7 +2058,7 @@ namespace EasyRed2HumanAI
             private static float ComputeConfigPanelHeight(bool showAdvanced, int tabIndex, float rowH, float headerTopOffset, float conflictH)
             {
                 if (!showAdvanced)
-                    return Mathf.Max(500f, headerTopOffset + 24f + 22f + 11f * rowH + 56f);
+                    return Mathf.Max(500f, headerTopOffset + 24f + 22f + 12f * rowH + 56f);
 
                 float leftH = 0f;
                 float rightH = 0f;
@@ -2546,6 +2546,7 @@ namespace EasyRed2HumanAI
                 DrawQuickFeatureByKey("EnableFlamethrowerTankRupture", colRightX, ref yR, colW, rowH);
                 DrawQuickFeatureByKey("EnableVanillaPvpMode", colRightX, ref yR, colW, rowH);
                 DrawQuickFeatureByKey("EnableObjectiveTeamplayScoring", colRightX, ref yR, colW, rowH);
+                DrawQuickFeatureByKey("EnableDeathScreenAttribution", colRightX, ref yR, colW, rowH);
                 DrawQuickFeatureByKey("DeathScreenMaxSeconds", colRightX, ref yR, colW, rowH);
                 DrawQuickFeatureByKey("EnableDynamicSoldierVoicePitch", colRightX, ref yR, colW, rowH);
                 DrawQuickFeatureByKey("VoicePitchSpread", colRightX, ref yR, colW, rowH);

@@ -1,6 +1,79 @@
-# Faction Doctrines, Battle Atmospheres & Soldier Personalities Reference
+# Faction Doctrines, Battle Atmospheres & Soldier Personalities
 
-*Battle Hardened* layers national tactical doctrine, historical battle conditions, individual role personalities, deterministic micro-variance, and survival veterancy on top of the **H.A.R.M. 3-Tier Emergent Decision Engine**.
+This guide has two parts so you can review how armies, maps, and soldiers behave **without needing to read code or formulas**:
+
+* **[Part 1: Plain-English Player Guide](#part-1-plain-english-player-guide)** — How each nation fights, what the `M`-map `Doctrine | Theater` label means, how the 9 theaters change battles, and what soldier personalities do in-game.
+* **[Part 2: Programmer & Modder Technical Reference](#part-2-programmer--modder-technical-reference)** — Exact multipliers, thresholds, C# method links, and H.A.R.M. utility weights.
+
+---
+
+## Part 1: Plain-English Player Guide
+
+### Reading the `M`-Map Header (`Doctrine | Theater`)
+
+Every match stacks **two separate layers** on top of each other:
+
+1. **Your Nation's Doctrine (left side of the `|`):** How *your* army fights based on its nationality, era, and unit type.
+2. **The Map's Theater Atmosphere (right side: `Theater: ...`):** Battlefield conditions shared across that mission that nudge attackers and defenders according to their role.
+
+For example, playing US Marines on Iwo Jima shows **`US Firepower | Theater: Island Garrison`** — the Marines still fight with US firepower, smoke, and bunker-clearing habits while the island defense pushes Japanese defenders deeper into caves and static guns. Playing the Soviets on *The Vienna Offensive* shows **`Red Army Deep Battle`** rather than German `Schwerpunkt`.
+
+### How All 21 National Doctrines Fight In-Game
+
+*Most Western factions leave unarmed enemy medics alone unless they shoot. Japan, USSR, China, Manchukuo, and Finland — plus ruthless pockets/sieges (`Order No. 227`, `Kessel Pocket`, `Island Garrison`) — treat all enemy personnel as valid targets.*
+
+| Nation / Faction | `M`-Map Doctrine Name | How They Fight In-Game |
+| :--- | :--- | :--- |
+| **Germany** | `Wehrmacht Schwerpunkt` | Squad leaders and NCOs act on their own even without a working radio. Heavy MG base-of-fire pinning, fast flanking pushes alongside tanks, and steady battlefield weapon scavenging. |
+| **United States** | `US Firepower` | Longest radio range in the game, frequent smoke screens, strong buddy rescue, and infantry hold back briefly while friendly HE artillery preps the objective. **USMC, Airborne & Rangers** add tougher suppression grit, heavier grenades, and sharper close-quarters shock. |
+| **US 92nd Infantry** | `US Firepower` | Strong radio net with close-range flanking, grenade clearing, steady overwatch, and dedicated buddy rescue. |
+| **United Kingdom / England** | `British Combined Push` | Methodical "Bite & Hold" whole-squad pushes anchored tightly to the Squad Leader, backed by heavier garrisons, smoke screens, and steady overwatch fire. |
+| **Canada** | `Canadian Assault` | Good Commonwealth radio range paired with aggressive beach/urban flanking, frequent grenades, smoke, and buddy aid. |
+| **Australia (AIF)** | `Australian Flanking` | Independent bush and desert flanking even when cut off from radio, tough close-quarters grit, and strong mateship rescue. |
+| **New Zealand** | `NZ Shock` | Hard-hitting close assaults and bayonet shock with sharper close-range reflexes and strong comrade recovery. |
+| **India** | `Indian Fire-Base` | Disciplined mountain and desert overwatch, proactive static gun staffing, and sturdy objective garrisons. |
+| **Gurkha** | `Gurkha CQB` | Fearless close-quarters melee and flanking with sharper close reflexes, stubborn solo ambushes, and active scavenging. *(Never triggers Japanese banzai charges.)* |
+| **France** | `French Methodical` | In **1940**, rigid top-down fortified defense with heavy static-gun staffing and dug-in cover grit. In **1943–45 (Free French, FFI & Goumiers)**, automatically shifts to US-style radios, smoke, and independent flanking. |
+| **Poland** | `Polish Mobile Defense` | Tenacious mobile defense with stronger leader morale, active weapon scavenging, and dependable comrade rescue. |
+| **Greece** | `Greek Mountain Hold` | Stubborn mountain fortification defense, heavy emplacement staffing, and close-quarters counter-charge grit. |
+| **USSR (Red Army)** | `Red Army Deep Battle` | Wide pincer flanks, relentless close SMG and grenade pushes, and high casualty tolerance before shifting attacks. **Stalingrad & 1943–45 Guards/Shock/Storm** units gain independent NCO flanking, better radios, and smoke. |
+| **Mongolia** | `Mongolian Steppe` | Wide steppe flanking and autonomous recon maneuvers even without a radio link. |
+| **China (NRA)** | `NRA Ambush` | Low radio reliance, heavy battlefield scavenging, solo holdouts, and frequent close grenade ambushes. |
+| **Japan (IJA / SNLF)** | `IJA Infiltration` *(or `IJA Defense-in-Depth`)* | Early/mid-war uses stealthy bush camouflage, flanking, smoke, and rare night/final-stand desperate charges (no blind daytime open-field banzai). **Late-war 1945 Pacific defenders (Iwo Jima, Peleliu, Okinawa)** switch to **Gen. Kuribayashi Defense-in-Depth**: mass banzai disabled, deep bunker/cave/gun holds, and stubborn attrition. |
+| **Manchukuo** | `Manchukuo Guard` | Officer- and radio-dependent garrison auxiliaries that duck for cover early under fire. |
+| **Italy** | `Italian Emplacement` | Strongest static-gun and AT staffing in the game, prioritizing enemy MGs and AT crews. Officer-dependent early war; **1943–45 Co-Belligerents & Elites (Folgore, Alpini, Bersaglieri, San Marco)** gain independent flanking, tougher grit, and close grenades. |
+| **Romania** | `Romanian Defense` | Heavy static AT/artillery gun staffing and steady defensive overwatch. |
+| **Hungary** | `Hungarian Defense` | Tenacious emplacement defense paired with close grenade counter-punches. |
+| **Finland** | `Finnish Motti` | Wide *Motti* encirclement flanks, independent forest ambushes, top battlefield scavenging, and strong buddy rescue. |
+
+### How All 9 Theater Atmospheres Play
+
+| `M`-Map Theater Label | Where It Applies | How the Battle Plays Differently |
+| :--- | :--- | :--- |
+| **`Order No. 227`** | Stalingrad / Volga / Mamayev / Tractor Factory (w/ USSR) | Soviet squads hold far firmer around officers with tougher morale, stronger close grenade/bayonet clearing, and larger garrisons. |
+| **`Kessel Pocket`** | Encircled pocket missions (`Gumrak`, `Kessel`, `Budapest Has Fallen`, 1943+ German Stalingrad defense) | Defenders scavenge aggressively, hold fortified strongpoints with heavier static-gun staffing, and refuse to abandon positions easily. |
+| **`Urban Fortress`** | Dense cities, streets, factories, citadels, Sihang Warehouse | Both sides hold tighter garrisons and throw more grenades in house-to-house fights, with tighter street flanks. |
+| **`Beachhead`** | Normandy beaches, Anzio, Pointe du Hoc, landing missions | Attackers push off the sand under heavier smoke and flanking; defenders man coastal guns and dig into beach overlooks. |
+| **`Bastogne`** | Bastogne, Foy, Noville, Marvie, 101st/Airborne siege missions | Defenders dig into tight perimeters with boosted morale, scavenging, and comrade rescue; attackers flank wider under smoke. |
+| **`Island Garrison`** | Pacific island/bunker maps with Japan (Kwajalein, Makin, Iwo Jima, etc.) | Defenders man bunkers and static guns deeply; attackers use extra grenades and smoke to clear fortified positions. *(On 1945 Iwo Jima / Peleliu / Okinawa, Kuribayashi defense disables banzai charges.)* |
+| **`Mountain Ridge`** | Monte Cassino, Takrouna, steep non-urban ridges and monasteries | Both sides lean harder on smoke screens, overwatch suppression, and taking quick cover along uphill fire lanes. |
+| **`Armored Spearhead`** | Stonne, Sedan, Kasserine, Sidi Bou Zid, German Balaton offensives *(Spring Awakening / Konrad)* | Attackers press faster armored flanks and pivot earlier off stalls; defenders man AT guns and overwatch lines heavily. *(Soviet Balaton offensives like Vienna Offensive do not use this tag.)* |
+| **`Night Airborne`** | Pegasus Bridge, Ste-Mère-Église, non-Pacific night paradrops | Both sides operate in small autonomous groups with ambushes, aggressive flanking, and close-quarters shock. |
+
+### Soldier Personalities & 15-Minute Veterancy (Plain English)
+
+* **Every soldier rolls a role-based personality at spawn** (shown on your squad roster when enabled), so squadmates don't act like clones:
+  * **Squad Leaders:** *Spearhead* (pushes hard, biggest bravery aura), *Tactician* (smart flanks, smoke & cover), *Old Guard* (keeps squads alive and pulls pinned teams out of killzones).
+  * **SMGs / Riflemen:** *Shock* & *Breacher* push close and clear rooms with frags; *Skirmisher* fans out wide; *Grenadier* favors rifle/hand grenades; *Cautious* rookies stay ducked longer under fire until combat experience steadies them into *Composed* veterans.
+  * **MGs, Snipers & AT:** *Anchor* / *Overwatch* MGs lock down sightlines while *Assault MGs* advance with the squad; *Deadeye* / *Stalker* / *Spotter* snipers trade tighter aim vs. shorter muzzle-flash reveals vs. wider scope awareness; *Tank Hunter* / *Ambusher* / *Demolitionist* AT units stalk armor flanks.
+  * **Medics, Tank Crews & Pilots:** *Heroic* / *Combat Medic* / *Triage* medics balance daring smoke rescues vs. staying alive; *Brawler* / *Sniper Crew* / *Support Crew* tanks differ on close-in speed vs. long-range optics vs. infantry support; *Outrider* / *Escort* / *Flak Watch* light/AA crews vary aggression and sky-scan width; *Ace* / *Daredevil* / *Disciplined* pilots differ on dogfight refresh, dive pull-out courage, and bailout discipline.
+* **15-Minute Veterancy (No Aimbots):** Surviving soldiers gradually earn promotions (`Private` -> `Corporal` -> `Sergeant` -> `First Sergeant`) over 15 minutes of combat, sped up moderately by kills, revives, firefights, and suppression. Veterans get slightly steadier aim (capped at 20% tighter spread), quicker grenade reactions, and calmer nerves — plus shoulder rank decals update even for unmodded Co-op friends.
+
+---
+
+## Part 2: Programmer & Modder Technical Reference
+
+*Battle Hardened* layers national tactical doctrine, historical battle conditions, individual role personalities, deterministic micro-variance, and survival veterancy on top of the **H.A.R.M. 3-Tier Emergent Decision Engine**. HUD header formatting lives in [`CommandAndHqPolicy.GetFactionDoctrineShortLabel`](../src/EasyRed2AI/Logic/CommandAndHqPolicy.cs), `GetBattleAtmosphereTheaterLabel`, and `FormatHqCardHeaderLine`.
 
 ```
 National Doctrine (21 Factions + Era/Elite + Terrain)
@@ -116,10 +189,10 @@ Detected automatically from map, mission location name, factions, battalions, ti
 | **2. `Order227NotOneStepBack`** | `stalingrad`, `volga`, `mamayev`, `red october`, `pavlov`, `univermag`, `barrikady`, `tractor`, `grain elevator` (w/ USSR) | **USSR**: `LeaderAura 1.35x`, `SurrenderSupp +14`, `Supp Base +3` (cap `26`), `Pivot 1.18x` (cap `13`), `Frag 0.86x`, `Bayonet 0.88x`, `Garrison +6%` (cap `34%`) |
 | **3. `SiegeOfBastogne`** | `bastogne`, `foy`, `noville`, `marvie`, `nuts`, or Bulge/Ardennes 101st/Airborne siege | **Defenders**: `Garrison +8%` (cap `38%`), `Aid/Scavenge 0.82x`, `LeaderAura 1.22x`, `SurrenderSupp +10`. **Invaders**: `Flank 0.86x`, `Flank Bias +0.05` (cap `0.92`), `Smoke 0.86x` |
 | **4. `NightAirborneCoupDeMain`** | `pegasus`, `sainte-m`, `st mere`, `paradrop`, `drop zone`, or night non-Pacific Airborne/Fallschirmjäger drops | **Both sides**: `Decentralized = On`, `Ambush = On`, `Flank 0.84x`, `Bayonet 0.86x`, `Frag 0.88x` |
-| **5. `PacificBunkerAndNightGyokusai`** | Pacific island / jungle-atoll (`kwajalein`, `makin`, `roinamur`) with Japan (night/bunker phases take precedence) | **Japan / Defenders**: `Empl. 1.22x`, `Overwatch 0.82x`, `Ambush = On`, `Garrison +6%` (cap `34%`); Japan adds `Gyokusai`, `Bayonet 0.88x`, `SurrenderSupp +12`. **Invaders**: `Frag 0.84x`, `Smoke 0.84x` |
+| **5. `PacificBunkerAndNightGyokusai`** | Pacific island / jungle-atoll (`kwajalein`, `makin`, `roinamur`, `iwo jima`, `suribachi`, `motoyama`, `hill 362`) with Japan (`M`-map: `Theater: Island Garrison`) | **Japan / Defenders**: `Empl. 1.22x`, `Overwatch 0.82x`, `Ambush = On`, `Garrison +6%` (cap `34%`); Japan adds `Gyokusai`, `Bayonet 0.88x`, `SurrenderSupp +12`. **Invaders**: `Frag 0.84x`, `Smoke 0.84x` |
 | **6. `AmphibiousBeachhead`** | `omaha`, `utah`, `gold`, `juno`, `sword`, `pointe du hoc`, `anzio`, `d-day`, `beach`, `landing` | **Invaders**: `Smoke 0.76x`, `Supp Base +2.5` (cap `25`), `Flank 0.86x`. **Defenders**: `Empl. 1.24x`, `Garrison +6%` (cap `36%`), `Overwatch 0.84x` |
 | **7. `MountainRidgeGrind`** | `cassino`, `snakeshead`, `castle hill`, `takrouna`, `longstop`, `monte`, `ridge`, `summit`, `monastery`, `abbey` (non-urban steep ridges) | **Both sides**: `Suppress/Overwatch 0.84x`, `Smoke 0.78x`, `EmergCov 0.88x` |
-| **8. `BlitzkriegSchwerpunkt`** | `stonne`, `balaton`, `sedan`, `kasserine`, `sidi bou zid`, `frühlingswind`, `wiking`, `spearhead`, `breakthrough` | **Invaders**: `Flank 0.84x`, `Pivot 0.84x` (min `4.5`), `Smoke 0.86x`, `Garrison -4%` (min `12%`). **Defenders**: `Empl. 1.22x`, `Overwatch 0.88x` |
+| **8. `BlitzkriegSchwerpunkt`** | `stonne`, `balaton` *(German-invading only — e.g., Spring Awakening / Konrad; Soviet Vienna Offensive uses standard theater)*, `sedan`, `kasserine`, `sidi bou zid`, `frühlingswind`, `wiking`, `spearhead`, `breakthrough` (`M`-map: `Theater: Armored Spearhead`) | **Invaders**: `Flank 0.84x`, `Pivot 0.84x` (min `4.5`), `Smoke 0.86x`, `Garrison -4%` (min `12%`). **Defenders**: `Empl. 1.22x`, `Overwatch 0.88x` |
 | **9. `UrbanFortress`** | Dense urban maps or `sihang`, `warehouse`, `guanghua`, `house to house`, `streets`, `factory`, `citadel`, `fortress` | **Both sides**: `Garrison +8% Def / +4% Inv` (cap `38%`), `Frag 0.82x`, `Bayonet 0.88x`, `Flank Bias -0.04` (min `0.72`). **Defenders**: `Overwatch 0.86x`, `SurrenderSupp +6` |
 
 ---

@@ -5,6 +5,41 @@ For pre-compiled downloads, see **[GitHub Releases](https://github.com/sudraviro
 
 ---
 
+## `v1.3.20` — Invader Artillery Smoke Fix, Updater Reliability, HQ Doctrine Labels & CQB Reload Cover
+
+> **TL;DR:** Fixed attacking AI artillery looping smoke instead of firing HE at guns and bunkers, fixed the updater's up-to-date check and download drops, separated doctrine from theater on the HQ map card (fixing Soviet Balaton's "Schwerpunkt" tag), added the Death Screen toggle to F6 Quick Setup, and kept empty CQB bots from rushing ahead while reloading.
+> - Stopped attacking AI artillery from falling into back-to-back smoke loops when HE is on cooldown or waiting on a valid target, and recognized crewed static guns/emplacements as high-value HE targets (thanks to Dxdd❀xy)
+> - Added the missing up-to-date exit check to `Update-BattleHardened.bat` and switched both `.bat` scripts to try Windows' built-in `curl.exe` with retries before falling back to PowerShell downloads (thanks to Dxdd❀xy)
+> - Clarified the M-map HQ Radio Net header to show both your side's own doctrine and the map's theater atmosphere (e.g., `US Firepower | Theater: Island Garrison`), and scoped Balaton's `Armored Spearhead` tag to German-invading battles so Soviet offensives aren't labeled German Schwerpunkt (thanks to Dxdd❀xy)
+> - Added the Death Screen Kill Attribution toggle directly to the F6 Quick Setup tab alongside Death Screen duration
+> - Exposed infantry caught empty/reloading 5–22m from a visible enemy now duck into nearby cover or pull back instead of pushing forward while reloading, while keeping point-blank bayonet/melee and in-cover defenders unchanged (thanks to Dxdd❀xy)
+
+### 1. AI Smoke Artillery Loop Fix & Static Emplacement HE Gate (`Logic/CommandAndHqPolicy.cs`, `Modules/Goap/TeamNetAndSquadCommand.cs`)
+- Added `CommandAndHqPolicy.EvaluateAiSmokeArtilleryGate` with a 60s per-side AI `artillerySmoke` cooldown (scaled by `ArtilleryCooldownMult` and yielded cleanly under `CompatYieldFlags.AiArtilleryFactionCooldown`), blocking smoke when smoke is already active near the target or when Tier-3 requests `ArtilleryHE` and HE is ready for a valid target. Human player smoke calls remain completely untouched.
+- Extended `HasHighValueArtilleryTargetNear` to treat enemy crewed static emplacements (`IsExposedStaticGunner` / `IsStaticEmplacement` non-air) as immediate high-value HE targets so lone field guns and bunker MGs pass the HE gate.
+
+### 2. Auto-Updater & Launcher Download Reliability (`Update-BattleHardened.bat`, `Launch-BattleHardened.bat`)
+- Added SHA256/version up-to-date exit checking to `Update-BattleHardened.bat` so already-current installs exit cleanly without re-downloading.
+- Updated `Invoke-DownloadFile` in both scripts to prefer Windows built-in `curl.exe -fsSL --retry 3 --retry-delay 2` (native Schannel / TLS 1.3) with `Invoke-WebRequest` fallback.
+
+### 3. HQ Radio Net Doctrine vs. Theater Header & Balaton Atmosphere Scoping (`Logic/CommandAndHqPolicy.cs`, `UI/SquadMapAndWorldMarkers.cs`)
+- Scoped `mapLower.Contains("balaton")` -> `BlitzkriegSchwerpunkt` to German-invading battles (`invFac.StartsWith("Germany")`) so Soviet offensives on Balaton (*Vienna Offensive*) don't receive the German Schwerpunkt atmosphere.
+- Added `GetBattleAtmosphereTheaterLabel`, `GetFactionDoctrineShortLabel`, and `FormatHqCardHeaderLine`, renamed `"Pacific Defense"` -> `"Island Garrison"` on the map card, kept `GetHqAtmosphereShortName` delegating cleanly, tracked `_hqCardLastDoctrine` in the dirty-check cache, and widened the full HQ card to `700f` (clamped to viewport) to prevent clipping.
+
+### 4. F6 Quick Setup Death Screen Toggle & CQB Exposed Reload Pullback (`UI/ConfigMenuAndHud.cs`, `Modules/Emergent/EmergentDecisionCore.cs`)
+- Added `EnableDeathScreenAttribution` directly above `DeathScreenMaxSeconds` on F6 Quick Setup and bumped Quick Setup height math from `11f * rowH` to `12f * rowH`.
+- Added `CqbExposedReload` (`!IsVehicle && !safeInCover && AmmoEmpty && !PointBlankThreat && HasVisibleEnemy && 4.8m < VisibleEnemyDist <= 22.0m`) in `EmergentDecisionCore.cs`, emitting `SeekCover` (`cqb_reload_cover`) when cover is available or `FallbackRegroup` (`cqb_reload_pullback`) when exposed in the open, while gating forward `AdvanceObjective` and `FlankManeuver` until reloaded.
+
+### 5. Support Policy & Docs (`README.md`, `docs/marketing/nexus-page-bbcode.txt`)
+- Added the concise "Before Posting / Support Policy" block near the top of `README.md` and `docs/marketing/nexus-page-bbcode.txt` and shifted the documented cadence to weekly/biweekly batched maintenance releases.
+
+### Verification (`v1.3.20`)
+- `.\build.ps1 -Test`: `6/6` suites PASS (`256` HarmonyPatch signatures & `23` `INativeDetour` targets verified with `0` mismatches on `stable_interop` & `beta_interop`, `393` TypeRefs / `2,192` MemberRefs, `151` `FeatureDescriptor` bindings, `35` external-companion contract checks, `VerifyLogicCore 303/303` [updated `259`, added `300–301`], `VerifyEmergentEngine 118/118` [added `39a–39d`], `VerifyPhysicsAndAcoustics 1,195/1,195`, `BattleLossModel 756 battles / 0 loss events`, `EmergentPathAudit CRITICAL:0 HIGH:0 MEDIUM:0 INFO:0`, `[Test 6/6]` Static Contention Audit `0` conflicts).
+- PowerShell AST check: `Update-BattleHardened.bat` (`parseErrors=0`) & `Launch-BattleHardened.bat` (`parseErrors=0`).
+- **Live Balaton A/B (`90s`, FreshRestart, Seed `1337`, *The Vienna Offensive*):** `233/233` patches OK (`0 failed`), `23` `NativeDetours` (`0` fails), `AvgFPS=230.5` (`225.4` steady window, `P99=121 FPS / 8.2ms`, `ModCPU=0.30 ms/f`, `IL2CPP=11.4 KB/f` vs Vanilla `18.7 KB/f`, `5` hitches vs Vanilla `7`), `PatchErrs=0`, `0` exceptions / RED FLAGs; Defenders In Cover `34.1%` vs Vanilla `24.5%` (`+9.6pp`, `0` sweep/cover-gone/shelter/B5 churn), `Atk Armor Dest Flips=2.54/tank-min`, `Stop-Starts=2.80/tank-min`, `0` stale locks / HoldFire pulses, AI FF hits `0.66/min` vs Vanilla `11.16/min` (`-94%`).
+
+---
+
 ## `v1.3.19` — Defender Cover Integrity & Map Picker Side-Balance Fix
 
 > **TL;DR:** Fixed defending AI leaving cover and wandering around during quiet lulls or contested flags, and fixed the F5 Map Picker's Side Balance setting carrying uneven team caps into later matches after resetting.

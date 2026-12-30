@@ -716,6 +716,7 @@ namespace EasyRed2HumanAI
         private static int _friendlyArtilleryZoneCount;
         private static float _nextFriendlyArtilleryRefreshTime;
         private static readonly float[] _lastAiExplosiveArtilleryTime = new float[2];
+        private static readonly float[] _lastAiSmokeArtilleryTime = new float[2];
         private static readonly ActiveBarragePocket[] _activeShellingPockets = new ActiveBarragePocket[16];
         private static int _shellingPocketRingHead;
         private static float _nextLocalArtyWarnToastTime;
@@ -737,6 +738,8 @@ namespace EasyRed2HumanAI
             _nextFriendlyArtilleryRefreshTime = 0f;
             _lastAiExplosiveArtilleryTime[0] = 0f;
             _lastAiExplosiveArtilleryTime[1] = 0f;
+            _lastAiSmokeArtilleryTime[0] = 0f;
+            _lastAiSmokeArtilleryTime[1] = 0f;
             _shellingPocketRingHead = 0;
             _nextLocalArtyWarnToastTime = 0f;
             _nextCoopArtyWarnChatTime = 0f;
@@ -2346,6 +2349,14 @@ namespace EasyRed2HumanAI
                     continue;
                 if ((ss.Pos - strikePos).sqrMagnitude <= infRadSq)
                 {
+                    if (ss.IsExposedStaticGunner)
+                        return true;
+                    if (ss.IsOnVehicle && AiCore.TryGetSoldierHandles(ss.Ptr, out AiCore.SoldierFastHandles sh))
+                    {
+                        AiCore.VehicleFastHandles vh = AiCore.GetCachedCurrentVehicleHandles(sh, Time.time);
+                        if (vh != null && vh.IsStaticEmplacement && !vh.IsAir)
+                            return true;
+                    }
                     enemyInfantryNear++;
                     if (enemyInfantryNear >= 2)
                         return true;
@@ -6139,7 +6150,8 @@ namespace EasyRed2HumanAI
                     }
 
                     bool isExplosive = __1 == RadioRequest.artilleryHE || __1 == RadioRequest.artilleryAPHE;
-                    if (!isExplosive)
+                    bool isSmokeArty = __1 == RadioRequest.artillerySmoke;
+                    if (!isExplosive && !isSmokeArty)
                         return true;
 
                     bool isHumanSq = AiCore.HasAnyHumanPlayerInSquad(__instance) || AiCore.IsSquadOwnedOrOccupiedByRemoteHuman(__instance);
@@ -6150,13 +6162,52 @@ namespace EasyRed2HumanAI
                     string fac = AiCore.GetCachedFaction(leader);
                     int sideIdx = EmergentRuntimeBridge.ResolveSideIndex(fac);
                     float now = Time.time;
-                    float cooldownSec = ModCompat.IsYielded(CompatYieldFlags.AiArtilleryFactionCooldown)
+                    bool artyCdYielded = ModCompat.IsYielded(CompatYieldFlags.AiArtilleryFactionCooldown);
+                    float cooldownMult = AiCore.GetTacticalIntensityModifiersForFaction(fac).ArtilleryCooldownMult;
+                    float cooldownSec = artyCdYielded
                         ? 0f
                         : (VisionConfig.AiArtilleryFactionCooldownSeconds != null
                             ? Mathf.Max(0f, VisionConfig.AiArtilleryFactionCooldownSeconds.Value)
                             : 75.0f);
                     if (cooldownSec > 0f)
-                        cooldownSec *= AiCore.GetTacticalIntensityModifiersForFaction(fac).ArtilleryCooldownMult;
+                        cooldownSec *= cooldownMult;
+
+                    if (isSmokeArty)
+                    {
+                        float smokeCooldownSec = artyCdYielded ? 0f : 60.0f * cooldownMult;
+                        bool smokeNearTarget = AiCore.IsPointInsideSmoke(__0);
+                        bool tier3WantsHe = EmergentRuntimeBridge.GetActiveTier3LeverForSide(sideIdx) == EmergentEngine.Tier3NetLever.ArtilleryHE;
+                        bool heReadyForTarget = false;
+                        if (tier3WantsHe && !smokeNearTarget)
+                        {
+                            bool dangerCloseForHe = !string.IsNullOrEmpty(fac) &&
+                                                    AiCore.IsIndirectFireImpactDangerClose(fac, __0, IntPtr.Zero, 45.0f, 55.0f);
+                            bool highValForHe = !dangerCloseForHe && HasHighValueArtilleryTargetNear(fac, __0);
+                            heReadyForTarget = CommandAndHqPolicy.EvaluateAiExplosiveArtilleryGate(
+                                isHumanSquad: false,
+                                isExplosiveArtillery: true,
+                                now: now,
+                                lastSideArtyTime: _lastAiExplosiveArtilleryTime[sideIdx],
+                                factionCooldownSec: cooldownSec,
+                                isDangerClose: dangerCloseForHe,
+                                meetsTargetValueGate: highValForHe);
+                        }
+
+                        if (!CommandAndHqPolicy.EvaluateAiSmokeArtilleryGate(
+                                isHumanSquad: false,
+                                isSmokeArtillery: true,
+                                now: now,
+                                lastSideSmokeTime: _lastAiSmokeArtilleryTime[sideIdx],
+                                smokeCooldownSec: smokeCooldownSec,
+                                tier3WantsExplosiveHe: tier3WantsHe,
+                                heReadyForHighValueTarget: heReadyForTarget,
+                                smokeAlreadyActiveNearTarget: smokeNearTarget))
+                        {
+                            return false;
+                        }
+                        return true;
+                    }
+
                     bool dangerClose = !string.IsNullOrEmpty(fac) &&
                                        AiCore.IsIndirectFireImpactDangerClose(fac, __0, IntPtr.Zero, 45.0f, 55.0f);
                     bool highValue = !dangerClose && HasHighValueArtilleryTargetNear(fac, __0);
@@ -6187,7 +6238,8 @@ namespace EasyRed2HumanAI
                         return;
 
                     bool isExplosive = __1 == RadioRequest.artilleryHE || __1 == RadioRequest.artilleryAPHE;
-                    if (!isExplosive || !__instance.RadioRequestActive())
+                    bool isSmokeArty = __1 == RadioRequest.artillerySmoke;
+                    if ((!isExplosive && !isSmokeArty) || !__instance.RadioRequestActive())
                         return;
 
                     if (AiCore.HasAnyHumanPlayerInSquad(__instance) || AiCore.IsSquadOwnedOrOccupiedByRemoteHuman(__instance))
@@ -6199,8 +6251,15 @@ namespace EasyRed2HumanAI
 
                     float now = Time.time;
                     int sideIdx = EmergentRuntimeBridge.ResolveSideIndex(AiCore.GetCachedFaction(leader));
-                    _lastAiExplosiveArtilleryTime[sideIdx] = now;
-                    __instance.radioRequestEnd = Mathf.Min(__instance.radioRequestEnd, now + 28.0f);
+                    if (isSmokeArty)
+                    {
+                        _lastAiSmokeArtilleryTime[sideIdx] = now;
+                    }
+                    else
+                    {
+                        _lastAiExplosiveArtilleryTime[sideIdx] = now;
+                        __instance.radioRequestEnd = Mathf.Min(__instance.radioRequestEnd, now + 28.0f);
+                    }
                 }
                 catch { }
             }

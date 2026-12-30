@@ -857,8 +857,9 @@ namespace EasyRed2HumanAI.Logic
                 return BattleAtmosphereArchetype.MountainRidgeGrind;
             }
 
+            bool isGermanInvader = invFac.StartsWith("Germany", StringComparison.OrdinalIgnoreCase);
             if (mapLower.Contains("stonne") ||
-                mapLower.Contains("balaton") ||
+                (mapLower.Contains("balaton") && isGermanInvader) ||
                 locationLower.Contains("sedan") ||
                 locationLower.Contains("stonne") ||
                 locationLower.Contains("kasserine") ||
@@ -917,6 +918,87 @@ namespace EasyRed2HumanAI.Logic
                 default:
                     return string.Empty;
             }
+        }
+
+        public static string GetBattleAtmosphereTheaterLabel(BattleAtmosphereArchetype atmo)
+        {
+            switch (atmo)
+            {
+                case BattleAtmosphereArchetype.Order227NotOneStepBack: return "Order No. 227";
+                case BattleAtmosphereArchetype.KesselEncircledPocket: return "Kessel Pocket";
+                case BattleAtmosphereArchetype.UrbanFortress: return "Urban Fortress";
+                case BattleAtmosphereArchetype.AmphibiousBeachhead: return "Beachhead";
+                case BattleAtmosphereArchetype.SiegeOfBastogne: return "Bastogne";
+                case BattleAtmosphereArchetype.PacificBunkerAndNightGyokusai: return "Island Garrison";
+                case BattleAtmosphereArchetype.MountainRidgeGrind: return "Mountain Ridge";
+                case BattleAtmosphereArchetype.BlitzkriegSchwerpunkt: return "Armored Spearhead";
+                case BattleAtmosphereArchetype.NightAirborneCoupDeMain: return "Night Airborne";
+                default: return "Standard";
+            }
+        }
+
+        public static string GetFactionDoctrineShortLabel(string factionId, bool isLateWarPacificJapanDef = false)
+        {
+            if (string.IsNullOrWhiteSpace(factionId))
+                return string.Empty;
+
+            string f = factionId.Trim();
+            if (f.StartsWith("UnitedStates", StringComparison.OrdinalIgnoreCase) || f.StartsWith("USA", StringComparison.OrdinalIgnoreCase))
+                return "US Firepower";
+            if (f.StartsWith("Germany", StringComparison.OrdinalIgnoreCase))
+                return "Wehrmacht Schwerpunkt";
+            if (f.StartsWith("Ussr", StringComparison.OrdinalIgnoreCase) || f.StartsWith("Soviet", StringComparison.OrdinalIgnoreCase))
+                return "Red Army Deep Battle";
+            if (f.StartsWith("England", StringComparison.OrdinalIgnoreCase) || f.StartsWith("UnitedKingdom", StringComparison.OrdinalIgnoreCase) || f.StartsWith("Britain", StringComparison.OrdinalIgnoreCase) || f.StartsWith("UK", StringComparison.OrdinalIgnoreCase))
+                return "British Combined Push";
+            if (f.StartsWith("Japan", StringComparison.OrdinalIgnoreCase))
+                return isLateWarPacificJapanDef ? "IJA Defense-in-Depth" : "IJA Infiltration";
+            if (f.StartsWith("France", StringComparison.OrdinalIgnoreCase))
+                return "French Methodical";
+            if (f.StartsWith("Italy", StringComparison.OrdinalIgnoreCase))
+                return "Italian Emplacement";
+            if (f.StartsWith("Canada", StringComparison.OrdinalIgnoreCase))
+                return "Canadian Assault";
+            if (f.StartsWith("Australia", StringComparison.OrdinalIgnoreCase))
+                return "Australian Flanking";
+            if (f.StartsWith("NewZealand", StringComparison.OrdinalIgnoreCase))
+                return "NZ Shock";
+            if (f.StartsWith("India", StringComparison.OrdinalIgnoreCase))
+                return "Indian Fire-Base";
+            if (f.StartsWith("Gurkha", StringComparison.OrdinalIgnoreCase))
+                return "Gurkha CQB";
+            if (f.StartsWith("Poland", StringComparison.OrdinalIgnoreCase))
+                return "Polish Mobile Defense";
+            if (f.StartsWith("Finland", StringComparison.OrdinalIgnoreCase))
+                return "Finnish Motti";
+            if (f.StartsWith("China", StringComparison.OrdinalIgnoreCase))
+                return "NRA Ambush";
+            if (f.StartsWith("Greece", StringComparison.OrdinalIgnoreCase))
+                return "Greek Mountain Hold";
+            if (f.StartsWith("Romania", StringComparison.OrdinalIgnoreCase))
+                return "Romanian Defense";
+            if (f.StartsWith("Hungary", StringComparison.OrdinalIgnoreCase))
+                return "Hungarian Defense";
+            if (f.StartsWith("Mongolia", StringComparison.OrdinalIgnoreCase))
+                return "Mongolian Steppe";
+            if (f.StartsWith("Manchukuo", StringComparison.OrdinalIgnoreCase))
+                return "Manchukuo Guard";
+            return "Combined Arms";
+        }
+
+        public static string FormatHqCardHeaderLine(string signalTag, string factionDoctrineLabel, BattleAtmosphereArchetype atmo)
+        {
+            bool hasDoc = !string.IsNullOrEmpty(factionDoctrineLabel);
+            if (atmo != BattleAtmosphereArchetype.None)
+            {
+                string theaterLabel = GetBattleAtmosphereTheaterLabel(atmo);
+                return hasDoc
+                    ? $"HQ RADIO NET  \u2022  {signalTag}  \u2022  {factionDoctrineLabel} | Theater: {theaterLabel}"
+                    : $"HQ RADIO NET  \u2022  {signalTag}  \u2022  Theater: {theaterLabel}";
+            }
+            return hasDoc
+                ? $"HQ RADIO NET  \u2022  {signalTag}  \u2022  {factionDoctrineLabel}"
+                : $"HQ RADIO NET  \u2022  {signalTag}  \u2022  Theater: Standard";
         }
 
         public static float ComputeDefenderFrontlineExposureScore(
@@ -1242,6 +1324,27 @@ namespace EasyRed2HumanAI.Logic
             if (factionCooldownSec > 0f && lastSideArtyTime > 0f && (now - lastSideArtyTime) < factionCooldownSec)
                 return false;
             if (isDangerClose || !meetsTargetValueGate)
+                return false;
+            return true;
+        }
+
+        public static bool EvaluateAiSmokeArtilleryGate(
+            bool isHumanSquad,
+            bool isSmokeArtillery,
+            float now,
+            float lastSideSmokeTime,
+            float smokeCooldownSec,
+            bool tier3WantsExplosiveHe,
+            bool heReadyForHighValueTarget,
+            bool smokeAlreadyActiveNearTarget)
+        {
+            if (isHumanSquad || !isSmokeArtillery)
+                return true;
+            if (smokeAlreadyActiveNearTarget)
+                return false;
+            if (smokeCooldownSec > 0f && lastSideSmokeTime > 0f && (now - lastSideSmokeTime) < smokeCooldownSec)
+                return false;
+            if (tier3WantsExplosiveHe && heReadyForHighValueTarget)
                 return false;
             return true;
         }

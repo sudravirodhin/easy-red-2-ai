@@ -12,7 +12,7 @@ exit /b %RC%
 #__PS_START__
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor 12288 } catch { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 }
 
 function Resolve-EasyRed2Dir {
     param([string]$ScriptDir)
@@ -82,6 +82,15 @@ function Invoke-DownloadFile {
         [string]$Url,
         [string]$DestPath
     )
+    $curlCmd = Get-Command 'curl.exe' -CommandType Application -ErrorAction SilentlyContinue
+    if ($curlCmd -and $curlCmd.Source) {
+        if (Test-Path $DestPath) { Remove-Item $DestPath -Force -ErrorAction SilentlyContinue }
+        & $curlCmd.Source -fsSL --retry 3 --retry-delay 2 --connect-timeout 20 --max-time 90 -A 'BattleHardened-Updater' -o $DestPath $Url
+        if ($LASTEXITCODE -eq 0 -and (Test-Path $DestPath) -and (Get-Item $DestPath).Length -gt 0) {
+            return
+        }
+        if (Test-Path $DestPath) { Remove-Item $DestPath -Force -ErrorAction SilentlyContinue }
+    }
     $headers = @{ 'User-Agent' = 'BattleHardened-Updater' }
     Invoke-WebRequest -Uri $Url -OutFile $DestPath -Headers $headers -MaximumRedirection 10 -UseBasicParsing -TimeoutSec 60
 }
@@ -209,6 +218,23 @@ if (-not $hasBepInEx) {
     } finally {
         Remove-Item $tmpZip -Force -ErrorAction SilentlyContinue
     }
+}
+
+$isUpToDate = $false
+if ((Test-Path $dllPath) -and $latestTag -and ($latestTag -ne 'latest')) {
+    $cleanLatestVer = $latestTag.TrimStart('v').Trim()
+    if ($dllExpectedSha256 -and $installedSha256 -and ($installedSha256 -eq $dllExpectedSha256)) {
+        $isUpToDate = $true
+    } elseif ($installedVer -and ($installedVer.TrimStart('v') -eq $cleanLatestVer) -and ($dllExpectedSize -le 0 -or $installedLen -eq $dllExpectedSize)) {
+        $isUpToDate = $true
+    }
+}
+
+if ($isUpToDate) {
+    Write-Host ''
+    Write-Host "[OK] Battle Hardened ($latestTag) is already up to date!" -ForegroundColor Green
+    Write-Host "     Path: $dllPath ($installedLen bytes)"
+    exit 0
 }
 
 $tmpDll = Join-Path $env:TEMP ("EasyRed2HumanAI_" + [Guid]::NewGuid().ToString('N') + '.dll.tmp')

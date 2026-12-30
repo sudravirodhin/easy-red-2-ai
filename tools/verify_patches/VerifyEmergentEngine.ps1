@@ -2154,6 +2154,73 @@ $partB
                 Check("38d. IntentBoard.TryClaimCapped bounds CanAidContestObjective to 2 defenders and frees on expiry",
                     c1 && c2 && !c3Can && !c3 && c1Renew && c3AfterExpire,
                     $"c1={c1} c2={c2} c3Can={c3Can} c3={c3} renew={c1Renew} exp={c3AfterExpire}");
+
+                // 39. CQB 5-22m exposed empty-reload cover-seek / pullback (preserving <=4.8m melee & safe-in-cover defenders)
+                var cqbReloadCovInp = new EmergentEngine.EmergentInput
+                {
+                    Now = 520f,
+                    InCover = false,
+                    CoverAvailable = true,
+                    AmmoEmpty = true,
+                    HasVisibleEnemy = true,
+                    VisibleEnemyDist = 12.0f,
+                    CanHarmTarget = 0.0f,
+                    PointBlankThreat = false,
+                    HasObjectiveTask = true,
+                    ObjectiveDist = 35f,
+                    ObjectiveUrgency = 0.85f,
+                    FlankCoverAvailable = true,
+                    AllyPinningThreat = true,
+                    SmoothedHarmNow = 0.14f,
+                    RawHarmNow = 0.14f
+                };
+                var decCqbReloadCov = EmergentEngine.EvaluateDeliberative(in cqbReloadCovInp, in wDefault, default, 520f);
+                Check("39a. Exposed empty bot at 12m with cover picks SeekCover (cqb_reload_cover) instead of AdvanceObjective",
+                    decCqbReloadCov.Step0 == EmergentEngine.EmergentActionId.SeekCover &&
+                    decCqbReloadCov.Reason == "cqb_reload_cover",
+                    $"{decCqbReloadCov.Step0} ({decCqbReloadCov.Reason})");
+
+                var cqbReloadOpenInp = cqbReloadCovInp;
+                cqbReloadOpenInp.CoverAvailable = false;
+                var decCqbReloadOpen = EmergentEngine.EvaluateDeliberative(in cqbReloadOpenInp, in wDefault, default, 521f);
+                Check("39b. Exposed empty bot at 12m without cover picks FallbackRegroup (cqb_reload_pullback) instead of AdvanceObjective",
+                    decCqbReloadOpen.Step0 == EmergentEngine.EmergentActionId.FallbackRegroup &&
+                    decCqbReloadOpen.Reason == "cqb_reload_pullback",
+                    $"{decCqbReloadOpen.Step0} ({decCqbReloadOpen.Reason})");
+
+                var cqbMeleeReloadInp = cqbReloadCovInp;
+                cqbMeleeReloadInp.VisibleEnemyDist = 3.5f;
+                cqbMeleeReloadInp.PointBlankThreat = true;
+                cqbMeleeReloadInp.CanHarmTarget = 0.70f;
+                var decCqbMeleeReload = EmergentEngine.EvaluateDeliberative(in cqbMeleeReloadInp, in wDefault, default, 522f);
+                Check("39c. Empty bot at 3.5m with PointBlankThreat still commits to CloseBreach (cqb_melee_breach)",
+                    decCqbMeleeReload.Step0 == EmergentEngine.EmergentActionId.CloseBreach &&
+                    decCqbMeleeReload.Reason == "cqb_melee_breach",
+                    $"{decCqbMeleeReload.Step0} ({decCqbMeleeReload.Reason})");
+
+                var defCoverReloadInp = new EmergentEngine.EmergentInput
+                {
+                    Now = 523f,
+                    InCover = true,
+                    CoverSettledHold = true,
+                    IsHomeGroundDefender = true,
+                    AmmoEmpty = true,
+                    HasVisibleEnemy = true,
+                    VisibleEnemyDist = 12.0f,
+                    PointBlankThreat = false,
+                    HasObjectiveTask = true,
+                    InsideObjectiveZone = true,
+                    ObjectiveDist = 8f,
+                    ObjectiveUrgency = 0.85f,
+                    SmoothedHarmNow = 0.16f,
+                    RawHarmNow = 0.16f
+                };
+                var decDefCoverReload = EmergentEngine.EvaluateDeliberative(in defCoverReloadInp, in wDefault, default, 523f);
+                Check("39d. Safe-in-cover defender with AmmoEmpty stays put instead of fleeing via cqb_reload_pullback",
+                    decDefCoverReload.Step0 != EmergentEngine.EmergentActionId.FallbackRegroup &&
+                    decDefCoverReload.Reason != "cqb_reload_cover" &&
+                    decDefCoverReload.Reason != "cqb_reload_pullback",
+                    $"{decDefCoverReload.Step0} ({decDefCoverReload.Reason})");
             }
             finally
             {

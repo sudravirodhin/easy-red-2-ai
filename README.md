@@ -1,6 +1,6 @@
-![Easy Red 2: Battle Hardened v1.3.19](docs/images/hero-banner.jpg)
+![Easy Red 2: Battle Hardened v1.3.20](docs/images/hero-banner.jpg)
 
-# Easy Red 2: Battle Hardened (`v1.3.19`)
+# Easy Red 2: Battle Hardened (`v1.3.20`)
 *Tactical AI, human sight and hearing, squad radio teamwork, vehicle tactics, and Host-Only Co-op QoL for Easy Red 2*
 
 > **Compatibility:** Built and tested on **Easy Red 2 Steam Public** (`Iwo Jima` `buildid 27471949`) and **`publicbeta`** from the same single DLL.
@@ -8,6 +8,12 @@
 **Find it on:** **[Nexus Mods](https://www.nexusmods.com/easyred2/mods/180)** · **[Steam Community Guide](https://steamcommunity.com/sharedfiles/filedetails/?id=3852152723)** · **[Steam Discussions](https://steamcommunity.com/app/1324780/discussions/0/564801369037487413/)** · **[Official ER2 Discord (`||mod-sharing`)](https://discord.com/channels/778000642932211752/1579279784632918086)**
 
 **[What Is Battle Hardened](#what-is-battle-hardened)** · **[Screenshots](#screenshots-and-live-ab-showcase)** · **[How to Install](#how-to-install-and-uninstall)** · **[What Changes In-Game](#what-changes-on-the-battlefield)** · **[Co-op & Mods](#co-op-and-mod-compatibility)** · **[Hotkeys](#in-game-hotkeys)** · **[FAQ](#frequently-asked-questions-faq)** · **[Bug Reports](#reporting-bugs)** · **[Under the Hood](#under-the-hood-technical-docs-and-benchmarks)** · **[Credits](#update-cadence-ai-note-and-credits)**
+
+> **Before Posting / Support Policy**
+> 1. Press **`F6`** in-game (**Quick Setup** + **Advanced: All 5 Tabs**) or check the FAQ below before asking how to disable a feature or tweak sight ranges / death screen text.
+> 2. Bug reports require your **mod version**, **map name**, and an **`F6` "Bug Snapshot (Copy)"** paste (plus `LogOutput.log` for crashes); reports missing those details will be skipped.
+> 3. Updates are batched on a **weekly or biweekly** cadence rather than daily hotfixes. Feedback is still read, but not every comment gets a reply.
+> 4. Older releases stay on **GitHub Releases** — no custom downgrader scripts or per-ISP troubleshooting are maintained.
 
 ---
 
@@ -74,23 +80,23 @@ Download **[`Launch-BattleHardened.bat`](Launch-BattleHardened.bat)** and run it
 * Automatically locates your Steam *Easy Red 2* folder, checks GitHub for updates (with checksum verification), installs or updates the mod, and launches *Easy Red 2* via Steam.
 * Want to update without launching? Run **[`Update-BattleHardened.bat`](Update-BattleHardened.bat)** instead. No need to drag and replace `EasyRed2HumanAI.dll` manually on each patch.
 
-### Option 2: Quartermaster Mod Manager or Existing BepInEx (`EasyRed2HumanAI-v1.3.19-Plugin-Only.zip`)
-* **Using [Quartermaster - ER2 Mod Manager](https://www.nexusmods.com/easyred2/mods/107):** Let Quartermaster set up BepInEx 6 IL2CPP, download **`EasyRed2HumanAI-v1.3.19-Plugin-Only.zip`**, and import it directly in Quartermaster's Mods tab (*do not* import the `with-BepInEx` zip).
+### Option 2: Quartermaster Mod Manager or Existing BepInEx (`EasyRed2HumanAI-v1.3.20-Plugin-Only.zip`)
+* **Using [Quartermaster - ER2 Mod Manager](https://www.nexusmods.com/easyred2/mods/107):** Let Quartermaster set up BepInEx 6 IL2CPP, download **`EasyRed2HumanAI-v1.3.20-Plugin-Only.zip`**, and import it directly in Quartermaster's Mods tab (*do not* import the `with-BepInEx` zip).
 * **Already have BepInEx 6 BE (`Unity.IL2CPP-win-x64`) installed manually?** Extract the plugin so it lands at:
   ```text
   Easy Red 2\BepInEx\plugins\EasyRed2HumanAI.dll
   ```
 
-### Option 3: Manual Fresh Install (`EasyRed2HumanAI-v1.3.19-with-BepInEx.zip`)
+### Option 3: Manual Fresh Install (`EasyRed2HumanAI-v1.3.20-with-BepInEx.zip`)
 1. Open your **Easy Red 2** folder (next to `Easy Red 2.exe`).
-2. Extract **`EasyRed2HumanAI-v1.3.19-with-BepInEx.zip`** directly into that folder.
+2. Extract **`EasyRed2HumanAI-v1.3.20-with-BepInEx.zip`** directly into that folder.
 3. Launch the game via Steam or `Launch-BattleHardened.bat`.
 
 <details>
 <summary><b>Linux &amp; Steam Deck (Proton) + Experimental macOS Setup</b></summary>
 
 1. In Steam: right-click **Easy Red 2** -> **Properties** -> **Compatibility** -> check **Force the use of a specific Steam Play compatibility tool** -> select **Proton Experimental** or **Proton 9.0+**.
-2. Open **Manage** -> **Browse local files** and extract **`EasyRed2HumanAI-v1.3.19-with-BepInEx.zip`** directly into that folder.
+2. Open **Manage** -> **Browse local files** and extract **`EasyRed2HumanAI-v1.3.20-with-BepInEx.zip`** directly into that folder.
 3. Under **Properties** -> **General** -> **Launch Options**, paste:
    ```bash
    WINEDLLOVERRIDES="winhttp=n,b" %command%
@@ -118,7 +124,7 @@ Download **[`Launch-BattleHardened.bat`](Launch-BattleHardened.bat)** and run it
 * **Grenade Evasion, Blind Room Frags & Blast Shielding:** Soldiers scale evasion to actual mission blast radii (including burning white phosphorus), ignore grenades held in hand and airborne friendly throws until first bounce/impact, kick close-feet grenades back (`<= 2.0m`), sprint for reachable hard cover or corners instead of stopping early, and brace prone at the last moment. Occasionally bots toss a restrained blind frag into a room where they just saw an enemy vanish (`<= 18m`), while trenches and solid walls shield blast damage.
 * **Drag-to-Cover Medics, Field Stabilization & Surrender Tiers:** Medics hold under heavy killzone fire, drag casualties out of light exterior fire behind cover before reviving, finish short hops into cover before reloading or bandaging, and follow historical surrender doctrine tiers across Pacific, Eastern Front, Sino-Japanese, and Western theaters (canceling melee/bursts on visible surrenders). Players (`"Stabilize Bleeding (+45s)"`) and nearby AI buddies can also use a casualty's bandage once to extend bleed-out.
 * **Ballistic Smoke & Strongpoint Bounding:** Squads leapfrog between building strongpoints, throw crossing smoke once per lane along threat lines, keep defensive smoke off friendly firing positions and cross-squad MG, AT, artillery, or player fire lanes unless covering a retreat or wounded rescue, step behind cover before bandaging, and never treat white phosphorus as cover smoke.
-* **Ammo-First Scavenging & Weapon Handling:** Low-ammo bots borrow from teammates (`18m`), ammo crates, and corpses before picking up dropped guns (**Full-Auto SMG/AR > MG > Semi-Auto > Bolt-Action**, plus picking up fallen squadmates' MGs). Pre-mounted mission and loadout bayonets stay fixed while situational bayonets mount for charges, close quarters, or empty mags, plus cleaner **Lee-Enfield** reloads and smart reload canceling.
+* **Ammo-First Scavenging, CQB Reload Cover & Weapon Handling:** Low-ammo bots borrow from teammates (`18m`), ammo crates, and corpses before picking up dropped guns (**Full-Auto SMG/AR > MG > Semi-Auto > Bolt-Action**, plus picking up fallen squadmates' MGs). Exposed infantry caught empty/reloading `5-22m` from a visible enemy duck behind nearby cover or pull back instead of marching straight ahead while reloading (point-blank melee inside `<= 4.8m` and in-cover defenders stay unchanged). Pre-mounted mission and loadout bayonets stay fixed while situational bayonets mount for charges, close quarters, or empty mags, plus cleaner **Lee-Enfield** reloads and smart reload canceling.
 * **Flamethrower Fuel-Tank Detonations:** Direct rear-chest hits on AI or human flamethrower carriers can ignite their backpack fuel tank into a tight flash-fire burst and brief burning patch (rare on standard ball rounds, high on tracers, heavy MGs, fire, and explosives; toggleable in `F6` and off in Vanilla PvP Mode).
 * **Squadmate Vengeance & Return Fire:** Soldiers who see or closely hear a squadmate get killed turn toward the gunfire and prioritize firing back once they have line of sight (below immediate self-defense and close-quarters threats; treats AI and human killers identically).
 
@@ -131,8 +137,16 @@ Download **[`Launch-BattleHardened.bat`](Launch-BattleHardened.bat)** and run it
 
 ### 4. Squads, Radiomen & HQ Command Net
 * **Radio-Gated `M` Map Command Net, Retakes & Spread:** Open **`M`** in solo or multiplayer to see HQ orders, squad flank arrows, Defensive Lines, and Artillery readiness (`READY` / `BUSY` / `UNAVAILABLE`) when your squad has a working radio or stays within `22m` of a linked radio/vehicle (falling back to `"NO SIGNAL"` when cut off, or Runner Net on zero-radioman missions). Defenders counterattack to retake lost flags while another point in the phase remains open, Classic Operation attackers spread cleanly across multi-flag phases, and `F6` **Invader Flag Garrison Mode** (`Auto / Off / 1 / 2 Squads`) controls post-capture holds.
-* **Artillery Discipline, Callouts, Individualism & Ceasefires:** AI explosive artillery follows a configurable faction cooldown (`75s` default, `0` disables for external cooldown mods), shorter `~28s` barrages, `45m/55m` danger-close safety, and `+8s` splash-down hold tails. Spotting voice callouts deduplicate per multi-squad engagement while urgent grenade/medic/hit warnings stay instant, `F6` **AI Individualism** (`0% / 50% / 100%`) + soft squad-leader cover tethers govern solo flanking, witness reactions make wingmen hesitate when a buddy drops, player-led Hold-Fire ambushes stay covert, and losing forces enforce a full match-end ceasefire.
-* **Native HQ & Order Banners, Doctrines & Personalities:** Native ER2 HQ and squad radio order banners alert you to key shifts (`Balanced (Key Orders)` default in `F6` Tab 5, switchable to `Urgent Only` or `All Radio`). Battles pull from **9 Historical Battle Atmospheres**, **21 National Doctrines** (including Iwo Jima coastal/inland defense), **30 Role Personalities**, SL bravery auras, and 15-minute uniform-rank veterancy.
+* **Artillery Discipline, Callouts, Individualism & Ceasefires:** AI explosive artillery follows a configurable faction cooldown (`75s` default, `0` disables for external cooldown mods), shorter `~28s` barrages, `45m/55m` danger-close safety, `+8s` splash-down hold tails, and recognizes crewed static guns/emplacements as valid HE targets. AI smoke artillery runs its own `60s` cooldown and yields when HQ wants HE on a valid target so batteries stop looping smoke over exposed guns and bunkers. Spotting voice callouts deduplicate per multi-squad engagement while urgent grenade/medic/hit warnings stay instant, `F6` **AI Individualism** (`0% / 50% / 100%`) + soft squad-leader cover tethers govern solo flanking, witness reactions make wingmen hesitate when a buddy drops, player-led Hold-Fire ambushes stay covert, and losing forces enforce a full match-end ceasefire.
+* **Native HQ & Order Banners, Doctrines & Personalities:** Native ER2 HQ and squad radio order banners alert you to key shifts (`Balanced (Key Orders)` default in `F6` Tab 5, switchable to `Urgent Only` or `All Radio`). The `M`-map header shows **your side's own doctrine** separately from **the map's theater atmosphere** (e.g., `US Firepower | Theater: Island Garrison`), drawing from **21 National Doctrines** (including Iwo Jima coastal/inland defense), **9 Historical Battle Atmospheres**, **30 Role Personalities**, SL bravery auras, and 15-minute uniform-rank veterancy.
+
+### Doctrines, Theaters & Personalities (Plain-English Overview)
+Every battle stacks **two plain-English layers** so different armies and maps actually feel distinct — with zero aimbots or extra HP:
+* **Your Nation's Doctrine (left side of `|` on the `M` map):** How your army fights (e.g., *Wehrmacht Schwerpunkt* uses independent NCO flanking and heavy MG pinning; *US Firepower* leans on long radios, smoke, and holding briefly under HE prep; *British Combined Push* advances in tight SL-led "Bite & Hold" sections; *Red Army Deep Battle* favors wide pincers and relentless SMG/grenade shock; *IJA Infiltration* uses early-war stealth while 1945 Iwo Jima/Peleliu/Okinawa defenders switch to *IJA Defense-in-Depth* with banzai disabled; *France* and *Italy* evolve historically in 1943–45; *Finland* fights wide *Motti* encirclements).
+* **The Map's Theater Atmosphere (right side: `Theater: ...` on the `M` map):** Shared mission conditions (*Order No. 227*, *Kessel Pocket*, *Urban Fortress*, *Beachhead*, *Bastogne*, *Island Garrison*, *Mountain Ridge*, *Armored Spearhead* [German-invading Balaton only, never Soviet *Vienna Offensive*], *Night Airborne*).
+* **30 Soldier Personalities & 15-Minute Veterancy:** Each soldier rolls a role personality (*Spearhead* vs *Old Guard* SL, *Anchor* vs *Assault* MG, *Cautious* rookies settling into *Composed* veterans, *Brawler* vs *Sniper* tank crews, *Ace* vs *Disciplined* pilots) and gradually earns steadier nerves and uniform rank promotions (`Private` -> `First Sergeant`) just by surviving and fighting.
+
+> **Review all 21 doctrines & 9 theaters without reading code:** See **Part 1 (Plain-English Player Guide)** at the top of **[`docs/doctrines-and-personalities.md`](docs/doctrines-and-personalities.md)** — exact multipliers and programmer notes live separately in **Part 2** right below it.
 
 ### 5. Immersion, QoL & Companion Mods
 * **`F5` Map Picker & Instant Action:** Launch straight into a random owned vanilla mission (`Instant Action`), queue the rest of that campaign (`Queue Instant Action`), build multi-map playlists, and scale Allies/Axis bots (`25%-300%`).
@@ -199,7 +213,11 @@ See the complete **[Tested Mod Compatibility Matrix (`171` Plugins)](docs/mod-co
    Yes on custom maps with a valid navmesh/cover setup from the map author (you can also add optional `battle_hardened.json` mission overrides). `F5` **Instant Action** filters to owned normal campaign missions and skips Dynamic Operations and Training ranges.
 10. **Enemy soldiers ignore me in their coat, or friendly soldiers keep shooting me!**  
     That is **Enemy Uniform Disguise** (`F6 -> Tab 3`): captured enemy coats let you slip past foes until you attack one (resets after `20s > 35m` out of sight), **but non-squad friendlies mistake you for the enemy until you strip it off** via `"Take off uniform"` in your inventory (or toggle it off in `F6`).
-11. **How do I test Vanilla vs. Modded or uninstall?**  
+11. **How do I turn off Cause-of-Death text or change AI spotting distances (e.g., on desert maps)?**  
+    Press **`F6`** and turn off **Death Screen Kill Attribution + Age** directly on **Quick Setup**. For longer desert firefights (like Faid Pass), raise `StandingSightRange` and `CrouchingSightRange` in `BepInEx/config/com.easyred2.humanai.cfg`, or turn off **Preserve Stance Stealth in Combat** in `F6` -> Advanced Tab 3.
+12. **Why does the `M` Map card say `US Firepower | Theater: Island Garrison` (or another Theater name)?**  
+    The left side is **your army's own national doctrine**; the right side (`Theater: ...`) is the **map-wide battle atmosphere** affecting both sides according to their role. See the plain-English breakdown in **[`docs/doctrines-and-personalities.md`](docs/doctrines-and-personalities.md)** (Part 1).
+13. **How do I test Vanilla vs. Modded or uninstall?**  
     Press **`F8`** in-game at any time to toggle pure vanilla AI without restarting, or run `Uninstall-BepInEx-Mod.bat` between sessions. *(Debug keys `F8`/`F9`/`F10` can also be disabled in `F6`.)*
 
 </details>
@@ -221,21 +239,24 @@ Include the map name, Solo vs. Co-op Host/Client, other installed mods, and whet
 
 ---
 
-## Under the Hood (Technical Docs and Benchmarks)
+## Documentation (Plain-English & Technical)
 
-Want the technical specs, Photon Co-op table, companion plugin IDs, automated QA results, or FPS benchmarks?
+**Plain-English Player Guides (no code or formulas required):**
+* **[`docs/doctrines-and-personalities.md` — Part 1](docs/doctrines-and-personalities.md#part-1-plain-english-player-guide)** - Every nation's doctrine, all 9 map theaters (`Doctrine | Theater` on the `M` map), role personalities, and 15-minute veterancy in plain English
+* **[`README.md` FAQ](#frequently-asked-questions-faq)** & **[`CHANGELOG.md`](CHANGELOG.md)** - Everyday toggles, support policy, and plain-English TL;DR summaries for every release
 
-* **[`docs/technical-reference.md`](docs/technical-reference.md)** - Engine hooks, 3-layer AI architecture, Photon Co-op matrix, companion plugin IDs, automated QA receipts, and 1080p benchmarks
-* **[`docs/doctrines-and-personalities.md`](docs/doctrines-and-personalities.md)** - Stats for all 21 Faction Doctrines, 9 Battle Atmospheres, and 30 Role Personalities
-* **[`docs/design-and-justifications.md`](docs/design-and-justifications.md)** - Design invariants and source module map
+**Programmer & Modder Technical Docs:**
+* **[`docs/technical-reference.md`](docs/technical-reference.md)** - Engine hooks, 3-layer H.A.R.M. architecture, Photon Co-op matrix, companion plugin IDs, automated QA receipts, and 1080p benchmarks
+* **[`docs/doctrines-and-personalities.md` — Part 2](docs/doctrines-and-personalities.md#part-2-programmer--modder-technical-reference)** - Exact doctrine multipliers, era/elite overrides, theater clamps, and H.A.R.M. utility weights
+* **[`docs/design-and-justifications.md`](docs/design-and-justifications.md)** - Design invariants, `GameAssembly.dll` root causes, and source module map
+* **[`docs/mod-compatibility-matrix.md`](docs/mod-compatibility-matrix.md)** - Full `171`-plugin auto-compatibility audit and yield rules
 * **[`docs/PERFORMANCE_BENCHMARKING.md`](docs/PERFORMANCE_BENCHMARKING.md)** - How to run your own `F8` A/B FPS and trace checks
-* **[`CHANGELOG.md`](CHANGELOG.md)** - Full version-by-version release history
 
 ---
 
 ## Update Cadence, AI Note, and Credits
 
-**Update Cadence:** Usually overnight patches with occasional preview multiplayer sessions and morning publishes.
+**Update Cadence:** Batched weekly or biweekly maintenance releases (with game-update hotfixes when Steam patches break internals).
 
 > **Transparency Note:**  
 > I use AI/LLMs to help write code alongside my own dev work and testing. All source code, tests, and benchmarks are open on GitHub.
@@ -243,5 +264,5 @@ Want the technical specs, Photon Co-op table, companion plugin IDs, automated QA
 **Inspiration & Loader:**  
 Credit to **[AtlasActual (`Easy-Red-2-Realism-Overhaul`)](https://github.com/AtlasActual/Easy-Red-2-Realism-Overhaul)** for inspiring parts of the combined-arms roadmap, and the **[BepInEx Team](https://github.com/BepInEx/BepInEx)** for the IL2CPP loader.
 
-**Community Testers & Contributors (`v1.1.0-v1.3.19`):**  
+**Community Testers & Contributors (`v1.1.0-v1.3.20`):**  
 Thanks to **`sysuah` / `naruto6440752`**, **`Muruyamaliangshu`**, **`BerenOneHand`**, **`Animal Xavier`**, **`YouMoMCallME` / `YouMoMCallMee` / `YOUMOMCALLMEE`**, **`Placeholder`**, **`2ndarium` / `2ndary`** (*AI Rescue System* and tactical map symbol pack), **`vros`**, **`NeptuneTheGreat`**, **`TheCalcMan`**, **`Monsieur`**, **`Ineloquent Reverie`**, **`maggotnum`**, **`Se7enupMustang`**, **`lovlxshed`** (*ACM* continuation, *Lights-Out Death Effect*, and *ER2 Grenade Avoidance*), **`Biarchus Longpretzel Misholder`**, **`MainQuestish`**, **`qin666yy`**, **`BobCranesTripod`**, **`kijin13`**, **`MeguminAura`**, **`Disconnect`**, **`Quentin | Jagdpanzer IV`**, **`CaptainFrostty`**, **`afc1915`**, **`Kismakkasz`**, **`BB15NYC`**, **`Tiny42069`**, **`Prince.ofPride`**, **`chenxiang6666`**, **`anthony1098`**, **`ZoneBandit69`**, **`Alysson2314`**, **`Hanagawa46`**, **`PanzerDragon45`**, **`ElvasPL` / `DJ Azbest`**, **`Indy409`**, **`Tomofdahook17`**, **`Dxdd❀xy`**, **`KasamatsuNoFatty`**, **`TheLiberator`**, **`Zhaashi`**, **`AF is short on Water`**, **`mp44mg42`**, and **`VeteranOxygenInhaler`** for the bug reports, diagnostics, and feedback.
