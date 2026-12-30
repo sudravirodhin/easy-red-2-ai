@@ -67,7 +67,7 @@ namespace EasyRed2HumanAI
 
         public static bool AreSameSideFactions(string fA, string fB)
         {
-            if (string.IsNullOrEmpty(fA) || string.IsNullOrEmpty(fB))
+            if (IsNeutralFaction(fA) || IsNeutralFaction(fB))
                 return false;
             if (ReferenceEquals(fA, fB) || fA == fB)
                 return true;
@@ -86,7 +86,9 @@ namespace EasyRed2HumanAI
 
         public static bool AreEnemyFactions(string fA, string fB)
         {
-            if (string.IsNullOrEmpty(fA) || string.IsNullOrEmpty(fB))
+            // Vanilla ResourcesManager.IsEnemyFaction (0x1806BE3F0) only checks "Civilian" on arg 0,
+            // so IsEnemyFaction("Ussr_allies", "Civilian") returns true; short-circuit neutrals before caching.
+            if (IsNeutralFaction(fA) || IsNeutralFaction(fB))
                 return false;
             if (ReferenceEquals(fA, fB) || fA == fB)
                 return false;
@@ -95,7 +97,11 @@ namespace EasyRed2HumanAI
             if (_enemyFactionCache.TryGetValue(key, out bool enemy))
                 return enemy;
 
-            enemy = ResourcesManager.IsEnemyFaction(fA, fB);
+            enemy = VehicleAndTurretPolicy.ShouldTreatFactionsAsEnemies(
+                factionAIsNeutral: false,
+                factionBIsNeutral: false,
+                sameFaction: false,
+                nativeAreEnemies: ResourcesManager.IsEnemyFaction(fA, fB));
             if (_enemyFactionCache.Count > 128)
                 _enemyFactionCache.Clear();
             _enemyFactionCache[key] = enemy;

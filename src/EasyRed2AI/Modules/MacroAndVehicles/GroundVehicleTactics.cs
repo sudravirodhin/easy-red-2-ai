@@ -533,8 +533,7 @@ namespace EasyRed2HumanAI
                     continue;
                 }
 
-                string vFac = v.GetVehicleFaction();
-                if (string.IsNullOrEmpty(vFac) || !AiCore.AreEnemyFactions(myFac, vFac))
+                if (!CanInfantryAttackVehicleWithThrowable(v, myFac))
                     continue;
 
                 float d = Vector3.Distance(myPos, v.transform.position);
@@ -608,12 +607,35 @@ namespace EasyRed2HumanAI
             return false;
         }
 
+        internal static bool CanInfantryAttackVehicleWithThrowable(Vehicle v, string shooterFaction)
+        {
+            if (!AiCore.IsUnityAlive(v) || AiCore.IsNeutralFaction(shooterFaction))
+                return false;
+
+            bool hasLivingHostileOccupant = v.peopleInside > 0 && HasHostileVehicleOccupant(v, shooterFaction);
+            string vFac = hasLivingHostileOccupant
+                ? (GetFirstAliveVehicleOccupantFaction(v) ?? v.GetVehicleFaction())
+                : v.GetVehicleFaction();
+            return VehicleAndTurretPolicy.ShouldInfantryAttackVehicleWithThrowable(
+                vehicleAlive: true,
+                vehicleDisabled: v.IsDisabled(),
+                vehicleCoverDestroyed: v.IsCoverDestroyed(),
+                vehicleCanReceiveDamage: v.CanReceiveDamage,
+                vehicleFactionIsNeutral: AiCore.IsNeutralFaction(vFac),
+                vehicleIsEnemyFaction: AiCore.AreEnemyFactions(shooterFaction, vFac),
+                hasLivingHostileOccupant: hasLivingHostileOccupant);
+        }
+
         private static void TryThrowNormalGrenadeAtVehicle(Soldier soldier, Vehicle targetVeh, float dist)
         {
             if (!AiCore.IsLocallyOwnedBot(soldier) || targetVeh == null || targetVeh.transform == null || soldier.inventory == null)
                 return;
 
             if (dist > 32f || soldier.isInBodyAnimation || soldier.isInHandsAnimation)
+                return;
+
+            string myFac = AiCore.GetCachedFaction(soldier);
+            if (!CanInfantryAttackVehicleWithThrowable(targetVeh, myFac))
                 return;
 
             // Prefer dedicated throwable AT / sapper grenades first, then non-mine grenades (Molotov / HE / frag)

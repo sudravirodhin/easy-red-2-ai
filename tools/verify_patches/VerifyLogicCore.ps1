@@ -3118,6 +3118,34 @@ internal static class VerifyLogicCoreProgram
                 !CommandAndHqPolicy.FormatHqCardHeaderLine("LINKED (How Squad)", "US Firepower", BattleAtmosphereArchetype.PacificBunkerAndNightGyokusai).Contains("Pacific Defense") &&
                 CommandAndHqPolicy.FormatHqCardHeaderLine("SPECTATOR NET", "", BattleAtmosphereArchetype.UrbanFortress).Contains("Theater: Urban Fortress") &&
                 CommandAndHqPolicy.FormatHqCardHeaderLine("LINKED (Alpha)", "Red Army Deep Battle", BattleAtmosphereArchetype.None).EndsWith("Red Army Deep Battle"));
+
+            Assert("302. ShouldTreatFactionsAsEnemies blocks neutral factions on either side even when native IsEnemyFaction returns true",
+                !VehicleAndTurretPolicy.ShouldTreatFactionsAsEnemies(true, false, false, true) &&
+                !VehicleAndTurretPolicy.ShouldTreatFactionsAsEnemies(false, true, false, true) &&
+                !VehicleAndTurretPolicy.ShouldTreatFactionsAsEnemies(true, true, false, true) &&
+                !VehicleAndTurretPolicy.ShouldTreatFactionsAsEnemies(false, false, true, true) &&
+                !VehicleAndTurretPolicy.ShouldTreatFactionsAsEnemies(false, false, false, false) &&
+                VehicleAndTurretPolicy.ShouldTreatFactionsAsEnemies(false, false, false, true));
+
+            Assert("303. ShouldInfantryAttackVehicleWithThrowable rejects neutral, empty, disabled, destroyed, or invulnerable vehicles and allows manned enemy vehicles",
+                !VehicleAndTurretPolicy.ShouldInfantryAttackVehicleWithThrowable(false, false, false, true, false, true, true) &&
+                !VehicleAndTurretPolicy.ShouldInfantryAttackVehicleWithThrowable(true, true, false, true, false, true, true) &&
+                !VehicleAndTurretPolicy.ShouldInfantryAttackVehicleWithThrowable(true, false, true, true, false, true, true) &&
+                !VehicleAndTurretPolicy.ShouldInfantryAttackVehicleWithThrowable(true, false, false, false, false, true, true) &&
+                !VehicleAndTurretPolicy.ShouldInfantryAttackVehicleWithThrowable(true, false, false, true, true, true, true) &&
+                !VehicleAndTurretPolicy.ShouldInfantryAttackVehicleWithThrowable(true, false, false, true, false, false, true) &&
+                !VehicleAndTurretPolicy.ShouldInfantryAttackVehicleWithThrowable(true, false, false, true, false, true, false) &&
+                VehicleAndTurretPolicy.ShouldInfantryAttackVehicleWithThrowable(true, false, false, true, false, true, true));
+
+            Assert("304. ShouldBlockAiVehicleCoverOrBoarding blocks AI from locked/disabled/destroyed props while exempting operational AutoTransportVehicle/LandingCraft and human players",
+                VehicleAndTurretPolicy.ShouldBlockAiVehicleCoverOrBoarding(true, true, false, false, false) &&
+                !VehicleAndTurretPolicy.ShouldBlockAiVehicleCoverOrBoarding(true, true, false, false, true) &&
+                VehicleAndTurretPolicy.ShouldBlockAiVehicleCoverOrBoarding(true, true, true, false, true) &&
+                VehicleAndTurretPolicy.ShouldBlockAiVehicleCoverOrBoarding(true, true, false, true, true) &&
+                VehicleAndTurretPolicy.ShouldBlockAiVehicleCoverOrBoarding(true, false, true, false, false) &&
+                VehicleAndTurretPolicy.ShouldBlockAiVehicleCoverOrBoarding(true, false, false, true, false) &&
+                !VehicleAndTurretPolicy.ShouldBlockAiVehicleCoverOrBoarding(true, false, false, false, false) &&
+                !VehicleAndTurretPolicy.ShouldBlockAiVehicleCoverOrBoarding(false, true, true, true, false));
         }
 
         Console.WriteLine($"VerifyLogicCore: {_passed} passed, {_failed} failed");

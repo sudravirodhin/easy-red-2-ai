@@ -1954,6 +1954,47 @@ namespace EasyRed2HumanAI
         [HarmonyPatch(typeof(Soldier), nameof(Soldier.CoverPosition))]
         public static class Soldier_CoverPosition_Patch
         {
+            public static bool Prefix(Soldier __instance, AiDestination __0)
+            {
+                try
+                {
+                    if (!AiCore.IsHotEnabled(AiCore.HotFlag.EnableMod) ||
+                        ReferenceEquals(__0, null) ||
+                        __0.Pointer == IntPtr.Zero ||
+                        ReferenceEquals(__instance, null) ||
+                        __instance.Pointer == IntPtr.Zero ||
+                        !__instance.IsAI())
+                    {
+                        return true;
+                    }
+
+                    IntPtr destPtr = __0.Pointer;
+                    Vehicle v = AiCore.TryGetVehicleHandles(destPtr, out AiCore.VehicleFastHandles vh)
+                        ? vh.Ref
+                        : (__0.IsVehicle() ? __0.TryCast<Vehicle>() : null);
+                    if (v == null || v.Pointer == IntPtr.Zero)
+                        return true;
+
+                    if (VehicleAndTurretPolicy.ShouldBlockAiVehicleCoverOrBoarding(
+                            isAiSoldier: true,
+                            vehicleLocked: v.IsLocked(),
+                            vehicleDisabled: v.IsDisabled(),
+                            vehicleCoverDestroyed: v.IsCoverDestroyed(),
+                            isAutoTransportOrLandingCraft: v.TryCast<AutoTransportVehicle>() != null))
+                    {
+                        if (__instance.IsOnVehicle() && __instance.GetCurrentVehicle()?.Pointer == v.Pointer)
+                            return true;
+
+                        MarkVehicleUnreachableForBotAndSquad(__instance, v, 120.0f);
+                        if (__instance.HasDestinationAssigned && AiCore.GetRawTargetDestinationPtr(__instance) != IntPtr.Zero)
+                            __instance.CoverPosition(null);
+                        return false;
+                    }
+                }
+                catch { }
+                return true;
+            }
+
             public static void Postfix(Soldier __instance)
             {
                 try

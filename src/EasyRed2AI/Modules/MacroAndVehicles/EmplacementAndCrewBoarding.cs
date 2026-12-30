@@ -1135,6 +1135,29 @@ namespace EasyRed2HumanAI
             }
         }
 
+        internal static void MarkVehicleUnreachableForBotAndSquad(Soldier soldier, Vehicle veh, float cooldownSeconds = 120.0f)
+        {
+            if (soldier == null || soldier.Pointer == IntPtr.Zero)
+                return;
+
+            ClearEmplacementAssignment(soldier.Pointer, markUnreachable: true, cooldownSeconds);
+            if (veh == null || veh.Pointer == IntPtr.Zero)
+                return;
+
+            RecordSquadUnreachableEmplacementShout(soldier.Pointer, veh.Pointer, Time.time, cooldownSeconds);
+            var nonReach = soldier.nonReachableCovers;
+            if (nonReach != null)
+            {
+                AiDestination vehDest = veh.Cast<AiDestination>();
+                if (vehDest != null && !nonReach.Contains(vehDest))
+                {
+                    if (nonReach.Count >= 30)
+                        nonReach.RemoveAt(0);
+                    nonReach.Add(vehDest);
+                }
+            }
+        }
+
         private static int CountActiveInboundEmplacementBots(
             IntPtr vehPtr,
             Vector3 vehPos,
@@ -1658,7 +1681,7 @@ namespace EasyRed2HumanAI
                         : firstOcc;
                     try
                     {
-                        bool preserveStaticBinding = yieldBot.dontLeaveVehicle && !veh.IsDisabled() && !veh.IsCoverDestroyed();
+                        bool preserveStaticBinding = yieldBot.dontLeaveVehicle && !veh.IsLocked() && !veh.IsDisabled() && !veh.IsCoverDestroyed();
                         if (preserveStaticBinding)
                         {
                             ClearEmplacementAssignment(yieldBot.Pointer, markUnreachable: false);
@@ -1818,9 +1841,18 @@ namespace EasyRed2HumanAI
                             }
                         }
 
-                        ClearEmplacementAssignment(occ.Pointer, markUnreachable: false);
-                        if (AiCore.GetRawTargetDestinationPtr(occ) != veh.Pointer)
-                            occ.CoverPosition(veh.Cast<AiDestination>());
+                        if (veh.IsLocked())
+                        {
+                            MarkVehicleUnreachableForBotAndSquad(occ, veh, 120.0f);
+                            occ.dontLeaveVehicle = false;
+                            occ.CoverPosition(null);
+                        }
+                        else
+                        {
+                            ClearEmplacementAssignment(occ.Pointer, markUnreachable: false);
+                            if (AiCore.GetRawTargetDestinationPtr(occ) != veh.Pointer)
+                                occ.CoverPosition(veh.Cast<AiDestination>());
+                        }
                         occ.leftEmplacementTime = now;
                         if (occ.IsOnVehicle())
                         {
@@ -2123,6 +2155,9 @@ namespace EasyRed2HumanAI
             if (!VisionConfig.EnableMod.Value ||
                 veh == null ||
                 veh.Pointer == IntPtr.Zero ||
+                veh.IsLocked() ||
+                veh.IsDisabled() ||
+                veh.IsCoverDestroyed() ||
                 soldier == null ||
                 soldier.Pointer == IntPtr.Zero ||
                 !soldier.IsAI() ||
@@ -2319,7 +2354,9 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
-                    if (__instance != null && __instance.Pointer != IntPtr.Zero && __0 != null && __0.Pointer != IntPtr.Zero)
+                    if (__instance != null && __instance.Pointer != IntPtr.Zero &&
+                        __0 != null && __0.Pointer != IntPtr.Zero &&
+                        !__0.IsLocked() && !__0.IsDisabled() && !__0.IsCoverDestroyed())
                     {
                         _squadOrderedToVehicle[__instance.Pointer] = __0.Pointer;
                     }
@@ -2336,6 +2373,9 @@ namespace EasyRed2HumanAI
                         __instance.Pointer == IntPtr.Zero ||
                         __0 == null ||
                         __0.Pointer == IntPtr.Zero ||
+                        __0.IsLocked() ||
+                        __0.IsDisabled() ||
+                        __0.IsCoverDestroyed() ||
                         __instance.units == null)
                     {
                         return;
@@ -3175,7 +3215,7 @@ namespace EasyRed2HumanAI
                     return;
 
                 string vehFac = veh.GetVehicleFaction();
-                if (!string.IsNullOrEmpty(vehFac) && !AiCore.AreSameSideFactions(leader.faction, vehFac))
+                if (!AiCore.IsNeutralFaction(vehFac) && !AiCore.AreSameSideFactions(leader.faction, vehFac))
                     return;
 
                 var units = sq.units;
@@ -3598,7 +3638,7 @@ namespace EasyRed2HumanAI
                                 }
 
                                 string vf = v.GetVehicleFaction();
-                                if (!string.IsNullOrEmpty(vf) && !AiCore.AreSameSideFactions(leader.faction, vf))
+                                if (!AiCore.IsNeutralFaction(vf) && !AiCore.AreSameSideFactions(leader.faction, vf))
                                     continue;
 
                                 Vector3 d = v.transform.position - lPos;
@@ -3633,6 +3673,9 @@ namespace EasyRed2HumanAI
 
         private static bool IsVehicleCoverUnavailableForBots(Vehicle veh)
         {
+            if (veh == null || veh.Pointer == IntPtr.Zero || veh.IsLocked() || veh.IsDisabled() || veh.IsCoverDestroyed())
+                return true;
+
             AiCore.VehicleFastHandles vh = AiCore.GetOrCreateVehicleHandles(veh);
             bool explicitOrder = IsVehicleExplicitlyOrderedByAnySquad(veh.Pointer);
             bool humanInsideVeh = AiCore.IsAnyHumanPlayerInsideVehicle(veh);
@@ -3765,7 +3808,7 @@ namespace EasyRed2HumanAI
 
                         if (reboardAction == StaticEmplacementReboardAction.PermanentRelease)
                         {
-                            ClearEmplacementAssignment(__0.Pointer, markUnreachable: true, 120.0f);
+                            MarkVehicleUnreachableForBotAndSquad(__0, __instance, 120.0f);
                             __0.dontLeaveVehicle = false;
                             __0.CoverPosition(null);
                             return false;
@@ -3782,7 +3825,7 @@ namespace EasyRed2HumanAI
 
                     if (__instance.IsCoverDestroyed() || __instance.IsDisabled() || __instance.IsLocked() || HasHostileVehicleOccupant(__instance, __0.faction))
                     {
-                        ClearEmplacementAssignment(__0.Pointer, markUnreachable: true, 120.0f);
+                        MarkVehicleUnreachableForBotAndSquad(__0, __instance, 120.0f);
                         __0.CoverPosition(null);
                         return false;
                     }
@@ -4217,6 +4260,7 @@ namespace EasyRed2HumanAI
                 {
                     bool preserveStaticBinding = displaced.dontLeaveVehicle &&
                                                  veh.TryCast<MovableVehicle>() == null &&
+                                                 !veh.IsLocked() &&
                                                  !veh.IsDisabled() &&
                                                  !veh.IsCoverDestroyed();
                     VehicleSeatArbiter.ClearPlayerSeatOrder(displaced);
@@ -4299,6 +4343,32 @@ namespace EasyRed2HumanAI
             }
         }
 
+        private static bool ShouldBlockAiBoardingVehicle(Vehicle veh, Soldier soldier)
+        {
+            if (!VisionConfig.EnableMod.Value ||
+                veh == null || veh.Pointer == IntPtr.Zero ||
+                soldier == null || soldier.Pointer == IntPtr.Zero ||
+                !soldier.IsAI())
+            {
+                return false;
+            }
+
+            if (!VehicleAndTurretPolicy.ShouldBlockAiVehicleCoverOrBoarding(
+                    isAiSoldier: true,
+                    vehicleLocked: veh.IsLocked(),
+                    vehicleDisabled: veh.IsDisabled(),
+                    vehicleCoverDestroyed: veh.IsCoverDestroyed(),
+                    isAutoTransportOrLandingCraft: veh.TryCast<AutoTransportVehicle>() != null))
+            {
+                return false;
+            }
+
+            MarkVehicleUnreachableForBotAndSquad(soldier, veh, 120.0f);
+            if (soldier.HasDestinationAssigned && AiCore.GetRawTargetDestinationPtr(soldier) == veh.Pointer)
+                soldier.CoverPosition(null);
+            return true;
+        }
+
         [HarmonyPatch(typeof(Vehicle), nameof(Vehicle.GetOnVehicleBestPos))]
         public static class Vehicle_GetOnVehicleBestPos_Patch
         {
@@ -4306,6 +4376,12 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
+                    if (ShouldBlockAiBoardingVehicle(__instance, __0))
+                    {
+                        __result = false;
+                        return false;
+                    }
+
                     if (TryBoardAiByVehicleSeatPriority(__instance, __0, out bool boarded))
                     {
                         __result = boarded;
@@ -4337,6 +4413,12 @@ namespace EasyRed2HumanAI
             {
                 try
                 {
+                    if (ShouldBlockAiBoardingVehicle(__instance, __0))
+                    {
+                        __result = false;
+                        return false;
+                    }
+
                     if (TryBoardAiByVehicleSeatPriority(__instance, __0, out bool boarded))
                     {
                         __result = boarded;
@@ -4508,6 +4590,7 @@ namespace EasyRed2HumanAI
                     {
                         bool preserveStaticBinding = existing.dontLeaveVehicle &&
                                                      __instance.TryCast<MovableVehicle>() == null &&
+                                                     !__instance.IsLocked() &&
                                                      !__instance.IsDisabled() &&
                                                      !__instance.IsCoverDestroyed();
                         if (preserveStaticBinding)

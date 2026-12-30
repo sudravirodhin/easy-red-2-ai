@@ -883,7 +883,7 @@ namespace EasyRed2HumanAI
                 if (v == null || v.Pointer == IntPtr.Zero)
                     v = dest.TryCast<Vehicle>();
                 AiCore.VehicleFastHandles vh = AiCore.GetOrCreateVehicleHandles(v);
-                if (vh == null || vh.Tr == null || vh.IsAir)
+                if (vh == null || vh.Tr == null || vh.IsAir || vh.IsStaticEmplacement || vh.IsParachute)
                     continue;
 
                 if (!vh.IsTank && GetEffectiveVehicleExplosionArmor(v) < 8.0f)

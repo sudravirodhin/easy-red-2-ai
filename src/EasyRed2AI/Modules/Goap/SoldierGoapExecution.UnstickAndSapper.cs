@@ -839,9 +839,9 @@ namespace EasyRed2HumanAI
             {
                 Vehicle targetVeh = demoTarget.TryCast<Vehicle>();
                 AiCore.VehicleFastHandles vh = targetVeh != null ? AiCore.GetOrCreateVehicleHandles(targetVeh) : null;
+                string myFac = specH != null ? AiCore.GetCachedFaction(specH, now) : soldier.faction;
                 bool isHeavyFortifiedOrArmor = targetVeh != null &&
-                                               !targetVeh.IsDisabled() &&
-                                               !targetVeh.IsCoverDestroyed() &&
+                                               CanInfantryAttackVehicleWithThrowable(targetVeh, myFac) &&
                                                vh != null &&
                                                (vh.IsStaticEmplacement || vh.IsTank || vh.IsWheeledOrTank);
                 if (isHeavyFortifiedOrArmor && AiCore.TryGetSpottableCenter(demoTarget, out Vector3 targetPos))

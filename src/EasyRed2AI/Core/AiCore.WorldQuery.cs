@@ -4798,13 +4798,15 @@ namespace EasyRed2HumanAI
                     for (int i = 0; i < vCount; i++)
                     {
                         Vehicle v = allVeh[i];
-                        if (v == null || v.Pointer == IntPtr.Zero || v.IsDisabled() || v.IsAirVehicle())
+                        if (v == null || v.Pointer == IntPtr.Zero || v.IsDisabled() || v.IsCoverDestroyed() || v.IsAirVehicle())
                             continue;
                         if (v.TryCast<MovableVehicle>() == null || v.TryCast<VehicleParachute>() != null)
                             continue;
+                        if (!v.CanReceiveDamage || v.peopleInside <= 0 || (v.IsLocked() && v.TryCast<AutoTransportVehicle>() == null))
+                            continue;
 
                         string vf = v.GetVehicleFaction();
-                        if (!string.IsNullOrEmpty(vf) && AreEnemyFactions(facKey, vf))
+                        if (!IsNeutralFaction(vf) && AreEnemyFactions(facKey, vf))
                         {
                             found = true;
                             break;

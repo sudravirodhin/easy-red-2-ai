@@ -1695,6 +1695,56 @@ namespace EasyRed2HumanAI.Logic
                    anchorDistToObj >= (minStandoff - 10.0f) &&
                    anchorDistToObj <= (maxStandoff + 15.0f);
         }
+
+        /// <summary>
+        /// Guards against vanilla ResourcesManager.IsEnemyFaction asymmetry where "Civilian"
+        /// is only checked on the first argument, causing combat factions to treat neutral props as enemies.
+        /// </summary>
+        public static bool ShouldTreatFactionsAsEnemies(
+            bool factionAIsNeutral,
+            bool factionBIsNeutral,
+            bool sameFaction,
+            bool nativeAreEnemies)
+        {
+            return !factionAIsNeutral && !factionBIsNeutral && !sameFaction && nativeAreEnemies;
+        }
+
+        /// <summary>
+        /// Ensures infantry only spend AT grenades, normal grenades, or satchels on live,
+        /// damageable, hostile-crewed vehicles/emplacements rather than empty neutral prop hulls.
+        /// </summary>
+        public static bool ShouldInfantryAttackVehicleWithThrowable(
+            bool vehicleAlive,
+            bool vehicleDisabled,
+            bool vehicleCoverDestroyed,
+            bool vehicleCanReceiveDamage,
+            bool vehicleFactionIsNeutral,
+            bool vehicleIsEnemyFaction,
+            bool hasLivingHostileOccupant)
+        {
+            return vehicleAlive &&
+                   !vehicleDisabled &&
+                   !vehicleCoverDestroyed &&
+                   vehicleCanReceiveDamage &&
+                   !vehicleFactionIsNeutral &&
+                   vehicleIsEnemyFaction &&
+                   hasLivingHostileOccupant;
+        }
+
+        /// <summary>
+        /// Blocks AI bots from taking cover on or boarding disabled, destroyed, or locked vehicles/emplacements,
+        /// while exempting AutoTransportVehicle / LandingCraft (which set locked=true in Awake to block players).
+        /// </summary>
+        public static bool ShouldBlockAiVehicleCoverOrBoarding(
+            bool isAiSoldier,
+            bool vehicleLocked,
+            bool vehicleDisabled,
+            bool vehicleCoverDestroyed,
+            bool isAutoTransportOrLandingCraft)
+        {
+            return isAiSoldier &&
+                   (vehicleDisabled || vehicleCoverDestroyed || (vehicleLocked && !isAutoTransportOrLandingCraft));
+        }
     }
 
     public enum TankSupportSteerDecision : byte
