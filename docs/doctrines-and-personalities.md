@@ -73,7 +73,7 @@ For example, playing US Marines on Iwo Jima shows **`US Firepower | Theater: Isl
 
 ## Part 2: Programmer & Modder Technical Reference
 
-*Battle Hardened* layers national tactical doctrine, historical battle conditions, individual role personalities, deterministic micro-variance, and survival veterancy on top of the **H.A.R.M. 3-Tier Emergent Decision Engine**. HUD header formatting lives in [`CommandAndHqPolicy.GetFactionDoctrineShortLabel`](../src/EasyRed2AI/Logic/CommandAndHqPolicy.cs), `GetBattleAtmosphereTheaterLabel`, and `FormatHqCardHeaderLine`.
+*Battle Hardened* layers national tactical doctrine, historical battle conditions, individual role personalities, deterministic micro-variance, and survival veterancy on top of the **H.A.R.M. (*Heuristic Action & Risk Model*)** 3-Tier Emergent Decision Engine. HUD header formatting lives in [`CommandAndHqPolicy.GetFactionDoctrineShortLabel`](../src/EasyRed2AI/Logic/CommandAndHqPolicy.cs), `GetBattleAtmosphereTheaterLabel`, and `FormatHqCardHeaderLine`.
 
 ```
 National Doctrine (21 Factions + Era/Elite + Terrain)

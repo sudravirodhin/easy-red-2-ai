@@ -26,6 +26,8 @@ Instead of "soldier go and kill," bots try to stay alive first and win second. T
 * **Squad Leader:** Win & Survive
 * **Individual:** Win < Survive
 
+Under the hood, every bot runs on the **H.A.R.M. (*Heuristic Action & Risk Model*)** decision engine, which weighs survival risk against objective progress in real time instead of following rigid scripts.
+
 There are no aimbots, no 360-degree vision, and no HP bloat. Both teams deal with blind spots, reaction delays, hearing, and cover, so flanking, smoke, and knocking out enemy officers or radiomen actually matter.
 
 * **Auto-Compatibility + Live Overrides:** Automatically detects 171 Nexus & community plugins at startup (including *ACM*, *ER2 Realism Overhaul*, *ER-V / Battle HUD*, *BloodWorks*, *Gore Enhanced*, *AI Rescue System*, *Lights-Out*, *Cochonnes*, *SSM*, *Advanced Weapon Handling*, *Magfix*, *Easy Red Gate*, *HDRI Lighting*, *Modern UI Overhaul*, *Asset Streaming Overhaul*, *Grenade Avoidance*, and *FieldKit V2*) and yields overlapping features without touching your config file. See the full [`tested mod list`](docs/mod-compatibility-matrix.md) or flip overrides live in `F6`.
