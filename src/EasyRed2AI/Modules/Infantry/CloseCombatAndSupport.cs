@@ -1210,7 +1210,7 @@ namespace EasyRed2HumanAI
             if (soldier.isSprinting)
                 soldier.isSprinting = false;
             soldier.SetGunTriggerPressed(false);
-            soldier.Melee();
+            AiCore.InvokeSoldierMelee(soldier);
             MeleeAttacksTriggered++;
 
             float swingNow = Time.time;

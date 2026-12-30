@@ -777,11 +777,37 @@ def load_allowlist(allowlist_path: Path) -> tuple[dict[str, dict], dict[str, dic
     return writers, edges
 
 
-def is_writer_field_allowlisted(allow_writers: dict[str, dict], writer: str, fld_key: str) -> bool:
+_RE_COMPILER_CORO = re.compile(r">d__\d+\b")
+_RE_COMPILER_DISP = re.compile(r"<>c__DisplayClass\d+_\d+\b")
+
+
+def canonicalize_compiler_symbol(name: str) -> str:
+    s = _RE_COMPILER_CORO.sub(">d__*", name)
+    return _RE_COMPILER_DISP.sub("<>c__DisplayClass*", s)
+
+
+def is_writer_field_allowlisted(
+    allow_writers: dict[str, dict],
+    writer: str,
+    fld_key: str,
+    allow_writers_canonical: dict[str, set[str]] | None = None,
+) -> bool:
     entry = allow_writers.get(writer)
-    if entry is None:
-        return False
-    return fld_key in entry["fields"]
+    if entry is not None:
+        return fld_key in entry["fields"]
+    if allow_writers_canonical is not None:
+        ck = canonicalize_compiler_symbol(writer)
+        if ck != writer:
+            return fld_key in allow_writers_canonical.get(ck, ())
+    return False
+
+
+def is_edge_allowlisted(
+    allow_edges: dict[str, dict],
+    edge_key: str,
+    allow_edges_canonical: set[str],
+) -> bool:
+    return edge_key in allow_edges or canonicalize_compiler_symbol(edge_key) in allow_edges_canonical
 
 
 def run_compat_dll_check(repo_root: Path, compat_target: str, bh_writes: dict[str, list[str]], base_map, fields_by_type, props_by_type, setters_by_type) -> int:
@@ -969,6 +995,12 @@ def main() -> int:
 
     allowlist_path = repo_root / "tools" / "verify_patches" / "vanilla_field_allowlist.json"
     allow_writers, allow_edges = load_allowlist(allowlist_path)
+    allow_writers_canonical: dict[str, set[str]] = defaultdict(set)
+    for k, v in allow_writers.items():
+        ck = canonicalize_compiler_symbol(k)
+        if ck != k:
+            allow_writers_canonical[ck].update(v["fields"])
+    allow_edges_canonical = {canonicalize_compiler_symbol(k) for k in allow_edges}
 
     # Aggregate across all configured caches (Stable + Beta)
     unaccounted_direct: dict[str, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
@@ -989,7 +1021,7 @@ def main() -> int:
                 if writer in patched_methods:
                     continue
                 all_direct_hits[writer].add(fld_key)
-                if is_writer_field_allowlisted(allow_writers, writer, fld_key):
+                if is_writer_field_allowlisted(allow_writers, writer, fld_key, allow_writers_canonical):
                     continue
                 unaccounted_direct[writer][fld_key].add(cache_label)
 
@@ -1005,7 +1037,7 @@ def main() -> int:
                 edge_key = f"{caller} -> {mut}"
                 for fld_key in overlapping:
                     all_edge_hits[edge_key].add(fld_key)
-                if edge_key in allow_edges:
+                if is_edge_allowlisted(allow_edges, edge_key, allow_edges_canonical):
                     continue
                 for fld_key in overlapping:
                     unaccounted_edges[edge_key][fld_key].add(cache_label)
@@ -1013,15 +1045,15 @@ def main() -> int:
     allowlisted_direct_count = sum(
         1
         for w, flds in all_direct_hits.items()
-        if all(is_writer_field_allowlisted(allow_writers, w, f) for f in flds)
+        if all(is_writer_field_allowlisted(allow_writers, w, f, allow_writers_canonical) for f in flds)
     )
     allowlisted_direct_pair_count = sum(
         1
         for w, flds in all_direct_hits.items()
         for f in flds
-        if is_writer_field_allowlisted(allow_writers, w, f)
+        if is_writer_field_allowlisted(allow_writers, w, f, allow_writers_canonical)
     )
-    allowlisted_edge_count = sum(1 for e in all_edge_hits if e in allow_edges)
+    allowlisted_edge_count = sum(1 for e in all_edge_hits if is_edge_allowlisted(allow_edges, e, allow_edges_canonical))
 
     if args.dump_all:
         print(f"Patched methods ({len(patched_methods)}): {', '.join(sorted(patched_methods)[:10])} ...")
@@ -1031,12 +1063,12 @@ def main() -> int:
         print(f"\nAll unpatched direct writers ({len(all_direct_hits)}):")
         for w in sorted(all_direct_hits):
             flds = sorted(all_direct_hits[w])
-            unacc = [f for f in flds if not is_writer_field_allowlisted(allow_writers, w, f)]
+            unacc = [f for f in flds if not is_writer_field_allowlisted(allow_writers, w, f, allow_writers_canonical)]
             tag = " [ALLOW]" if not unacc else f" [UNACCOUNTED: {', '.join(unacc)}]"
             print(f"  {w}{tag}: {', '.join(flds)}")
         print(f"\nAll unpatched 1-hop mutator callers ({len(all_edge_hits)}):")
         for e in sorted(all_edge_hits):
-            tag = " [ALLOW]" if e in allow_edges else " [UNACCOUNTED]"
+            tag = " [ALLOW]" if is_edge_allowlisted(allow_edges, e, allow_edges_canonical) else " [UNACCOUNTED]"
             print(f"  {e}{tag}: {', '.join(sorted(all_edge_hits[e]))}")
         return 0
 

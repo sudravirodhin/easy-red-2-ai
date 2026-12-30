@@ -1489,6 +1489,45 @@ namespace EasyRed2HumanAI
             }
         }
 
+        private static Action<Soldier> _soldierMeleeNoArg;
+        private static Action<Soldier, Collider> _soldierMeleeWithLock;
+        private static bool _soldierMeleeResolved;
+
+        /// <summary>
+        /// Cross-branch wrapper for <c>Soldier.Melee()</c> (Steam Public) vs.
+        /// <c>Soldier.Melee(Collider lockedOn = null)</c> (12/30 publicbeta melee lock-in update).
+        /// </summary>
+        internal static void InvokeSoldierMelee(Soldier soldier)
+        {
+            if (ReferenceEquals(soldier, null) || soldier == null || soldier.Pointer == IntPtr.Zero)
+                return;
+
+            if (!_soldierMeleeResolved)
+            {
+                _soldierMeleeResolved = true;
+                try
+                {
+                    MethodInfo m0 = typeof(Soldier).GetMethod("Melee", BindingFlags.Public | BindingFlags.Instance, null, Type.EmptyTypes, null);
+                    if (m0 != null)
+                    {
+                        _soldierMeleeNoArg = (Action<Soldier>)Delegate.CreateDelegate(typeof(Action<Soldier>), m0);
+                    }
+                    else
+                    {
+                        MethodInfo m1 = typeof(Soldier).GetMethod("Melee", BindingFlags.Public | BindingFlags.Instance, null, new[] { typeof(Collider) }, null);
+                        if (m1 != null)
+                            _soldierMeleeWithLock = (Action<Soldier, Collider>)Delegate.CreateDelegate(typeof(Action<Soldier, Collider>), m1);
+                    }
+                }
+                catch { }
+            }
+
+            if (_soldierMeleeNoArg != null)
+                _soldierMeleeNoArg(soldier);
+            else
+                _soldierMeleeWithLock?.Invoke(soldier, null);
+        }
+
         /// <summary>
         /// Zero-allocation raw <c>IntPtr</c> read for <c>Soldier.targetDestination</c> using the
         /// runtime-resolved IL2CPP field offset (falling back to managed property access if unavailable).

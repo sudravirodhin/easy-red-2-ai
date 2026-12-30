@@ -370,9 +370,10 @@
     "Soldier.ApplyMove": {
       "category": "benign_vanilla",
       "fields": [
-        "Soldier.currentVelocity"
+        "Soldier.currentVelocity",
+        "Soldier.isSprinting"
       ],
-      "rationale": "Vanilla movement velocity integrator."
+      "rationale": "Vanilla movement velocity integrator (and 12/30 publicbeta movement/melee-lock sprint state update)."
     },
     "Soldier.CarryBody": {
       "category": "benign_vanilla",
@@ -927,6 +928,13 @@
         "VehiclePlane.previousDir"
       ],
       "rationale": "Vanilla aircraft heading delta helper."
+    },
+    "VehiclePlane.SetThrottleLever": {
+      "category": "benign_vanilla",
+      "fields": [
+        "VehiclePlane.throttle"
+      ],
+      "rationale": "Vanilla 12/30 publicbeta player-owned HOTAS/lever throttle setter gated by Vehicle.ownDriver."
     },
     "VehiclePlane.set_BomberDestination": {
       "category": "benign_vanilla",
