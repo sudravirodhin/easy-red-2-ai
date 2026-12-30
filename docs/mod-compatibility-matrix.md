@@ -1,6 +1,6 @@
-# Battle Hardened — Mod Compatibility Matrix (`172` Tested Plugins)
+# Battle Hardened — Mod Compatibility Matrix (`180` Tested Plugins)
 
-Battle Hardened automatically inspects loaded BepInEx 6 IL2CPP plugins at startup (after `Chainloader.Finished`), detects `172` known plugins without editing their or your `.cfg` files, yields any genuinely contested subsystems cleanly, bridges live tactical state where helpful, and leaves uncontested tactical/AI features + Win64 `NativeDetours` running at full speed.
+Battle Hardened automatically inspects loaded BepInEx 6 IL2CPP plugins at startup (after `Chainloader.Finished`), detects `180` known plugins without editing their or your `.cfg` files, yields any genuinely contested subsystems cleanly, bridges live tactical state where helpful, and leaves uncontested tactical/AI features + Win64 `NativeDetours` running at full speed.
 
 > **Safety Net for New Mods:** Any unlisted plugin defaults conservatively to `UnknownThirdParty`, keeping managed HarmonyX hooks active while stepping back on native detours so it never crashes your stack. Personal or unlisted clean-companion plugins can optionally be whitelisted via `CompatTrustedCompanionGuids` in `.cfg` to retain Win64 `NativeDetours` while keeping per-method Smart NativeDetour fallback active. Drop a Nexus link or `BepInEx\LogOutput.log` in Discord or [GitHub Issues](https://github.com/sudravirodhin/easy-red-2-ai/issues) and we'll binary-audit it into the verified list.
 
@@ -36,6 +36,7 @@ Battle Hardened automatically inspects loaded BepInEx 6 IL2CPP plugins at startu
 | **Advanced Weapon Handling** | `#127` | `0.10.0` | `er2.advancedweaponhandling` | Yields `TacticalReloadAndBipodCancel` so AWH owns reload/bolt/magazine state cleanly. | — |
 | **Magfix** *(Empty Mag & Reload Fix)* | `#130` | `0.3.161` | `local.er2.magfix` | Yields `TacticalReloadAndBipodCancel`. | — |
 | **Easy Red Gate** *(Battlefield Commander)* | `#98` | `1.4.62` | `er2.squadcommand` | Yields `MacroObjectiveDirector` during player RTS commander control. | `F8` (God View), `M` (Rally) |
+| **Easy Red Command View** *(RTS & Wargame Mode)* | `#222` | `1.7.1` | `com.mainquestish.er2commandview` | Yields `MacroObjectiveDirector` & `TacticalRetreatsAndRegroup` so RTS commander orders, morale, and stage routs stay cleanly owned; Smart `NativeDetours` auto-chains `TurretAI.CanSee` & `AIVehicle.MovableVehicleRoutine` via HarmonyX while keeping `21/23` Win64 `NativeDetours`. | `F2` (Command View), `M` (Map in RTS) |
 | **UngodlyBallistics** | `#56` | `3.0.0` | `com.stixsworldhd.easyred2.ungodlyballistics` | Yields `RealisticVehicleArmor`. | `F7` |
 | **Artillery Cooldown** | `#133` | `1.x` | `easyred2.artillerycooldown` | Yields `AiArtilleryFactionCooldown` while keeping BH danger-close safety. | — |
 | **AI Grenade Avoidance** | `#102` | `1.7.6` | `er2.grenade_avoidance` | Yields `LiveGrenadeReflexes`. | — |
@@ -67,7 +68,7 @@ All plugins below are binary-verified `BepInEx 6 IL2CPP` plugins with clean Harm
 * **Cochonnes Immersive Effects** (`#72`, `1.13.18`, `cochonnes.er2.immersiveeffects`)
 
 ### Weapons, Gunplay, Combat & AI Tweaks
-* **ER2 Gunplay Overhaul** (`#158`, `drax.ER2_GunplayOverhaul`)
+* **ER2 Gunplay Overhaul** (`#158`, `drax.ER2_GunplayOverhaul` — **Warning on `v1.20.0`:** obfuscated patch parameters (`<NULL NAME>`) crash HarmonyX `EmitCallParameter` on load and poison shared `Bullet.BulletDamage`, `GenericGun.Shoot`, `TurretGun.Shoot`, and `FPSGunManager.RecoilEffect` hooks for Battle Hardened (`Bullet_BulletDamage_Patch`) and other mods loading after it; older non-obfuscated builds were clean)
 * **ER2 Better Scopes** (`#134`, `ER2_BetterScopes`)
 * **ER2 Better Zoom** (`#74`, `1.0.0`, `ER2_Aim_Zoom`)
 * **ER2 Free Aim** (`#131`, `1.1.0`, `ER2_FreeAim`)
@@ -90,7 +91,10 @@ All plugins below are binary-verified `BepInEx 6 IL2CPP` plugins with clean Harm
 * **ER2 Rock Traversal** (`ER2 Rock Traversal`)
 * **Cochonnes Advanced Medic / Enhanced Actions / Enhanced TPS / Rebuild** (`#72`)
 * **Animal Xavier Tactical Command (`AX Tactical Formations`)** (`#219`, `1.1.0`, `com.animalxavier.er2.formations`, player-squad formation postfixes on `GetPositionInsideFormation` / `SquadOrdersRoutine`, `23/23 NativeDetours`)
-* **ER2 - Surrender Ambush** (`#199`, `1.0.0`, `com.er2mods.SurrenderAmbush`, proximity prisoner ambush via `PlayerController.Update`/`OnGUI`, `BattleManager.Awake`, and `Squad.SquadLeaderRoutine` skip for ambushers, `23/23 NativeDetours`; note: singleplayer-oriented without Co-op sync, and its optional off-by-default debug surrender hotkey defaults to `F6`)
+* **ER2 - Surrender Ambush** (`#199`, `1.0.0`, `com.er2mods.SurrenderAmbush`, proximity prisoner ambush via `PlayerController.Update`/`OnGUI`, `BattleManager.Awake`, and `Squad.SquadLeaderRoutine` skip for ambushers, `23/23 NativeDetours`; **Upstream `v1.0.0` note:** throws `MissingMethodException` on `Soldier.DropItemNow(Int32)` under current ER2 `Iwo Jima`/`publicbeta` until recompiled upstream; also singleplayer-oriented without Co-op sync, and its optional off-by-default debug surrender hotkey defaults to `F6`)
+* **Mission Checkpoints** (`#215`, `0.1.0-beta.1`, `er2.mission.checkpoints`, single-player checkpoint save/retry hooks on mission phase/win/cleanup, `23/23 NativeDetours`)
+* **Bayonet Charge** (`#221`, `0.2.2`, `er2.bayonet.charge`, solo player bayonet-charge sprint/stamina/steering hooks, `23/23 NativeDetours`; note: uses `Ctrl+F9`/`Ctrl+F10` for hit-sound preview/save)
+* **ER2 Tactical Suite** (`#218`, `v1.0.1`, 5 bundled plugins, all `23/23 NativeDetours`): **ER2 Artillery Range** (`0.7.25`, `qhy.er2.artilleryrange`), **ER2 DWM Overlay** (`0.6.3`, `dwm.er2.overlay`), **ER2 Map Ruler** (`0.12.8`, `ER2MapRuler`), **ER2 MiniMap** (`0.3.2`, `qhy.er2.minimap`), and **ER2 Shell Chase Camera** (`0.7.4`, `qhy.er2.shellchase`)
 
 ### Vehicles, Armor & Aviation QoL
 * **AT Rock Fix (`rockfix`)** (`#140`, `0.1.20`, `rockfix`)
@@ -183,5 +187,6 @@ Verified live alongside `local.er2.battlehud` (`347` deferred hooks active, `0` 
 
 * **`#17` No-HUD-No-Effects (`ER2No-HUD-No-EffectsFix-v.0.5`)**: Native ReShade add-on (`dxgi.dll` + `ShaderToggler.addon64`), not a BepInEx plugin — compatible independently of BepInEx chainloading.
 * **`#214` AnimalXavier's Cinematic War LUT Pack (`[WIP]`)**: 19 pure `.png` Color Correction LUT presets for `%USERPROFILE%\AppData\LocalLow\CorvoStudio\Easy Red 2\lut`, not a BepInEx plugin — 100% compatible with zero hooks or `ModCompat` rules needed.
+* **`#220` Grey Tides — Sound Overhaul Mod (`BETA 1.0`)**: 463 MB standalone total-overhaul profile launched via its own **ECHO Launcher** & isolated mod folder (bundling its own ECHO Dynamics 3D sound engine, suppression, gore, and AI overhaul) rather than a drop-in `BepInEx\plugins\` companion.
 * **`#116` ER V UI (`file_id=493`, `v1.5`)**: Currently locked on Nexus Mods behind virus scanning (`"not yet available for download"`). The core ER-V plugin (`local.er2.battlehud`) is already wired under Heavy Overhauls above.
 * **Older 2025 / Early-2026 Pre-2.1 Plugins**: Mods outside active 2.1.x maintenance trigger Battle Hardened's `UnknownThirdParty` safety rule automatically (yielding `NativeDetours` while keeping Harmony hooks alive).

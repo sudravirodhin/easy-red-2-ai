@@ -120,6 +120,15 @@ namespace EasyRed2HumanAI
                 "Easy Red Gate",
                 new[] { KeyCode.F8, KeyCode.M }),
             new ModRule(
+                "com.mainquestish.er2commandview",
+                "ER2 Command View",
+                CompatModTier.GameplayCompanion,
+                CompatYieldFlags.MacroObjectiveDirector |
+                CompatYieldFlags.TacticalRetreatsAndRegroup,
+                "F2 (Command View), M (Map in RTS)",
+                "ER2 Command View",
+                new[] { KeyCode.M }),
+            new ModRule(
                 "com.er2mods.FlamethrowerExplode",
                 "Flamethrower Explode",
                 CompatModTier.GameplayCompanion,
@@ -415,7 +424,20 @@ namespace EasyRed2HumanAI
             new ModRule("com.animalxavier.er2.formations", "AX Tactical Formations", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "AX Tactical Formations"),
 
             // ER2 - Surrender Ambush (Nexus #199)
-            new ModRule("com.er2mods.SurrenderAmbush", "Surrender Ambush", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Surrender Ambush")
+            new ModRule("com.er2mods.SurrenderAmbush", "Surrender Ambush", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Surrender Ambush"),
+
+            // Mission Checkpoints (Nexus #215)
+            new ModRule("er2.mission.checkpoints", "Mission Checkpoints", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "Mission Checkpoints"),
+
+            // ER2 Tactical Suite (Nexus #218)
+            new ModRule("qhy.er2.artilleryrange", "ER2 Artillery Range", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Artillery Range"),
+            new ModRule("dwm.er2.overlay", "ER2 DWM Overlay", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 DWM Overlay"),
+            new ModRule("ER2MapRuler", "ER2 Map Ruler", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Map Ruler"),
+            new ModRule("qhy.er2.minimap", "ER2 MiniMap", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 \u5C0F\u5730\u56FE"),
+            new ModRule("qhy.er2.shellchase", "ER2 Shell Chase", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Shell Chase Camera"),
+
+            // Bayonet Charge (Nexus #221)
+            new ModRule("er2.bayonet.charge", "Bayonet Charge", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "Bayonet Charge")
         };
 
         /// <summary>

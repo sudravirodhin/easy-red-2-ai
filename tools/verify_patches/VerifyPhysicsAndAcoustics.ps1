@@ -295,7 +295,9 @@ foreach ($ecoGuid in @(
     'alkern.reinforcement', 'easyred2.aitankignore', 'er2.streaming.overhaul',
     'com.easyred2.hdri', 'ER2_Spawner', 'local.ssm.asyncoptimizer', 'er2.grenade_avoidance',
     'er2.historicalir', 'er2.personalmodpack.qol', 'er2.reduxcombatfeed',
-    'er2.reduxminimap', 'er2.reduxconfigurator', 'com.animalxavier.er2.formations', 'com.er2mods.SurrenderAmbush')) {
+    'er2.reduxminimap', 'er2.reduxconfigurator', 'com.animalxavier.er2.formations', 'com.er2mods.SurrenderAmbush',
+    'er2.mission.checkpoints', 'qhy.er2.artilleryrange', 'dwm.er2.overlay', 'ER2MapRuler',
+    'qhy.er2.minimap', 'qhy.er2.shellchase', 'er2.bayonet.charge', 'com.mainquestish.er2commandview')) {
     if ($modCompatRaw -notmatch [regex]::Escape($ecoGuid) -or
         $pluginRaw -notmatch [regex]::Escape($ecoGuid)) {
         throw "Regression: Both ModCompat.cs and Plugin.cs SoftDependency must declare rule/dependency for ecosystem plugin '$ecoGuid'!"
@@ -4627,7 +4629,14 @@ $mcRulesPart
                         ("er2.reduxminimap", "ER2 Redux Minimap 0.1.20", null),
                         ("er2.reduxconfigurator", "Redux Mod Configurator 0.3.0", new[] { (KeyCode)292 }),
                         ("com.animalxavier.er2.formations", "AX Tactical Formations 1.0.0", null),
-                        ("com.er2mods.SurrenderAmbush", "ER2 Surrender Ambush 1.0.0", null)
+                        ("com.er2mods.SurrenderAmbush", "ER2 Surrender Ambush 1.0.0", null),
+                        ("er2.mission.checkpoints", "Mission Checkpoints 0.1.0", null),
+                        ("qhy.er2.artilleryrange", "ER2 Artillery Range 0.7.25", null),
+                        ("dwm.er2.overlay", "ER2 DWM Overlay 0.6.3", null),
+                        ("ER2MapRuler", "ER2 Map Ruler 0.12.8", null),
+                        ("qhy.er2.minimap", "ER2 \u5C0F\u5730\u56FE 0.3.2", null),
+                        ("qhy.er2.shellchase", "ER2 Shell Chase Camera 0.7.4", null),
+                        ("er2.bayonet.charge", "Bayonet Charge 0.2.2", null)
                     };
                     foreach (var fk in fieldKitCases)
                     {
@@ -4650,6 +4659,18 @@ $mcRulesPart
                             foreach (KeyCode ek in fk.ExpectedHotkeys)
                                 Assert(Array.IndexOf(fKeys, ek) >= 0, $"Missing expected shared hotkey {ek} on '{fk.Guid}'!");
                         }
+                    }
+
+                    // Easy Red Command View - RTS & Wargame Mode (#222)
+                    {
+                        int cvGuidIdx = ModCompatHarness.MatchKnownModRuleIndex("com.mainquestish.er2commandview", "Unrelated");
+                        int cvNameIdx = ModCompatHarness.MatchKnownModRuleIndex("unknown.cv", "ER2 Command View 1.7.1");
+                        KeyCode[] cvKeys = ModCompatHarness.GetRuleSharedHotkeys(cvGuidIdx);
+                        Assert(cvGuidIdx >= 0 && cvGuidIdx == cvNameIdx &&
+                               ModCompatHarness.GetRuleTier(cvGuidIdx) == CompatModTier.GameplayCompanion &&
+                               ModCompatHarness.GetRuleYieldFlags(cvGuidIdx) == (CompatYieldFlags.MacroObjectiveDirector | CompatYieldFlags.TacticalRetreatsAndRegroup) &&
+                               cvKeys != null && cvKeys.Length == 1 && Array.IndexOf(cvKeys, KeyCode.M) >= 0,
+                            $"ER2 Command View GameplayCompanion mismatch: gIdx={cvGuidIdx}, nIdx={cvNameIdx}");
                     }
 
                     // ER-V 2.5.36 full suite (local.er2.battlehud + 28 CleanCompanion plugins)

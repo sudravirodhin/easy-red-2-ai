@@ -124,6 +124,14 @@ namespace EasyRed2HumanAI
     [BepInDependency("er2.reduxconfigurator", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("com.animalxavier.er2.formations", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("com.er2mods.SurrenderAmbush", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("er2.mission.checkpoints", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("qhy.er2.artilleryrange", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("dwm.er2.overlay", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("ER2MapRuler", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("qhy.er2.minimap", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("qhy.er2.shellchase", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("er2.bayonet.charge", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("com.mainquestish.er2commandview", BepInDependency.DependencyFlags.SoftDependency)]
     public class Plugin : BasePlugin
     {
         public const string PluginGuid = "com.antigravity.easyred2.humanai";
