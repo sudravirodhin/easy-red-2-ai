@@ -2664,6 +2664,11 @@ namespace EasyRed2HumanAI
                         h.Goap.FootStuck.SurrenderedFromTrap = false;
                         h.Goap.FootStuck.RoomTrapSince = 0f;
                         h.Goap.FootStuck.CliffStepOffUntil = 0f;
+                        h.SurrenderedSinceTime = 0f;
+                        h.UnliberatedWithNearbyAllySince = 0f;
+                        h.Combat.NextSurrenderCheckTime = SurrenderPolicy.ComputePostUnSurrenderNextCheckTime(
+                            Time.time,
+                            h.Combat.NextSurrenderCheckTime);
                     }
                     BotActionTrace.RecordEvent(__instance, BotTraceEventKind.UnSurrender, "liberated");
                 }

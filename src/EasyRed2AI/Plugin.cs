@@ -123,6 +123,7 @@ namespace EasyRed2HumanAI
     [BepInDependency("er2.reduxminimap", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("er2.reduxconfigurator", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("com.animalxavier.er2.formations", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("com.er2mods.SurrenderAmbush", BepInDependency.DependencyFlags.SoftDependency)]
     public class Plugin : BasePlugin
     {
         public const string PluginGuid = "com.antigravity.easyred2.humanai";

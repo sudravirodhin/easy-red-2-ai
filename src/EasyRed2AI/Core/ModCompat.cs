@@ -412,7 +412,10 @@ namespace EasyRed2HumanAI
             new ModRule(ReduxModConfiguratorGuid, "Redux Configurator", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "Redux Mod Configurator", new[] { (KeyCode)292 /* F11 */ }),
 
             // Animal Xavier Tactical Command (Nexus #219)
-            new ModRule("com.animalxavier.er2.formations", "AX Tactical Formations", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "AX Tactical Formations")
+            new ModRule("com.animalxavier.er2.formations", "AX Tactical Formations", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "AX Tactical Formations"),
+
+            // ER2 - Surrender Ambush (Nexus #199)
+            new ModRule("com.er2mods.SurrenderAmbush", "Surrender Ambush", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Surrender Ambush")
         };
 
         /// <summary>

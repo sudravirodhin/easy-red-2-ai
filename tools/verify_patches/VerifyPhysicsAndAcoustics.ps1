@@ -295,7 +295,7 @@ foreach ($ecoGuid in @(
     'alkern.reinforcement', 'easyred2.aitankignore', 'er2.streaming.overhaul',
     'com.easyred2.hdri', 'ER2_Spawner', 'local.ssm.asyncoptimizer', 'er2.grenade_avoidance',
     'er2.historicalir', 'er2.personalmodpack.qol', 'er2.reduxcombatfeed',
-    'er2.reduxminimap', 'er2.reduxconfigurator', 'com.animalxavier.er2.formations')) {
+    'er2.reduxminimap', 'er2.reduxconfigurator', 'com.animalxavier.er2.formations', 'com.er2mods.SurrenderAmbush')) {
     if ($modCompatRaw -notmatch [regex]::Escape($ecoGuid) -or
         $pluginRaw -notmatch [regex]::Escape($ecoGuid)) {
         throw "Regression: Both ModCompat.cs and Plugin.cs SoftDependency must declare rule/dependency for ecosystem plugin '$ecoGuid'!"
@@ -4626,7 +4626,8 @@ $mcRulesPart
                         ("er2.reduxcombatfeed", "ER2 Redux CombatFeed 0.2.2", null),
                         ("er2.reduxminimap", "ER2 Redux Minimap 0.1.20", null),
                         ("er2.reduxconfigurator", "Redux Mod Configurator 0.3.0", new[] { (KeyCode)292 }),
-                        ("com.animalxavier.er2.formations", "AX Tactical Formations 1.0.0", null)
+                        ("com.animalxavier.er2.formations", "AX Tactical Formations 1.0.0", null),
+                        ("com.er2mods.SurrenderAmbush", "ER2 Surrender Ambush 1.0.0", null)
                     };
                     foreach (var fk in fieldKitCases)
                     {

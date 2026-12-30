@@ -34,6 +34,7 @@ namespace EasyRed2HumanAI.Logic
         public const float DefaultLastStandDurationSeconds = 30.0f;
         public const float LastStandExpirySafeEnemyDistMeters = 45.0f;
         public const float LastStandHardExpiryExtraSeconds = 30.0f;
+        public const float PostUnSurrenderShellShockGraceSeconds = 20.0f;
 
         /// <summary>
         /// Normalizes Easy Red 2 faction/sub-faction IDs (e.g. <c>Japan_IJA</c>, <c>USA_Marine</c>)
@@ -336,6 +337,16 @@ namespace EasyRed2HumanAI.Logic
                 return true;
 
             return false;
+        }
+
+        /// <summary>
+        /// Computes the updated dynamic shell-shock surrender check deadline after a soldier un-surrenders
+        /// (via vanilla liberation or third-party ambush mods), preserving any longer existing cooldown.
+        /// </summary>
+        public static float ComputePostUnSurrenderNextCheckTime(float nowSec, float existingNextCheckSec)
+        {
+            float graceUntil = nowSec + PostUnSurrenderShellShockGraceSeconds;
+            return existingNextCheckSec > graceUntil ? existingNextCheckSec : graceUntil;
         }
 
         private static float Clamp(float value, float min, float max)

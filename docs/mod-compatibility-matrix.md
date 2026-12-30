@@ -1,6 +1,6 @@
-# Battle Hardened — Mod Compatibility Matrix (`171` Tested Plugins)
+# Battle Hardened — Mod Compatibility Matrix (`172` Tested Plugins)
 
-Battle Hardened automatically inspects loaded BepInEx 6 IL2CPP plugins at startup (after `Chainloader.Finished`), detects `171` known plugins without editing their or your `.cfg` files, yields any genuinely contested subsystems cleanly, bridges live tactical state where helpful, and leaves uncontested tactical/AI features + Win64 `NativeDetours` running at full speed.
+Battle Hardened automatically inspects loaded BepInEx 6 IL2CPP plugins at startup (after `Chainloader.Finished`), detects `172` known plugins without editing their or your `.cfg` files, yields any genuinely contested subsystems cleanly, bridges live tactical state where helpful, and leaves uncontested tactical/AI features + Win64 `NativeDetours` running at full speed.
 
 > **Safety Net for New Mods:** Any unlisted plugin defaults conservatively to `UnknownThirdParty`, keeping managed HarmonyX hooks active while stepping back on native detours so it never crashes your stack. Personal or unlisted clean-companion plugins can optionally be whitelisted via `CompatTrustedCompanionGuids` in `.cfg` to retain Win64 `NativeDetours` while keeping per-method Smart NativeDetour fallback active. Drop a Nexus link or `BepInEx\LogOutput.log` in Discord or [GitHub Issues](https://github.com/sudravirodhin/easy-red-2-ai/issues) and we'll binary-audit it into the verified list.
 
@@ -90,6 +90,7 @@ All plugins below are binary-verified `BepInEx 6 IL2CPP` plugins with clean Harm
 * **ER2 Rock Traversal** (`ER2 Rock Traversal`)
 * **Cochonnes Advanced Medic / Enhanced Actions / Enhanced TPS / Rebuild** (`#72`)
 * **Animal Xavier Tactical Command (`AX Tactical Formations`)** (`#219`, `1.1.0`, `com.animalxavier.er2.formations`, player-squad formation postfixes on `GetPositionInsideFormation` / `SquadOrdersRoutine`, `23/23 NativeDetours`)
+* **ER2 - Surrender Ambush** (`#199`, `1.0.0`, `com.er2mods.SurrenderAmbush`, proximity prisoner ambush via `PlayerController.Update`/`OnGUI`, `BattleManager.Awake`, and `Squad.SquadLeaderRoutine` skip for ambushers, `23/23 NativeDetours`; note: singleplayer-oriented without Co-op sync, and its optional off-by-default debug surrender hotkey defaults to `F6`)
 
 ### Vehicles, Armor & Aviation QoL
 * **AT Rock Fix (`rockfix`)** (`#140`, `0.1.20`, `rockfix`)

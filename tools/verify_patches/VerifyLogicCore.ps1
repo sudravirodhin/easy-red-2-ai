@@ -382,6 +382,12 @@ internal static class VerifyLogicCoreProgram
             SurrenderPolicy.ShouldExpireSectorLastStand(31f, 30f, -1f, false) &&
             SurrenderPolicy.ShouldExpireSectorLastStand(61f, 30f, 20f, false));
 
+        Assert("54b. ComputePostUnSurrenderNextCheckTime applies 20s shell-shock grace and preserves longer existing cooldowns",
+            SurrenderPolicy.PostUnSurrenderShellShockGraceSeconds == 20.0f &&
+            SurrenderPolicy.ComputePostUnSurrenderNextCheckTime(100.0f, 0.0f) == 120.0f &&
+            SurrenderPolicy.ComputePostUnSurrenderNextCheckTime(100.0f, 105.0f) == 120.0f &&
+            SurrenderPolicy.ComputePostUnSurrenderNextCheckTime(100.0f, 145.0f) == 145.0f);
+
         // --- Stage 2 Extracted Policies (#55-#80) ---
 
         Assert("55. DeathScreenAndHotkeyPolicy suppresses Lights-Out Hide on transient dead null SetPlayer & checks Guide revision",
