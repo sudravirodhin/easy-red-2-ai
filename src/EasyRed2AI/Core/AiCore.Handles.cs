@@ -494,6 +494,7 @@ namespace EasyRed2HumanAI
             public float ReservedPathDestUntil;
             public float DeferredSquadOrderRepathAt;
             public bool HasLandingDashActive;
+            public float LandingDashExemptUntil;
             public float PendingWeaponSwitchUntil;
             public int PendingWeaponSwitchSlot;
             public bool PendingSwitchToAt;
@@ -802,6 +803,8 @@ namespace EasyRed2HumanAI
             public float StandoffReverseCooldownUntil;
             public int LandingCraftExitCounter;
             public float LastLandingCraftExitTime;
+            public float LandingCraftDisloadSince;
+            public float NextLandingCraftSweepTime;
             internal EmergentEngine.VehicleEmergentState Emergent;
         }
 

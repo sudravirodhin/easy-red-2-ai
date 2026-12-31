@@ -1644,16 +1644,47 @@ namespace EasyRed2HumanAI
         // PATCH 4C: LandingCraft Disembark Diagonal Fan-Out
         // Prevents boatloads of AI from funnelling out the ramp in one column.
         // =====================================================================
+        [ThreadStatic]
+        private static bool _inLandingCraftGetOffVehicle;
+        private static float _nextLandingCraftGlobalSweepTime;
+
         [HarmonyPatch(typeof(LandingCraft), nameof(LandingCraft.GetOffVehicle))]
         [CompatDomain(CompatYieldFlags.AntiStacking)]
         public static class LandingCraft_GetOffVehicle_Patch
         {
+            public static void Prefix(LandingCraft __instance, Soldier __0)
+            {
+                try
+                {
+                    if (!VisionConfig.EnableMod.Value ||
+                        ReferenceEquals(__instance, null) ||
+                        ReferenceEquals(__0, null) ||
+                        !AiCore.IsLocallyOwnedBot(__0))
+                    {
+                        return;
+                    }
+
+                    _inLandingCraftGetOffVehicle = true;
+                    AiCore.SoldierFastHandles h = AiCore.GetOrCreateSoldierHandles(__0);
+                    if (!ReferenceEquals(h, null))
+                    {
+                        h.Combat.HasLandingDashActive = true;
+                        h.Combat.LandingDashExemptUntil = AiCore.FastTime + 4.5f;
+                    }
+                }
+                catch { }
+            }
+
+            public static void Finalizer()
+            {
+                _inLandingCraftGetOffVehicle = false;
+            }
+
             public static void Postfix(LandingCraft __instance, Soldier __0)
             {
                 try
                 {
                     if (!VisionConfig.EnableMod.Value ||
-                        !ModCompat.IsEnabled(VisionConfig.EnableAntiStacking, CompatYieldFlags.AntiStacking) ||
                         ReferenceEquals(__instance, null) ||
                         ReferenceEquals(__0, null) ||
                         !AiCore.IsLocallyOwnedBot(__0))
@@ -1679,6 +1710,19 @@ namespace EasyRed2HumanAI
                     AiCore.VehicleFastHandles vh = AiCore.GetOrCreateVehicleHandles(__instance);
                     AiCore.SoldierFastHandles h = AiCore.GetOrCreateSoldierHandles(__0);
 
+                    Vector3 craftPos = AiCore.FastGetPosition(craftTr);
+                    Vector3 worldRunOut = craftTr.TransformPoint(__instance.runOutsidePosition);
+                    if (!ReferenceEquals(h, null))
+                    {
+                        h.Combat.ReservedPathDestPos = worldRunOut;
+                        h.Combat.ReservedPathDestUntil = now + 6.0f;
+                        h.Combat.HasLandingDashActive = true;
+                        h.Combat.LandingDashExemptUntil = now + 4.5f;
+                    }
+
+                    if (!ModCompat.IsEnabled(VisionConfig.EnableAntiStacking, CompatYieldFlags.AntiStacking))
+                        return;
+
                     int exitIdx = 0;
                     if (!ReferenceEquals(vh, null))
                     {
@@ -1688,8 +1732,6 @@ namespace EasyRed2HumanAI
                         vh.LastLandingCraftExitTime = now;
                     }
 
-                    Vector3 craftPos = AiCore.FastGetPosition(craftTr);
-                    Vector3 worldRunOut = craftTr.TransformPoint(__instance.runOutsidePosition);
                     Vector3 toRunOut = AiCore.Vec3(worldRunOut.x - craftPos.x, 0f, worldRunOut.z - craftPos.z);
                     float toRunSq = AiCore.VecSqrMag(in toRunOut);
                     Vector3 rampFwd;
@@ -1708,14 +1750,21 @@ namespace EasyRed2HumanAI
 
                     CoverAndStancePolicy.ComputeLandingCraftFanOutSlot(exitIdx, out float fwdExtra, out float latOffset);
                     Vector3 myPos = AiCore.FastGetPosition(soldierTr);
+                    bool insideOrOnHull = (__instance.exitPosition == LandingCraft.ExitPosition.SeatPosition) ||
+                                          AiCore.IsFootBotStandingOnVehicleHull(myPos) ||
+                                          AiCore.VecDistSq(in myPos, in craftPos) <= 5.5f * 5.5f;
                     bool hasWater = AiCore.TryGetActiveWaterLevel(out float waterY);
                     int envMask = AiCore.GetSolidEnvironmentMask();
-                    Vector3 rayOrigin = AiCore.VecAddScaled(in myPos, in AiCore.VecUp, 0.9f);
+                    int obsMask = AiCore.GetMovementObstacleMask();
+                    Vector3 rayOriginLow = AiCore.VecAddScaled(in myPos, in AiCore.VecUp, 0.45f);
+                    Vector3 rayOrigin = AiCore.VecAddScaled(in myPos, in AiCore.VecUp, 0.90f);
 
                     for (int t = 0; t < 3; t++)
                     {
                         float f = t == 2 ? fwdExtra * 0.85f : fwdExtra;
                         float l = t == 0 ? latOffset : (t == 1 ? -latOffset : latOffset * 0.45f);
+                        if (insideOrOnHull)
+                            l = Mathf.Clamp(l, -1.35f, 1.35f);
                         Vector3 cand = AiCore.Vec3(
                             myPos.x + rampFwd.x * f + rampRight.x * l,
                             myPos.y,
@@ -1733,32 +1782,39 @@ namespace EasyRed2HumanAI
                         }
 
                         Vector3 hitPt = hit.m_Point;
-                        if (hit.m_Normal.y < 0.58f ||
-                            hitPt.y < myPos.y - 0.35f ||
-                            (hasWater && hitPt.y <= waterY - 0.30f))
+                        Vector3 deltaFlat = AiCore.Vec3(hitPt.x - myPos.x, 0f, hitPt.z - myPos.z);
+                        float distSq = AiCore.VecSqrMag(in deltaFlat);
+                        if (!CoverAndStancePolicy.EvaluateLandingCraftFanOutCandidate(
+                                myPos.y,
+                                hitPt.y,
+                                hit.m_Normal.y,
+                                hasWater,
+                                waterY,
+                                distSq,
+                                insideOrOnHull))
                         {
                             continue;
                         }
 
-                        Vector3 deltaFlat = AiCore.Vec3(hitPt.x - myPos.x, 0f, hitPt.z - myPos.z);
-                        float distSq = AiCore.VecSqrMag(in deltaFlat);
-                        if (distSq < 9.0f)
-                            continue;
-
                         float distFlat = AiCore.Sqrt(distSq);
                         Vector3 dirFlat = AiCore.VecScale(in deltaFlat, 1f / distFlat);
-                        if (AiCore.IsMovementBlockedByObstacle(rayOrigin, dirFlat, AiCore.Max(0.5f, distFlat - 0.4f)))
+                        float clearDist = AiCore.Max(0.5f, distFlat - 0.4f);
+                        if (Physics.Raycast(rayOriginLow, dirFlat, clearDist, obsMask, QueryTriggerInteraction.Ignore) ||
+                            Physics.Raycast(rayOrigin, dirFlat, clearDist, obsMask, QueryTriggerInteraction.Ignore))
+                        {
                             continue;
+                        }
 
                         float dashJitter = (AiCore.GetDeterministicHash(__0.Pointer, 211) & 63) / 63f;
                         float dashDur = CoverAndStancePolicy.ComputeLandingCraftDashDurationSeconds(distFlat, dashJitter);
-                        ai.MoveDirectlyToward(hitPt, dashDur);
                         if (!ReferenceEquals(h, null))
                         {
                             h.Combat.ReservedPathDestPos = hitPt;
                             h.Combat.ReservedPathDestUntil = now + 8.0f;
                             h.Combat.HasLandingDashActive = true;
+                            h.Combat.LandingDashExemptUntil = now + dashDur + 0.5f;
                         }
+                        ai.MoveDirectlyToward(hitPt, dashDur);
                         LandingFanOutsCount++;
                         if (VisionConfig.DebugLogging.Value && LandingFanOutsCount <= 12)
                         {
@@ -1772,6 +1828,224 @@ namespace EasyRed2HumanAI
                 catch (Exception ex)
                 {
                     AiCore.ReportPatchException("LandingFanOut", ex);
+                }
+            }
+        }
+
+        private static bool TryResolveStrandedLandingCraftExitDest(
+            LandingCraft craft,
+            Transform craftTr,
+            Vector3 craftPos,
+            bool hasWater,
+            float waterY,
+            int envMask,
+            out Vector3 exitDest)
+        {
+            Vector3 worldRunOut = craftTr.TransformPoint(craft.runOutsidePosition);
+            exitDest = ResourcesManager.SetOnGround(worldRunOut, 4.0f);
+            if (!hasWater || exitDest.y >= waterY - 0.65f)
+                return true;
+
+            Vector3 toRunOut = AiCore.Vec3(worldRunOut.x - craftPos.x, 0f, worldRunOut.z - craftPos.z);
+            float toRunSq = AiCore.VecSqrMag(in toRunOut);
+            Vector3 rampFwd;
+            if (toRunSq > 0.04f)
+            {
+                rampFwd = AiCore.VecScale(in toRunOut, 1f / AiCore.Sqrt(toRunSq));
+            }
+            else
+            {
+                Vector3 cf = craftTr.forward;
+                Vector3 cfFlat = AiCore.Vec3(cf.x, 0f, cf.z);
+                float cfSq = AiCore.VecSqrMag(in cfFlat);
+                rampFwd = cfSq > 0.04f ? AiCore.VecScale(in cfFlat, 1f / AiCore.Sqrt(cfSq)) : AiCore.Vec3(0f, 0f, 1f);
+            }
+            Vector3 craftRight = craftTr.right;
+            Vector3 rightFlat = AiCore.Vec3(craftRight.x, 0f, craftRight.z);
+            float rSq = AiCore.VecSqrMag(in rightFlat);
+            rightFlat = rSq > 0.04f ? AiCore.VecScale(in rightFlat, 1f / AiCore.Sqrt(rSq)) : AiCore.Vec3(-rampFwd.z, 0f, rampFwd.x);
+
+            bool foundBest = false;
+            float bestY = exitDest.y;
+            for (int c = 0; c < 3; c++)
+            {
+                Vector3 probe = c == 0
+                    ? AiCore.Vec3(craftPos.x + rampFwd.x * 11.0f, craftPos.y, craftPos.z + rampFwd.z * 11.0f)
+                    : (c == 1
+                        ? AiCore.Vec3(craftPos.x + rightFlat.x * 7.5f, craftPos.y, craftPos.z + rightFlat.z * 7.5f)
+                        : AiCore.Vec3(craftPos.x - rightFlat.x * 7.5f, craftPos.y, craftPos.z - rightFlat.z * 7.5f));
+
+                if (!Physics.Raycast(
+                        AiCore.Vec3(probe.x, probe.y + 8.0f, probe.z),
+                        AiCore.VecDown,
+                        out RaycastHit hit,
+                        18.0f,
+                        envMask,
+                        QueryTriggerInteraction.Ignore))
+                {
+                    continue;
+                }
+                if (hit.m_Normal.y < 0.55f || AiCore.IsVehicleCollider(hit.collider))
+                    continue;
+                if (!foundBest || hit.m_Point.y > bestY)
+                {
+                    foundBest = true;
+                    bestY = hit.m_Point.y;
+                    exitDest = hit.m_Point;
+                }
+            }
+            return true;
+        }
+
+        internal static void SweepStrandedLandingCraftOccupants(float now)
+        {
+            if (now < _nextLandingCraftGlobalSweepTime && _nextLandingCraftGlobalSweepTime - now <= 10.0f)
+                return;
+            _nextLandingCraftGlobalSweepTime = now + 2.5f;
+
+            var allVehicles = Vehicle.allVehicles;
+            if (allVehicles == null)
+                return;
+
+            int vCount = allVehicles.Count;
+            if (vCount <= 0)
+                return;
+
+            bool worldSnapshotEnsured = false;
+            bool hasWaterChecked = false;
+            bool hasWater = false;
+            float waterY = -9999f;
+            int envMask = 0;
+
+            for (int i = 0; i < vCount; i++)
+            {
+                Vehicle v = allVehicles[i];
+                if (!AiCore.IsUnityAlive(v) || !AiCore.IsLandingCraftPtr(v.Pointer))
+                    continue;
+
+                LandingCraft craft = v.TryCast<LandingCraft>();
+                if (ReferenceEquals(craft, null))
+                    continue;
+
+                AiCore.VehicleFastHandles vh = AiCore.GetOrCreateVehicleHandles(craft);
+                if (ReferenceEquals(vh, null))
+                    continue;
+
+                if (craft.phase != AutoTransportPhase.waitingDisload)
+                {
+                    vh.LandingCraftDisloadSince = 0f;
+                    continue;
+                }
+
+                if (vh.LandingCraftDisloadSince <= 0f)
+                {
+                    vh.LandingCraftDisloadSince = now;
+                    continue;
+                }
+
+                float elapsed = now - vh.LandingCraftDisloadSince;
+                if (elapsed < 5.0f || now < vh.NextLandingCraftSweepTime)
+                    continue;
+                vh.NextLandingCraftSweepTime = now + 2.5f;
+
+                // A. Re-eject any locally-owned AI bots still seated on an arrived LandingCraft.
+                var seats = craft.seats;
+                if (seats != null)
+                {
+                    int seatCount = seats.Length;
+                    for (int si = 0; si < seatCount; si++)
+                    {
+                        Seats seat = seats[si];
+                        if (ReferenceEquals(seat, null) || !seat.hasUnitSet)
+                            continue;
+                        Soldier occ = seat.unitSet;
+                        if (!AiCore.IsUnityAlive(occ) || !occ.IsAlive || !AiCore.IsLocallyOwnedBot(occ))
+                            continue;
+
+                        if (CoverAndStancePolicy.ShouldForceRecoverStrandedLandingCraftBot(true, elapsed, true, false, 0f, false))
+                        {
+                            occ.dontLeaveVehicle = false;
+                            occ.CoverPosition(null);
+                            try { craft.GetOffVehicle(occ); } catch { }
+                            if (VisionConfig.DebugLogging.Value)
+                                AiCore.LogDebug("LandingSweep", $"Re-ejected seated bot from arrived '{craft.name}' (elapsed={elapsed:F1}s).");
+                        }
+                    }
+                }
+
+                // B. Recover unmounted locally-owned AI bots still standing on/inside the craft hull.
+                Transform craftTr = AiCore.IsUnityAlive(vh.Tr) ? vh.Tr : craft.transform;
+                if (!AiCore.IsUnityAlive(craftTr))
+                    continue;
+                Vector3 craftPos = AiCore.FastGetPosition(craftTr);
+
+                if (!worldSnapshotEnsured)
+                {
+                    AiCore.EnsureWorldSnapshot();
+                    worldSnapshotEnsured = true;
+                }
+                if (!hasWaterChecked)
+                {
+                    hasWater = AiCore.TryGetActiveWaterLevel(out waterY);
+                    envMask = AiCore.GetSolidEnvironmentMask();
+                    hasWaterChecked = true;
+                }
+
+                var worldSoldiers = AiCore.WorldSoldiers;
+                int solCount = AiCore.WorldSoldierCount;
+                for (int ui = 0; ui < solCount; ui++)
+                {
+                    ref AiCore.SoldierSnapshot uSnap = ref worldSoldiers[ui];
+                    Soldier u = uSnap.Ref;
+                    if (!AiCore.IsUnityAlive(u) ||
+                        uSnap.IsInjured ||
+                        !u.IsAlive ||
+                        u.IsOnVehicle() ||
+                        AiCore.IsSoldierInVehicleOrTransition(u) ||
+                        !AiCore.IsLocallyOwnedBot(u))
+                    {
+                        continue;
+                    }
+
+                    Transform uTr = u.transform;
+                    if (!AiCore.IsUnityAlive(uTr))
+                        continue;
+                    Vector3 botPos = AiCore.FastGetPosition(uTr);
+                    float dx = botPos.x - craftPos.x;
+                    float dz = botPos.z - craftPos.z;
+                    float flatSq = dx * dx + dz * dz;
+                    if (flatSq > 8.5f * 8.5f)
+                        continue;
+
+                    float flatDist = AiCore.Sqrt(flatSq);
+                    bool onHull = AiCore.IsFootBotStandingOnVehicleHull(botPos) ||
+                                  (flatDist <= 4.5f && botPos.y >= craftPos.y + 0.15f);
+                    if (!onHull)
+                        continue;
+
+                    SoldierAI ai = u.aiController;
+                    AiCore.SoldierFastHandles bh = AiCore.GetOrCreateSoldierHandles(u);
+                    if (ReferenceEquals(ai, null) || ReferenceEquals(bh, null))
+                        continue;
+
+                    bool alreadyDashing = ai.moveDirectlyToward_end > now && bh.Combat.HasLandingDashActive;
+                    if (!CoverAndStancePolicy.ShouldForceRecoverStrandedLandingCraftBot(true, elapsed, false, true, flatDist, alreadyDashing))
+                        continue;
+
+                    if (!TryResolveStrandedLandingCraftExitDest(craft, craftTr, craftPos, hasWater, waterY, envMask, out Vector3 exitDest))
+                        continue;
+
+                    SetBotPose(ai, u, SoldierPose.Idle, forceImmediate: true, priority: SoldierStancePriority.MovementOverrideOrVault);
+                    if (AiCore.GetRawTargetDestinationPtr(u) == craft.Pointer)
+                        u.CoverPosition(null);
+
+                    bh.Combat.HasLandingDashActive = true;
+                    bh.Combat.LandingDashExemptUntil = now + 4.5f;
+                    bh.Combat.ReservedPathDestPos = exitDest;
+                    bh.Combat.ReservedPathDestUntil = now + 6.0f;
+                    ai.MoveDirectlyToward(exitDest, 3.8f);
+                    if (VisionConfig.DebugLogging.Value)
+                        AiCore.LogDebug("LandingSweep", $"Recovered stranded bot off '{craft.name}' toward shore (dist={flatDist:F1}m, elapsed={elapsed:F1}s).");
                 }
             }
         }
@@ -2228,11 +2502,20 @@ namespace EasyRed2HumanAI
             if (AiCore.IsSoldierInVehicleOrTransition(s) || s.FallingWithParachute())
                 return true;
 
+            float now = Time.time;
+            if (CoverAndStancePolicy.ShouldBypassDirectMoveGuardForLandingDash(
+                    _inLandingCraftGetOffVehicle,
+                    h.Combat.HasLandingDashActive,
+                    now,
+                    h.Combat.LandingDashExemptUntil))
+            {
+                return true;
+            }
+
             Vector3 myPos = h.Tr.position;
             if (AiCore.TryGetActiveWaterLevel(out float waterY) && myPos.y <= waterY + 0.10f)
                 return true;
 
-            float now = Time.time;
             bool onVehicleHull = AiCore.IsFootBotStandingOnVehicleHull(myPos);
             bool isVehicleEvade = h.MoveOverride.Kind == AiCore.BotMoveOverrideKind.VehicleEvade && now < h.MoveOverride.ExpireTime;
             bool isCliffStepOff = now < h.Goap.FootStuck.CliffStepOffUntil;

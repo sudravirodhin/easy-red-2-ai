@@ -898,6 +898,7 @@ namespace EasyRed2HumanAI
         private static IntPtr _classMovableVehicle;
         private static IntPtr _classVehicleParachute;
         private static IntPtr _classAutoTransportVehicle;
+        private static IntPtr _classLandingCraft;
         private static IntPtr _classCombatCover;
         internal static IntPtr CombatCoverClassPtr
         {
@@ -1104,6 +1105,7 @@ namespace EasyRed2HumanAI
             _classMovableVehicle = ResolveIl2CppClassPtr<MovableVehicle>();
             _classVehicleParachute = ResolveIl2CppClassPtr<VehicleParachute>();
             _classAutoTransportVehicle = ResolveIl2CppClassPtr<AutoTransportVehicle>();
+            _classLandingCraft = ResolveIl2CppClassPtr<LandingCraft>();
             _classCombatCover = ResolveIl2CppClassPtr<CombatCover>();
             _classVehicleRepairTask = ResolveIl2CppClassPtr<VehicleRepairTask>();
             _classMedicHealingDest = ResolveIl2CppClassPtr<MedicHealingDestination>();
@@ -1220,6 +1222,16 @@ namespace EasyRed2HumanAI
             if (!_nativeFieldOffsetsResolved)
                 EnsureNativeFieldOffsetsResolved();
             return _classMissionTaskRetreat != IntPtr.Zero && IsNativePtrAssignableTo(ptr, _classMissionTaskRetreat);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool IsLandingCraftPtr(IntPtr ptr)
+        {
+            if (ptr == IntPtr.Zero)
+                return false;
+            if (!_nativeFieldOffsetsResolved)
+                EnsureNativeFieldOffsetsResolved();
+            return _classLandingCraft != IntPtr.Zero && IsNativePtrAssignableTo(ptr, _classLandingCraft);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1856,6 +1868,48 @@ namespace EasyRed2HumanAI
                 }
             }
 
+            bool hasFinal = VecSqrMag(in sqOrderPos) > 0.1f;
+            Vector3 activeWp = h.Stance.PendingFlankWaypointPos;
+            bool shouldDrop = CoverAndStancePolicy.ShouldBypassOrDropFlankWaypoint(
+                myPos.x,
+                myPos.z,
+                activeWp.x,
+                activeWp.z,
+                sqOrderPos.x,
+                sqOrderPos.z,
+                hasFinal,
+                isHumanPlayer: false);
+            if (!shouldDrop &&
+                TryFindHumanPlayerInSquad(sq, out bool humanAlive, out Vector3 humanPos) &&
+                humanAlive)
+            {
+                shouldDrop = CoverAndStancePolicy.ShouldBypassOrDropFlankWaypoint(
+                    humanPos.x,
+                    humanPos.z,
+                    activeWp.x,
+                    activeWp.z,
+                    sqOrderPos.x,
+                    sqOrderPos.z,
+                    hasFinal,
+                    isHumanPlayer: true);
+            }
+            if (shouldDrop)
+            {
+                AiDestination nextCov = !ReferenceEquals(h.CachedWaypoint, null) && h.CachedWaypoint.Pointer != IntPtr.Zero
+                    ? h.CachedWaypoint.nextCover
+                    : h.Stance.PendingFlankNextCover;
+                ClearPendingFlankWaypoint(h);
+                if (soldier.IsAI() &&
+                    IsLocallyOwnedBot(soldier) &&
+                    ResolveTargetDestination(h) == CachedDestKind.DestinationWaypoint &&
+                    !ReferenceEquals(h.CachedWaypoint, null))
+                {
+                    soldier.CoverPosition((!ReferenceEquals(nextCov, null) && nextCov.Pointer != IntPtr.Zero && !nextCov.IsCoverDestroyed()) ? nextCov : null);
+                    InvalidateTargetDestinationCache(soldier);
+                }
+                return false;
+            }
+
             if (VecSqrMag(in sqOrderPos) > 0.1f &&
                 VecDistSq(in myPos, in sqOrderPos) <= 12.0f * 12.0f &&
                 VecDistSq(in myPos, in h.Stance.PendingFlankWaypointPos) > 12.0f * 12.0f)
@@ -1981,8 +2035,39 @@ namespace EasyRed2HumanAI
 
             float inv = 1f / wpCount;
             Vector3 candidate = Vec3(sumX * inv, sumY * inv, sumZ * inv);
-            if (VecSqrMag(in sqOrderPos) > 0.1f &&
+            bool hasFinal = VecSqrMag(in sqOrderPos) > 0.1f;
+            if (hasFinal &&
                 !CoverAndStancePolicy.IsDistinctFlankWaypointPosition(candidate.x, candidate.z, sqOrderPos.x, sqOrderPos.z, 8.0f))
+            {
+                return false;
+            }
+
+            bool hasRefPos = false;
+            bool isHumanRef = false;
+            Vector3 refPos = VecZero;
+            if (TryFindHumanPlayerInSquad(sq, out bool hAlive, out Vector3 hPos) && hAlive)
+            {
+                hasRefPos = true;
+                isHumanRef = true;
+                refPos = hPos;
+            }
+            else if (IsUnityAlive(sq.Leader) && sq.Leader.IsAlive && IsUnityAlive(sq.Leader.transform))
+            {
+                hasRefPos = true;
+                isHumanRef = false;
+                refPos = FastGetPosition(sq.Leader.transform);
+            }
+
+            if (hasRefPos &&
+                CoverAndStancePolicy.ShouldBypassOrDropFlankWaypoint(
+                    refPos.x,
+                    refPos.z,
+                    candidate.x,
+                    candidate.z,
+                    sqOrderPos.x,
+                    sqOrderPos.z,
+                    hasFinal,
+                    isHumanRef))
             {
                 return false;
             }

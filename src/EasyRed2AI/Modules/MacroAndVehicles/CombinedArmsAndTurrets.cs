@@ -2642,7 +2642,7 @@ namespace EasyRed2HumanAI
             }
         }
 
-        private static bool IsTaskPtrInCurrentPhaseObjectives(IntPtr taskPtr, out bool hasActivePhaseObjectives)
+        internal static bool IsTaskPtrInCurrentPhaseObjectives(IntPtr taskPtr, out bool hasActivePhaseObjectives)
         {
             hasActivePhaseObjectives = false;
             if (taskPtr == IntPtr.Zero)

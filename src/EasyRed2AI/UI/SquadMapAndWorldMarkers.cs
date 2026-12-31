@@ -1455,7 +1455,6 @@ namespace EasyRed2HumanAI
                     continue;
                 }
 
-                HqMapNetRoleCode role = HqMapNetRoleCode.Advance;
                 if ((sqSnap.RefPos.x * sqSnap.RefPos.x + sqSnap.RefPos.z * sqSnap.RefPos.z) <= 1f ||
                     float.IsNaN(sqSnap.RefPos.x) || float.IsNaN(sqSnap.RefPos.z))
                 {
@@ -1464,68 +1463,106 @@ namespace EasyRed2HumanAI
 
                 Vector3 tgt = sqSnap.RefPos;
                 bool hasBoard = _squadBlackboards.TryGetValue(sqSnap.Ptr, out SquadBlackboard b);
+                bool isOnRetreatTask = IsSquadOnRetreatTask(sqSnap.Ref);
+                bool isGarrison = _garrisonAssignedObjectiveBySquad.ContainsKey(sqSnap.Ptr);
+                bool isMountedVehicle = sqSnap.ActiveVehicleMarkerKind != AiCore.VehicleMarkerKindNone ||
+                                        (sqSnap.Ref.Leader != null && IsMountedOnGroundVehicle(sqSnap.Ref.Leader));
+                bool hasNetDirective = hasBoard &&
+                                       b.NetDirective != SquadNetDirective.Disconnected_Autonomous &&
+                                       now < b.NetDirectiveExpireTime;
+                bool hasValidNetTarget = hasNetDirective &&
+                                         (b.NetDirectiveTargetPos.x * b.NetDirectiveTargetPos.x + b.NetDirectiveTargetPos.z * b.NetDirectiveTargetPos.z) > 1f;
+                bool hasActiveFlankCorridor = hasBoard &&
+                                              b.HasPersistentFlankCorridor &&
+                                              now < b.FlankCorridorExpireTime &&
+                                              b.NetDirective != SquadNetDirective.Regroup_SectorWithdrawal;
+                bool hasValidFlankTarget = hasActiveFlankCorridor &&
+                                           (b.FlankCorridorTargetPos.x * b.FlankCorridorTargetPos.x + b.FlankCorridorTargetPos.z * b.FlankCorridorTargetPos.z) > 1f;
+                bool hasActiveBuildingStrongpoint = hasBoard &&
+                                                    b.HasBuildingStrongpoint &&
+                                                    now < b.BuildingHoldUntil;
+                bool hasValidBuildingAnchor = hasActiveBuildingStrongpoint &&
+                                              (b.BuildingAnchorPos.x * b.BuildingAnchorPos.x + b.BuildingAnchorPos.z * b.BuildingAnchorPos.z) > 1f;
 
-                if (_garrisonAssignedObjectiveBySquad.ContainsKey(sqSnap.Ptr))
-                    role = HqMapNetRoleCode.Garrison;
-                else if (hasBoard && b.NetDirective != SquadNetDirective.Disconnected_Autonomous && now < b.NetDirectiveExpireTime)
-                {
-                    if (b.NetDirective == SquadNetDirective.Anvil_PinAndCallSupport)
-                        role = HqMapNetRoleCode.Anvil;
-                    else if (b.NetDirective == SquadNetDirective.Hammer_WideFlankEnvelopment)
-                        role = HqMapNetRoleCode.Flank;
-                    else if (b.NetDirective == SquadNetDirective.Regroup_SectorWithdrawal)
-                        role = HqMapNetRoleCode.Withdraw;
-                }
-                else if (hasBoard &&
-                         b.HasPersistentFlankCorridor &&
-                         now < b.FlankCorridorExpireTime &&
-                         b.NetDirective != SquadNetDirective.Regroup_SectorWithdrawal)
-                {
-                    role = HqMapNetRoleCode.Flank;
-                }
-                else if (hasBoard && b.HasBuildingStrongpoint && now < b.BuildingHoldUntil)
-                {
-                    role = HqMapNetRoleCode.Building;
-                }
-
-                Vector3 candTgt = Vector3.zero;
                 Vector3 sqWpPos = Vector3.zero;
                 Vector3 sqWpFinalPos = Vector3.zero;
-                bool hasFlankWp = sqSnap.Ref != null &&
+                bool hasFlankWp = !isOnRetreatTask &&
+                                  sqSnap.Ref != null &&
                                   sqSnap.Ref.order == Order.attackFromSide &&
                                   AiCore.TryResolveSquadActiveFlankWaypoint(sqSnap.Ref, now, out sqWpPos, out sqWpFinalPos);
-                if (hasFlankWp)
+
+                CommandAndHqPolicy.ResolveHqMapSquadRoleAndTargetSource(
+                    isOnRetreatTask,
+                    hasFlankWp,
+                    isGarrison,
+                    isMountedVehicle,
+                    hasNetDirective,
+                    hasBoard ? (byte)b.NetDirective : (byte)0,
+                    hasValidNetTarget,
+                    hasActiveFlankCorridor,
+                    hasValidFlankTarget,
+                    hasActiveBuildingStrongpoint,
+                    hasValidBuildingAnchor,
+                    out HqMapNetRoleCode role,
+                    out HqMapTargetSource targetSource);
+
+                Vector3 candTgt = Vector3.zero;
+                if (targetSource == HqMapTargetSource.FlankWaypointFinal && AiCore.VecSqrMag(in sqWpFinalPos) > 1f)
                 {
-                    role = HqMapNetRoleCode.Flank;
-                    if (AiCore.VecSqrMag(in sqWpFinalPos) > 1f)
-                        candTgt = sqWpFinalPos;
+                    candTgt = sqWpFinalPos;
                 }
-                else if (hasBoard &&
-                    b.NetDirective != SquadNetDirective.Disconnected_Autonomous &&
-                    b.NetDirective != SquadNetDirective.Connected_StandardObjective &&
-                    now < b.NetDirectiveExpireTime &&
-                    (b.NetDirectiveTargetPos.x * b.NetDirectiveTargetPos.x + b.NetDirectiveTargetPos.z * b.NetDirectiveTargetPos.z) > 1f)
+                else if (targetSource == HqMapTargetSource.NetDirectiveTarget)
                 {
                     candTgt = b.NetDirectiveTargetPos;
                 }
-                else if (hasBoard &&
-                         b.HasPersistentFlankCorridor &&
-                         now < b.FlankCorridorExpireTime &&
-                         b.NetDirective != SquadNetDirective.Regroup_SectorWithdrawal &&
-                         (b.FlankCorridorTargetPos.x * b.FlankCorridorTargetPos.x + b.FlankCorridorTargetPos.z * b.FlankCorridorTargetPos.z) > 1f)
+                else if (targetSource == HqMapTargetSource.FlankCorridorTarget)
                 {
                     candTgt = b.FlankCorridorTargetPos;
                 }
-                else if (hasBoard &&
-                         b.HasBuildingStrongpoint &&
-                         now < b.BuildingHoldUntil &&
-                         (b.BuildingAnchorPos.x * b.BuildingAnchorPos.x + b.BuildingAnchorPos.z * b.BuildingAnchorPos.z) > 1f)
+                else if (targetSource == HqMapTargetSource.BuildingAnchor)
                 {
                     candTgt = b.BuildingAnchorPos;
                 }
                 else if (sqSnap.Ref.currentTask != null && sqSnap.Ref.currentTask.Pointer != IntPtr.Zero)
                 {
-                    candTgt = sqSnap.Ref.currentTask.GetTaskDestination();
+                    SquadTask curTask = sqSnap.Ref.currentTask;
+                    bool taskIsStale = false;
+                    if (!isOnRetreatTask)
+                    {
+                        MissionTask curMt = curTask.TryCast<MissionTask>();
+                        bool isMissionTask = curMt != null && curMt.Pointer != IntPtr.Zero;
+                        bool mtEnabled = !isMissionTask || curMt.IsTaskEnabled();
+                        bool isPhaseBacked = isMissionTask &&
+                                             (curTask.TryCast<MissionTaskConquerArea>() != null ||
+                                              curTask.TryCast<MissionTaskPushFrontline>() != null);
+                        bool hasActivePhaseObjs = false;
+                        bool inActivePhase = !isPhaseBacked || IsTaskPtrInCurrentPhaseObjectives(curTask.Pointer, out hasActivePhaseObjs);
+
+                        MissionTaskClearArea clearTask = !isMissionTask ? curTask.TryCast<MissionTaskClearArea>() : null;
+                        bool isClearTask = clearTask != null && clearTask.Pointer != IntPtr.Zero;
+                        bool clearCompleted = isClearTask && clearTask.completed;
+                        bool clearExpired = isClearTask && clearTask.force_end_time > 0f && now >= clearTask.force_end_time;
+
+                        taskIsStale = CommandAndHqPolicy.ShouldTreatHqMapTaskAsStale(
+                            isMissionTask,
+                            mtEnabled,
+                            isPhaseBacked,
+                            hasActivePhaseObjs,
+                            inActivePhase,
+                            isClearTask,
+                            clearCompleted,
+                            clearExpired);
+                    }
+
+                    if (taskIsStale)
+                    {
+                        if (TryResolveNextAttackObjectivePos(sqSnap.Faction, sqSnap.RefPos, out Vector3 activeObjPos))
+                            candTgt = activeObjPos;
+                    }
+                    else
+                    {
+                        candTgt = curTask.GetTaskDestination();
+                    }
                 }
 
                 if ((candTgt.x * candTgt.x + candTgt.z * candTgt.z) > 1f &&

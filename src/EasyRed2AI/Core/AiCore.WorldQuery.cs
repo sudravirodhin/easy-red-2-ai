@@ -1441,7 +1441,8 @@ namespace EasyRed2HumanAI
             if (snappedDeltaY < -0.45f && (steppingOffVehicleHull || effectiveMaxDownY > 0.85f))
             {
                 if (floorHit.collider.gameObject.layer == 4 ||
-                    (TryGetActiveWaterLevel(out float dropWaterY) && floorHit.point.y <= dropWaterY + 0.15f))
+                    (TryGetActiveWaterLevel(out float dropWaterY) &&
+                     !CoverAndStancePolicy.ShouldAllowVehicleHullStepOffWaterDepth(steppingOffVehicleHull, floorHit.point.y, dropWaterY)))
                 {
                     return false;
                 }

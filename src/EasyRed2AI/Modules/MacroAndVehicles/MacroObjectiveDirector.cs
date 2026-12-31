@@ -98,6 +98,55 @@ namespace EasyRed2HumanAI
             }
         }
 
+        private static float _nextLocalHumanWpCheckTime;
+
+        private static void TickLocalHumanBypassedFlankWaypoint(float now)
+        {
+            if (now < _nextLocalHumanWpCheckTime && _nextLocalHumanWpCheckTime - now <= 5.0f)
+                return;
+            _nextLocalHumanWpCheckTime = now + 0.45f;
+
+            AiCore.LocalPlayerFastHandles lp = AiCore.GetCachedLocalPlayerHandles();
+            if (!lp.HasPlayer ||
+                ReferenceEquals(lp.Soldier, null) ||
+                !lp.Soldier.IsAlive ||
+                AiCore.IsSoldierInVehicleOrTransition(lp.Soldier) ||
+                ReferenceEquals(lp.Squad, null) ||
+                lp.Squad.Pointer == IntPtr.Zero ||
+                lp.Squad.order != Order.attackFromSide ||
+                !AiCore.IsUnityAlive(lp.Soldier.transform))
+            {
+                return;
+            }
+
+            AiCore.SoldierFastHandles lph = AiCore.GetOrCreateSoldierHandles(lp.Soldier);
+            if (lph == null ||
+                AiCore.ResolveTargetDestination(lph) != AiCore.CachedDestKind.DestinationWaypoint ||
+                ReferenceEquals(lph.CachedWaypoint, null) ||
+                lph.CachedWaypoint.Pointer == IntPtr.Zero ||
+                lph.CachedWaypoint.coverReached)
+            {
+                return;
+            }
+
+            Vector3 wpPos = lph.CachedWaypoint.GetCoverPosition();
+            Vector3 finalPos = lp.Squad.moveOrderPosition;
+            Vector3 myPos = AiCore.FastGetPosition(lp.Soldier.transform);
+            if (CoverAndStancePolicy.ShouldBypassOrDropFlankWaypoint(
+                    myPos.x,
+                    myPos.z,
+                    wpPos.x,
+                    wpPos.z,
+                    finalPos.x,
+                    finalPos.z,
+                    AiCore.VecSqrMag(in finalPos) > 0.1f,
+                    isHumanPlayer: true))
+            {
+                lph.CachedWaypoint.OnCoverReached(lp.Soldier);
+                AiCore.InvalidateTargetDestinationCache(lp.Soldier);
+            }
+        }
+
         public static void UpdateMacroObjectiveAndEmplacementDirector()
         {
             if (!VisionConfig.EnableMod.Value)
@@ -106,6 +155,13 @@ namespace EasyRed2HumanAI
             float now = AiCore.FastTime;
             ProcessPendingStaggeredBailouts(now);
             DrainOnePendingMacroSquadOrderIfReady(now);
+
+            BattleManager bmGuard = BattleManager.instance;
+            if (bmGuard != null && bmGuard.Pointer != IntPtr.Zero && !BattleManager.isBattleEnded && !bmGuard.isPreview)
+            {
+                try { TickLocalHumanBypassedFlankWaypoint(now); } catch { }
+                try { SweepStrandedLandingCraftOccupants(now); } catch { }
+            }
 
             if (AiCore.IsMasterClient() && ModCompat.IsEnabled(VisionConfig.EnableMacroObjectiveDirector, CompatYieldFlags.MacroObjectiveDirector))
             {

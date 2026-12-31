@@ -280,7 +280,7 @@ namespace EasyRed2HumanAI
             bool alreadyInShallowWater = hasWater && myPos.y <= waterLevel + 0.25f;
             float minAllowedWaterY = alreadyInShallowWater
                 ? AiCore.Max(waterLevel - 1.35f, myPos.y - 0.15f)
-                : (waterLevel + 0.15f);
+                : (onVehicleHull ? (waterLevel - 0.65f) : (waterLevel + 0.15f));
             Vector3 waistOrigin = AiCore.VecAddScaled(in myPos, in AiCore.VecUp, 0.55f);
             float stepDist = onVehicleHull ? 2.8f : 2.2f;
             float desiredEndSq = AiCore.VecSqrMag(in desiredEnd);

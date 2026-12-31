@@ -148,6 +148,15 @@ namespace EasyRed2HumanAI.Logic
         Withdraw = 5
     }
 
+    public enum HqMapTargetSource : byte
+    {
+        CurrentTask = 0,
+        FlankWaypointFinal = 1,
+        NetDirectiveTarget = 2,
+        FlankCorridorTarget = 3,
+        BuildingAnchor = 4
+    }
+
     public enum HqMapZoneKind : byte
     {
         DangerHotspot = 0,
@@ -2756,15 +2765,6 @@ namespace EasyRed2HumanAI.Logic
         }
 
         /// <summary>
-        /// Scrubs Windows/Unix user home paths (C:\Users\&lt;name&gt;, /Users/&lt;name&gt;, /home/&lt;name&gt;)
-        /// and dotted IPv4 addresses without relying on System.Text.RegularExpressions.
-        /// </summary>
-        public static string SanitizeBugReportText(string raw)
-        {
-            if (string.IsNullOrEmpty(raw))
-                return string.Empty;
-
-        /// <summary>
         /// Formats the concise runtime diagnostics line for F6 bug snapshots.
         /// </summary>
         public static string FormatBugReportRuntimeLine(
@@ -2798,6 +2798,15 @@ namespace EasyRed2HumanAI.Logic
                 return string.Empty;
             return $"UnauditedMods: {unauditedModsCsv.Trim()}";
         }
+
+        /// <summary>
+        /// Scrubs Windows/Unix user home paths (C:\Users\&lt;name&gt;, /Users/&lt;name&gt;, /home/&lt;name&gt;)
+        /// and dotted IPv4 addresses without relying on System.Text.RegularExpressions.
+        /// </summary>
+        public static string SanitizeBugReportText(string raw)
+        {
+            if (string.IsNullOrEmpty(raw))
+                return string.Empty;
 
             string text = ScrubPathPrefix(raw, "\\Users\\", true);
             text = ScrubPathPrefix(text, "/Users/", false);
@@ -3565,6 +3574,105 @@ namespace EasyRed2HumanAI.Logic
                 return true;
 
             return false;
+        }
+
+        public static void ResolveHqMapSquadRoleAndTargetSource(
+            bool isOnRetreatTask,
+            bool hasFlankWp,
+            bool isGarrison,
+            bool isMountedVehicle,
+            bool hasNetDirective,
+            byte netDirectiveKind,
+            bool hasValidNetDirectiveTarget,
+            bool hasActiveFlankCorridor,
+            bool hasValidFlankCorridorTarget,
+            bool hasActiveBuildingStrongpoint,
+            bool hasValidBuildingAnchor,
+            out HqMapNetRoleCode role,
+            out HqMapTargetSource targetSource)
+        {
+            if (isOnRetreatTask)
+            {
+                role = HqMapNetRoleCode.Withdraw;
+                targetSource = HqMapTargetSource.CurrentTask;
+                return;
+            }
+            if (hasFlankWp)
+            {
+                role = HqMapNetRoleCode.Flank;
+                targetSource = HqMapTargetSource.FlankWaypointFinal;
+                return;
+            }
+            if (isGarrison)
+            {
+                role = HqMapNetRoleCode.Garrison;
+                targetSource = HqMapTargetSource.CurrentTask;
+                return;
+            }
+            if (hasNetDirective && netDirectiveKind != 0)
+            {
+                if (netDirectiveKind == 2)
+                {
+                    role = HqMapNetRoleCode.Anvil;
+                    targetSource = hasValidNetDirectiveTarget ? HqMapTargetSource.NetDirectiveTarget : HqMapTargetSource.CurrentTask;
+                    return;
+                }
+                if (netDirectiveKind == 3)
+                {
+                    role = HqMapNetRoleCode.Flank;
+                    targetSource = hasValidNetDirectiveTarget ? HqMapTargetSource.NetDirectiveTarget : HqMapTargetSource.CurrentTask;
+                    return;
+                }
+                if (netDirectiveKind == 4)
+                {
+                    role = HqMapNetRoleCode.Withdraw;
+                    targetSource = hasValidNetDirectiveTarget ? HqMapTargetSource.NetDirectiveTarget : HqMapTargetSource.CurrentTask;
+                    return;
+                }
+                if (netDirectiveKind == 1)
+                {
+                    role = HqMapNetRoleCode.Advance;
+                    targetSource = HqMapTargetSource.CurrentTask;
+                    return;
+                }
+            }
+            if (!isMountedVehicle && hasActiveFlankCorridor)
+            {
+                role = HqMapNetRoleCode.Flank;
+                targetSource = hasValidFlankCorridorTarget ? HqMapTargetSource.FlankCorridorTarget : HqMapTargetSource.CurrentTask;
+                return;
+            }
+            if (!isMountedVehicle && hasActiveBuildingStrongpoint)
+            {
+                role = HqMapNetRoleCode.Building;
+                targetSource = hasValidBuildingAnchor ? HqMapTargetSource.BuildingAnchor : HqMapTargetSource.CurrentTask;
+                return;
+            }
+
+            role = HqMapNetRoleCode.Advance;
+            targetSource = HqMapTargetSource.CurrentTask;
+        }
+
+        public static bool ShouldTreatHqMapTaskAsStale(
+            bool isMissionTask,
+            bool missionTaskEnabled,
+            bool isPhaseBackedObjective,
+            bool hasActivePhaseObjectives,
+            bool inActivePhase,
+            bool isClearAreaTask,
+            bool clearAreaCompleted,
+            bool clearAreaExpired)
+        {
+            if (ShouldRejectRetiredMissionTaskInCanStillAttract(
+                    isMissionTask,
+                    missionTaskEnabled,
+                    isPhaseBackedObjective,
+                    hasActivePhaseObjectives,
+                    inActivePhase))
+            {
+                return true;
+            }
+            return isClearAreaTask && (clearAreaCompleted || clearAreaExpired);
         }
 
         public static bool ShouldHideVanillaMiniMapOrderIcon(

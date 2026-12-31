@@ -1339,6 +1339,49 @@ namespace EasyRed2HumanAI.Logic
             return false;
         }
 
+        public static bool ShouldBypassOrDropFlankWaypoint(
+            float unitX,
+            float unitZ,
+            float wpX,
+            float wpZ,
+            float finalX,
+            float finalZ,
+            bool hasFinalTarget,
+            bool isHumanPlayer)
+        {
+            float dWpX = wpX - unitX;
+            float dWpZ = wpZ - unitZ;
+            float dWp = (float)Math.Sqrt(dWpX * dWpX + dWpZ * dWpZ);
+            float arriveRadius = isHumanPlayer ? 16.0f : 7.5f;
+            if (dWp <= arriveRadius)
+                return true;
+
+            if (!hasFinalTarget)
+                return false;
+
+            float dFinalX = finalX - unitX;
+            float dFinalZ = finalZ - unitZ;
+            float dFinal = (float)Math.Sqrt(dFinalX * dFinalX + dFinalZ * dFinalZ);
+            float wpToFinalX = finalX - wpX;
+            float wpToFinalZ = finalZ - wpZ;
+            float dWpToFinal = (float)Math.Sqrt(wpToFinalX * wpToFinalX + wpToFinalZ * wpToFinalZ);
+
+            if (dFinal <= 14.0f)
+                return true;
+            if (dWpToFinal > 10.0f && dFinal < dWpToFinal - 4.0f)
+                return true;
+            if (dWp > 10.0f && dFinal > 10.0f)
+            {
+                float dot = dWpX * dFinalX + dWpZ * dFinalZ;
+                if (dot < -0.15f * dWp * dFinal)
+                    return true;
+            }
+            if (isHumanPlayer && dWp > 60.0f && dFinal <= dWpToFinal + 25.0f)
+                return true;
+
+            return false;
+        }
+
         public static bool ShouldStallFlankWaypointEnRouteForCombat(
             bool isBleeding,
             float suppression,
@@ -1587,6 +1630,52 @@ namespace EasyRed2HumanAI.Logic
             float d = LogicMath.Clamp(flatDistMeters, 6.0f, 24.0f);
             float baseDur = LogicMath.Clamp((d / 3.8f) + 0.25f, 1.80f, 3.60f);
             return LogicMath.Clamp(baseDur + LogicMath.Clamp01(jitter01) * 0.65f, 1.80f, 4.10f);
+        }
+
+        public static bool ShouldBypassDirectMoveGuardForLandingDash(
+            bool insideLandingCraftGetOff,
+            bool hasLandingDashActive,
+            float now,
+            float landingDashExemptUntil)
+        {
+            return insideLandingCraftGetOff || (hasLandingDashActive && now < landingDashExemptUntil);
+        }
+
+        public static bool EvaluateLandingCraftFanOutCandidate(
+            float botY,
+            float hitY,
+            float hitNormalY,
+            bool hasWater,
+            float waterY,
+            float flatDistSq,
+            bool isElevatedOrEnclosedCraft)
+        {
+            float minY = botY - (isElevatedOrEnclosedCraft ? 2.85f : 0.75f);
+            return hitNormalY >= 0.58f &&
+                   flatDistSq >= 9.0f &&
+                   hitY >= minY &&
+                   (!hasWater || hitY > waterY - 0.55f);
+        }
+
+        public static bool ShouldAllowVehicleHullStepOffWaterDepth(
+            bool steppingOffVehicleHull,
+            float groundY,
+            float waterY)
+        {
+            return steppingOffVehicleHull ? (groundY >= waterY - 0.65f) : (groundY > waterY + 0.15f);
+        }
+
+        public static bool ShouldForceRecoverStrandedLandingCraftBot(
+            bool craftWaitingDisload,
+            float waitingDisloadElapsedSec,
+            bool botStillSeated,
+            bool botOnCraftHull,
+            float flatDistToCraftMeters,
+            bool botAlreadyDashingAway)
+        {
+            return craftWaitingDisload &&
+                   waitingDisloadElapsedSec >= 5.0f &&
+                   (botStillSeated || (botOnCraftHull && flatDistToCraftMeters <= 8.5f && !botAlreadyDashingAway));
         }
 
         public static float ComputeEmergentCommitStaggerSeconds(

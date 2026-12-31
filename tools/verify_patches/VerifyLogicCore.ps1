@@ -3159,6 +3159,62 @@ internal static class VerifyLogicCoreProgram
                 CommandAndHqPolicy.FormatUnauditedModsLine("  FooMod v1.0.0 [foo.bar], Baz v2.0 [baz.mod]  ") ==
                     "UnauditedMods: FooMod v1.0.0 [foo.bar], Baz v2.0 [baz.mod]");
 
+            Assert("307. ShouldBypassOrDropFlankWaypoint drops arrived, bypassed, behind-unit, and human alternate-route waypoints while preserving forward flanks",
+                CoverAndStancePolicy.ShouldBypassOrDropFlankWaypoint(10f, 0f, 0f, 0f, 0f, 100f, true, true) &&
+                !CoverAndStancePolicy.ShouldBypassOrDropFlankWaypoint(10f, 0f, 0f, 0f, 0f, 100f, true, false) &&
+                CoverAndStancePolicy.ShouldBypassOrDropFlankWaypoint(0f, 0f, 5f, 0f, 0f, 100f, true, false) &&
+                CoverAndStancePolicy.ShouldBypassOrDropFlankWaypoint(0f, 50f, 40f, 20f, 0f, 100f, true, true) &&
+                CoverAndStancePolicy.ShouldBypassOrDropFlankWaypoint(0f, 20f, 0f, -5f, 0f, 100f, true, false) &&
+                CoverAndStancePolicy.ShouldBypassOrDropFlankWaypoint(65f, 20f, 0f, 20f, 0f, 120f, true, true) &&
+                !CoverAndStancePolicy.ShouldBypassOrDropFlankWaypoint(65f, 20f, 0f, 20f, 0f, 120f, true, false) &&
+                !CoverAndStancePolicy.ShouldBypassOrDropFlankWaypoint(0f, 0f, 35f, 45f, 0f, 100f, true, true));
+
+            CommandAndHqPolicy.ResolveHqMapSquadRoleAndTargetSource(
+                false, false, false, false, true, 1, true, true, true, true, true,
+                out HqMapNetRoleCode rStd, out HqMapTargetSource sStd);
+            CommandAndHqPolicy.ResolveHqMapSquadRoleAndTargetSource(
+                true, true, true, false, true, 3, true, true, true, true, true,
+                out HqMapNetRoleCode rRet, out HqMapTargetSource sRet);
+            CommandAndHqPolicy.ResolveHqMapSquadRoleAndTargetSource(
+                false, false, false, true, false, 0, false, false, false, true, true,
+                out HqMapNetRoleCode rVeh, out HqMapTargetSource sVeh);
+            CommandAndHqPolicy.ResolveHqMapSquadRoleAndTargetSource(
+                false, false, false, false, true, 3, true, false, false, false, false,
+                out HqMapNetRoleCode rHam, out HqMapTargetSource sHam);
+            CommandAndHqPolicy.ResolveHqMapSquadRoleAndTargetSource(
+                false, true, true, false, false, 0, false, false, false, false, false,
+                out HqMapNetRoleCode rWp, out HqMapTargetSource sWp);
+            Assert("308. ResolveHqMapSquadRoleAndTargetSource keeps role and target source aligned across retreat, flank, standard directive, and mounted vehicles",
+                rStd == HqMapNetRoleCode.Advance && sStd == HqMapTargetSource.CurrentTask &&
+                rRet == HqMapNetRoleCode.Withdraw && sRet == HqMapTargetSource.CurrentTask &&
+                rVeh == HqMapNetRoleCode.Advance && sVeh == HqMapTargetSource.CurrentTask &&
+                rHam == HqMapNetRoleCode.Flank && sHam == HqMapTargetSource.NetDirectiveTarget &&
+                rWp == HqMapNetRoleCode.Flank && sWp == HqMapTargetSource.FlankWaypointFinal);
+
+            Assert("309. ShouldTreatHqMapTaskAsStale catches disabled, retired-phase, completed clear-area, and expired clear-area tasks",
+                CommandAndHqPolicy.ShouldTreatHqMapTaskAsStale(true, false, true, true, true, false, false, false) &&
+                CommandAndHqPolicy.ShouldTreatHqMapTaskAsStale(true, true, true, true, false, false, false, false) &&
+                CommandAndHqPolicy.ShouldTreatHqMapTaskAsStale(false, true, false, false, true, true, true, false) &&
+                CommandAndHqPolicy.ShouldTreatHqMapTaskAsStale(false, true, false, false, true, true, false, true) &&
+                !CommandAndHqPolicy.ShouldTreatHqMapTaskAsStale(true, true, true, true, true, false, false, false) &&
+                !CommandAndHqPolicy.ShouldTreatHqMapTaskAsStale(false, true, false, false, true, true, false, false));
+
+            Assert("310. Landing craft LVT disembark policy helpers handle dash exemption, elevated deck fan-out, hull surf depth, and stranded sweep",
+                CoverAndStancePolicy.ShouldBypassDirectMoveGuardForLandingDash(true, false, 10f, 0f) &&
+                CoverAndStancePolicy.ShouldBypassDirectMoveGuardForLandingDash(false, true, 10f, 12f) &&
+                !CoverAndStancePolicy.ShouldBypassDirectMoveGuardForLandingDash(false, true, 12f, 12f) &&
+                CoverAndStancePolicy.EvaluateLandingCraftFanOutCandidate(2.0f, 0.4f, 0.9f, true, 0.0f, 16f, true) &&
+                !CoverAndStancePolicy.EvaluateLandingCraftFanOutCandidate(2.0f, 0.4f, 0.9f, true, 0.0f, 16f, false) &&
+                !CoverAndStancePolicy.EvaluateLandingCraftFanOutCandidate(2.0f, -0.7f, 0.9f, true, 0.0f, 16f, true) &&
+                CoverAndStancePolicy.ShouldAllowVehicleHullStepOffWaterDepth(true, -0.50f, 0.0f) &&
+                !CoverAndStancePolicy.ShouldAllowVehicleHullStepOffWaterDepth(true, -0.90f, 0.0f) &&
+                !CoverAndStancePolicy.ShouldAllowVehicleHullStepOffWaterDepth(false, 0.10f, 0.0f) &&
+                CoverAndStancePolicy.ShouldAllowVehicleHullStepOffWaterDepth(false, 0.20f, 0.0f) &&
+                CoverAndStancePolicy.ShouldForceRecoverStrandedLandingCraftBot(true, 5.5f, true, false, 20f, false) &&
+                CoverAndStancePolicy.ShouldForceRecoverStrandedLandingCraftBot(true, 5.5f, false, true, 6.0f, false) &&
+                !CoverAndStancePolicy.ShouldForceRecoverStrandedLandingCraftBot(true, 5.5f, false, true, 6.0f, true) &&
+                !CoverAndStancePolicy.ShouldForceRecoverStrandedLandingCraftBot(true, 4.0f, true, true, 2.0f, false) &&
+                !CoverAndStancePolicy.ShouldForceRecoverStrandedLandingCraftBot(false, 10.0f, true, true, 2.0f, false));
         }
 
         Console.WriteLine($"VerifyLogicCore: {_passed} passed, {_failed} failed");
