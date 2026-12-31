@@ -2078,6 +2078,25 @@ namespace EasyRed2HumanAI
                     bool isSoftWood = false;
                     bool isConcealment = false;
 
+                    if (!meta.IsVehicle)
+                    {
+                        string colName = col.name;
+                        if (!string.IsNullOrEmpty(colName) &&
+                            CoverAndStancePolicy.IsNaturalRockOrCliffName(colName.ToLowerInvariant()))
+                        {
+                            meta.IsNaturalRockOrCliff = true;
+                        }
+                        else if (IsUnityAlive(tr) && IsUnityAlive(tr.parent))
+                        {
+                            string parentName = tr.parent.name;
+                            if (!string.IsNullOrEmpty(parentName) &&
+                                CoverAndStancePolicy.IsNaturalRockOrCliffName(parentName.ToLowerInvariant()))
+                            {
+                                meta.IsNaturalRockOrCliff = true;
+                            }
+                        }
+                    }
+
                     if (!isHard)
                     {
                         var specType = Il2CppInterop.Runtime.Il2CppType.Of<ImpactSpecifier>();
@@ -2237,6 +2256,86 @@ namespace EasyRed2HumanAI
         private static readonly Vector3 BridgeNegDiagNE = new Vector3(-0.70710678f, 0f, -0.70710678f);
         private static readonly Vector3 BridgeNegDiagNW = new Vector3(-0.70710678f, 0f, 0.70710678f);
 
+        /// <summary>
+        /// Safely checks whether <paramref name="pos"/> sits below the terrain heightmap surface
+        /// (e.g., inside volcanic caves or underground tunnels).
+        /// </summary>
+        public static bool IsPositionUnderground(Vector3 pos, float depth = 0.5f)
+        {
+            try
+            {
+                return ResourcesManager.IsUnderground(pos, depth);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static bool IsWalkableBridgeSpanAxis(Vector3 centerPt, Vector3 spanDir, int mask)
+        {
+            Vector3 chestOrigin = new Vector3(centerPt.x, centerPt.y + 1.25f, centerPt.z);
+            for (int side = 0; side < 2; side++)
+            {
+                float sign = side == 0 ? 1f : -1f;
+                Vector3 dir = new Vector3(spanDir.x * sign, 0f, spanDir.z * sign);
+                if (Physics.Raycast(chestOrigin, dir, 3.5f, mask, QueryTriggerInteraction.Ignore))
+                    return false;
+
+                Vector3 downOrigin = new Vector3(centerPt.x + dir.x * 3.5f, centerPt.y + 1.50f, centerPt.z + dir.z * 3.5f);
+                if (!Physics.Raycast(downOrigin, VecDown, out RaycastHit spanHit, 2.75f, mask, QueryTriggerInteraction.Ignore) ||
+                    spanHit.m_Normal.y < 0.78f ||
+                    Abs(spanHit.m_Point.y - centerPt.y) > 1.25f)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Validates that moving from <paramref name="fromFeetPos"/> to <paramref name="toGroundPos"/>
+        /// does not leap up a sheer cliff or vertical rock wall. Uses 0 raycasts for flat/steep-reject
+        /// fast paths and 1 midpoint downward raycast only for climbs above 4.0m.
+        /// </summary>
+        public static bool IsWalkableHillsideClimb(Vector3 fromFeetPos, Vector3 toGroundPos)
+        {
+            float deltaY = toGroundPos.y - fromFeetPos.y;
+            if (deltaY <= 2.8f)
+                return true;
+
+            float dx = toGroundPos.x - fromFeetPos.x;
+            float dz = toGroundPos.z - fromFeetPos.z;
+            float flatSq = dx * dx + dz * dz;
+            if (flatSq < 0.25f)
+                return false;
+
+            float flatDist = Sqrt(flatSq);
+            if (deltaY > Max(2.8f, flatDist * 0.72f))
+                return false;
+
+            if (deltaY <= 4.0f)
+                return true;
+
+            Vector3 midOrigin = new Vector3(
+                (fromFeetPos.x + toGroundPos.x) * 0.5f,
+                Max(fromFeetPos.y, toGroundPos.y) + 2.5f,
+                (fromFeetPos.z + toGroundPos.z) * 0.5f);
+            bool hasMid = Physics.Raycast(
+                midOrigin,
+                VecDown,
+                out RaycastHit midHit,
+                Abs(deltaY) + 5.5f,
+                GetSolidEnvironmentMask(),
+                QueryTriggerInteraction.Ignore);
+            return CoverAndStancePolicy.IsWalkableHillsideBoundChord(
+                flatDist,
+                deltaY,
+                hasMid,
+                hasMid ? midHit.m_Normal.y : 0f,
+                hasMid ? (midHit.m_Point.y - fromFeetPos.y) : 0f);
+        }
+
         public static bool IsOnBridgeOrNarrowCrossing(Vector3 feetPos)
         {
             // Quantize to 2m x 1m x 2m spatial grid cell so bridge/crossing checks are O(1) after first probe
@@ -2249,19 +2348,21 @@ namespace EasyRed2HumanAI
                 return cachedBridge;
 
             bool isBridge = false;
-            if (!HasLowCeilingOverhead(feetPos, 3.8f))
+            if (!HasLowCeilingOverhead(feetPos, 3.8f) && !IsPositionUnderground(feetPos, 0.5f))
             {
                 int mask = GetSolidEnvironmentMask();
                 if (Physics.Raycast(new Vector3(feetPos.x, feetPos.y + 0.85f, feetPos.z), VecDown, out RaycastHit centerHit, 2.0f, mask, QueryTriggerInteraction.Ignore) &&
-                    !ReferenceEquals(centerHit.collider, null))
+                    !ReferenceEquals(centerHit.collider, null) &&
+                    centerHit.m_Normal.y >= 0.85f)
                 {
                     bool isTerrain = IsTerrainCollider(centerHit.collider);
+                    bool isRockOrCliff = !isTerrain && GetColliderEnvMetaFromHit(in centerHit).IsNaturalRockOrCliff;
                     bool hasActiveWater = TryGetActiveWaterLevel(out float waterLevel);
                     Vector3 centerPt = centerHit.m_Point;
 
-                    // Dry TerrainCollider hillsides (like Kos slopes) are NEVER bridges or narrow crossings.
+                    // Dry TerrainCollider hillsides (like Kos slopes) and volcanic rock/cliff meshes are NEVER bridges.
                     // Only allow TerrainCollider if near active water so true land-causeways still qualify.
-                    if (!isTerrain || (hasActiveWater && centerPt.y <= waterLevel + 5.5f))
+                    if (!isRockOrCliff && (!isTerrain || (hasActiveWater && centerPt.y <= waterLevel + 5.5f)))
                     {
                         bool isBuildingRoof = false;
                         if (!isTerrain &&
@@ -2281,7 +2382,8 @@ namespace EasyRed2HumanAI
                                          IsBridgeSideOpenDropOff(feetPos, BridgeBack, mask, isTerrain, hasActiveWater, waterLevel);
                             if (dropX ^ dropZ)
                             {
-                                isBridge = true;
+                                Vector3 spanDir = dropX ? VecForward : BridgeRight;
+                                isBridge = IsWalkableBridgeSpanAxis(centerPt, spanDir, mask);
                             }
                             else if (!dropX && !dropZ)
                             {
@@ -2290,7 +2392,10 @@ namespace EasyRed2HumanAI
                                 bool dropD2 = IsBridgeSideOpenDropOff(feetPos, BridgeDiagNW, mask, isTerrain, hasActiveWater, waterLevel) &&
                                               IsBridgeSideOpenDropOff(feetPos, BridgeNegDiagNW, mask, isTerrain, hasActiveWater, waterLevel);
                                 if (dropD1 ^ dropD2)
-                                    isBridge = true;
+                                {
+                                    Vector3 spanDir = dropD1 ? BridgeDiagNW : BridgeDiagNE;
+                                    isBridge = IsWalkableBridgeSpanAxis(centerPt, spanDir, mask);
+                                }
                             }
                         }
                     }

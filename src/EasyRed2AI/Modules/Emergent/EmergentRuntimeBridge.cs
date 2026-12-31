@@ -3137,7 +3137,11 @@ namespace EasyRed2HumanAI
                                     if (AiCore.VecSqrMag(in flatAiDir) > 0.01f)
                                         pathDivDeg = AiCore.VecHorizAngle(in flatAiDir, in dir);
                                 }
-                                yieldToDetour = CombatAndSupportPolicy.ShouldYieldBoundToAStarDetour(crossesWater, pathDivDeg);
+                                yieldToDetour = CombatAndSupportPolicy.ShouldYieldBoundToAStarDetour(
+                                    crossesWater,
+                                    pathDivDeg,
+                                    objTarget.y - myPos.y,
+                                    ai.HasPath);
                             }
                             if (!yieldToDetour)
                                 VeteranAndTacticsPatches.EmergentRunBound(ai, soldier, sq, myPos, objTarget, dir, now, ref plan, shelterDir);
@@ -3184,6 +3188,7 @@ namespace EasyRed2HumanAI
                              !soldier.IsOnCover() &&
                              !effInsideObjZone &&
                              now >= h.Stance.NextLocalCoverSeekTime &&
+                             !(h.MoveOverride.Kind == AiCore.BotMoveOverrideKind.UnstickSidestep && now < h.MoveOverride.ExpireTime) &&
                              AiCore.ResolveTargetDestination(h) != AiCore.CachedDestKind.CombatCover)
                     {
                         float interceptCooldown = streetHazardActive ? 2.5f : 3.0f;
@@ -3212,7 +3217,11 @@ namespace EasyRed2HumanAI
                                 if (AiCore.VecSqrMag(in flatAiDir) > 0.01f)
                                     pathDivDeg = AiCore.VecHorizAngle(in flatAiDir, in dir);
                             }
-                            yieldToDetour = CombatAndSupportPolicy.ShouldYieldBoundToAStarDetour(crossesWater, pathDivDeg);
+                            yieldToDetour = CombatAndSupportPolicy.ShouldYieldBoundToAStarDetour(
+                                crossesWater,
+                                pathDivDeg,
+                                objTarget.y - myPos.y,
+                                ai.HasPath);
                         }
                         if (!yieldToDetour)
                         {

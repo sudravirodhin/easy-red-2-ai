@@ -208,6 +208,9 @@ namespace EasyRed2HumanAI
                             if (Mathf.Abs(covPos.y - myPos.y) > maxBoundDeltaY)
                                 continue;
 
+                            if (covPos.y - myPos.y > 4.0f && !AiCore.IsWalkableHillsideClimb(myPos, covPos))
+                                continue;
+
                             float covDistToThreatSq = (threatPos - covPos).sqrMagnitude;
                             if (covDistToThreatSq >= myDistToThreatSq - 25.0f || covDistToThreatSq < 8.0f * 8.0f)
                                 continue;
@@ -440,6 +443,8 @@ namespace EasyRed2HumanAI
                     // +/-19.0m vertical window covers full 56.6 deg (normal.y >= 0.55, 12.44 * tan(56.6) = 18.88m)
                     // TerrainCollider climbs/descents AND catches tall hollow 3-story roofs from above while capping non-terrain at +/-2.0m!
                     if (!AiCore.TrySnapWalkableGroundProbe(myPos, rawCand, 19.0f, 38.0f, 0.55f, 2.0f, hasWater, waterY, out Vector3 openBoundPos))
+                        continue;
+                    if (AiCore.IsPositionUnderground(openBoundPos, 0.5f) || !AiCore.IsWalkableHillsideClimb(myPos, openBoundPos))
                         continue;
                     if ((threatPos - openBoundPos).sqrMagnitude < 9.0f * 9.0f)
                         continue;

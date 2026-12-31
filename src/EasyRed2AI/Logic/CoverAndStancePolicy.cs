@@ -2556,6 +2556,129 @@ namespace EasyRed2HumanAI.Logic
 
             return false;
         }
+
+        public static bool EvaluateSpacingScatterTerrainHazard(
+            bool hasWaterLevel,
+            float waterY,
+            float myPosY,
+            float moveDestY,
+            float scatterY,
+            float flatDistFromMyPosToScatter,
+            bool isBotUnderground,
+            out bool isWaterDrop,
+            out bool isSheerCliffUpJump)
+        {
+            isWaterDrop = false;
+            isSheerCliffUpJump = false;
+
+            if (hasWaterLevel && myPosY > waterY + 0.45f && moveDestY > waterY + 0.45f)
+            {
+                if (scatterY <= waterY - 0.35f ||
+                    (myPosY > waterY + 1.20f && scatterY <= waterY + 0.10f))
+                {
+                    isWaterDrop = true;
+                    return true;
+                }
+            }
+
+            if (scatterY < myPosY - 2.6f && moveDestY >= myPosY - 1.5f)
+            {
+                float dropY = myPosY - scatterY;
+                float safeFlat = LogicMath.Max(flatDistFromMyPosToScatter, 1.0f);
+                if (dropY >= 5.5f || (dropY / safeFlat) >= 0.42f)
+                    return true;
+            }
+
+            if (isBotUnderground && scatterY > myPosY + 3.0f)
+            {
+                isSheerCliffUpJump = true;
+                return true;
+            }
+
+            float upY = scatterY - myPosY;
+            if (upY > 6.0f && flatDistFromMyPosToScatter < upY * 1.15f)
+            {
+                isSheerCliffUpJump = true;
+                return true;
+            }
+
+            return false;
+        }
+
+        public static bool IsNaturalRockOrCliffName(string lowerName)
+        {
+            if (string.IsNullOrEmpty(lowerName))
+                return false;
+
+            if (lowerName.Contains("rock") ||
+                lowerName.Contains("cliff") ||
+                lowerName.Contains("boulder") ||
+                lowerName.Contains("cave") ||
+                lowerName.Contains("crater") ||
+                lowerName.Contains("volcan") ||
+                lowerName.Contains("hill") ||
+                lowerName.Contains("mountain"))
+            {
+                return true;
+            }
+
+            // Match standalone "ridge" token without matching "bridge" / "footbridge" / "drawbridge".
+            int idx = lowerName.IndexOf("ridge", System.StringComparison.Ordinal);
+            while (idx >= 0)
+            {
+                bool leftBoundary = idx == 0 || !(lowerName[idx - 1] >= 'a' && lowerName[idx - 1] <= 'z');
+                if (leftBoundary)
+                    return true;
+                idx = lowerName.IndexOf("ridge", idx + 5, System.StringComparison.Ordinal);
+            }
+
+            return false;
+        }
+
+        public static bool IsWalkableHillsideBoundChord(
+            float flatDistMeters,
+            float deltaY,
+            bool hasMidpointHit,
+            float midNormalY,
+            float midDeltaFromStartY)
+        {
+            if (flatDistMeters < 0.5f)
+                return false;
+
+            if (deltaY > 0f && deltaY > LogicMath.Max(2.8f, flatDistMeters * 0.72f))
+                return false;
+
+            if (deltaY > 4.0f)
+            {
+                if (!hasMidpointHit || midNormalY < 0.55f)
+                    return false;
+
+                float halfMaxStep = LogicMath.Max(2.5f, flatDistMeters * 0.45f);
+                if (midDeltaFromStartY > halfMaxStep || (deltaY - midDeltaFromStartY) > halfMaxStep)
+                    return false;
+            }
+
+            return true;
+        }
+
+        public static bool ShouldTriggerHillsideClimbStall(
+            float targetDeltaY,
+            float elapsedSec,
+            float startY,
+            float currentY,
+            float startFlatDistSq,
+            float currentFlatDistSq)
+        {
+            if (targetDeltaY < 8.0f || elapsedSec < 13.5f)
+                return false;
+
+            if ((currentY - startY) >= 3.0f)
+                return false;
+
+            float startFlat = startFlatDistSq > 0f ? LogicMath.Sqrt(startFlatDistSq) : 0f;
+            float curFlat = currentFlatDistSq > 0f ? LogicMath.Sqrt(currentFlatDistSq) : 0f;
+            return (startFlat - curFlat) < 7.0f;
+        }
     }
 
     public enum PersistentWallBlockAction : byte

@@ -3715,5 +3715,37 @@ namespace EasyRed2HumanAI.Logic
             string cleanTarget = string.IsNullOrWhiteSpace(targetLabel) ? "Current Objective" : targetLabel.Trim();
             return $"YOUR SQUAD ({cleanCallsign}): {roleWord} -> {cleanTarget}";
         }
+
+        public static bool ShouldRejectHillsideWideFlankWaypoint(
+            float leaderY,
+            float targetY,
+            float flatDistLeaderToTarget,
+            float projectedWpY,
+            float flatDistWpToTarget,
+            bool projectedWpUnderground)
+        {
+            if (projectedWpUnderground)
+                return true;
+
+            float climbNeeded = targetY - leaderY;
+            if (climbNeeded >= 7.0f)
+            {
+                if (projectedWpY < leaderY - 3.5f)
+                    return true;
+
+                if ((targetY - projectedWpY) >= 12.0f && flatDistWpToTarget <= 45.0f)
+                    return true;
+
+                if (climbNeeded >= 8.0f && flatDistLeaderToTarget <= 75.0f && projectedWpY <= leaderY + 1.0f)
+                    return true;
+            }
+
+            return false;
+        }
+
+        public static bool ShouldEvaluateSquadHillsideStall(float distToObj, float objDeltaY)
+        {
+            return distToObj > 32.0f || (objDeltaY >= 8.0f && distToObj > 10.0f);
+        }
     }
 }

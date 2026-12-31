@@ -3632,9 +3632,79 @@ namespace EasyRed2HumanAI
             return aliveFootFollowers == 0 || (closeFollowers * 2 >= aliveFootFollowers);
         }
 
-        private static readonly float[] _contourLatWeights = { 0.90f, -0.90f, 1.0f, -1.0f };
-        private static readonly float[] _contourFwdWeights = { 0.44f, 0.44f, 0.0f, 0.0f };
-        private static readonly float[] _contourDistances = { 22.0f, 26.0f, 18.0f };
+        internal static bool TrySelectSafeFlankDirection(
+            Vector3 leaderPos,
+            Vector3 axisDir,
+            Vector3 perpRight,
+            Vector3 targetPos,
+            float fwdBias,
+            float latBias,
+            int preferredSideSign,
+            out Vector3 safeFlankDir,
+            out int chosenSideSign)
+        {
+            safeFlankDir = AiCore.VecZero;
+            chosenSideSign = preferredSideSign >= 0 ? 1 : -1;
+
+            float flatDx = targetPos.x - leaderPos.x;
+            float flatDz = targetPos.z - leaderPos.z;
+            float flatDistLeaderToTarget = AiCore.Sqrt(flatDx * flatDx + flatDz * flatDz);
+            float dist3d = Vector3.Distance(leaderPos, targetPos);
+            int envMask = AiCore.GetSolidEnvironmentMask();
+            int initSign = chosenSideSign;
+
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                int side = attempt == 0 ? initSign : -initSign;
+                Vector3 rawCand = new Vector3(
+                    axisDir.x * fwdBias + perpRight.x * (side * latBias),
+                    0f,
+                    axisDir.z * fwdBias + perpRight.z * (side * latBias));
+                if (AiCore.VecSqrMag(in rawCand) < 0.001f)
+                    continue;
+
+                Vector3 candDir = AiCore.VecNorm(in rawCand);
+                Vector3 wpRaw = AiCore.VecAddScaled(in leaderPos, in candDir, dist3d * 0.7f);
+                if (DoesStraightLineCrossDeepWater(leaderPos, wpRaw))
+                    continue;
+
+                float terrY = ResourcesManager.GetTerrainAltitude(wpRaw, leaderPos.y);
+                float rayTopY = AiCore.Max(leaderPos.y, terrY) + 12.0f;
+                bool hasHit = Physics.Raycast(
+                    new Vector3(wpRaw.x, rayTopY, wpRaw.z),
+                    AiCore.VecDown,
+                    out RaycastHit wpHit,
+                    40.0f,
+                    envMask,
+                    QueryTriggerInteraction.Ignore);
+                float wpY = hasHit ? wpHit.m_Point.y : terrY;
+                bool wpUnder = AiCore.IsPositionUnderground(new Vector3(wpRaw.x, wpY, wpRaw.z), 0.5f);
+                float wpDx = targetPos.x - wpRaw.x;
+                float wpDz = targetPos.z - wpRaw.z;
+                float flatDistWpToTarget = AiCore.Sqrt(wpDx * wpDx + wpDz * wpDz);
+
+                if (CommandAndHqPolicy.ShouldRejectHillsideWideFlankWaypoint(
+                        leaderPos.y,
+                        targetPos.y,
+                        flatDistLeaderToTarget,
+                        wpY,
+                        flatDistWpToTarget,
+                        wpUnder))
+                {
+                    continue;
+                }
+
+                safeFlankDir = candDir;
+                chosenSideSign = side;
+                return true;
+            }
+
+            return false;
+        }
+
+        private static readonly float[] _contourLatWeights = { 1.0f, -1.0f, 0.90f, -0.90f, 0.90f, -0.90f };
+        private static readonly float[] _contourFwdWeights = { 0.0f, 0.0f, 0.44f, 0.44f, -0.44f, -0.44f };
+        private static readonly float[] _contourDistances = { 38.0f, 48.0f, 28.0f, 20.0f };
 
         private static bool TryFindSquadHillsideContourPoint(
             Vector3 leaderPos,
@@ -3655,6 +3725,9 @@ namespace EasyRed2HumanAI
             int moveMask = AiCore.GetMovementObstacleMask();
             bool hasWater = AiCore.TryGetActiveWaterLevel(out float waterLevel);
             Vector3 rayOrigin = new Vector3(leaderPos.x, leaderPos.y + 1.1f, leaderPos.z);
+            bool foundAny = false;
+            float bestScore = float.MinValue;
+            Vector3 bestDetour = AiCore.VecZero;
 
             for (int i = 0; i < _contourLatWeights.Length; i++)
             {
@@ -3662,22 +3735,47 @@ namespace EasyRed2HumanAI
                 float fw = _contourFwdWeights[i];
                 Vector3 rawDir = new Vector3(right.x * rw + fwd.x * fw, 0f, right.z * rw + fwd.z * fw);
                 Vector3 dir = AiCore.VecNorm(in rawDir);
+                if (Physics.Raycast(rayOrigin, dir, 12.0f, moveMask, QueryTriggerInteraction.Ignore))
+                    continue;
+
                 for (int dIdx = 0; dIdx < _contourDistances.Length; dIdx++)
                 {
                     float dist = _contourDistances[dIdx];
-                    if (Physics.Raycast(rayOrigin, dir, AiCore.Min(dist, 12.0f), moveMask, QueryTriggerInteraction.Ignore))
-                        continue;
-
                     Vector3 cand = AiCore.VecAddScaled(in leaderPos, in dir, dist);
-                    float detourLift = dist * 1.35f;
-                    if (!AiCore.TrySnapWalkableGroundProbe(leaderPos, cand, detourLift, detourLift * 2.0f, 0.60f, 2.4f, hasWater, waterLevel, out Vector3 snappedDetour))
+                    float detourLift = dist * 1.15f;
+                    if (!AiCore.TrySnapWalkableGroundProbe(leaderPos, cand, detourLift, detourLift * 2.0f, 0.58f, 2.4f, hasWater, waterLevel, out Vector3 snappedDetour, 3.0f))
                         continue;
 
-                    detourPos = snappedDetour;
-                    return true;
+                    if (AiCore.IsPositionUnderground(snappedDetour, 0.5f) || !AiCore.IsWalkableHillsideClimb(leaderPos, snappedDetour))
+                        continue;
+
+                    float dy = snappedDetour.y - leaderPos.y;
+                    float objDx = objPos.x - snappedDetour.x;
+                    float objDz = objPos.z - snappedDetour.z;
+                    float distToObj = AiCore.Sqrt(objDx * objDx + objDz * objDz);
+                    float elevBonus = dy >= 1.0f ? 2000.0f : (dy >= -1.5f ? 500.0f : 0.0f);
+                    float score = elevBonus - distToObj * 2.0f;
+
+                    if (!foundAny || score > bestScore)
+                    {
+                        foundAny = true;
+                        bestScore = score;
+                        bestDetour = snappedDetour;
+                    }
+
+                    if (dy >= 1.0f)
+                    {
+                        detourPos = snappedDetour;
+                        return true;
+                    }
                 }
             }
 
+            if (foundAny)
+            {
+                detourPos = bestDetour;
+                return true;
+            }
             return false;
         }
 
@@ -4104,23 +4202,40 @@ namespace EasyRed2HumanAI
                 }
                 else if (flankAct == FlankCorridorAction.ResumeFlankCorridor && !issuedSquadCoverOrderThisTick)
                 {
-                    if (DoesStraightLineCrossDeepWater(leaderPos, board.FlankCorridorAnchor))
+                    Vector3 toTgt = AiCore.VecSub(in board.FlankCorridorTargetPos, in leaderPos);
+                    toTgt.y = 0f;
+                    bool hasFlankAxis = AiCore.VecSqrMag(in toTgt) > 4.0f;
+                    Vector3 resumeFlankDir = AiCore.VecZero;
+                    bool resumeSafe = !DoesStraightLineCrossDeepWater(leaderPos, board.FlankCorridorAnchor);
+                    if (resumeSafe && hasFlankAxis)
+                    {
+                        Vector3 fAxis = AiCore.VecNorm(in toTgt);
+                        Vector3 fPerp = AiCore.Vec3(fAxis.z, 0f, -fAxis.x);
+                        float fBias = GetFactionCommandProfile(leaderFac).FlankLateralBias;
+                        float fFwd = AiCore.Sqrt(AiCore.Max(0.1f, 1f - fBias * fBias));
+                        int expectedSide = board.FlankCorridorSideSign >= 0 ? 1 : -1;
+                        resumeSafe = TrySelectSafeFlankDirection(
+                            leaderPos,
+                            fAxis,
+                            fPerp,
+                            board.FlankCorridorTargetPos,
+                            fFwd,
+                            fBias,
+                            expectedSide,
+                            out resumeFlankDir,
+                            out int chosenResumeSide) &&
+                            chosenResumeSide == expectedSide;
+                    }
+
+                    if (!resumeSafe)
                     {
                         board.HasPersistentFlankCorridor = false;
                         board.FlankCorridorInterruptedByContact = false;
                     }
                     else if (!syncOnline || AiCore.TryConsumeBotRpcBudget(0.45f))
                     {
-                        Vector3 toTgt = AiCore.VecSub(in board.FlankCorridorTargetPos, in leaderPos);
-                        toTgt.y = 0f;
-                        if (AiCore.VecSqrMag(in toTgt) > 4.0f)
+                        if (hasFlankAxis)
                         {
-                            Vector3 fAxis = AiCore.VecNorm(in toTgt);
-                            Vector3 fPerp = AiCore.Vec3(fAxis.z, 0f, -fAxis.x);
-                            float fBias = GetFactionCommandProfile(leaderFac).FlankLateralBias;
-                            float fFwd = AiCore.Sqrt(AiCore.Max(0.1f, 1f - fBias * fBias));
-                            float fLat = board.FlankCorridorSideSign * fBias;
-                            Vector3 resumeFlankDir = AiCore.VecNorm(AiCore.Vec3(fAxis.x * fFwd + fPerp.x * fLat, 0f, fAxis.z * fFwd + fPerp.z * fLat));
                             try
                             {
                                 sq.AttackFromSide(resumeFlankDir, board.FlankCorridorTargetPos, 20.0f);
@@ -4699,15 +4814,18 @@ namespace EasyRed2HumanAI
                             board.ObjectivePosition.x, board.ObjectivePosition.z,
                             in kz,
                             AiCore.GetDeterministicHash(sqPtr, 733));
-                        Vector3 midPt = Vector3.Lerp(leaderPos, board.ObjectivePosition, 0.5f);
-                        Vector3 probeAnchor = midPt + perpRight * (sideSign * 30.0f);
-                        bool flankClear = !DoesStraightLineCrossDeepWater(leaderPos, probeAnchor);
-                        if (!flankClear)
-                        {
-                            sideSign = -sideSign;
-                            probeAnchor = midPt + perpRight * (sideSign * 30.0f);
-                            flankClear = !DoesStraightLineCrossDeepWater(leaderPos, probeAnchor);
-                        }
+                        float latBias = Mathf.Clamp(kzProf.FlankLateralBias + 0.14f, 0.50f, 0.80f);
+                        float fwdBias = Mathf.Sqrt(Mathf.Max(0.1f, 1f - latBias * latBias));
+                        bool flankClear = TrySelectSafeFlankDirection(
+                            leaderPos,
+                            axisDir,
+                            perpRight,
+                            board.ObjectivePosition,
+                            fwdBias,
+                            latBias,
+                            sideSign,
+                            out Vector3 flankDir,
+                            out sideSign);
 
                         if (!flankClear)
                         {
@@ -4715,9 +4833,6 @@ namespace EasyRed2HumanAI
                         }
                         else if (!syncOnline || AiCore.TryConsumeBotRpcBudget(0.45f))
                         {
-                            float latBias = Mathf.Clamp(kzProf.FlankLateralBias + 0.14f, 0.50f, 0.80f);
-                            float fwdBias = Mathf.Sqrt(Mathf.Max(0.1f, 1f - latBias * latBias));
-                            Vector3 flankDir = (axisDir * fwdBias + perpRight * (sideSign * latBias)).normalized;
                             try
                             {
                                 sq.AttackFromSide(flankDir, board.ObjectivePosition, 22.0f);
@@ -4743,13 +4858,14 @@ namespace EasyRed2HumanAI
             }
 
             // B4. Attacking Squad Stall Watchdog: if an attacking AI foot squad makes < 3.5m progress for >= 8.5s
-            //     while > 32m from its objective and not pinned, release stale cover locks and either re-issue attack
-            //     or contour around blocking cliffs/hillsides via a temporary lateral HoldArea waypoint!
+            //     (or fails to gain >= 3m elevation / close >= 7m horizontally toward a >= 8m higher hilltop objective for >= 13.5s)
+            //     and is not pinned, release stale cover locks and contour around blocking cliffs/hillsides via a lateral HoldArea waypoint!
+            float b4ObjDeltaY = board.HasActiveObjectiveTask ? (board.ObjectivePosition.y - leaderPos.y) : 0f;
             if (!issuedSquadCoverOrderThisTick &&
                 !board.IsDefendingObjective &&
                 !(board.IsStagingCounterattack && now < board.CounterattackStageUntil) &&
                 board.HasActiveObjectiveTask &&
-                distToObj > 32.0f &&
+                CommandAndHqPolicy.ShouldEvaluateSquadHillsideStall(distToObj, b4ObjDeltaY) &&
                 leaderSupp < 35.0f &&
                 !AiCore.IsSoldierInVehicleOrTransition(leader) &&
                 !leader.HasSurrended() &&
@@ -4757,30 +4873,72 @@ namespace EasyRed2HumanAI
                 !IsSquadOnRetreatTask(sq) &&
                 !_squadOrderedToVehicle.ContainsKey(sqPtr))
             {
-                if (board.StallAnchorTime <= 0f || AiCore.VecDistSq(in board.SquadCenter, in board.StallAnchorCenter) > 3.5f * 3.5f)
+                float b4ObjDx = board.ObjectivePosition.x - leaderPos.x;
+                float b4ObjDz = board.ObjectivePosition.z - leaderPos.z;
+                float curObjFlatSq = b4ObjDx * b4ObjDx + b4ObjDz * b4ObjDz;
+                bool hillStalled = false;
+                if (b4ObjDeltaY >= 8.0f)
+                {
+                    bool hillProgressed = board.HillStallStartTime <= 0f ||
+                                          now < board.HillStallStartTime ||
+                                          (leaderPos.y - board.HillStallStartY) >= 3.0f ||
+                                          (AiCore.Sqrt(board.HillStallStartFlatDistSq) - AiCore.Sqrt(curObjFlatSq)) >= 7.0f;
+                    if (hillProgressed)
+                    {
+                        board.HillStallStartTime = now;
+                        board.HillStallStartY = leaderPos.y;
+                        board.HillStallStartFlatDistSq = curObjFlatSq;
+                    }
+                    else
+                    {
+                        hillStalled = CoverAndStancePolicy.ShouldTriggerHillsideClimbStall(
+                            b4ObjDeltaY,
+                            now - board.HillStallStartTime,
+                            board.HillStallStartY,
+                            leaderPos.y,
+                            board.HillStallStartFlatDistSq,
+                            curObjFlatSq);
+                    }
+                }
+                else
+                {
+                    board.HillStallStartTime = 0f;
+                }
+
+                bool microMoved = board.StallAnchorTime <= 0f || AiCore.VecDistSq(in board.SquadCenter, in board.StallAnchorCenter) > 3.5f * 3.5f;
+                if (microMoved)
                 {
                     board.StallAnchorCenter = board.SquadCenter;
                     board.StallAnchorTime = now;
                     board.ConsecutiveStallCount = 0;
                 }
-                else if ((now - board.StallAnchorTime) >= 8.5f &&
-                         now >= board.NextSquadUnstallTime &&
-                         (!syncOnline || AiCore.TryConsumeBotRpcBudget(0.45f)))
+
+                bool microStalled = !microMoved && (now - board.StallAnchorTime) >= 8.5f;
+                if ((hillStalled || microStalled) &&
+                    now >= board.NextSquadUnstallTime &&
+                    (!syncOnline || AiCore.TryConsumeBotRpcBudget(0.45f)))
                 {
                     board.ConsecutiveStallCount++;
                     board.StallAnchorCenter = board.SquadCenter;
                     board.StallAnchorTime = now;
-                    board.NextSquadUnstallTime = now + 13.0f;
+                    board.HillStallStartTime = now;
+                    board.HillStallStartY = leaderPos.y;
+                    board.HillStallStartFlatDistSq = curObjFlatSq;
+                    board.NextSquadUnstallTime = now + (hillStalled ? 18.0f : 13.0f);
                     try
                     {
                         AllowExplicitSquadUnstallRelease = true;
                         try { sq.OrderLeaveAllVehiclesAndCovers(false, true, false); }
                         finally { AllowExplicitSquadUnstallRelease = false; }
-                        if (board.ConsecutiveStallCount >= 2 &&
+                        if ((hillStalled || board.ConsecutiveStallCount >= 2) &&
                             TryFindSquadHillsideContourPoint(leaderPos, board.ObjectivePosition, sqPtr, board.ConsecutiveStallCount, out Vector3 detourPt))
                         {
-                            sq.HoldArea(detourPt, 12.0f, false);
-                            sq.timed_order_end = now + 11.0f;
+                            sq.HoldArea(detourPt, 14.0f, false);
+                            sq.timed_order_end = now + 18.0f;
+                            if (VisionConfig.DebugLogging.Value)
+                            {
+                                AiCore.LogDebug("HillsideContour", $"{leaderFac} squad '{sq.squadName}' contouring laterally around steep hill (dy={b4ObjDeltaY:F1}m, stall={board.ConsecutiveStallCount}, hillStall={hillStalled}).", 4.0f);
+                            }
                         }
                         else
                         {
@@ -4791,6 +4949,10 @@ namespace EasyRed2HumanAI
                     catch { }
                     return false;
                 }
+            }
+            else if (b4ObjDeltaY < 8.0f)
+            {
+                board.HillStallStartTime = 0f;
             }
 
             // B5. Garrison Hold-Fire Cleanup & Flank-Shift Cover Re-Orientation (~10.5s cadence when threat shifts > 55 deg)
@@ -5551,42 +5713,43 @@ namespace EasyRed2HumanAI
                     Soldier hammerLeader = bestHammerSq.Leader;
                     if (!issuedSquadCoverOrderThisTick &&
                         hammerLeader != null &&
-                        hammerLeader.transform != null &&
-                        (!syncOnline || AiCore.TryConsumeBotRpcBudget(0.45f)))
+                        hammerLeader.transform != null)
                     {
                         Vector3 hammerPos = hammerLeader.transform.position;
-                        float side = Vector3.Dot(hammerPos - vehPos, perpRight) >= 0f ? 1f : -1f;
-                        Vector3 flankDir = (axisDir * 0.55f + perpRight * (side * 0.835f)).normalized;
-
-                        try
+                        int prefSide = Vector3.Dot(hammerPos - vehPos, perpRight) >= 0f ? 1 : -1;
+                        if (TrySelectSafeFlankDirection(hammerPos, axisDir, perpRight, threatPos, 0.55f, 0.835f, prefSide, out Vector3 flankDir, out int chosenSide) &&
+                            (!syncOnline || AiCore.TryConsumeBotRpcBudget(0.45f)))
                         {
-                            bestHammerSq.AttackFromSide(flankDir, threatPos, 20.0f);
-                            bestHammerSq.timed_order_end = Mathf.Max(bestHammerSq.timed_order_end, now + 22.0f);
-                            issuedSquadCoverOrderThisTick = true;
-                        }
-                        catch { }
+                            try
+                            {
+                                bestHammerSq.AttackFromSide(flankDir, threatPos, 20.0f);
+                                bestHammerSq.timed_order_end = Mathf.Max(bestHammerSq.timed_order_end, now + 22.0f);
+                                issuedSquadCoverOrderThisTick = true;
+                            }
+                            catch { }
 
-                        if (_squadBlackboards.TryGetValue(bestHammerSq.Pointer, out SquadBlackboard hBoard))
-                        {
-                            hBoard.NetDirective = SquadNetDirective.Hammer_WideFlankEnvelopment;
-                            hBoard.NetDirectiveExpireTime = now + 24.0f;
-                            hBoard.NetDirectiveTargetPos = threatPos;
-                            hBoard.NextHammerOrderTime = now + 26.0f;
-                            IntPtr bTaskPtr = bestHammerSq.currentTask != null ? bestHammerSq.currentTask.Pointer : IntPtr.Zero;
-                            RecordPersistentFlankCorridor(ref hBoard, bTaskPtr, side >= 0f ? (sbyte)1 : (sbyte)-1, hammerPos, threatPos, perpRight, now);
-                            _squadBlackboards[bestHammerSq.Pointer] = hBoard;
-                        }
-                        ConsumeInitialHqSpawnBriefingIfNoRadio(bestHammerSq);
-                        GoapPinAndFlankCount++;
+                            if (_squadBlackboards.TryGetValue(bestHammerSq.Pointer, out SquadBlackboard hBoard))
+                            {
+                                hBoard.NetDirective = SquadNetDirective.Hammer_WideFlankEnvelopment;
+                                hBoard.NetDirectiveExpireTime = now + 24.0f;
+                                hBoard.NetDirectiveTargetPos = threatPos;
+                                hBoard.NextHammerOrderTime = now + 26.0f;
+                                IntPtr bTaskPtr = bestHammerSq.currentTask != null ? bestHammerSq.currentTask.Pointer : IntPtr.Zero;
+                                RecordPersistentFlankCorridor(ref hBoard, bTaskPtr, (sbyte)chosenSide, hammerPos, threatPos, perpRight, now);
+                                _squadBlackboards[bestHammerSq.Pointer] = hBoard;
+                            }
+                            ConsumeInitialHqSpawnBriefingIfNoRadio(bestHammerSq);
+                            GoapPinAndFlankCount++;
 
-                        if (vehSq.IsPlayerInSquad() && HasLiveRadioOrRelayLink(vehSq))
-                        {
-                            string infLabel = AiCore.FormatInfantrySupportCallsign(bestHammerSq, vehPos);
-                            AiCore.TryShowLocalPlayerRadioHint(
-                                vehSq,
-                                $"Command Net: {infLabel} flanking enemy contact to support your position",
-                                requireLeader: false,
-                                minInterval: 20.0f);
+                            if (vehSq.IsPlayerInSquad() && HasLiveRadioOrRelayLink(vehSq))
+                            {
+                                string infLabel = AiCore.FormatInfantrySupportCallsign(bestHammerSq, vehPos);
+                                AiCore.TryShowLocalPlayerRadioHint(
+                                    vehSq,
+                                    $"Command Net: {infLabel} flanking enemy contact to support your position",
+                                    requireLeader: false,
+                                    minInterval: 20.0f);
+                            }
                         }
                     }
                 }
@@ -5632,33 +5795,34 @@ namespace EasyRed2HumanAI
                     Soldier hammerLeader = bestHammerSq.Leader;
                     if (!issuedSquadCoverOrderThisTick &&
                         hammerLeader != null &&
-                        hammerLeader.transform != null &&
-                        (!syncOnline || AiCore.TryConsumeBotRpcBudget(0.45f)))
+                        hammerLeader.transform != null)
                     {
                         Vector3 hammerPos = hammerLeader.transform.position;
-                        float side = Vector3.Dot(hammerPos - anvilPos, perpRight) >= 0f ? 1f : -1f;
-                        Vector3 flankDir = (axisDir * 0.55f + perpRight * (side * 0.835f)).normalized;
-
-                        try
+                        int prefSide = Vector3.Dot(hammerPos - anvilPos, perpRight) >= 0f ? 1 : -1;
+                        if (TrySelectSafeFlankDirection(hammerPos, axisDir, perpRight, threatPos, 0.55f, 0.835f, prefSide, out Vector3 flankDir, out int chosenSide) &&
+                            (!syncOnline || AiCore.TryConsumeBotRpcBudget(0.45f)))
                         {
-                            bestHammerSq.AttackFromSide(flankDir, threatPos, 20.0f);
-                            bestHammerSq.timed_order_end = Mathf.Max(bestHammerSq.timed_order_end, now + 22.0f);
-                            issuedSquadCoverOrderThisTick = true;
-                        }
-                        catch { }
+                            try
+                            {
+                                bestHammerSq.AttackFromSide(flankDir, threatPos, 20.0f);
+                                bestHammerSq.timed_order_end = Mathf.Max(bestHammerSq.timed_order_end, now + 22.0f);
+                                issuedSquadCoverOrderThisTick = true;
+                            }
+                            catch { }
 
-                        if (_squadBlackboards.TryGetValue(bestHammerSq.Pointer, out SquadBlackboard hBoard))
-                        {
-                            hBoard.NetDirective = SquadNetDirective.Hammer_WideFlankEnvelopment;
-                            hBoard.NetDirectiveExpireTime = now + 24.0f;
-                            hBoard.NetDirectiveTargetPos = threatPos;
-                            hBoard.NextHammerOrderTime = now + 26.0f;
-                            IntPtr bTaskPtr = bestHammerSq.currentTask != null ? bestHammerSq.currentTask.Pointer : IntPtr.Zero;
-                            RecordPersistentFlankCorridor(ref hBoard, bTaskPtr, side >= 0f ? (sbyte)1 : (sbyte)-1, hammerPos, threatPos, perpRight, now);
-                            _squadBlackboards[bestHammerSq.Pointer] = hBoard;
+                            if (_squadBlackboards.TryGetValue(bestHammerSq.Pointer, out SquadBlackboard hBoard))
+                            {
+                                hBoard.NetDirective = SquadNetDirective.Hammer_WideFlankEnvelopment;
+                                hBoard.NetDirectiveExpireTime = now + 24.0f;
+                                hBoard.NetDirectiveTargetPos = threatPos;
+                                hBoard.NextHammerOrderTime = now + 26.0f;
+                                IntPtr bTaskPtr = bestHammerSq.currentTask != null ? bestHammerSq.currentTask.Pointer : IntPtr.Zero;
+                                RecordPersistentFlankCorridor(ref hBoard, bTaskPtr, (sbyte)chosenSide, hammerPos, threatPos, perpRight, now);
+                                _squadBlackboards[bestHammerSq.Pointer] = hBoard;
+                            }
+                            ConsumeInitialHqSpawnBriefingIfNoRadio(bestHammerSq);
+                            GoapPinAndFlankCount++;
                         }
-                        ConsumeInitialHqSpawnBriefingIfNoRadio(bestHammerSq);
-                        GoapPinAndFlankCount++;
                     }
                 }
 
@@ -5714,16 +5878,16 @@ namespace EasyRed2HumanAI
                     continue;
                 }
 
-                if (!syncOnline || AiCore.TryConsumeBotRpcBudget(0.45f))
+                FactionCommandProfile pincerProfile = GetFactionCommandProfile(leader.faction);
+                Vector3 axisDir = toTask / distToTask;
+                Vector3 perpRight = new Vector3(axisDir.z, 0f, -axisDir.x);
+                int prefPincerSide = (earlierSameTaskCount % 2 == 1) ? -1 : 1;
+                float latBias = pincerProfile.FlankLateralBias;
+                float fwdBias = Mathf.Sqrt(Mathf.Max(0.1f, 1f - latBias * latBias));
+                Vector3 pincerLdrPos = leader.transform.position;
+                if (TrySelectSafeFlankDirection(pincerLdrPos, axisDir, perpRight, taskPos, fwdBias, latBias, prefPincerSide, out Vector3 pincerFlankDir, out int chosenPincerSide) &&
+                    (!syncOnline || AiCore.TryConsumeBotRpcBudget(0.45f)))
                 {
-                    FactionCommandProfile pincerProfile = GetFactionCommandProfile(leader.faction);
-                    Vector3 axisDir = toTask / distToTask;
-                    Vector3 perpRight = new Vector3(axisDir.z, 0f, -axisDir.x);
-                    float sideSign = (earlierSameTaskCount % 2 == 1) ? 1f : -1f;
-                    float latBias = pincerProfile.FlankLateralBias;
-                    float fwdBias = Mathf.Sqrt(Mathf.Max(0.1f, 1f - latBias * latBias));
-                    Vector3 pincerFlankDir = (axisDir * fwdBias - perpRight * (sideSign * latBias)).normalized;
-
                     try
                     {
                         sq.AttackFromSide(pincerFlankDir, taskPos, 22.0f);
@@ -5738,7 +5902,7 @@ namespace EasyRed2HumanAI
                     board.PincerOrderedTaskPtr = taskPtr;
                     board.PincerOrderedUntil = now + 28.0f;
                     board.NextHammerOrderTime = now + 28.0f;
-                    RecordPersistentFlankCorridor(ref board, taskPtr, (sbyte)(-sideSign), leader.transform.position, taskPos, perpRight, now);
+                    RecordPersistentFlankCorridor(ref board, taskPtr, (sbyte)chosenPincerSide, pincerLdrPos, taskPos, perpRight, now);
                     _squadBlackboards[sq.Pointer] = board;
                     ConsumeInitialHqSpawnBriefingIfNoRadio(sq);
                     GoapPinAndFlankCount++;

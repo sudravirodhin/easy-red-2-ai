@@ -101,6 +101,9 @@ namespace EasyRed2HumanAI
             public Vector3 StallAnchorCenter;
             public float StallAnchorTime;
             public int ConsecutiveStallCount;
+            public float HillStallStartTime;
+            public float HillStallStartY;
+            public float HillStallStartFlatDistSq;
             public float NextRelayCohesionOrderTime;
             public float NextCutoffFailsafeOrderTime;
             public float CutoffLinkUpUntil;
@@ -1074,6 +1077,9 @@ namespace EasyRed2HumanAI
             public float CliffStepOffUntil;
             public bool SurrenderedFromTrap;
             public bool UnstickIsPathDetour;
+            public float HillStallSince;
+            public float HillStallStartY;
+            public float HillStallStartFlatDistSq;
         }
 
         public static void ClearGoapCaches()

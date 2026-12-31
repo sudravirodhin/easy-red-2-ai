@@ -1344,27 +1344,51 @@ namespace EasyRed2HumanAI
                             AiCore.IsOnBridgeOrNarrowCrossing(__result);
 
                         bool dropOffEmbankment = false;
+                        bool isWaterDrop = false;
+                        bool isSheerCliffUpJump = false;
                         if (!isBridge)
                         {
-                            dropOffEmbankment = CoverAndStancePolicy.ShouldCancelSpacingScatterForWaterOrDrop(
-                                hasWater, scatterWaterY, myPos.y, moveDest.y, __result.y);
+                            float sdx = __result.x - myPos.x;
+                            float sdz = __result.z - myPos.z;
+                            float flatDistToScatter = AiCore.Sqrt(sdx * sdx + sdz * sdz);
+                            dropOffEmbankment = CoverAndStancePolicy.EvaluateSpacingScatterTerrainHazard(
+                                hasWater,
+                                scatterWaterY,
+                                myPos.y,
+                                moveDest.y,
+                                __result.y,
+                                flatDistToScatter,
+                                AiCore.IsPositionUnderground(myPos, 0.5f),
+                                out isWaterDrop,
+                                out isSheerCliffUpJump);
                         }
 
                         if (isBridge || dropOffEmbankment)
                         {
                             __result = moveDest;
-                            onBridgeSpan = true;
+                            onBridgeSpan = isBridge || isWaterDrop;
                             if (now >= h.Combat.NextBridgeAssistCountTime)
                             {
                                 h.Combat.NextBridgeAssistCountTime = now + 8.0f;
-                                BridgeCrossingsAssistedCount++;
-                                if (VisionConfig.DebugLogging.Value)
+                                if (isBridge || isWaterDrop)
+                                {
+                                    BridgeCrossingsAssistedCount++;
+                                    if (VisionConfig.DebugLogging.Value)
+                                    {
+                                        AiCore.LogDebug(
+                                            "BridgeDiscipline",
+                                            isWaterDrop
+                                                ? $"{soldier.faction} soldier prevented ravine/water scatter drop-off (kept on bridge approach centerline)."
+                                                : $"{soldier.faction} soldier kept on bridge/causeway centerline (cancelled 5-35m lateral squad scatter).");
+                                    }
+                                }
+                                else if (VisionConfig.DebugLogging.Value)
                                 {
                                     AiCore.LogDebug(
-                                        "BridgeDiscipline",
-                                        dropOffEmbankment
-                                            ? $"{soldier.faction} soldier prevented ravine/water scatter drop-off (kept on bridge approach centerline)."
-                                            : $"{soldier.faction} soldier kept on bridge/causeway centerline (cancelled 5-35m lateral squad scatter).");
+                                        "CliffScatterGuard",
+                                        isSheerCliffUpJump
+                                            ? $"{soldier.faction} soldier cancelled sheer-cliff/roof uphill squad scatter jump."
+                                            : $"{soldier.faction} soldier cancelled steep ravine downhill squad scatter drop-off.");
                                 }
                             }
                         }

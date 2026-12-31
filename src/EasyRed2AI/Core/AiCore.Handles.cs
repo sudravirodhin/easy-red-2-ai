@@ -27,6 +27,7 @@ namespace EasyRed2HumanAI
         internal struct ColliderEnvMeta
         {
             public bool IsVehicle;
+            public bool IsNaturalRockOrCliff;
             public IntPtr RootPtr;
             public byte ImpactMaterialClass;
         }

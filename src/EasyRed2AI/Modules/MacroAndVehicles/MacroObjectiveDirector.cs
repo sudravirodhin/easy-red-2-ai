@@ -1076,10 +1076,6 @@ namespace EasyRed2HumanAI
             if (bestFlanker == null || !TryGetAliveSquadLeaderPos(bestFlanker, out Vector3 flankerStartPos))
                 return;
 
-            bool syncOnline = Photon.Pun.PhotonNetwork.InRoom;
-            if (syncOnline && !AiCore.TryConsumeBotRpcBudget(0.45f))
-                return;
-
             Vector3 toObj = flankTargetPos - flankerStartPos;
             toObj.y = 0f;
             float d = toObj.magnitude;
@@ -1087,8 +1083,13 @@ namespace EasyRed2HumanAI
 
             Vector3 fwd = toObj / d;
             Vector3 right = new Vector3(fwd.z, 0f, -fwd.x);
-            float sideSign = ((AiCore.GetDeterministicHash(bestFlanker.Pointer, 701) & 1) == 0) ? 1f : -1f;
-            Vector3 flankDir = (fwd * 0.42f + right * (sideSign * 0.907f)).normalized;
+            int prefSide = ((AiCore.GetDeterministicHash(bestFlanker.Pointer, 701) & 1) == 0) ? 1 : -1;
+            if (!TrySelectSafeFlankDirection(flankerStartPos, fwd, right, flankTargetPos, 0.42f, 0.907f, prefSide, out Vector3 flankDir, out int chosenSide))
+                return;
+
+            bool syncOnline = Photon.Pun.PhotonNetwork.InRoom;
+            if (syncOnline && !AiCore.TryConsumeBotRpcBudget(0.45f))
+                return;
             try
             {
                 bestFlanker.AttackFromSide(flankDir, flankTargetPos, 24.0f);
@@ -1099,7 +1100,7 @@ namespace EasyRed2HumanAI
                     fb.NetDirectiveTargetPos = flankTargetPos;
                     fb.NextHammerOrderTime = now + 28.0f;
                     IntPtr fbTaskPtr = bestFlanker.currentTask != null ? bestFlanker.currentTask.Pointer : IntPtr.Zero;
-                    RecordPersistentFlankCorridor(ref fb, fbTaskPtr, sideSign >= 0f ? (sbyte)1 : (sbyte)-1, flankerStartPos, flankTargetPos, right, now);
+                    RecordPersistentFlankCorridor(ref fb, fbTaskPtr, (sbyte)chosenSide, flankerStartPos, flankTargetPos, right, now);
                     _squadBlackboards[bestFlanker.Pointer] = fb;
                 }
                 GoapPinAndFlankCount++;
@@ -1235,10 +1236,6 @@ namespace EasyRed2HumanAI
             if (bestInterceptor == null || !TryGetAliveSquadLeaderPos(bestInterceptor, out Vector3 interceptorStartPos))
                 return;
 
-            bool syncOnline = Photon.Pun.PhotonNetwork.InRoom;
-            if (syncOnline && !AiCore.TryConsumeBotRpcBudget(0.45f))
-                return;
-
             Vector3 toThreat = threatPos - interceptorStartPos;
             toThreat.y = 0f;
             float d = toThreat.magnitude;
@@ -1246,8 +1243,13 @@ namespace EasyRed2HumanAI
 
             Vector3 fwd = toThreat / d;
             Vector3 right = new Vector3(fwd.z, 0f, -fwd.x);
-            float sideSign = ((AiCore.GetDeterministicHash(bestInterceptor.Pointer, 709) & 1) == 0) ? 1f : -1f;
-            Vector3 interceptDir = (fwd * 0.58f + right * (sideSign * 0.815f)).normalized;
+            int prefSide = ((AiCore.GetDeterministicHash(bestInterceptor.Pointer, 709) & 1) == 0) ? 1 : -1;
+            if (!TrySelectSafeFlankDirection(interceptorStartPos, fwd, right, threatPos, 0.58f, 0.815f, prefSide, out Vector3 interceptDir, out int chosenSide))
+                return;
+
+            bool syncOnline = Photon.Pun.PhotonNetwork.InRoom;
+            if (syncOnline && !AiCore.TryConsumeBotRpcBudget(0.45f))
+                return;
             try
             {
                 bestInterceptor.AttackFromSide(interceptDir, threatPos, 20.0f);
@@ -1258,7 +1260,7 @@ namespace EasyRed2HumanAI
                     ib.NetDirectiveTargetPos = threatPos;
                     ib.NextHammerOrderTime = now + 28.0f;
                     IntPtr ibTaskPtr = bestInterceptor.currentTask != null ? bestInterceptor.currentTask.Pointer : IntPtr.Zero;
-                    RecordPersistentFlankCorridor(ref ib, ibTaskPtr, sideSign >= 0f ? (sbyte)1 : (sbyte)-1, interceptorStartPos, threatPos, right, now);
+                    RecordPersistentFlankCorridor(ref ib, ibTaskPtr, (sbyte)chosenSide, interceptorStartPos, threatPos, right, now);
                     _squadBlackboards[bestInterceptor.Pointer] = ib;
                 }
                 GoapPinAndFlankCount++;

@@ -362,6 +362,21 @@ namespace EasyRed2HumanAI.Logic
         public static bool ShouldYieldBoundToAStarDetour(bool straightLineCrossesWater, float pathDivAngleDeg)
             => straightLineCrossesWater || pathDivAngleDeg > 48.0f;
 
+        public static bool ShouldYieldBoundToAStarDetour(
+            bool straightLineCrossesWater,
+            float pathDivAngleDeg,
+            float targetClimbDeltaY,
+            bool aiHasPath)
+        {
+            if (straightLineCrossesWater)
+                return true;
+
+            if (aiHasPath && targetClimbDeltaY >= 6.0f)
+                return pathDivAngleDeg > 28.0f;
+
+            return pathDivAngleDeg > 48.0f;
+        }
+
         public static bool EvaluateMedicConfidentlySafeForEnemyHeal(
             bool medicAliveAndStanding,
             bool medicBleeding,

@@ -11,6 +11,9 @@ namespace EasyRed2HumanAI
     {
         private static readonly float[] _playerUnstickCosTable = { 0.0f, 0.0f, 0.7071f, 0.7071f, -0.7071f, -0.7071f, -1.0f, 1.0f };
         private static readonly float[] _playerUnstickSinTable = { 1.0f, -1.0f, 1.0f, -1.0f, 1.0f, -1.0f, 0.0f, 0.0f };
+        // Wide lateral contour angles for uphill cliff escape: +/-85, +/-105, +/-60, +/-125 deg
+        private static readonly float[] _hillContourCosTable = { 0.0872f, 0.0872f, -0.2588f, -0.2588f, 0.5000f, 0.5000f, -0.5736f, -0.5736f };
+        private static readonly float[] _hillContourSinTable = { 0.9962f, -0.9962f, 0.9659f, -0.9659f, 0.8660f, -0.8660f, 0.8192f, -0.8192f };
 
         private static bool TryRecoverChronicallyStuckFootBot(
             SoldierAI ai,
@@ -171,9 +174,35 @@ namespace EasyRed2HumanAI
                 : 0f;
             bool roomTrapped = roomTrapAge >= 8.0f && !isOnBridge;
 
+            float desiredDeltaY = desiredEnd.y - myPos.y;
+            bool eligibleHillTracking = !onVehicleHull && !isOnBridge && !intentionallyStationary && tryingToMove && desiredDeltaY >= 8.0f;
+            if (!eligibleHillTracking)
+            {
+                st.HillStallSince = 0f;
+            }
+            else if (st.HillStallSince <= 0f ||
+                     now < st.HillStallSince ||
+                     (myPos.y - st.HillStallStartY) >= 3.0f ||
+                     (AiCore.Sqrt(st.HillStallStartFlatDistSq) - AiCore.Sqrt(toEndFlatSq)) >= 7.0f)
+            {
+                st.HillStallSince = now;
+                st.HillStallStartY = myPos.y;
+                st.HillStallStartFlatDistSq = toEndFlatSq;
+            }
+
+            bool hillClimbStalled = eligibleHillTracking &&
+                                    st.HillStallSince > 0f &&
+                                    CoverAndStancePolicy.ShouldTriggerHillsideClimbStall(
+                                        desiredDeltaY,
+                                        now - st.HillStallSince,
+                                        st.HillStallStartY,
+                                        myPos.y,
+                                        st.HillStallStartFlatDistSq,
+                                        toEndFlatSq);
+
             float movedSq = AiCore.VecDistSq(in myPos, in st.AnchorPos);
             bool microAnchorReset = !onVehicleHull && (st.AnchorTime <= 0f || movedSq > 0.65f * 0.65f);
-            if (intentionallyStationary || !tryingToMove || (!roomTrapped && microAnchorReset))
+            if (intentionallyStationary || !tryingToMove || (!roomTrapped && !hillClimbStalled && microAnchorReset))
             {
                 st.AnchorPos = myPos;
                 st.AnchorTime = now;
@@ -184,7 +213,7 @@ namespace EasyRed2HumanAI
                 return false;
             }
 
-            if (!onVehicleHull && deferUnstickWithoutAnchorReset)
+            if (!onVehicleHull && !hillClimbStalled && deferUnstickWithoutAnchorReset)
             {
                 if (stuckH != null)
                     stuckH.Goap.FootStuck = st;
@@ -192,7 +221,7 @@ namespace EasyRed2HumanAI
             }
 
             float unstickDelay = CoverAndStancePolicy.ComputeFootUnstickDelaySeconds(isSl, onVehicleHull);
-            if (roomTrapped)
+            if (roomTrapped || hillClimbStalled)
             {
                 if (now < st.NextUnstickTime)
                 {
@@ -297,6 +326,94 @@ namespace EasyRed2HumanAI
 
             int tableLen = _playerUnstickCosTable.Length;
             int rotStart = st.ConsecutiveUnsticks % tableLen;
+
+            // Uphill hillside contour pass: when a bot has paced/stalled beneath a cliff-top objective without climbing
+            // >= 3m or closing >= 7m horizontally (or has repeated unsticks with dest >= 6m above), probe wide lateral
+            // contour waypoints (24-36m at +/-85, +/-105, +/-60, +/-125 deg) to swing around to a walkable ramp.
+            if ((hillClimbStalled || (st.ConsecutiveUnsticks >= 2 && desiredDeltaY >= 6.0f)) &&
+                !onVehicleHull &&
+                !isOnBridge &&
+                toEndFlatSq > 10.0f * 10.0f)
+            {
+                Vector3 cFwd = AiCore.VecNorm(AiCore.Vec3(toEndX, 0f, toEndZ));
+                Vector3 cRight = AiCore.Vec3(cFwd.z, 0f, -cFwd.x);
+                bool foundContour = false;
+                float bestContourScore = float.MinValue;
+                Vector3 bestContourPos = default;
+                int moveMask = AiCore.GetMovementObstacleMask();
+                Vector3 chestOrig = AiCore.VecAddScaled(in myPos, in AiCore.VecUp, 1.1f);
+
+                for (int aIdx = 0; aIdx < _hillContourCosTable.Length; aIdx++)
+                {
+                    float cCos = _hillContourCosTable[aIdx];
+                    float cSin = _hillContourSinTable[aIdx] * sideSign;
+                    Vector3 cDir = AiCore.Vec3(cFwd.x * cCos + cRight.x * cSin, 0f, cFwd.z * cCos + cRight.z * cSin);
+                    if (Physics.Raycast(chestOrig, cDir, 10.0f, moveMask, QueryTriggerInteraction.Ignore))
+                        continue;
+
+                    for (int dPass = 0; dPass < 2; dPass++)
+                    {
+                        float cDist = dPass == 0 ? 36.0f : 24.0f;
+                        if (!AiCore.TrySnapWalkableGroundProbe(
+                                myPos,
+                                AiCore.VecAddScaled(in myPos, in cDir, cDist),
+                                12.0f,
+                                24.0f,
+                                0.58f,
+                                2.4f,
+                                hasWater && !alreadyInShallowWater,
+                                waterLevel,
+                                out Vector3 hopPos,
+                                3.0f))
+                        {
+                            continue;
+                        }
+
+                        if (hasWater && hopPos.y <= minAllowedWaterY)
+                            continue;
+                        if (AiCore.IsPositionUnderground(hopPos, 0.5f) || !AiCore.IsWalkableHillsideClimb(myPos, hopPos))
+                            continue;
+                        if (AiCore.TryGetNearbyKnownMine(hopPos, 4.0f, false, out _))
+                            continue;
+
+                        float cDy = hopPos.y - myPos.y;
+                        float cScore = cDy >= 1.0f ? (2000.0f + cDy) : (cDy >= -1.5f ? 500.0f : 0.0f);
+                        if (!foundContour || cScore > bestContourScore)
+                        {
+                            foundContour = true;
+                            bestContourScore = cScore;
+                            bestContourPos = hopPos;
+                        }
+                        if (cDy >= 1.0f)
+                            break;
+                    }
+                    if (foundContour && bestContourScore >= 2000.0f)
+                        break;
+                }
+
+                if (foundContour)
+                {
+                    st.UnstickDest = bestContourPos;
+                    st.UnstickOverrideUntil = now + 9.5f;
+                    st.UnstickIsPathDetour = true;
+                    st.NextUnstickTime = now + 9.8f;
+                    st.HillStallSince = now;
+                    st.HillStallStartY = myPos.y;
+                    st.HillStallStartFlatDistSq = toEndFlatSq;
+                    if (stuckH != null)
+                    {
+                        stuckH.Goap.FootStuck = st;
+                        AiCore.SetBotMoveOverride(stuckH, AiCore.BotMoveOverrideKind.UnstickSidestep, bestContourPos, now + 9.5f);
+                    }
+                    AiCore.SetBotMoveDestinationAndRefreshPath(ai, bestContourPos, 0.25f);
+                    FootBotUnsticksCount++;
+                    if (VisionConfig.DebugLogging.Value)
+                    {
+                        AiCore.LogDebug("HillsideContour", $"{soldier.faction} bot routing wide lateral contour around cliff (dy={desiredDeltaY:F1}m, hopDy={bestContourPos.y - myPos.y:F1}m).", 4.0f);
+                    }
+                    return true;
+                }
+            }
 
             // Pass 1: Level/gentle-slope micro-step (or up to 4.4m / 6.2m cliff step-off when trapped on an upper building
             // floor with destroyed stairs, or +1.35m climb-out when trapped inside a trench/crater).

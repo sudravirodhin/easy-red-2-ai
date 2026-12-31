@@ -3236,6 +3236,82 @@ internal static class VerifyLogicCoreProgram
             !CombatAndSupportPolicy.ShouldRunMeleeDamageImpactHook(3, true, true, 10.5f, 10.2f) &&
             !CombatAndSupportPolicy.ShouldRunMeleeDamageImpactHook(4, true, true, 10.5f, 10.2f));
 
+        // 312. EvaluateSpacingScatterTerrainHazard
+        bool hWalkDown = CoverAndStancePolicy.EvaluateSpacingScatterTerrainHazard(false, 0f, 80f, 82f, 76.5f, 15f, false, out bool wD1, out bool cU1);
+        bool hSteepDrop = CoverAndStancePolicy.EvaluateSpacingScatterTerrainHazard(false, 0f, 80f, 82f, 74f, 18f, false, out bool wD2, out bool cU2);
+        bool hSteepRatio = CoverAndStancePolicy.EvaluateSpacingScatterTerrainHazard(false, 0f, 80f, 82f, 77f, 5f, false, out _, out _);
+        bool hWaterDrop = CoverAndStancePolicy.EvaluateSpacingScatterTerrainHazard(true, 1.0f, 2.5f, 4.0f, 0.9f, 6f, false, out bool wD4, out bool cU4);
+        bool hShoreWade = CoverAndStancePolicy.EvaluateSpacingScatterTerrainHazard(true, 1.0f, 1.15f, 2.5f, 1.02f, 4f, false, out _, out _);
+        bool hCliffUp = CoverAndStancePolicy.EvaluateSpacingScatterTerrainHazard(false, 0f, 82f, 82f, 92f, 5f, false, out bool wD6, out bool cU6);
+        bool hGentleUp = CoverAndStancePolicy.EvaluateSpacingScatterTerrainHazard(false, 0f, 82f, 82f, 92f, 15f, false, out _, out _);
+        bool hUnderUp = CoverAndStancePolicy.EvaluateSpacingScatterTerrainHazard(false, 0f, 85f, 85f, 89f, 12f, true, out bool wD8, out bool cU8);
+        Assert("312. CoverAndStancePolicy.EvaluateSpacingScatterTerrainHazard distinguishes walkable slopes from cliffs, ravines, roofs, and water drops",
+            !hWalkDown && !wD1 && !cU1 &&
+            hSteepDrop && !wD2 && !cU2 &&
+            hSteepRatio &&
+            hWaterDrop && wD4 && !cU4 &&
+            !hShoreWade &&
+            hCliffUp && !wD6 && cU6 &&
+            !hGentleUp &&
+            hUnderUp && !wD8 && cU8);
+
+        // 313. IsNaturalRockOrCliffName
+        Assert("313. CoverAndStancePolicy.IsNaturalRockOrCliffName matches volcanic rock/cliff names without blocking stone bridges",
+            CoverAndStancePolicy.IsNaturalRockOrCliffName("iwo_rock_03") &&
+            CoverAndStancePolicy.IsNaturalRockOrCliffName("cliff_face") &&
+            CoverAndStancePolicy.IsNaturalRockOrCliffName("lava_boulder") &&
+            CoverAndStancePolicy.IsNaturalRockOrCliffName("cave_arch") &&
+            CoverAndStancePolicy.IsNaturalRockOrCliffName("crater_rim") &&
+            CoverAndStancePolicy.IsNaturalRockOrCliffName("volcanic_ridge") &&
+            CoverAndStancePolicy.IsNaturalRockOrCliffName("hill_slope") &&
+            CoverAndStancePolicy.IsNaturalRockOrCliffName("mountain_wall") &&
+            CoverAndStancePolicy.IsNaturalRockOrCliffName("ridge_01") &&
+            !CoverAndStancePolicy.IsNaturalRockOrCliffName("stone_bridge") &&
+            !CoverAndStancePolicy.IsNaturalRockOrCliffName("footbridge") &&
+            !CoverAndStancePolicy.IsNaturalRockOrCliffName("concrete_arch") &&
+            !CoverAndStancePolicy.IsNaturalRockOrCliffName("") &&
+            !CoverAndStancePolicy.IsNaturalRockOrCliffName(null));
+
+        // 314. IsWalkableHillsideBoundChord
+        Assert("314. CoverAndStancePolicy.IsWalkableHillsideBoundChord allows moderate slopes and rejects sheer cliffs and midpoint steps",
+            CoverAndStancePolicy.IsWalkableHillsideBoundChord(8f, 0f, false, 0f, 0f) &&
+            CoverAndStancePolicy.IsWalkableHillsideBoundChord(10f, 5f, true, 0.80f, 2.5f) &&
+            !CoverAndStancePolicy.IsWalkableHillsideBoundChord(0.4f, 0.1f, false, 0f, 0f) &&
+            !CoverAndStancePolicy.IsWalkableHillsideBoundChord(10f, 19f, true, 0.90f, 9.5f) &&
+            !CoverAndStancePolicy.IsWalkableHillsideBoundChord(10f, 5f, false, 0f, 0f) &&
+            !CoverAndStancePolicy.IsWalkableHillsideBoundChord(10f, 5f, true, 0.45f, 2.5f) &&
+            !CoverAndStancePolicy.IsWalkableHillsideBoundChord(10f, 5f, true, 0.80f, 4.8f));
+
+        // 315. ShouldTriggerHillsideClimbStall
+        Assert("315. CoverAndStancePolicy.ShouldTriggerHillsideClimbStall detects prolonged cliff-base pacing without false positives",
+            CoverAndStancePolicy.ShouldTriggerHillsideClimbStall(15f, 14f, 82f, 83.5f, 40f * 40f, 37f * 37f) &&
+            !CoverAndStancePolicy.ShouldTriggerHillsideClimbStall(7f, 20f, 82f, 82f, 40f * 40f, 40f * 40f) &&
+            !CoverAndStancePolicy.ShouldTriggerHillsideClimbStall(15f, 12f, 82f, 82f, 40f * 40f, 40f * 40f) &&
+            !CoverAndStancePolicy.ShouldTriggerHillsideClimbStall(15f, 20f, 82f, 85.2f, 40f * 40f, 40f * 40f) &&
+            !CoverAndStancePolicy.ShouldTriggerHillsideClimbStall(15f, 20f, 82f, 83f, 40f * 40f, 32f * 32f));
+
+        // 316. ShouldYieldBoundToAStarDetour (4-arg overload)
+        Assert("316. CombatAndSupportPolicy.ShouldYieldBoundToAStarDetour yields earlier at 28 deg when A* climbs >=6m uphill",
+            CombatAndSupportPolicy.ShouldYieldBoundToAStarDetour(true, 5f, 0f, false) &&
+            CombatAndSupportPolicy.ShouldYieldBoundToAStarDetour(false, 32f, 8f, true) &&
+            !CombatAndSupportPolicy.ShouldYieldBoundToAStarDetour(false, 25f, 8f, true) &&
+            !CombatAndSupportPolicy.ShouldYieldBoundToAStarDetour(false, 32f, 8f, false) &&
+            !CombatAndSupportPolicy.ShouldYieldBoundToAStarDetour(false, 32f, 2f, true) &&
+            CombatAndSupportPolicy.ShouldYieldBoundToAStarDetour(false, 52f, 2f, true));
+
+        // 317. ShouldRejectHillsideWideFlankWaypoint & ShouldEvaluateSquadHillsideStall
+        Assert("317. CommandAndHqPolicy hillside flank and B4 stall helpers guard ramp pullbacks and cliff-base objectives",
+            CommandAndHqPolicy.ShouldRejectHillsideWideFlankWaypoint(85f, 85f, 80f, 84f, 60f, true) &&
+            CommandAndHqPolicy.ShouldRejectHillsideWideFlankWaypoint(92f, 108f, 60f, 87f, 55f, false) &&
+            CommandAndHqPolicy.ShouldRejectHillsideWideFlankWaypoint(84f, 108f, 90f, 90f, 40f, false) &&
+            CommandAndHqPolicy.ShouldRejectHillsideWideFlankWaypoint(85f, 108f, 70f, 85.5f, 55f, false) &&
+            !CommandAndHqPolicy.ShouldRejectHillsideWideFlankWaypoint(85f, 85f, 80f, 83f, 55f, false) &&
+            !CommandAndHqPolicy.ShouldRejectHillsideWideFlankWaypoint(85f, 108f, 70f, 98f, 55f, false) &&
+            CommandAndHqPolicy.ShouldEvaluateSquadHillsideStall(35f, 0f) &&
+            !CommandAndHqPolicy.ShouldEvaluateSquadHillsideStall(25f, 0f) &&
+            CommandAndHqPolicy.ShouldEvaluateSquadHillsideStall(20f, 24f) &&
+            !CommandAndHqPolicy.ShouldEvaluateSquadHillsideStall(9f, 24f));
+
         Console.WriteLine($"VerifyLogicCore: {_passed} passed, {_failed} failed");
         return _failed == 0 ? 0 : 1;
     }
