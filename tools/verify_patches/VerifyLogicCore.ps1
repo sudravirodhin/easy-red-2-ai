@@ -3217,6 +3217,25 @@ internal static class VerifyLogicCoreProgram
                 !CoverAndStancePolicy.ShouldForceRecoverStrandedLandingCraftBot(false, 10.0f, true, true, 2.0f, false));
         }
 
+        // 311. ShouldRunMeleeDamageImpactHook (Steam Public d__492 vs 12/31 publicbeta d__523)
+        Assert("311. ShouldRunMeleeDamageImpactHook handles stable state 1, beta unlocked states 1/2, and beta locked-on windup gate",
+            !CombatAndSupportPolicy.ShouldRunMeleeDamageImpactHook(0, false, false, 10f, 0f) &&
+            CombatAndSupportPolicy.ShouldRunMeleeDamageImpactHook(1, false, false, 10f, 0f) &&
+            !CombatAndSupportPolicy.ShouldRunMeleeDamageImpactHook(2, false, false, 10f, 0f) &&
+            !CombatAndSupportPolicy.ShouldRunMeleeDamageImpactHook(3, false, false, 10f, 0f) &&
+            !CombatAndSupportPolicy.ShouldRunMeleeDamageImpactHook(0, true, false, 10f, 0f) &&
+            CombatAndSupportPolicy.ShouldRunMeleeDamageImpactHook(1, true, false, 10f, 0f) &&
+            CombatAndSupportPolicy.ShouldRunMeleeDamageImpactHook(2, true, false, 10f, 0f) &&
+            !CombatAndSupportPolicy.ShouldRunMeleeDamageImpactHook(3, true, false, 10f, 0f) &&
+            !CombatAndSupportPolicy.ShouldRunMeleeDamageImpactHook(4, true, false, 10f, 0f) &&
+            !CombatAndSupportPolicy.ShouldRunMeleeDamageImpactHook(0, true, true, 10f, 10.2f) &&
+            !CombatAndSupportPolicy.ShouldRunMeleeDamageImpactHook(1, true, true, 10f, 10.2f) &&
+            CombatAndSupportPolicy.ShouldRunMeleeDamageImpactHook(1, true, true, 10.2f, 10.2f) &&
+            CombatAndSupportPolicy.ShouldRunMeleeDamageImpactHook(1, true, true, 10.35f, 10.2f) &&
+            CombatAndSupportPolicy.ShouldRunMeleeDamageImpactHook(2, true, true, 10f, 10.2f) &&
+            !CombatAndSupportPolicy.ShouldRunMeleeDamageImpactHook(3, true, true, 10.5f, 10.2f) &&
+            !CombatAndSupportPolicy.ShouldRunMeleeDamageImpactHook(4, true, true, 10.5f, 10.2f));
+
         Console.WriteLine($"VerifyLogicCore: {_passed} passed, {_failed} failed");
         return _failed == 0 ? 0 : 1;
     }

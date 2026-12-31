@@ -461,6 +461,7 @@ namespace EasyRed2HumanAI
                     }
 
                     bool isChargingMoveFire = AiCore.IsChargingFast(h, now);
+                    bool isBayonetCharging = AiCore.IsBayonetChargingFast(soldier);
                     bool seekingCoverOrFallback = IsBotSeekingCoverOrFallback(h, destKind, now);
 
                     // Frame-1 Prone-Crawl Recovery: never keep belly-crawling while moving once hands/bandage lock ends.
@@ -575,7 +576,7 @@ namespace EasyRed2HumanAI
                                 {
                                     float mdAngle = AiCore.VecAngle(in mdFwd, in toMdEnemy);
                                     bool useMdSnapshot = mdSnapshotPause && mdDistSq <= 14.0f * 14.0f && mdAngle <= 78f;
-                                    bool useMdStrafe = !mdSnapshotPause && CoverAndStancePolicy.ShouldUseCqbMovingFireStrafe(
+                                    bool useMdStrafe = !mdSnapshotPause && !isBayonetCharging && CoverAndStancePolicy.ShouldUseCqbMovingFireStrafe(
                                         mdAngle,
                                         mdDistSq,
                                         IsCloseAssaultWeaponFast(soldier),
@@ -605,6 +606,7 @@ namespace EasyRed2HumanAI
                         }
 
                         if (VisionConfig.EnablePointBlankMelee.Value &&
+                            !isBayonetCharging &&
                             (now < h.Combat.PointBlankFaceUntil || __instance.knifeCharge) &&
                             !AiCore.IsSoldierInVehicleOrTransition(soldier) &&
                             soldier.m_pose != SoldierPose.Prone &&
@@ -684,7 +686,7 @@ namespace EasyRed2HumanAI
                                 {
                                     float cqbAngle = AiCore.VecAngle(in fwdRef, in toCqb);
                                     bool useCqbSnapshot = cqbSnapshotPause && cqbDistSq <= 14.0f * 14.0f && cqbAngle <= 78f;
-                                    bool useCqbStrafe = !cqbSnapshotPause && CoverAndStancePolicy.ShouldUseCqbMovingFireStrafe(
+                                    bool useCqbStrafe = !cqbSnapshotPause && !isBayonetCharging && CoverAndStancePolicy.ShouldUseCqbMovingFireStrafe(
                                         cqbAngle,
                                         cqbDistSq,
                                         IsCloseAssaultWeaponFast(soldier),

@@ -1300,7 +1300,13 @@ namespace EasyRed2HumanAI
             private static PropertyInfo _propThis;
             private static PropertyInfo _propMountedBlade;
             private static PropertyInfo _propDist;
+            private static PropertyInfo _propLockedOn;
+            private static PropertyInfo _propDam;
+            private static PropertyInfo _propHitTime;
+            private static bool _hasBetaLockOnStateMachine;
             private static int _offState = int.MinValue;
+            private static int _offLockedOn = int.MinValue;
+            private static int _offHitTime = int.MinValue;
 
             [HarmonyTargetMethod]
             public static MethodBase TargetMethod()
@@ -1312,6 +1318,10 @@ namespace EasyRed2HumanAI
                 _propThis = _stateType.GetProperty("__4__this", BindingFlags.Public | BindingFlags.Instance);
                 _propMountedBlade = _stateType.GetProperty("mountedBlade", BindingFlags.Public | BindingFlags.Instance);
                 _propDist = _stateType.GetProperty("dist", BindingFlags.Public | BindingFlags.Instance);
+                _propLockedOn = _stateType.GetProperty("lockedOn", BindingFlags.Public | BindingFlags.Instance);
+                _propDam = _stateType.GetProperty("dam", BindingFlags.Public | BindingFlags.Instance);
+                _propHitTime = _stateType.GetProperty("_hit_5__4", BindingFlags.Public | BindingFlags.Instance);
+                _hasBetaLockOnStateMachine = _propLockedOn != null;
                 return (_propState != null && _propThis != null && _propMountedBlade != null && _propDist != null) ? m : null;
             }
 
@@ -1325,8 +1335,46 @@ namespace EasyRed2HumanAI
                     if (_offState == int.MinValue)
                         _offState = AiCore.ResolveIl2CppFieldOffset(_stateType, "<>1__state");
                     int curState = _offState > 0 ? Marshal.ReadInt32(__instance.Pointer + _offState) : (int)_propState.GetValue(__instance);
-                    if (curState != 1)
+                    if (!_hasBetaLockOnStateMachine)
+                    {
+                        if (curState != 1)
+                            return;
+                    }
+                    else if (curState != 1 && curState != 2)
+                    {
                         return;
+                    }
+
+                    bool hasLockedOn = false;
+                    if (_hasBetaLockOnStateMachine)
+                    {
+                        if (_offLockedOn == int.MinValue)
+                            _offLockedOn = AiCore.ResolveIl2CppFieldOffset(_stateType, "lockedOn");
+                        if (_offHitTime == int.MinValue)
+                            _offHitTime = AiCore.ResolveIl2CppFieldOffset(_stateType, "<hit>5__4");
+
+                        hasLockedOn = _offLockedOn > 0
+                            ? Marshal.ReadIntPtr(__instance.Pointer + _offLockedOn) != IntPtr.Zero
+                            : (_propLockedOn != null && _propLockedOn.GetValue(__instance) != null);
+
+                        float hitTime = 0f;
+                        if (curState == 1 && hasLockedOn)
+                        {
+                            hitTime = _offHitTime > 0
+                                ? BitConverter.Int32BitsToSingle(Marshal.ReadInt32(__instance.Pointer + _offHitTime))
+                                : (_propHitTime != null ? (float)_propHitTime.GetValue(__instance) : 0f);
+                        }
+
+                        if (!CombatAndSupportPolicy.ShouldRunMeleeDamageImpactHook(
+                                curState,
+                                _hasBetaLockOnStateMachine,
+                                hasLockedOn,
+                                AiCore.FastTime,
+                                hitTime))
+                        {
+                            return;
+                        }
+                    }
 
                     if (!VisionConfig.EnableMod.Value || !VisionConfig.EnablePointBlankMelee.Value)
                         return;
@@ -1349,7 +1397,9 @@ namespace EasyRed2HumanAI
                         {
                             s.aiController.knifeCharge = false;
                             s.aiController.visibleTarget = null;
+                            _propLockedOn?.SetValue(__instance, null);
                             _propDist.SetValue(__instance, 0f);
+                            _propDam?.SetValue(__instance, 0f);
                             return;
                         }
 
@@ -1364,7 +1414,7 @@ namespace EasyRed2HumanAI
                     }
 
                     Transform mountedBlade = _propMountedBlade.GetValue(__instance) as Transform;
-                    if (mountedBlade == null)
+                    if (!hasLockedOn && mountedBlade == null)
                     {
                         float minReach = isEmpGunner ? 1.50f : 1.15f;
                         float curDist = (float)_propDist.GetValue(__instance);

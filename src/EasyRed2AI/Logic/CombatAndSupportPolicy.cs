@@ -972,6 +972,27 @@ namespace EasyRed2HumanAI.Logic
             return (now - surrenderedSinceTime) >= reactionDelaySec;
         }
 
+        /// <summary>
+        /// Determines whether <c>Soldier.&lt;MeleeDamageCR&gt;.MoveNext</c> is entering the melee damage
+        /// impact tick on both Steam Public (<c>d__492</c>, state 1) and 12/31 publicbeta (<c>d__523</c>,
+        /// state 2 for unlocked swings, or state 1 once the lock-on windup finishes at <c>now &gt;= hitTime</c>).
+        /// </summary>
+        public static bool ShouldRunMeleeDamageImpactHook(
+            int curState,
+            bool hasBetaLockOnStateMachine,
+            bool hasLockedOnCollider,
+            float now,
+            float hitTime)
+        {
+            if (!hasBetaLockOnStateMachine)
+                return curState == 1;
+            if (curState == 2)
+                return true;
+            if (curState == 1)
+                return !hasLockedOnCollider || now >= hitTime;
+            return false;
+        }
+
         public static byte ClassifyBotDeathCause(
             bool hasExplosionContext,
             bool explosionIsArtillery,

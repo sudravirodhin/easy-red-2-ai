@@ -872,6 +872,7 @@ namespace EasyRed2HumanAI
         private static int _offsetCameraDirectorTwoShotEnemy = -1;
         private static int _offsetAiParamsForcedPose = -1;
         private static int _offsetAiParamsForcedPoseHasValue = -1;
+        private static int _offsetSoldierBayonetCharge = -1;
         private static int _offsetIl2CppStringLength = -1;
         private static int _offsetIl2CppStringFirstChar = -1;
 
@@ -1043,6 +1044,7 @@ namespace EasyRed2HumanAI
             _offsetSoldierCarryData = ResolveIl2CppFieldOffset<Soldier>("carryData");
             _offsetSoldierIsAiming = ResolveIl2CppFieldOffset<Soldier>("<IsAiming>k__BackingField");
             _offsetSoldierIsReloading = ResolveIl2CppFieldOffset<Soldier>("<IsReloading>k__BackingField");
+            _offsetSoldierBayonetCharge = ResolveIl2CppFieldOffset<Soldier>("bayonetCharge");
             _offsetSoldierAiPathRequest = ResolveIl2CppFieldOffset<SoldierAI>("pathRequest");
             _offsetSoldierAiMoveDestination = ResolveIl2CppFieldOffset<SoldierAI>("<MoveDestination>k__BackingField");
             Type pathDataType = ResolvePathDataType();
@@ -1538,6 +1540,18 @@ namespace EasyRed2HumanAI
                 _soldierMeleeNoArg(soldier);
             else
                 _soldierMeleeWithLock?.Invoke(soldier, null);
+        }
+
+        /// <summary>
+        /// Cross-branch read-only check for 12/31 publicbeta <c>Soldier.bayonetCharge</c>
+        /// (always returns <c>false</c> on Steam Public where the field does not exist).
+        /// </summary>
+        internal static bool IsBayonetChargingFast(Soldier soldier)
+        {
+            return _offsetSoldierBayonetCharge > 0 &&
+                   !ReferenceEquals(soldier, null) &&
+                   soldier.Pointer != IntPtr.Zero &&
+                   Marshal.ReadByte(soldier.Pointer + _offsetSoldierBayonetCharge) != 0;
         }
 
         /// <summary>
