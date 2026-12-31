@@ -29,6 +29,7 @@ namespace EasyRed2HumanAI
         private const string ReduxModConfiguratorGuid = "er2.reduxconfigurator";
         private const string BloodWorksManagerGuid = "ER2_BloodWorks";
         private const string ModernUiOverhaulGuid = "com.er2.modernuioverhaul";
+        private const string BlastFxGuid = "er2.blastfx";
         private static bool _acmDetected;
 
         private readonly struct ModRule
@@ -437,7 +438,17 @@ namespace EasyRed2HumanAI
             new ModRule("qhy.er2.shellchase", "ER2 Shell Chase", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "ER2 Shell Chase Camera"),
 
             // Bayonet Charge (Nexus #221)
-            new ModRule("er2.bayonet.charge", "Bayonet Charge", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "Bayonet Charge")
+            new ModRule("er2.bayonet.charge", "Bayonet Charge", CompatModTier.CleanCompanion, CompatYieldFlags.None, null, "Bayonet Charge"),
+
+            // BlastFX (Nexus #213)
+            new ModRule(
+                BlastFxGuid,
+                "BlastFX",
+                CompatModTier.CleanCompanion,
+                CompatYieldFlags.None,
+                "F10 (BlastFX Test)",
+                "BlastFX",
+                new[] { KeyCode.F10 })
         };
 
         /// <summary>
@@ -564,6 +575,8 @@ namespace EasyRed2HumanAI
         public static string BannerText { get; private set; } = string.Empty;
         private static string _detectedModListCsv = string.Empty;
         public static string GetDetectedModListCsv() => _detectedModListCsv;
+        private static string _unauditedModListCsv = string.Empty;
+        public static string GetUnauditedModListCsv() => _unauditedModListCsv;
 
         public static void Initialize(ManualLogSource log, bool isLegacyBepInEx6 = false)
         {
@@ -587,6 +600,8 @@ namespace EasyRed2HumanAI
             SmartDetourFallbacks = 0;
             SkippedYieldedHotHooks = 0;
             BannerText = string.Empty;
+            _detectedModListCsv = string.Empty;
+            _unauditedModListCsv = string.Empty;
             ResetAiRescueBridge();
             ResetDeathScreenEffectBridge();
             ResetImmersiveHudBridge();
@@ -672,6 +687,24 @@ namespace EasyRed2HumanAI
                                 effectiveSharedHotkeys = new[] { bwPanelKey };
                                 effectiveHotkeyNote = $"{bwPanelKey} (BloodWorks)";
                             }
+                            if (string.Equals(rule.Guid, BlastFxGuid, StringComparison.OrdinalIgnoreCase) &&
+                                TryReadExternalConfigKeyCode("er2.blastfx.cfg", "General", "Test Key", out KeyCode blastFxKey))
+                            {
+                                if (blastFxKey == KeyCode.None ||
+                                    (blastFxKey != KeyCode.F5 && blastFxKey != KeyCode.F6 &&
+                                     blastFxKey != KeyCode.F7 && blastFxKey != KeyCode.F8 &&
+                                     blastFxKey != KeyCode.F9 && blastFxKey != KeyCode.F10 &&
+                                     blastFxKey != KeyCode.M))
+                                {
+                                    effectiveSharedHotkeys = null;
+                                    effectiveHotkeyNote = null;
+                                }
+                                else
+                                {
+                                    effectiveSharedHotkeys = new[] { blastFxKey };
+                                    effectiveHotkeyNote = $"{blastFxKey} (BlastFX Test)";
+                                }
+                            }
                             if (string.Equals(rule.Guid, UnitDynamicsGuid, StringComparison.OrdinalIgnoreCase))
                             {
                                 bool animEnabled = !TryReadExternalConfigBool("er2.unitdynamics.cfg", "Animation", "Enabled", out bool parsedAnimEn) || parsedAnimEn;
@@ -745,12 +778,20 @@ namespace EasyRed2HumanAI
             else
             {
                 var sb = new System.Text.StringBuilder(_detectedMods.Count * 24);
+                var unauditedSb = new System.Text.StringBuilder(128);
                 for (int i = 0; i < _detectedMods.Count; i++)
                 {
+                    DetectedModInfo m = _detectedMods[i];
                     if (i > 0) sb.Append(", ");
-                    sb.Append(_detectedMods[i].ShortName).Append(" v").Append(_detectedMods[i].Version);
+                    sb.Append(m.ShortName).Append(" v").Append(m.Version);
+                    if (m.Tier == CompatModTier.UnknownThirdParty)
+                    {
+                        if (unauditedSb.Length > 0) unauditedSb.Append(", ");
+                        unauditedSb.Append(m.ShortName).Append(" v").Append(m.Version).Append(" [").Append(m.Guid).Append(']');
+                    }
                 }
                 _detectedModListCsv = sb.ToString();
+                _unauditedModListCsv = unauditedSb.ToString();
             }
             _initialized = true;
 

@@ -30,7 +30,7 @@ Under the hood, every bot runs on the **H.A.R.M. (*Heuristic Action & Risk Model
 
 There are no aimbots, no 360-degree vision, and no HP bloat. Both teams deal with blind spots, reaction delays, hearing, and cover, so flanking, smoke, and knocking out enemy officers or radiomen actually matter.
 
-* **Auto-Compatibility + Live Overrides:** Automatically detects 180 Nexus & community plugins at startup (including *ACM*, *ER2 Realism Overhaul*, *ER-V / Battle HUD*, *BloodWorks*, *Gore Enhanced*, *AI Rescue System*, *Lights-Out*, *Cochonnes*, *SSM*, *Advanced Weapon Handling*, *Magfix*, *Easy Red Gate*, *HDRI Lighting*, *Modern UI Overhaul*, *Asset Streaming Overhaul*, *Grenade Avoidance*, and *FieldKit V2*) and yields overlapping features without touching your config file. See the full [`tested mod list`](docs/mod-compatibility-matrix.md) or flip overrides live in `F6`.
+* **Auto-Compatibility + Live Overrides:** Automatically detects 181 Nexus & community plugins at startup (including *ACM*, *ER2 Realism Overhaul*, *ER-V / Battle HUD*, *BloodWorks*, *BlastFX*, *Gore Enhanced*, *AI Rescue System*, *Lights-Out*, *Cochonnes*, *SSM*, *Advanced Weapon Handling*, *Magfix*, *Easy Red Gate*, *HDRI Lighting*, *Modern UI Overhaul*, *Asset Streaming Overhaul*, *Grenade Avoidance*, and *FieldKit V2*) and yields overlapping features without touching your config file. See the full [`tested mod list`](docs/mod-compatibility-matrix.md) or flip overrides live in `F6`.
 * **1-Click Auto-Updater:** Run [`Launch-BattleHardened.bat`](Launch-BattleHardened.bat) on Windows to install or update in under a second and launch via Steam, so you do not have to swap `EasyRed2HumanAI.dll` by hand every patch.
 * **Host-Only Co-op Friendly:** Host a match and unmodded friends automatically fight with and against the upgraded AI with nothing installed on their PC. Low-level vehicle steering and plane flight physics stay vanilla so terrain pathing stays reliable, while tactical armor, transport, crew, and air AI are heavily upgraded.
 * **Light CPU Footprint & Instant Vanilla Toggle:** All debug tools ship OFF by default. Press **`F6`** to land on the streamlined **Quick Setup** view (curated everyday dials plus UI Scale and a 2-click Reset All Defaults button), or flip to **Advanced: All 5 Tabs** anytime for all **151 options** (including an opt-in **Tactical Intensity** cycle: `Standard` / `Hardened` / `Ruthless` / `Elite Enemy`). Press **`F8`** mid-match (`Ctrl+F8` when another mod uses `F8`) to switch back to pure vanilla AI without restarting.
@@ -169,7 +169,7 @@ Every battle stacks **two plain-English layers** so different armies and maps ac
 * **Gameplay Companions & Live Bridges (Full `NativeDetours` Kept ON):** *AI Rescue System* (`v0.2` & `v2.0` live rescue/medic cooperation bridge), *Cochonnes Immersive HUD* (projects HQ Command Net onto its Topographic Map), *Advanced Weapon Handling*, *Magfix*, *Easy Red Gate*, *Artillery Cooldown* (keeps BH danger-close safety), *Stix's UngodlyBallistics*, *AI Grenade Avoidance*, *ER2 Tank AI Overhaul* (yields overlapping tank/crew/APC hooks), *Unit Animation Overhaul* (yields auto-peek when its CoverAim is enabled), and *ER2 Explosive Flamethrower Tank*.
 * **Major Overhauls (*ACM*, *ER2 Realism Overhaul*, *sfg1145 Realism Overhaul*, *ER-V 2.5 / ER2 Battle HUD*, *UngodlyAI*, *Cochonnes Enhanced AI / Vehicle Realism*):** Automatically yields overlapping hooks at startup without changing your config file (`BepInEx 6.0.0-be.791+` recommended for *ER-V*; all 29 *ER-V 2.5.36* plugins covered). Any yielded feature is marked `[YIELDED]` in `F6`, and you can flip manual overrides live whenever you want.
 
-See the complete **[Tested Mod Compatibility Matrix (`180` Plugins)](docs/mod-compatibility-matrix.md)** (and [`docs/technical-reference.md`](docs/technical-reference.md) for Co-op sync details).
+See the complete **[Tested Mod Compatibility Matrix (`181` Plugins)](docs/mod-compatibility-matrix.md)** (and [`docs/technical-reference.md`](docs/technical-reference.md) for Co-op sync details).
 
 ---
 
@@ -204,7 +204,7 @@ See the complete **[Tested Mod Compatibility Matrix (`180` Plugins)](docs/mod-co
 4. **Do my friends need to install it for Co-op?**  
    No. **Host-only works out of the box.** Unmodded friends get the smarter AI, voice callouts, and briefings automatically with nothing installed on their PC.
 5. **Does it work with *ACM*, *ER2 Realism Overhaul*, *ER-V*, *BloodWorks*, *AI Rescue System*, *Cochonnes*, *SSM*, or other Nexus mods?**  
-   Yes. Startup Auto-Compat detects 180 audited Nexus and GitHub plugins and yields overlapping hooks cleanly without editing your config file (marked `[YIELDED]` in `F6`), and you can override individual toggles live in `F6`. Check the [full tested compatibility list](docs/mod-compatibility-matrix.md).
+   Yes. Startup Auto-Compat detects 181 audited Nexus and GitHub plugins and yields overlapping hooks cleanly without editing your config file (marked `[YIELDED]` in `F6`), and you can override individual toggles live in `F6`. Check the [full tested compatibility list](docs/mod-compatibility-matrix.md).
 6. **Why does my `M` Map say `"NO SIGNAL"` or hide some squads?**  
    Radio-Net realism: HQ orders and friendly squad routes only show when your squad has a live radioman or you are within `22m` of another linked radio or crewed vehicle. Cut-off squads stay hidden until reconnected (missions with zero radiomen automatically switch to Runner Net).
 7. **Is this a "hardcore laser-bot" mod? Will it hurt my FPS?**  
@@ -251,7 +251,7 @@ Include the map name, Solo vs. Co-op Host/Client, other installed mods, and whet
 * **[`docs/technical-reference.md`](docs/technical-reference.md)** - Engine hooks, 3-layer H.A.R.M. architecture, Photon Co-op matrix, companion plugin IDs, automated QA receipts, and 1080p benchmarks
 * **[`docs/doctrines-and-personalities.md` — Part 2](docs/doctrines-and-personalities.md#part-2-programmer--modder-technical-reference)** - Exact doctrine multipliers, era/elite overrides, theater clamps, and H.A.R.M. utility weights
 * **[`docs/design-and-justifications.md`](docs/design-and-justifications.md)** - Design invariants, `GameAssembly.dll` root causes, and source module map
-* **[`docs/mod-compatibility-matrix.md`](docs/mod-compatibility-matrix.md)** - Full `180`-plugin auto-compatibility audit and yield rules
+* **[`docs/mod-compatibility-matrix.md`](docs/mod-compatibility-matrix.md)** - Full `181`-plugin auto-compatibility audit and yield rules
 * **[`docs/PERFORMANCE_BENCHMARKING.md`](docs/PERFORMANCE_BENCHMARKING.md)** - How to run your own `F8` A/B FPS and trace checks
 
 ---

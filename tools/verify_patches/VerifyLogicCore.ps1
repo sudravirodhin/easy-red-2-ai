@@ -3146,6 +3146,19 @@ internal static class VerifyLogicCoreProgram
                 VehicleAndTurretPolicy.ShouldBlockAiVehicleCoverOrBoarding(true, false, false, true, false) &&
                 !VehicleAndTurretPolicy.ShouldBlockAiVehicleCoverOrBoarding(true, false, false, false, false) &&
                 !VehicleAndTurretPolicy.ShouldBlockAiVehicleCoverOrBoarding(false, true, true, true, false));
+
+            Assert("305. FormatBugReportRuntimeLine formats modern and legacy/null-fallback runtime diagnostics accurately",
+                CommandAndHqPolicy.FormatBugReportRuntimeLine("2.0.1", "2022.3.50f1", "BepInEx", "6.0.0-be.791", false, 233, 0, 23) ==
+                    "Runtime: ER2=2.0.1 | Unity=2022.3.50f1 | BepInEx=6.0.0-be.791 | LegacyBepInEx=False | Patches=233/233 (0 fail) | NativeDetours=23" &&
+                CommandAndHqPolicy.FormatBugReportRuntimeLine(null, "  ", "BepInEx", "", true, 220, 3, -1) ==
+                    "Runtime: ER2=unknown | Unity=unknown | BepInEx=unknown | LegacyBepInEx=True | Patches=220/223 (3 fail) | NativeDetours=0");
+
+            Assert("306. FormatUnauditedModsLine omits blank input and trims non-empty unaudited plugin CSV",
+                CommandAndHqPolicy.FormatUnauditedModsLine(null) == string.Empty &&
+                CommandAndHqPolicy.FormatUnauditedModsLine("   ") == string.Empty &&
+                CommandAndHqPolicy.FormatUnauditedModsLine("  FooMod v1.0.0 [foo.bar], Baz v2.0 [baz.mod]  ") ==
+                    "UnauditedMods: FooMod v1.0.0 [foo.bar], Baz v2.0 [baz.mod]");
+
         }
 
         Console.WriteLine($"VerifyLogicCore: {_passed} passed, {_failed} failed");

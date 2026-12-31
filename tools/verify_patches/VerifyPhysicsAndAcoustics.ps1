@@ -297,7 +297,7 @@ foreach ($ecoGuid in @(
     'er2.historicalir', 'er2.personalmodpack.qol', 'er2.reduxcombatfeed',
     'er2.reduxminimap', 'er2.reduxconfigurator', 'com.animalxavier.er2.formations', 'com.er2mods.SurrenderAmbush',
     'er2.mission.checkpoints', 'qhy.er2.artilleryrange', 'dwm.er2.overlay', 'ER2MapRuler',
-    'qhy.er2.minimap', 'qhy.er2.shellchase', 'er2.bayonet.charge', 'com.mainquestish.er2commandview')) {
+    'qhy.er2.minimap', 'qhy.er2.shellchase', 'er2.bayonet.charge', 'com.mainquestish.er2commandview', 'er2.blastfx')) {
     if ($modCompatRaw -notmatch [regex]::Escape($ecoGuid) -or
         $pluginRaw -notmatch [regex]::Escape($ecoGuid)) {
         throw "Regression: Both ModCompat.cs and Plugin.cs SoftDependency must declare rule/dependency for ecosystem plugin '$ecoGuid'!"
@@ -4671,6 +4671,18 @@ $mcRulesPart
                                ModCompatHarness.GetRuleYieldFlags(cvGuidIdx) == (CompatYieldFlags.MacroObjectiveDirector | CompatYieldFlags.TacticalRetreatsAndRegroup) &&
                                cvKeys != null && cvKeys.Length == 1 && Array.IndexOf(cvKeys, KeyCode.M) >= 0,
                             $"ER2 Command View GameplayCompanion mismatch: gIdx={cvGuidIdx}, nIdx={cvNameIdx}");
+                    }
+
+                    // BlastFX (#213)
+                    {
+                        int bfxGuidIdx = ModCompatHarness.MatchKnownModRuleIndex("er2.blastfx", "Unrelated");
+                        int bfxNameIdx = ModCompatHarness.MatchKnownModRuleIndex("unknown.bfx", "BlastFX 0.25.0");
+                        KeyCode[] bfxKeys = ModCompatHarness.GetRuleSharedHotkeys(bfxGuidIdx);
+                        Assert(bfxGuidIdx >= 0 && bfxGuidIdx == bfxNameIdx &&
+                               ModCompatHarness.GetRuleTier(bfxGuidIdx) == CompatModTier.CleanCompanion &&
+                               ModCompatHarness.GetRuleYieldFlags(bfxGuidIdx) == CompatYieldFlags.None &&
+                               bfxKeys != null && bfxKeys.Length == 1 && Array.IndexOf(bfxKeys, KeyCode.F10) >= 0,
+                            $"BlastFX CleanCompanion mismatch: gIdx={bfxGuidIdx}, nIdx={bfxNameIdx}");
                     }
 
                     // ER-V 2.5.36 full suite (local.er2.battlehud + 28 CleanCompanion plugins)

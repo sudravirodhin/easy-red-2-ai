@@ -1,6 +1,6 @@
-# Battle Hardened — Mod Compatibility Matrix (`180` Tested Plugins)
+# Battle Hardened — Mod Compatibility Matrix (`181` Tested Plugins)
 
-Battle Hardened automatically inspects loaded BepInEx 6 IL2CPP plugins at startup (after `Chainloader.Finished`), detects `180` known plugins without editing their or your `.cfg` files, yields any genuinely contested subsystems cleanly, bridges live tactical state where helpful, and leaves uncontested tactical/AI features + Win64 `NativeDetours` running at full speed.
+Battle Hardened automatically inspects loaded BepInEx 6 IL2CPP plugins at startup (after `Chainloader.Finished`), detects `181` known plugins without editing their or your `.cfg` files, yields any genuinely contested subsystems cleanly, bridges live tactical state where helpful, and leaves uncontested tactical/AI features + Win64 `NativeDetours` running at full speed.
 
 > **Safety Net for New Mods:** Any unlisted plugin defaults conservatively to `UnknownThirdParty`, keeping managed HarmonyX hooks active while stepping back on native detours so it never crashes your stack. Personal or unlisted clean-companion plugins can optionally be whitelisted via `CompatTrustedCompanionGuids` in `.cfg` to retain Win64 `NativeDetours` while keeping per-method Smart NativeDetour fallback active. Drop a Nexus link or `BepInEx\LogOutput.log` in Discord or [GitHub Issues](https://github.com/sudravirodhin/easy-red-2-ai/issues) and we'll binary-audit it into the verified list.
 
@@ -54,6 +54,7 @@ All plugins below are binary-verified `BepInEx 6 IL2CPP` plugins with clean Harm
 ### Gore, Wounds, Ragdolls & Visual FX
 * **BloodWorks v2.1.0** (`#59`, `ER2_BloodWorks` Manager `1.0.0` [default `Home`, live `ER2_BloodWorks.cfg` hotkey check], `ER2_Gore`, `ER2_ImpactFX`, `ER2_FleshWounds`, `ER2_DeathAnimations`, `ER2_ReactiveRagdoll`, `ER2_RemoveStains`) + **Live Bridge** for smoke/water decal occlusion & body settle pooling (`SprayPatches` surface/drop, `CrawlTrail`, and `ER2_Gore`)
 * **BloodWorks Legacy Addon**: `ER2_RealisticEffects`
+* **BlastFX** (`#213`, `1.01` / assembly `0.25.0`, `er2.blastfx`, `F10` test key auto-shifts BH `F10` -> `Ctrl+F10`, live `er2.blastfx.cfg` check, `23/23 NativeDetours`; compiled against `Il2CppInterop 1.5.3.0` / `BepInEx 6.0.0-be.791+`) — live-verified on `be.791` alongside BloodWorks `2.1.0` (`6/6 OK`, `17` occlusion hooks armed, `BloodWorks ImpactFX 2.1.0 found: soldier hits are left to it.`) on *Blitz on Stonne* (`60s`, `261.2 FPS` / `259.9` steady, `P99 111 FPS`, `0.34 ms/f` ModCPU, `IL2CPP 59.4 KB/f`, `Net6 26.79 KB/f`, `0` PatchErrs/crashes) & *Huangpu River Crossing* (Shanghai, `60s`, `283.4 FPS` / `277.7` steady, `P99 139 FPS`, `0.35 ms/f` ModCPU, `IL2CPP 49.2 KB/f`, `Net6 10.45 KB/f`, `0` PatchErrs/crashes; `impactFX_water` did not trigger in that 60s window)
 * **Cinematic Warfare FX (`Cinematic Bleedout` v1.2)** (`#163`, `0.1.8`, `er2.community.cinematicbleedout`) + optional **Cinematic Bleedout – Lights-Out Compat Patch** (`#163`, `0.1.0`, `er2.community.cinematicbleedout.lightsoutcompat`, `F8` checkbox auto-shifts BH `F8` to `Ctrl+F8`, `23/23 NativeDetours`)
 * **Gore Enhanced** (`#128`, `1.4.1`, `er2.gore`)
 * **Lights-Out Death Effect** (`#40`, `2.0.2`, `er2.deathscreen.effect`, `F8` toggle) + **Live Bridge** preserving blackout state

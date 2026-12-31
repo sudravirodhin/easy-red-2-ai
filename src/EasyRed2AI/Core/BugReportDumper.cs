@@ -270,6 +270,23 @@ namespace EasyRed2HumanAI
             sb.AppendLine($"UTC: {DateTime.UtcNow:yyyy-MM-dd HH:mm:ss}Z | GameTime: {now:F1}s | Unscaled: {AiCore.FastUnscaledTime:F1}s");
             try
             {
+                bool isLegacy = Plugin.IsLegacyBepInEx6;
+                sb.AppendLine(CommandAndHqPolicy.FormatBugReportRuntimeLine(
+                    Application.version,
+                    Application.unityVersion,
+                    "BepInEx",
+                    Plugin.GetBepInExVersionLabel(isLegacy),
+                    isLegacy,
+                    Plugin.PatchesApplied,
+                    Plugin.PatchesFailed,
+                    Plugin.NativeDetoursInstalled));
+            }
+            catch (Exception ex)
+            {
+                sb.AppendLine($"[RuntimeError] {ex.Message}");
+            }
+            try
+            {
                 BattleTheaterSnapshotSafe(sb);
                 float smoothDt = Time.smoothDeltaTime;
                 float fps = smoothDt > 0.0001f ? (1f / smoothDt) : 0f;
@@ -282,6 +299,12 @@ namespace EasyRed2HumanAI
                 string modsCsv = ModCompat.GetDetectedModListCsv();
                 if (!string.IsNullOrEmpty(modsCsv))
                     sb.AppendLine($"DetectedMods: {modsCsv}");
+                if (ModCompat.HasUnknownThirdPartyMod)
+                {
+                    string unauditedLine = CommandAndHqPolicy.FormatUnauditedModsLine(ModCompat.GetUnauditedModListCsv());
+                    if (!string.IsNullOrEmpty(unauditedLine))
+                        sb.AppendLine(unauditedLine);
+                }
             }
             catch (Exception ex)
             {

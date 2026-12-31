@@ -132,6 +132,7 @@ namespace EasyRed2HumanAI
     [BepInDependency("qhy.er2.shellchase", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("er2.bayonet.charge", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("com.mainquestish.er2commandview", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("er2.blastfx", BepInDependency.DependencyFlags.SoftDependency)]
     public class Plugin : BasePlugin
     {
         public const string PluginGuid = "com.antigravity.easyred2.humanai";
@@ -154,6 +155,10 @@ namespace EasyRed2HumanAI
         private bool _legacyBepInEx6;
 
         internal bool PostChainloaderDone => _postChainloaderDone;
+        internal static int PatchesApplied => Instance != null ? Instance._patchesApplied : 0;
+        internal static int PatchesFailed => Instance != null ? Instance._patchesFailed : 0;
+        internal static int NativeDetoursInstalled => Instance != null ? Instance._nativeDetoursInstalled : 0;
+        internal static bool IsLegacyBepInEx6 => Instance != null && Instance._legacyBepInEx6;
         internal static string StartupHealthWarning { get; private set; }
 
         private void SafePatch(Type patchType)

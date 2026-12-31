@@ -2764,6 +2764,41 @@ namespace EasyRed2HumanAI.Logic
             if (string.IsNullOrEmpty(raw))
                 return string.Empty;
 
+        /// <summary>
+        /// Formats the concise runtime diagnostics line for F6 bug snapshots.
+        /// </summary>
+        public static string FormatBugReportRuntimeLine(
+            string gameVersion,
+            string unityVersion,
+            string loaderName,
+            string loaderVersion,
+            bool isLegacyLoader,
+            int patchesApplied,
+            int patchesFailed,
+            int nativeDetoursInstalled)
+        {
+            string er2 = string.IsNullOrWhiteSpace(gameVersion) ? "unknown" : gameVersion.Trim();
+            string unity = string.IsNullOrWhiteSpace(unityVersion) ? "unknown" : unityVersion.Trim();
+            string loader = string.IsNullOrWhiteSpace(loaderName) ? "Loader" : loaderName.Trim();
+            string lver = string.IsNullOrWhiteSpace(loaderVersion) ? "unknown" : loaderVersion.Trim();
+            int applied = patchesApplied > 0 ? patchesApplied : 0;
+            int failed = patchesFailed > 0 ? patchesFailed : 0;
+            int total = applied + failed;
+            int detours = nativeDetoursInstalled > 0 ? nativeDetoursInstalled : 0;
+            return $"Runtime: ER2={er2} | Unity={unity} | {loader}={lver} | Legacy{loader}={isLegacyLoader} | Patches={applied}/{total} ({failed} fail) | NativeDetours={detours}";
+        }
+
+        /// <summary>
+        /// Formats the optional unaudited-mod callout line for F6 bug snapshots.
+        /// Returns empty when no UnknownThirdParty plugins are loaded.
+        /// </summary>
+        public static string FormatUnauditedModsLine(string unauditedModsCsv)
+        {
+            if (string.IsNullOrWhiteSpace(unauditedModsCsv))
+                return string.Empty;
+            return $"UnauditedMods: {unauditedModsCsv.Trim()}";
+        }
+
             string text = ScrubPathPrefix(raw, "\\Users\\", true);
             text = ScrubPathPrefix(text, "/Users/", false);
             text = ScrubPathPrefix(text, "/home/", false);
