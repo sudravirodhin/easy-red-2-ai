@@ -5,6 +5,51 @@ For pre-compiled downloads, see **[GitHub Releases](https://github.com/sudraviro
 
 ---
 
+## `v1.3.21` — Hillside & Cliff Navigation, Iwo Jima LVT Recovery, Map Flank Arrow Fix, Public Beta Parity & Compatibility
+
+> **TL;DR:** Fixed bots getting frozen on rocky cliffs and caves or pulled downhill during uphill pushes, recovered stranded landing-craft infantry on Iwo Jima, fixed the yellow map flank arrow sticking on old waypoints, added full Dec 30 and Dec 31 Steam publicbeta support, stopped AT grenades against empty parked props and loops on locked guns, and expanded auto-compatibility to 181 plugins.
+> - Improved hill and cliff navigation so infantry follow walkable ramps instead of trying to climb sheer cliffs, getting stuck on rocky ledges and caves, or getting pulled downhill mid-climb by wide flank orders
+> - Recovered stranded US infantry lingering inside or on top of amphibious landing craft on Iwo Jima so landing vehicles finish unloading cleanly (thanks to Trapezdy)
+> - Fixed the yellow map flank arrow getting stuck pointing back at stale waypoints once you pass them or take another route, and aligned HQ map labels with live squad tasks (thanks to AF is short on Water and ChefSuperEvilDerek)
+> - Added full compatibility for the Dec 30 and Dec 31 Steam publicbeta melee and bayonet-charge updates while keeping Steam Public working from the same DLL
+> - Stopped infantry from throwing AT grenades and satchels at empty neutral parked vehicles, and stopped squads from looping on locked prop guns and vehicles
+> - Expanded startup auto-compatibility to 181 plugins (including BlastFX, Surrender Ambush with a 20-second post-liberation grace period, Mission Checkpoints, ER2 Tactical Suite, Bayonet Charge, and Easy Red Command View) and added runtime loader and mod details to bug snapshots (thanks to KasamatsuNoFatty)
+
+### 1. Hillside, Cliff & False-Bridge Navigation Fixes (`Core/AiCore.Handles.cs`, `Core/AiCore.WorldQuery.cs`, `Logic/CoverAndStancePolicy.cs`, `Logic/CombatAndSupportPolicy.cs`, `Logic/CommandAndHqPolicy.cs`, `Modules/Goap/GoapDefinitionsAndPlanner.cs`, `Modules/Goap/SoldierGoapExecution.CombatAndCarry.cs`, `Modules/Goap/SoldierGoapExecution.UnstickAndSapper.cs`, `Modules/Goap/TeamNetAndSquadCommand.cs`, `Modules/Emergent/EmergentRuntimeBridge.cs`, `Modules/Infantry/LocomotionAndVaulting.cs`, `Modules/MacroAndVehicles/MacroObjectiveDirector.cs`)
+- Tightened `IsOnBridgeOrNarrowCrossing` with `IsPositionUnderground`, `IsNaturalRockOrCliffName` (with left-boundary `"ridge"` matching so `"bridge"` / `"footbridge"` stay intact), deck flatness (`normal.y >= 0.85`), and `IsWalkableBridgeSpanAxis` checks so volcanic rock cliffs and underground cave ledges never trigger false bridge lockouts that freeze unstick Passes 1b/2/3.
+- Added `IsWalkableHillsideClimb` / `IsWalkableHillsideBoundChord` to stop `EmergentRunBound` from snapping onto sheer-cliff tops or `+4m` elevated static covers, and added a 4-arg `ShouldYieldBoundToAStarDetour` overload yielding earlier (`> 28°`) when A* is climbing `>= 6m` uphill.
+- Replaced `GetSpacingFromSquad`'s drop check with `EvaluateSpacingScatterTerrainHazard` so walkable downhill slopes aren't cancelled while sheer-cliff/roof upward scatter jumps and steep ravines are blocked cleanly (without misreporting dry hills as `BridgeDiscipline`).
+- Added centralized `TrySelectSafeFlankDirection` (`ShouldRejectHillsideWideFlankWaypoint`) across all 7 `AttackFromSide` sites to prevent mid-climb downhill ramp pullbacks and underground flank staging waypoints.
+- Added `HillStall*` progress tracking on `SquadBlackboard` and `FootStuckState`, enabled B4 watchdog inside 32m when objectives lie `>= 8m` uphill (`ShouldEvaluateSquadHillsideStall`), expanded `TryFindSquadHillsideContourPoint` to `{±90°, ±65°, ±115°}` at `{38, 48, 28, 20}m` with elevation-gain scoring, and added a wide lateral contour pass (`24–36m` at `{±85°, ±105°, ±60°, ±125°}`, `9.5s` detour commit) in `UnstickAndSapper.cs`.
+
+### 2. Iwo Jima Landing Craft Recovery (`Core/AiCore.Handles.cs`, `Logic/CoverAndStancePolicy.cs`, `Modules/Infantry/LocomotionAndVaulting.cs`)
+- Added stranded landing-craft disembark recovery (`ShouldForceRecoverStrandedLandingCraftBot`, `EvaluateLandingCraftFanOutCandidate`, `ShouldAllowVehicleHullStepOffWaterDepth`) to clear US infantry lingering seated or atop LVTs past 5s and fan them safely toward shore.
+
+### 3. Map Flank Arrow Bypass & HQ Label Alignment (`Core/AiCore.cs`, `Logic/CommandAndHqPolicy.cs`, `Modules/MacroAndVehicles/MacroObjectiveDirector.cs`, `UI/SquadMapAndWorldMarkers.cs`)
+- Added `ShouldBypassOrDropFlankWaypoint` so the yellow map arrow drops arrived, bypassed, behind-unit, and alternate-route stale flank waypoints cleanly instead of looping backward.
+- Aligned HQ map role and target-source resolution (`ResolveHqMapSquadRoleAndTargetSource`) and filtered stale/retired/completed clear-area tasks (`ShouldTreatHqMapTaskAsStale`).
+
+### 4. Dec 30 & Dec 31 Steam `publicbeta` Parity (`3158d2b`, `8a6f498`)
+- Added cross-branch `Soldier.Melee` wrapper and `12/30` publicbeta contention parity, plus `12/31` publicbeta `MeleeDamageCR` (`d__492` Stable vs. `d__523` Beta) unlocked/locked-on windup gate (`ShouldRunMeleeDamageImpactHook`) and `bayonetCharge` sprint parity.
+
+### 5. Neutral Vehicle AT-Grenade & Locked Prop Emplacement Fixes (`e12f366`)
+- Blocked infantry AT grenades, frags, and satchels against neutral, empty, disabled, destroyed, or invulnerable vehicles (`ShouldInfantryAttackVehicleWithThrowable`).
+- Blocked AI cover/boarding/seat loops against locked non-transport Mission Editor prop emplacements and vehicles while preserving operational `AutoTransportVehicle` / `LandingCraft` and human access (`ShouldBlockAiVehicleCoverOrBoarding`).
+
+### 6. Auto-Compatibility (`181` Plugins) & Bug Report Diagnostics (`4042a47`, `f5d7747`, `431c8e6`)
+- Whitelisted *ER2 - Surrender Ambush* (`#199`) with a 20s post-`UnSurrender` grace window, *Mission Checkpoints* (`#215`), *ER2 Tactical Suite* (`#218`: 5 plugins), *Bayonet Charge* (`#221`), *Easy Red Command View* (`#222`), and *BlastFX* (`#213`), and documented caveats for `#158`, `#199`, and `#220`.
+- Added runtime loader version (`ER2`, `Unity`, `BepInEx`, patch/detour counts) and unaudited plugin CSV headers to `BugReportDumper`.
+
+### Verification (`v1.3.21`)
+- `.\build.ps1 -Test`: `6/6` suites PASS on both `stable_interop` and Dec 31 `beta_interop` (`256` HarmonyPatch signatures & `23` `NativeDetourTarget`s with `0` mismatches, `396` TypeRefs / `2,203` MemberRefs, `0` leaks, `VerifyLogicCore 320/320`, `VerifyEmergentEngine 118/118`, `EmergentPathAudit CRITICAL:0 HIGH:0 MEDIUM:0 INFO:0`, Static Contention Audit `0` conflicts).
+- **Live 3x8m Iwo Jima Bench (Dec 31 `publicbeta`, `be.791`, `295,158` frames, `0` PatchErrs / `0` exceptions):**
+  - *Hell at Hill 362A* (`480s`): `194.6 FPS` (`0.40 ms/f`), `IsOnBridge 165 -> 0`, `BridgeDiscipline 135 -> 0`, sheer-cliff bounds `328 -> 0`, mid-climb pullbacks `98 -> 2`, cave zombies `7 -> 0`, ground void drops `5 -> 0`, `CliffScatterGuard=3`, `HillsideContour=2`.
+  - *Suribachi Fortress* (`480s`): `202.7 FPS` (`0.36 ms/f`), `IsOnBridge=0`, `BridgeDiscipline=0`, `CliffScatterGuard=14`, `HillsideContour=4`, `0` cave zombies.
+  - *Blackest Sands* (`480s`): `238.2 FPS` (`0.34 ms/f`), `IsOnBridge=66` (all sea level `Y=-0.3..0.0`), sheer-cliff bounds `0`, `anomaly_alert=0`, `LandingSweep=3` recovered off `LVT-4 (Landing MG)`, `VehStuck=0`.
+- **BepInEx Runtime Matrix (Dec 31 `publicbeta`, *Hell at Hill 362A*, `90s` each):** `be.794` standalone (`196.0 FPS`, `0.41 ms/f`, `0` errs), `be.794` + BloodWorks `2.1.0` (`198.2 FPS`, `0.43 ms/f`, `6/6 OK`, `0` errs), `be.793` + BloodWorks `2.1.0` (`205.0 FPS`, `0.42 ms/f`, `6/6 OK`, `0` errs).
+
+---
+
 ## `v1.3.20` — Invader Artillery Smoke Fix, Updater Reliability, HQ Doctrine Labels & CQB Reload Cover
 
 > **TL;DR:** Fixed attacking AI artillery looping smoke instead of firing HE at guns and bunkers, fixed the updater's up-to-date check and download drops, separated doctrine from theater on the HQ map card (fixing Soviet Balaton's "Schwerpunkt" tag), added the Death Screen toggle to F6 Quick Setup, and kept empty CQB bots from rushing ahead while reloading.

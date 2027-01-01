@@ -1,4 +1,4 @@
-# Easy Red 2: Battle Hardened — Technical Reference & Benchmarks (`v1.3.20`)
+# Easy Red 2: Battle Hardened — Technical Reference & Benchmarks (`v1.3.21`)
 
 > Looking for a plain-English explanation without code, RVAs, or multipliers? Start with the [Player README](../README.md) and **Part 1** of [Doctrines & Personalities](doctrines-and-personalities.md).
 
